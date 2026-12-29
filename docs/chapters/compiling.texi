@@ -58,7 +58,8 @@ Algol 68 with ga68) starts the program the build made (@file{./t.e}
 where xwpe linked it, @file{./t} where the compiler wrote it); Java
 starts the class with @code{java T}, in the source's folder, with
 the @code{java} that sits beside the compiler (else the first on
-@env{PATH}) and your own @env{CLASSPATH}; Scala does the same with the
+@env{PATH}) and your own @env{CLASSPATH} (a class in a package or a
+@code{-d} folder: @pxref{Debugging}); Scala does the same with the
 @code{scala} runner beside @code{scalac} (@code{scala T}), which puts
 @file{scala-library} on the class path; LaTeX makes no program, and
 the status row says so.  A project always starts its program.

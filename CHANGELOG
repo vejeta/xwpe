@@ -33,6 +33,29 @@ Bugs fixed in 1.6.x:
   first letter showed until the next key.  A name pasted into a list of files is
   found there.  Rows: tests/test_ai_compose_paste.py, tests/x11/test_ai_compose_paste.py,
   tests/wayland/test_ai_compose_paste.py.
+* A debug adapter too busy to answer a Pause (lldb-dap with a condition on a
+  line met very often) left you at "Pausing".  After two seconds the row says
+  that it has not answered and that ^F2 ends the session.
+* Java: a main class in a package now runs and debugs with nothing to set.
+  Breakpoints stop in nested, anonymous and second classes too, and in a class
+  of another package.  Before, such a program did not start, its breakpoints
+  were never hit, and of two files of one name the other could be shown.  A
+  -d folder that a folder's xwperc names is asked about before jdb, as before
+  Run.  Rows: tests/test_java_packages.py, tests/test_brk_closed_window.py.
+* A breakpoint whose file has been removed was passed over in silence by most
+  debuggers.  Messages names it at the start now, with its line.
+* A breakpoint in a folder that stopped answering (a dead network mount) hung
+  the start of the debugger.  The start waits once for all such folders, and
+  Messages names each breakpoint.  A folder that dies later, or while no
+  program is debugged, no longer hangs the editor either.  Rows:
+  tests/test_dead_mount.py, tests/test_break_places.py.
+* Typing in a file with a language server hung the editor for good when the
+  file's folder stopped answering.  Rows: tests/test_break_places.py.
+* Java: a library named with -cp in the compiler options and the program's
+  other packages are both found, and breakpoints stop in a file whose main has
+  no class around it and in classes with accents in their names.  Two blanks
+  between two compiler options no longer end the build with "invalid flag".
+  Rows: tests/test_java_places.py.
 * With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
   the review's commit and the assistant's git work now use the name and address
   your own git would use; before, they could commit as somebody else without a

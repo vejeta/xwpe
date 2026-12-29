@@ -20,6 +20,8 @@
 #include "we_debpath.h"
 #include "we_debsess.h"
 #include "we_debkeys.h"
+#include "we_far.h"      /* a Java source's folder is asked before it is read */
+#include "we_javasrc.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_read.h"
@@ -2974,6 +2976,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " Pausing the program"
 #define E_D_PAUSING_PYTHON_LINE \
  " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
+#define E_D_PAUSE_LATE_LINE \
+ " The debugger has not answered the Pause yet, ^F2 Quit ends the session"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -5658,6 +5662,10 @@ int e_d_quit(FENSTER *f)
  return(0);
 }
 
+static void e_d_brk_name_gone_files(ECNT *cn);
+static void e_d_java_seen_forget(void);
+static void e_d_silent_ask(void);
+
 /**
  * e_d_session_start_begin - A debugging session is about to start: the end
  * of the last one is drawn first, and nothing of the last session can be
@@ -5693,6 +5701,8 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_dialogue.put_there = 1;
  e_d_step_close();                 /* a step of the last session ends with it */
  e_told_program_begin(E_TOLD_BY_DEBUGGER);
+ e_d_java_seen_forget();
+ e_d_silent_ask();
  if (!built_here)
   e_d_built_snap_drop();
  e_d_built_note_open(cn);
@@ -7445,6 +7455,8 @@ int e_make_stack(FENSTER *f)
    that file when its window is closed, and two files named alike in two
    folders keep their own. */
 
+static const char *e_d_real_of(const char *file);
+
 /**
  * e_d_brk_is_file - Is the list's @file the file at @path?
  *
@@ -7455,15 +7467,15 @@ int e_make_stack(FENSTER *f)
  */
 static int e_d_brk_is_file(const char *file, const char *path)
 {
- char a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
+ const char *a, *b;
 
  if (!strcmp(file, path))
   return(1);
  if (file[0] && !strchr(file, DIRC))
   return(!strcmp(file, e_ds_file_last_name(path)));
- if (!realpath(file, a) || !realpath(path, b))
-  return(0);
- return(!strcmp(a, b));
+ a = e_d_real_of(file);
+ b = a ? e_d_real_of(path) : NULL;
+ return(b && !strcmp(a, b));
 }
 
 /**
@@ -7662,7 +7674,10 @@ typedef struct
 
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
-static void e_d_brk_jdb_class(const char *file, char *out, size_t size);
+static void e_d_java_seen_forget(void);
+static const WpeJavaSource *e_d_java_source(const char *file);
+static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size);
+static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
 static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
@@ -7701,6 +7716,364 @@ static int e_d_brk_start_entry(void)
   if (e_d_brk_is_start_entry(i))
    return(i);
  return(-1);
+}
+
+/* What Messages says of a breakpoint no debugger can set, and why. */
+#define E_D_BRK_NOT_SET_FMT   "Breakpoint not set: %s:%d, %s"
+#define E_D_BRK_FILE_GONE     "the file is not there"
+#define E_D_BRK_FOLDER_SILENT "the folder does not answer"
+
+static const char *e_d_path_below_program(const char *file);
+
+/**
+ * e_d_file_folder - The folder @file lies in, "." for a bare name, so it can
+ * be asked whether it answers before the file is touched.
+ * Return: 0, or -1 when the name does not fit.
+ */
+static int e_d_file_folder(const char *file, char *dir, size_t size)
+{
+ char *slash;
+
+ if (wpe_path_copy(dir, size, file) != 0)
+  return(-1);
+ slash = strrchr(dir, DIRC);
+ if (slash)
+  slash[slash == dir ? 1 : 0] = '\0';
+ else
+  return(wpe_path_copy(dir, size, "."));
+ return(0);
+}
+
+/* The folders, and the links to a file, that did not answer.  Nothing there is
+   touched again before the next session asks: a stat there never comes back. */
+static char **e_d_silent;
+static int e_d_nsilent;
+
+/* Where the files the breakpoints are compared with really are, so the disk
+   is asked once and not at every line drawn. */
+typedef struct {
+ char *file;                  /* as the list or the window names it   */
+ char *real;                  /* without links, NULL: it is not there */
+ long read_ms;                /* when that was read                   */
+} E_D_REAL_PATH;
+static E_D_REAL_PATH *e_d_real;
+static int e_d_nreal;
+
+/* A file that was not there is looked for again after this long. */
+#define E_D_REAL_AGAIN_MS 2000
+
+static long e_d_ga_now_ms(void *io);   /* the editor's clock (below) */
+
+/**
+ * e_d_real_forget - Forget where the files are; they are read again.
+ */
+static void e_d_real_forget(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_nreal; i++)
+ {
+  FREE(e_d_real[i].file);
+  FREE(e_d_real[i].real);
+ }
+ FREE(e_d_real);
+ e_d_real = NULL;
+ e_d_nreal = 0;
+}
+
+/**
+ * e_d_paths_forget - Forget which folders were silent and where the files
+ * are; the next start asks again.
+ */
+static void e_d_paths_forget(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_nsilent; i++)
+  FREE(e_d_silent[i]);
+ FREE(e_d_silent);
+ e_d_silent = NULL;
+ e_d_nsilent = 0;
+ e_d_real_forget();
+}
+
+/**
+ * e_d_silent_has - Is @path one that did not answer?
+ */
+static int e_d_silent_has(const char *path)
+{
+ int i;
+
+ for (i = 0; i < e_d_nsilent; i++)
+  if (!strcmp(e_d_silent[i], path))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_file_is_silent - Is it known that @file does not answer: its folder, or
+ * the link it is?
+ */
+static int e_d_file_is_silent(const char *file)
+{
+ char dir[WPE_PATH_SIZE];
+
+ if (!e_d_nsilent || e_d_file_folder(file, dir, sizeof dir))
+  return(0);
+ return(e_d_silent_has(file) || e_d_silent_has(dir));
+}
+
+/**
+ * e_d_silent_ask_each - Ask the @n paths of @path all at once and keep the
+ * silent ones, so several cost one wait.
+ * Return: 1 when all that is silent is known now, 0 out of memory: then
+ * nothing that was asked about may be touched.
+ */
+static int e_d_silent_ask_each(const char *const *path, int n)
+{
+ char *yes;
+ char **more;
+ int i;
+
+ if (n < 1)
+  return(1);
+ if (!(yes = MALLOC((size_t)n)))
+  return(0);
+ wpe_far_answers_each(path, n, WPE_FAR_ANSWER_MS, yes);
+ for (i = 0; i < n; i++)
+ {
+  if (yes[i] || e_d_silent_has(path[i]))
+   continue;
+  more = REALLOC(e_d_silent, (size_t)(e_d_nsilent + 1) * sizeof *more);
+  if (!more)
+   break;
+  e_d_silent = more;
+  if (!(more[e_d_nsilent] = WpeStrdup(path[i])))
+   break;
+  e_d_nsilent++;
+ }
+ FREE(yes);
+ return(i == n);
+}
+
+/**
+ * e_d_is_link - Is @file, in a folder that answers, a link?  What it leads to
+ * may lie in a folder that does not.
+ */
+static int e_d_is_link(const char *file)
+{
+ struct stat st;
+
+ return(lstat(file, &st) == 0 && S_ISLNK(st.st_mode));
+}
+
+/**
+ * e_d_file_answers - May @file be opened now without the editor going to
+ * sleep on it?  What is known to be silent is not waited for again.
+ */
+static int e_d_file_answers(const char *file)
+{
+ char dir[WPE_PATH_SIZE];
+ const char *ask = dir;
+
+ if (e_d_file_is_silent(file) || e_d_file_folder(file, dir, sizeof dir))
+  return(0);
+ if (!e_d_silent_ask_each(&ask, 1) || e_d_silent_has(dir))
+  return(0);
+ if (e_d_is_link(file) && !e_d_silent_ask_each(&file, 1))
+  return(0);
+ return(!e_d_silent_has(file));
+}
+
+/**
+ * e_d_real_entry - The entry of @file among the files looked up, a new one
+ * when it has none.
+ * Return: it, or NULL out of memory.
+ */
+static E_D_REAL_PATH *e_d_real_entry(const char *file)
+{
+ E_D_REAL_PATH *more;
+ int i;
+
+ for (i = 0; i < e_d_nreal; i++)
+  if (!strcmp(e_d_real[i].file, file))
+   return(&e_d_real[i]);
+ more = REALLOC(e_d_real, (size_t)(e_d_nreal + 1) * sizeof *more);
+ if (!more)
+  return(NULL);
+ e_d_real = more;
+ more += e_d_nreal;
+ more->file = WpeStrdup(file);
+ more->real = NULL;
+ more->read_ms = e_d_ga_now_ms(NULL) - E_D_REAL_AGAIN_MS;
+ if (!more->file)
+  return(NULL);
+ e_d_nreal++;
+ return(more);
+}
+
+/**
+ * e_d_real_read - Read where the file of @e is from the disk, which was seen
+ * to answer.
+ * @e: its entry, or NULL (out of memory).
+ */
+static void e_d_real_read(E_D_REAL_PATH *e)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!e || e->real)
+  return;
+ if (realpath(e->file, real))
+  e->real = WpeStrdup(real);
+ e->read_ms = e_d_ga_now_ms(NULL);
+}
+
+/**
+ * e_d_real_of - Where @file really is, without links.  The margins and the
+ * debugger's stops ask all the time; a folder that fell silent never holds
+ * the editor here.
+ * Return: the path, good until the next session starts or a file is opened,
+ * or NULL when the file is not there or does not answer.
+ */
+static const char *e_d_real_of(const char *file)
+{
+ E_D_REAL_PATH *e = e_d_real_entry(file);
+
+ if (!e)
+  return(NULL);
+ if (e->real || e_d_ga_now_ms(NULL) - e->read_ms < E_D_REAL_AGAIN_MS)
+  return(e->real);
+ if (e_d_file_answers(file))
+  e_d_real_read(e);
+ e->read_ms = e_d_ga_now_ms(NULL);
+ return(e->real);
+}
+
+static void e_d_brk_set_state(int i, int state, const char *msg);
+
+/**
+ * e_d_brk_say_not_set - Name the breakpoint @i in Messages with @why.
+ * @cn: the editor.
+ */
+static void e_d_brk_say_not_set(ECNT *cn, int i, const char *why)
+{
+ char line[WPE_PATH_SIZE + sizeof E_D_BRK_NOT_SET_FMT + sizeof E_D_BRK_FOLDER_SILENT];
+ const char *name = e_d_path_below_program(e_d_sbrpts[i]);
+
+ if (name == NULL)
+  name = e_d_brk_project_name(e_d_sbrpts[i]);
+ (void)WPE_FMT_SHOWN(line, E_D_BRK_NOT_SET_FMT, name, e_d_lbrpts[i], why);
+ e_d_p_message(line, cn->f[cn->mxedt], 0);
+}
+
+/**
+ * e_d_ask_once - Put @path at the end of the @n paths to be asked, unless it
+ * is among them.
+ * Return: how many there are now.
+ */
+static int e_d_ask_once(const char **ask, int n, const char *path)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (!strcmp(ask[i], path))
+   return(n);
+ ask[n] = path;
+ return(n + 1);
+}
+
+/**
+ * e_d_brk_may_answer - Does the entry @i name a file with its folder that is
+ * not known to be silent?
+ */
+static int e_d_brk_may_answer(int i)
+{
+ return(!e_d_brk_is_start_entry(i) && strchr(e_d_sbrpts[i], DIRC) != NULL &&
+        !e_d_file_is_silent(e_d_sbrpts[i]));
+}
+
+/**
+ * e_d_places_ask - Ask the folders of the user's breakpoint files all at once,
+ * then the links among the files, and keep the silent ones.  Several dead
+ * folders cost one wait.
+ * @dir, @ask: room for one of each a breakpoint.
+ * Return: 1 when the files that are not known to be silent may be read.
+ */
+static int e_d_places_ask(char (*dir)[WPE_PATH_SIZE], const char **ask)
+{
+ int i, n = 0;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (e_d_brk_may_answer(i) &&
+      !e_d_file_folder(e_d_sbrpts[i], dir[i], sizeof *dir))
+   n = e_d_ask_once(ask, n, dir[i]);
+ if (!e_d_silent_ask_each(ask, n))
+  return(0);
+ for (i = n = 0; i < e_d_nbrpts; i++)
+  if (e_d_brk_may_answer(i) && e_d_is_link(e_d_sbrpts[i]))
+   n = e_d_ask_once(ask, n, e_d_sbrpts[i]);
+ return(e_d_silent_ask_each(ask, n));
+}
+
+/**
+ * e_d_places_read - Note where the user's breakpoint files really are now.
+ * What is known to be silent is left alone.
+ */
+static void e_d_places_read(void)
+{
+ char (*dir)[WPE_PATH_SIZE];
+ const char **ask;
+ int i;
+
+ if (e_d_nbrpts < 1)
+  return;
+ dir = MALLOC((size_t)e_d_nbrpts * sizeof *dir);
+ ask = MALLOC((size_t)e_d_nbrpts * sizeof *ask);
+ if (dir && ask && e_d_places_ask(dir, ask))
+  for (i = 0; i < e_d_nbrpts; i++)
+   if (e_d_brk_may_answer(i))
+    e_d_real_read(e_d_real_entry(e_d_sbrpts[i]));
+ FREE(dir);
+ FREE(ask);
+}
+
+/**
+ * e_d_silent_ask - A session starts: find out which folders of the user's
+ * breakpoint files answer, before anything of it touches those files.
+ */
+static void e_d_silent_ask(void)
+{
+ e_d_paths_forget();
+ e_d_places_read();
+}
+
+/**
+ * e_d_brk_name_gone_files - Name in Messages every breakpoint of the user's
+ * whose file is not there any more, or lies in a folder that does not answer,
+ * so a run that does not stop on it is no riddle.  A name without a folder (an
+ * older project's) is left to the debugger, which looks for it by that name.
+ * @cn: the editor.
+ */
+static void e_d_brk_name_gone_files(ECNT *cn)
+{
+ int i;
+
+ if (cn->mxedt < 1)
+  return;
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC))
+   continue;
+  if (e_d_real_of(e_d_sbrpts[i]))
+   continue;
+  if (e_d_file_is_silent(e_d_sbrpts[i]))
+  {
+   e_d_brk_set_state(i, E_D_BRK_REFUSED, E_D_BRK_FOLDER_SILENT);
+   e_d_brk_say_not_set(cn, i, E_D_BRK_FOLDER_SILENT);
+  }
+  else
+   e_d_brk_say_not_set(cn, i, E_D_BRK_FILE_GONE);
+ }
 }
 
 /**
@@ -8876,7 +9249,8 @@ static int e_d_brk_list_add_line(const char *file, int line)
  *
  * What the user gets: a breakpoint a project or an earlier session had on
  * line 5 is marked on line 5 of the file, not on the fifth row, when a long
- * line above is shown in several rows.
+ * line above is shown in several rows.  Where the files are is read again,
+ * so one set through a link is marked in the file the link leads to now.
  */
 void e_d_brk_rows_of_lines(FENSTER *f)
 {
@@ -8885,6 +9259,8 @@ void e_d_brk_rows_of_lines(FENSTER *f)
 
  if (b == NULL)
   return;
+ e_d_real_forget();
+ e_d_places_read();
  for (i = 0; i < e_d_nbrpts; i++)
   if (!e_d_brk_is_start_entry(i) && e_d_brk_window_shows(f, e_d_sbrpts[i]) &&
       e_d_lbrpts[i] > 0)
@@ -10056,7 +10432,10 @@ static void e_d_plan_contain(FENSTER *f, WpeStartPlan *p, int type, const char *
  e_d_program_folder_keep(dir);
  wpe_startplan_program_origin(p, e_d_prog_origin, E_D_PLAN_SOURCE_PROG);
  if (type == DEB_JDB)
+ {
+  e_java_out_choice(p);
   wpe_startplan_contain(p, e_deb_type_name(type), e_d_variant_of(type), dir, NULL);
+ }
  else
   wpe_startplan_contain(p, e_deb_type_name(type), e_d_variant_of(type), dir, operand);
  if (dir)
@@ -10384,9 +10763,37 @@ typedef struct {
  char main_class[WPE_PATH_SIZE];  /* the class it runs */
  char java[WPE_PATH_SIZE];        /* the java it is started with */
  char dir[WPE_PATH_SIZE];         /* where it runs: the build's directory */
+ char root[WPE_PATH_SIZE];        /* the folder the packages lie in, or "" */
+ char *classpath;                 /* what it is given as "-cp", or NULL    */
 } E_D_JDB_VM;
 
 static E_D_JDB_VM e_d_jdb_vm;
+
+/**
+ * e_d_jdb_vm_place - The class the VM runs and its class path, as Run has
+ * them.
+ * @f: the source window; @built: the class as the build names it (a
+ * project's program is left as it is).
+ */
+static void e_d_jdb_vm_place(FENSTER *f, const char *built)
+{
+ char source[WPE_PATH_SIZE];
+ const char *file = source;
+ WpeJavaPlace place;
+
+ if (e__project || wpe_path_join(source, sizeof source, f->dirct, f->datnam) != 0)
+  file = NULL;
+ if (e_java_place(&place, file, built, e_s_prog.exe_name, e_s_prog.comp_str))
+ {
+  memset(&place, 0, sizeof place);
+  (void)WPE_FMT_SHOWN(place.cls, "%s", built);
+ }
+ (void)WPE_FMT_SHOWN(e_d_jdb_vm.main_class, "%s", place.cls);
+ (void)WPE_FMT_SHOWN(e_d_jdb_vm.root, "%s", place.root);
+ if (e_d_jdb_vm.classpath)
+  FREE(e_d_jdb_vm.classpath);
+ e_d_jdb_vm.classpath = place.folder[0] ? e_java_debug_class_path(place.folder) : NULL;
+}
 
 /**
  * e_d_jdb_vm_prepare - Note what the session's VM will run, and where,
@@ -10400,8 +10807,7 @@ static void e_d_jdb_vm_prepare(FENSTER *f, const char *main_class)
  e_d_jdb_vm.launched = 0;
  e_d_jdb_vm.status_known = 0;
  e_d_jdb_vm.awaiting_end = 0;
- snprintf(e_d_jdb_vm.main_class, sizeof e_d_jdb_vm.main_class, "%s",
-          main_class);
+ e_d_jdb_vm_place(f, main_class);
  /* The java beside jdb: a class made by that JDK's javac runs there.  The
     same lookup starts Run's class, with the compiler's own java. */
  e_java_vm_path(e_debugger, e_d_jdb_vm.java, sizeof e_d_jdb_vm.java);
@@ -10541,7 +10947,8 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
   return(NULL);
  if (e_d_jdb_vm.dir[0])
   wpe_startplan_set_cwd(p, e_d_jdb_vm.dir);
- if (e_java_vm_words(p, e_d_jdb_vm.java, agent, e_d_jdb_vm.main_class, WPE_FROM_USER))
+ if (e_java_vm_words(p, e_d_jdb_vm.java, agent, e_d_jdb_vm.classpath, WPE_FROM_USER,
+                     e_d_jdb_vm.main_class, WPE_FROM_USER))
  {
   wpe_startplan_free(p);
   return(NULL);
@@ -13734,6 +14141,30 @@ static void e_d_dap_forget_last_stop(void)
  g_dap_n_entered = 0;                  /* the files he went into belong to that session */
 }
 
+/**
+ * e_d_dap_add_early - Give a new adapter the breakpoints set before the
+ * start, each as a full path it can resolve.
+ * @f: the program's window.
+ *
+ * One in a folder that does not answer is left out: the adapter would hang.
+ */
+static void e_d_dap_add_early(FENSTER *f)
+{
+ char full[WPE_PATH_SIZE];
+ int i, refused = 0;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_file_is_silent(e_d_sbrpts[i]))
+   continue;
+  e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
+  if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
+   refused++;
+ }
+ if (refused > 0)
+  e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
+}
+
 /* Open the adapter for f's language, install the user's pre-set breakpoints, and
    run to the first stop.  Leaves e_d_swtch=3 and e_deb_type=DEB_DAP so the other
    hooks route here.  Returns 0 on success, -1 on failure (popup already shown). */
@@ -13743,7 +14174,7 @@ static int e_d_dap_start(FENSTER *f)
  char dir[WPE_PATH_SIZE], binary[WPE_PATH_SIZE];
  char *const *adapter;
  const char *program;
- int i, dlen, compiled, refused = 0;
+ int i, dlen, compiled;
 
  if (g_dap)
   return(0);
@@ -13819,19 +14250,8 @@ static int e_d_dap_start(FENSTER *f)
  }
  if (wpe_path_copy(e_d_file, sizeof e_d_file, f->datnam))
   e_d_file[0] = '\0';
- /* Install breakpoints the user toggled before Run.  e_make_breakpoint already
-    recorded them as (file, line) in the e_d_*brpts arrays; translate each to a
-    full path the adapter can resolve. */
- for (i = 0; i < e_d_nbrpts; i++)
- {
-  char full[WPE_PATH_SIZE];
-
-  e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
-  if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
-   refused++;
- }
- if (refused > 0)
-  e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
+ e_d_brk_name_gone_files(f->ed);
+ e_d_dap_add_early(f);
  e_d_dap_add_start_cursor();
  e_d_dap_take_type();
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
@@ -14876,10 +15296,16 @@ static void e_d_pause_takes_over_sync(void)
  * not end, and the program goes on unharmed (no KeyboardInterrupt is sent
  * into it).  Another press says the same.
  */
-static void e_d_say_pausing(FENSTER *f)
+static void e_d_say_pausing(FENSTER *f, int late)
 {
  static const WpeRowKey quit[] = { { "^F2", CF2, 0 } };
 
+ if (late)
+ {
+  e_row_keys(E_D_PAUSE_LATE_LINE, quit, E_ROW_KEYS_N(quit));
+  e_status_say_until_key(f, E_D_PAUSE_LATE_LINE);
+  return;
+ }
  if (e_deb_type != DEB_PDB)
  {
   e_status_say(f, E_D_PAUSING_LINE);
@@ -14909,7 +15335,7 @@ static int e_d_pause_in_step(FENSTER *f)
  if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
   return(0);
  e_d_pause_kept = 1;
- e_d_say_pausing(f);
+ e_d_say_pausing(f, 0);
  return(1);
 }
 
@@ -14927,6 +15353,41 @@ static int e_d_run_is_pdb_step_in(void)
  return(e_deb_type == DEB_PDB && !strcmp(e_d_run.again, E_D_PDB_STEP));
 }
 
+/* How long a debug adapter has to stop the program at a Pause before the row
+   says that it has not. */
+#define E_D_PAUSE_LATE_MS 2000
+
+static int e_d_pause_late_timer;    /* 0: none runs */
+
+/**
+ * e_d_pause_late - The time a debug adapter had for a Pause is over: when
+ * the program still has not stopped, say so on the status row and name the
+ * key that ends the session, so he is not left waiting at "Pausing".
+ * @data: unused.
+ */
+static void e_d_pause_late(void *data)
+{
+ (void)data;
+ e_d_pause_late_timer = 0;
+ if (!e_d_session_runs() || !g_dap || !e_dap_pause_pending(g_dap))
+  return;
+ e_d_say_pausing(e_d_run_window(WpeEditor), 1);
+}
+
+/**
+ * e_d_pause_watch - Count the time a debug adapter takes to answer the Pause
+ * just sent; a second press counts anew.
+ */
+static void e_d_pause_watch(void)
+{
+ if (e_d_run.ops != &e_d_dap_ops)
+  return;
+ if (e_d_pause_late_timer > 0)
+  wpe_timer_del(e_d_pause_late_timer);
+ e_d_pause_late_timer = wpe_timer_add(E_D_PAUSE_LATE_MS, 0, e_d_pause_late,
+                                      NULL);
+}
+
 /**
  * e_d_pause_send - Ask the debugger to stop the program that runs now, and say
  * so on the status row.
@@ -14937,7 +15398,7 @@ static void e_d_pause_send(FENSTER *f)
  if (e_d_run_is_pdb_step_in())
  {
   e_d_run.pause = E_D_PAUSE_TAKEN;   /* the step's own stop is the Pause's */
-  e_d_say_pausing(f);
+  e_d_say_pausing(f, 0);
   return;
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
@@ -14948,7 +15409,8 @@ static void e_d_pause_send(FENSTER *f)
   return;
  }
  e_d_run.pause = E_D_PAUSE_ASKED;
- e_d_say_pausing(f);
+ e_d_say_pausing(f, 0);
+ e_d_pause_watch();
 }
 
 /**
@@ -16553,7 +17015,8 @@ static int e_d_pick_start_arg(ECNT *cn, FENSTER *f, char *estr, size_t n)
  int _fi;
 
  e_d_prog_origin = WPE_FROM_USER;
- if (e_d_exedir_from() == WPE_FROM_FOLDER)
+ if (e_d_exedir_from() == WPE_FROM_FOLDER ||
+     (e_deb_type == DEB_JDB && e_java_out_from() == WPE_FROM_FOLDER))
   e_d_prog_origin = WPE_FROM_FOLDER;
  if (exe && exe[0])
  {
@@ -17062,6 +17525,7 @@ int e_start_debug(FENSTER *f)
  }
  jdb_trace("e_start_debug: debugger launched OK, e_d_swtch=%d\n", e_d_swtch);
  e_d_p_message(e_d_msg[ERR_STARTDEBUG], f, 1);
+ e_d_brk_name_gone_files(cn);
  WpeMouseChangeShape(WpeDebuggingShape);
  if (cn->mxedt > 1)
   e_switch_window(cn->edt[cn->mxedt - 1], cn->f[cn->mxedt]);
@@ -17237,14 +17701,70 @@ static int e_d_jdb_try_source(const char *dir, const char *rel,
 }
 
 /**
+ * e_d_jdb_below_root - Is @rel below the folder the packages lie in?
+ * @rel: the path of a class's source; @out, @n: receives the path.
+ */
+static int e_d_jdb_below_root(const char *rel, char *out, size_t n)
+{
+ char root[WPE_PATH_SIZE];
+
+ if (!e_d_jdb_vm.root[0] ||
+     WPE_FMT_WHOLE(root, "%s%c", e_d_jdb_vm.root, DIRC) != WPE_FMT_OK)
+  return(0);
+ return(e_d_jdb_try_source(root, rel, out, n));
+}
+
+/**
+ * e_d_jdb_file_declares - Does @file declare the class @cls, written with its
+ * package and without nested classes?  Then @out receives the file's path.
+ */
+static int e_d_jdb_file_declares(const char *file, const char *cls,
+                                 char *out, size_t n)
+{
+ const WpeJavaSource *src = e_d_java_source(file);
+ const char *dot = strrchr(cls, '.');
+ size_t len = dot ? (size_t)(dot - cls) : 0;
+ const char *pkg;
+
+ if (!src)
+  return(0);
+ pkg = wpe_javasrc_package(src);
+ if (strlen(pkg) != len || strncmp(pkg, cls, len) ||
+     !wpe_javasrc_declares(src, dot ? dot + 1 : cls))
+  return(0);
+ return(wpe_fmt_whole(out, n, "%s", file) == WPE_FMT_OK);
+}
+
+/**
+ * e_d_jdb_declared_in - Find a class written in another class's file: in the
+ * file debugged, then in the files that hold breakpoints.
+ * @cn: the editor; @cls: the class; @out, @n: receives the path.
+ */
+static int e_d_jdb_declared_in(ECNT *cn, const char *cls, char *out, size_t n)
+{
+ char main_file[WPE_PATH_SIZE];
+ int i;
+
+ if (e_d_window_path_of(cn, e_d_file, main_file, sizeof main_file) &&
+     e_d_jdb_file_declares(main_file, cls, out, n))
+  return(1);
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (!e_d_brk_is_start_entry(i) &&
+      e_d_jdb_file_declares(e_d_sbrpts[i], cls, out, n))
+   return(1);
+ return(0);
+}
+
+/**
  * e_d_jdb_find_source - Where the source of the class a jdb stop names is.
  * @cn: the editor; @cls: the class with its package; @out, @n: the path.
  *
- * An open window showing the file wins; otherwise the file is looked for
- * below the session's source roots, the directory of the Java file being
- * debugged and the current directory, first in its package's directories
- * (com/x/P.java), then directly.  javac finds a package's sources the same
- * way, so a class it compiled is found here too.
+ * The file is looked for below the session's source roots, the directory of
+ * the Java file being debugged and the current directory: first in its
+ * package's directories (com/x/P.java), so that of two files of one name the
+ * class's own is shown; then an open window of that name wins, then the file
+ * directly there.  javac finds a package's sources the same way, so a class
+ * it compiled is found here too.
  * Return: 1 when the source was found, else 0.
  */
 static int e_d_jdb_find_source(ECNT *cn, const char *cls, char *out, size_t n)
@@ -17257,13 +17777,18 @@ static int e_d_jdb_find_source(ECNT *cn, const char *cls, char *out, size_t n)
  if (strchr(cls, DIRC) || strstr(cls, ".."))
   return(0);
  e_d_jdb_class_file(cls, name, sizeof name);
- if (e_d_window_path_of(cn, name, out, n))
-  return(1);
- packaged = (e_d_jdb_package_file(cls, rel, sizeof rel) == WPE_FMT_OK);
+ packaged = strchr(cls, '.') != NULL &&
+            e_d_jdb_package_file(cls, rel, sizeof rel) == WPE_FMT_OK;
  e_d_jdb_session_dir(cn, dir, sizeof dir);
  if (packaged && dir[0] && e_d_jdb_try_source(dir, rel, out, n))
   return(1);
  if (packaged && e_d_jdb_try_source("", rel, out, n))
+  return(1);
+ if (packaged && e_d_jdb_below_root(rel, out, n))
+  return(1);
+ if (e_d_jdb_declared_in(cn, cls, out, n))
+  return(1);
+ if (e_d_window_path_of(cn, name, out, n))
   return(1);
  if (dir[0] && e_d_jdb_try_source(dir, name, out, n))
   return(1);
@@ -18200,7 +18725,7 @@ static void e_d_jdb_confirm_deferred(const char *spec)
  {
   if (e_d_brk_is_start_entry(i) || e_d_lbrpts[i] != line)
    continue;
-  e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
+  e_d_brk_jdb_class(e_d_sbrpts[i], line, entry, sizeof(entry));
   if (strcmp(entry, cls) || e_d_brk_state[i] == E_D_BRK_VERIFIED)
    continue;
   e_d_brk_set_state(i, E_D_BRK_VERIFIED, NULL);
@@ -18241,7 +18766,7 @@ static void e_d_jdb_take_live_word(const char *spec, int state,
  {
   if (e_d_brk_is_start_entry(i) || e_d_lbrpts[i] != num)
    continue;
-  e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
+  e_d_brk_jdb_class(e_d_sbrpts[i], num, entry, sizeof(entry));
   if (strcmp(entry, cls))
    continue;
   e_ds_take_brk_answer(&e_d_session, DEB_JDB, i, &a);
@@ -18624,7 +19149,7 @@ static void e_d_jdb_note_cleared(const char *file, int line)
 {
  char cls[E_D_JDB_SPEC_MAX];
 
- e_d_brk_jdb_class(file, cls, sizeof(cls));
+ e_d_jdb_outer_class(file, line, cls, sizeof(cls));
  if (e_d_jdb_cleared_find(cls, line) >= 0)
   return;
  if (e_d_jdb_ncleared == E_D_JDB_CLEARED_MAX)
@@ -18643,7 +19168,7 @@ static void e_d_jdb_forget_cleared(const char *file, int line)
  char cls[E_D_JDB_SPEC_MAX];
  int at;
 
- e_d_brk_jdb_class(file, cls, sizeof(cls));
+ e_d_jdb_outer_class(file, line, cls, sizeof(cls));
  at = e_d_jdb_cleared_find(cls, line);
  if (at >= 0)
   e_d_jdb_cleared_drop(at);
@@ -18662,7 +19187,7 @@ static int e_d_jdb_marked(const char *cls, int line)
  {
   if (e_d_lbrpts[i] != line)
    continue;
-  e_d_brk_jdb_class(e_d_sbrpts[i], entry, sizeof(entry));
+  e_d_jdb_outer_class(e_d_sbrpts[i], line, entry, sizeof(entry));
   if (!strcmp(entry, cls))
    return(1);
  }
@@ -18683,7 +19208,7 @@ static int e_d_jdb_removal_waits(const char *cls, int line)
  {
   if (e_d_brk_gone[i].line != line)
    continue;
-  e_d_brk_jdb_class(e_d_brk_gone[i].file, entry, sizeof(entry));
+  e_d_jdb_outer_class(e_d_brk_gone[i].file, line, entry, sizeof(entry));
   if (!strcmp(entry, cls))
    return(1);
  }
@@ -21919,14 +22444,105 @@ static int e_d_user_brk_on(const char *file, int line)
  return(0);
 }
 
+/* The Java files this session has read, so one file is read and its folder
+   waited for once, and a package typed and saved while the program runs does
+   not rename the classes it was built as. */
+typedef struct {
+ char *file;                  /* the path as the breakpoint names it  */
+ WpeJavaSource *source;       /* what it says, NULL: it was not read  */
+} E_D_JAVA_SEEN;
+static E_D_JAVA_SEEN *e_d_java_seen;
+static int e_d_java_nseen;
+
 /**
- * e_d_brk_jdb_class - The class jdb names a breakpoint by: the file name
- * without ".java".
- * @file: the breakpoint's file name; @out: where to put it; @size: its size.
+ * e_d_java_seen_forget - Read the Java files anew, for a new session.
  */
-static void e_d_brk_jdb_class(const char *file, char *out, size_t size)
+static void e_d_java_seen_forget(void)
 {
- wpe_progname_stem(out, size, file);
+ int i;
+
+ for (i = 0; i < e_d_java_nseen; i++)
+ {
+  FREE(e_d_java_seen[i].file);
+  wpe_javasrc_free(e_d_java_seen[i].source);
+ }
+ if (e_d_java_seen)
+  FREE(e_d_java_seen);
+ e_d_java_seen = NULL;
+ e_d_java_nseen = 0;
+}
+
+/**
+ * e_d_java_read - Read @file when its folder answers, so a dead mount or a
+ * pipe of that name never holds the editor.
+ */
+static WpeJavaSource *e_d_java_read(const char *file)
+{
+ if (!e_d_file_answers(file))
+  return(NULL);
+ return(wpe_javasrc_read(file));
+}
+
+/**
+ * e_d_java_source - What the Java file @file says, as this session read it.
+ * Return: it, or NULL when it cannot be read.
+ */
+static const WpeJavaSource *e_d_java_source(const char *file)
+{
+ E_D_JAVA_SEEN *seen;
+ int i;
+
+ for (i = 0; i < e_d_java_nseen; i++)
+  if (!strcmp(e_d_java_seen[i].file, file))
+   return(e_d_java_seen[i].source);
+ if (!e_d_java_seen)
+  seen = MALLOC(sizeof *seen);
+ else
+  seen = REALLOC(e_d_java_seen, (e_d_java_nseen + 1) * sizeof *seen);
+ if (!seen)
+  return(NULL);
+ e_d_java_seen = seen;
+ seen += e_d_java_nseen++;
+ seen->file = WpeStrdup(file);
+ seen->source = e_d_java_read(file);
+ return(seen->source);
+}
+
+/**
+ * e_d_brk_jdb_class - The class jdb names a breakpoint by: the one javac
+ * puts @line into, with the package the file says it is in, so a breakpoint
+ * in any class of any file of the user's is hit.
+ * @file: the breakpoint's file name; @line: its line; @out: where to put it;
+ * @size: its size.
+ *
+ * A file that cannot be read, or a line in no class, is named by the file.
+ */
+static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size)
+{
+ const WpeJavaSource *src = e_d_java_source(file);
+ const char *pkg = src ? wpe_javasrc_package(src) : "";
+ const char *cls = src ? wpe_javasrc_class_at(src, line) : NULL;
+ char stem[WPE_PATH_SIZE];
+
+ wpe_progname_stem(stem, sizeof stem, file);
+ if (!cls)
+  cls = stem;
+ if (!pkg[0] || wpe_fmt_whole(out, size, "%s.%s", pkg, cls) != WPE_FMT_OK)
+  (void)wpe_fmt_shown(out, size, "%s", cls);
+}
+
+/**
+ * e_d_jdb_outer_class - The same as a stop of jdb is read: without the
+ * nested classes, so the two compare.
+ */
+static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size)
+{
+ char *nested;
+
+ e_d_brk_jdb_class(file, line, out, size);
+ nested = strchr(out, E_D_JDB_NESTED_SEP);
+ if (nested)
+  *nested = '\0';
 }
 
 /* What e_d_brk_line_cmd says of the command it was asked for. */
@@ -21955,12 +22571,12 @@ static int e_d_brk_line_cmd(int set, const char *file, const char *path,
   told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB_CLEAR, path, line, out, size);
  else if (e_deb_type == DEB_JDB && set)
  {
-  e_d_brk_jdb_class(file, cls, sizeof(cls));
+  e_d_brk_jdb_class(file, line, cls, sizeof(cls));
   told = e_d_place_verb("stop at %s\n", E_D_SYNTAX_JDB, cls, line, out, size);
  }
  else if (e_deb_type == DEB_JDB)
  {
-  e_d_brk_jdb_class(file, cls, sizeof(cls));
+  e_d_brk_jdb_class(file, line, cls, sizeof(cls));
   told = e_d_place_verb("clear %s\n", E_D_SYNTAX_JDB, cls, line, out, size);
  }
  else
@@ -31815,7 +32431,9 @@ static struct
  */
 static void e_d_jdb_start_class(char *out, size_t n)
 {
- wpe_progname_stem(out, n, e_d_file);
+ if (!e_d_jdb_vm.main_class[0] ||
+     wpe_fmt_whole(out, n, "%s", e_d_jdb_vm.main_class) != WPE_FMT_OK)
+  wpe_progname_stem(out, n, e_d_file);
 }
 
 /**
@@ -31828,7 +32446,7 @@ static int e_d_jdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
- e_d_brk_jdb_class(e_d_sbrpts[i], cls, sizeof cls);
+ e_d_brk_jdb_class(e_d_sbrpts[i], e_d_lbrpts[i], cls, sizeof cls);
  return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
                        e_d_lbrpts[i], cmd, n));
 }
@@ -31851,7 +32469,7 @@ static int e_d_jdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
   snprintf(cmd, n, E_D_GJ_CLEAR_IN_FMT, cls, e_get_start_symbol());
   return(1);
  }
- e_d_brk_jdb_class(g->file, cls, sizeof cls);
+ e_d_brk_jdb_class(g->file, g->line, cls, sizeof cls);
  return(e_d_place_verb(E_D_GJ_CLEAR_AT_FMT, E_D_SYNTAX_JDB, cls, g->line,
                        cmd, n));
 }
@@ -31881,7 +32499,7 @@ static int e_d_jdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
- e_d_brk_jdb_class(e_d_cursor_brk.file, cls, sizeof cls);
+ e_d_brk_jdb_class(e_d_cursor_brk.file, e_d_cursor_brk.line, cls, sizeof cls);
  if (set)
   return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
                         e_d_cursor_brk.line, cmd, n));
@@ -35528,20 +36146,21 @@ static int e_d_gm_flush_cmd(char *cmd, size_t n, void *ctx)
  */
 static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n)
 {
- char path[WPE_PATH_SIZE], real_win[WPE_PATH_SIZE], real_full[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
  const char *slash = strrchr(full, DIRC);
  const char *name = slash ? slash + 1 : full;
+ const char *real_full = e_d_real_of(full), *real_win;
  int i;
 
  snprintf(out, n, "%s", full);
- if (!realpath(full, real_full))
+ if (!real_full)
   return;
  for (i = cn->mxedt; i > 0; i--)
  {
   if (!e_window_title_is(cn->f[i], name))
    continue;
   if (!wpe_path_join(path, sizeof path, cn->f[i]->dirct, name) &&
-      realpath(path, real_win) && !strcmp(real_win, real_full))
+      (real_win = e_d_real_of(path)) != NULL && !strcmp(real_win, real_full))
   {
    snprintf(out, n, "%s", path);
    return;
@@ -37437,15 +38056,15 @@ static void e_lsp_conv_end(e_lsp_conv *c)
  */
 static int e_lsp_same_file(const char *p, const char *q)
 {
- char a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
+ const char *a, *b;
 
  if (!p || !q)
   return(0);
  if (!strcmp(p, q))
   return(1);
- if (!realpath(p, a) || !realpath(q, b))
-  return(0);
- return(!strcmp(a, b));
+ a = e_d_real_of(p);
+ b = a ? e_d_real_of(q) : NULL;
+ return(b && !strcmp(a, b));
 }
 
 /**
