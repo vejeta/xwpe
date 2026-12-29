@@ -1,5 +1,6 @@
 /* test_javasrc.c -- unit test for what a Java source says of its classes.
- * Links we_javasrc.c only; no editor, no JDK -- always runs (no skip).
+ * Links we_javasrc.c and the read owner; no editor, no JDK -- always runs (no
+ * skip).
  *
  * jdb takes a breakpoint by the class its line was compiled into, so a name
  * read wrong is a breakpoint that never stops.  The names expected here are
@@ -11,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "linebuf.h"
 #include "../we_javasrc.h"
 
 static int fails;

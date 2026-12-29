@@ -6,22 +6,21 @@
  * Outer$Name, a class inside a method Outer$1Name, one without a name Outer$1.
  */
 #include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "we_fmt.h"
 #include "we_javasrc.h"
 #include "we_path.h"
+#include "we_read.h"
+#include "we_utf8.h"
 
-#define JAVA_NAME_MAX   1024        /* a class file's name with its folders */
+#define JAVA_NAME_MAX   WPE_PATH_SIZE   /* a class file's name with its folders */
 #define JAVA_WORD_MAX   256
 #define JAVA_SIZE_MAX   (32 << 20)  /* no source is larger */
+#define JAVA_READ_WHAT  "Java source"
 #define JAVA_OPEN_MAX   4096        /* no program nests deeper, */
 #define JAVA_CLASS_MAX  32768       /* or has more classes in a file */
 #define JAVA_FIRST_ROOM 16
@@ -61,7 +60,7 @@ typedef struct {
 	WpeJavaSource *s;
 	const char *at, *end;
 	int line;
-	JavaOpen *open;
+	JavaOpen *braces;
 	int nopen, room;
 	/* what the words before say of the next brace */
 	char name[JAVA_WORD_MAX];   /* the class just declared, "" for none */
@@ -175,9 +174,7 @@ static int java_skip_dead(JavaScan *j)
 /** java_word_byte - May @c be part of a name? */
 static int java_word_byte(char c)
 {
-	unsigned char u = (unsigned char)c;
-
-	return isalnum(u) || u == '_' || u == '$' || u >= 0x80;
+	return e_utf8_is_name_byte((unsigned char)c) || c == '$';
 }
 
 /** java_word - Read the name that starts here, cut to what fits @out. */
@@ -197,12 +194,12 @@ static int java_class_open(const JavaScan *j, int *right_in)
 {
 	int i;
 
-	for (i = j->nopen - 1; i >= 0 && j->open[i].cls == JAVA_NO_CLASS; i--)
+	for (i = j->nopen - 1; i >= 0 && j->braces[i].cls == JAVA_NO_CLASS; i--)
 		;
 	*right_in = (i == j->nopen - 1);
 	if (i < 0)
 		return JAVA_NO_CLASS;
-	return j->open[i].cls;
+	return j->braces[i].cls;
 }
 
 /** java_next_number - The number of the next class of the simple name @simple
@@ -264,7 +261,7 @@ static int java_class_add(JavaScan *j, const char *simple, int first)
  * brace opens the body of one? */
 static int java_in_constants(const JavaScan *j)
 {
-	return j->nopen > 0 && j->open[j->nopen - 1].constants;
+	return j->nopen > 0 && j->braces[j->nopen - 1].constants;
 }
 
 /** java_open - A brace or a parenthesis opens. */
@@ -287,11 +284,11 @@ static void java_open(JavaScan *j, char mark)
 	else if (j->nopen == 0)
 		j->s->loose = 1;
 	if (j->nopen == JAVA_OPEN_MAX || j->s->n == JAVA_CLASS_MAX ||
-	    !java_room((void **)&j->open, j->nopen, &j->room, sizeof *j->open)) {
+	    !java_room((void **)&j->braces, j->nopen, &j->room, sizeof *j->braces)) {
 		j->failed = 1;
 		return;
 	}
-	j->open[j->nopen++] = o;
+	j->braces[j->nopen++] = o;
 }
 
 /** java_last_line - The last line of the class @c, whose brace closes here.
@@ -312,7 +309,7 @@ static void java_close(JavaScan *j)
 
 	if (j->nopen == 0)
 		return;
-	o = &j->open[--j->nopen];
+	o = &j->braces[--j->nopen];
 	if (o->cls != JAVA_NO_CLASS) {
 		c = &j->s->cls[o->cls];
 		c->last = java_last_line(j, c);
@@ -416,7 +413,7 @@ static void java_take_mark(JavaScan *j)
 	if (c == '{' || c == '(')
 		java_open(j, c);
 	if (c == ';' && java_in_constants(j))
-		j->open[j->nopen - 1].constants = 0;
+		j->braces[j->nopen - 1].constants = 0;
 	java_making(j, c);
 	j->made = 0;
 	if (c == '}' || c == ')')
@@ -465,26 +462,8 @@ WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len, const char *fil
 	}
 	if (j.s->loose)
 		java_name_loose(&j, file);
-	free(j.open);
+	free(j.braces);
 	return j.s;
-}
-
-/** java_read_whole - Read @len bytes of @fd; what the file lost since is left
- * out.  Return: how many were read. */
-static size_t java_read_whole(int fd, char *text, size_t len)
-{
-	size_t done = 0;
-	ssize_t got;
-
-	while (done < len) {
-		got = read(fd, text + done, len - done);
-		if (got < 0 && errno == EINTR)
-			continue;
-		if (got <= 0)
-			break;
-		done += (size_t)got;
-	}
-	return done;
 }
 
 /** java_file_class - The name of the file @path without its folder and its
@@ -502,22 +481,18 @@ static void java_file_class(const char *path, char *out, size_t n)
 
 WpeJavaSource *wpe_javasrc_read(const char *path)
 {
+	WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED(JAVA_READ_WHAT, JAVA_SIZE_MAX);
+	WpeReadOutcome o;
 	char file[JAVA_NAME_MAX];
-	WpeJavaSource *s = NULL;
-	struct stat st;
-	char *text;
-	int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+	WpeJavaSource *s;
+	size_t len;
+	char *text = wpe_read_text(path, &ask, &len, &o);
 
-	if (fd < 0)
+	if (!text)
 		return NULL;
-	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= JAVA_SIZE_MAX &&
-	    (text = malloc((size_t)st.st_size + 1)) != NULL) {
-		java_file_class(path, file, sizeof file);
-		s = wpe_javasrc_of_text(text, java_read_whole(fd, text, (size_t)st.st_size),
-		                        file);
-		free(text);
-	}
-	close(fd);
+	java_file_class(path, file, sizeof file);
+	s = wpe_javasrc_of_text(text, len, file);
+	free(text);
 	return s;
 }
 
