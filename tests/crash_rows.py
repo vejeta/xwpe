@@ -25,6 +25,17 @@ CRASHES = {
 }
 
 
+def assert_released_then_said(raw, release):
+    """@release (bytes) gives the terminal back, and behind it comes the one line about the crash: text on the
+    shell's own screen, no control sequence."""
+    _, released, said = raw.rpartition(release)
+    assert released, "the release string was not written:\n%r" % raw[-260:]
+    line = said.decode().replace("\r\n", "\n")
+    assert any(line.startswith(one.split("%s")[0]) for one in CRASH_LINES), "not the line about the crash:\n%r" % said
+    assert line.count("\n") == 1 and line.endswith("\n") and line[:-1].isprintable(), \
+        "more than one line of text behind the release string:\n%r" % said
+
+
 def assert_crash_left(tmp_path, state, pid, kind, source, text=SEED):
     """The crash file says what happened and the text on disk is as it was."""
     sig, traced = CRASHES[kind]

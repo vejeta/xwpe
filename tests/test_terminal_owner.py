@@ -17,6 +17,7 @@ import stat
 import gui_owner
 import terminfo
 import program_gate
+from crash_rows import assert_released_then_said
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_ENTRY
@@ -147,8 +148,7 @@ def test_a_crash_writes_the_whole_release_string_last(tmp_path):
         raw = bytes(w.raw)
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
-    assert raw.endswith(release_string(database)), \
-        "the release string is not the last thing written:\n%r" % raw[-160:]
+    assert_released_then_said(raw, release_string(database))
     assert raw.rfind(ALT_SCREEN_OFF) > raw.rfind(ALT_SCREEN_ON), \
         "the crash left the shell in the alternate screen"
 
