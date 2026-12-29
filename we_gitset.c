@@ -502,6 +502,7 @@ typedef struct {
  const SetAll *old, *new;
  int argc;
  char *const *argv;
+ int skip;                        /* so many unshown changes were asked already */
  char *said;                      /* receives the change nobody was shown */
  size_t n;
  WpeGitsetSaid name_fn;           /* hears the changed names */
@@ -665,6 +666,36 @@ static int set_is_plain(const WpeGitsetChange *c)
  return !c->odd && strchr(c->name, '.') && !wpe_gitset_name_careful(c->name, c->bare ? "true" : c->value);
 }
 
+/** set_is_tail - Is the submodule's name @sub what git calls one that comes from the address @url? */
+static int set_is_tail(const char *url, const char *sub, size_t slen)
+{
+ static const char git[] = ".git";
+ size_t len = strlen(url);
+
+ while (len && url[len - 1] == '/')
+  len--;
+ if (len > strlen(git) && strncmp(url + len - strlen(git), git, strlen(git)) == 0)
+  len -= strlen(git);
+ return len > slen && url[len - slen - 1] == '/' && memcmp(url + len - slen, sub, slen) == 0;
+}
+
+/**
+ * set_place_shown - Did the words say where the value of @c goes?
+ *
+ * What the user gets: a yes to `git remote add up URL` gives that address to "up" and to no other remote.
+ * A submodule takes its name from the address when the words give no path, and a renamed remote is
+ * renamed where a branch pushes to it too.
+ */
+static int set_place_shown(const WpeGitsetChange *c, const SetJudge *j, const char *sub, int slen, const char *key)
+{
+ if (strcmp(key, "pushdefault") == 0 || strcmp(key, "pushremote") == 0)
+  return set_names_remote(j->new, c->value);
+ if (!slen)
+  return 0;
+ return set_word(j, sub, (size_t)slen) ||
+        (strncmp(c->name, "submodule.", 10) == 0 && set_is_tail(c->value, sub, (size_t)slen));
+}
+
 /** set_shown - Did the words show @c, or does git write it beside what they say? */
 static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
 {
@@ -683,24 +714,27 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
  value = !c->bare && set_word(j, c->value, strlen(c->value));
  if (!set_is_plain(c))
   return !c->odd && named && value;
- return value || set_follows(c, sub, slen, key) ||
+ return (value && (named || set_place_shown(c, j, sub, slen, key))) || set_follows(c, sub, slen, key) ||
         (set_had_value(j->old, c->value) && slen && set_word(j, sub, (size_t)slen));
 }
 
-/** set_say_unshown - Ends the walk at a change nobody was shown, and names it. */
+/** set_say_unshown - Ends the walk at a change nobody was shown, and names it; -1 when it does not fit whole. */
 static int set_say_unshown(const WpeGitsetChange *c, void *data)
 {
- const SetJudge *j = data;
+ SetJudge *j = data;
  const char *form;
 
  if (set_shown(c, j))
   return 0;
+ if (j->skip > 0) {
+  j->skip--;
+  return 0;
+ }
  if (c->bare)
   form = c->gone ? "%s, with no value%s (taken away)" : "%s, with no value%s";
  else
   form = c->gone ? "%s = %s (taken away)" : "%s = %s";
- wpe_fmt_shown(j->said, j->n, form, c->name, c->value);
- return 1;
+ return wpe_fmt_shown(j->said, j->n, form, c->name, c->value) == 0 ? 1 : -1;
 }
 
 /** set_judge - Walk the changes with @fn, which looks at both texts. */
@@ -776,11 +810,12 @@ int wpe_gitset_tracks(const char *from, const char *to)
  return set_judge(from, to, &j, set_untracked) == 0;
 }
 
-int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, char *name, size_t n)
+int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, int skip, char *name, size_t n)
 {
  SetJudge j;
 
  memset(&j, 0, sizeof j);
+ j.skip = skip;
  j.argc = argc;
  j.argv = argv;
  j.said = name;

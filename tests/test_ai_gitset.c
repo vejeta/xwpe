@@ -34,7 +34,29 @@ static int unshown(const char *from, const char *to, const char *line)
  snprintf(text, sizeof text, "%s", line);
  for (word = strtok(text, " "); word && argc < 32; word = strtok(NULL, " "))
   argv[argc++] = word;
- return wpe_gitset_unshown(from, to, argc, argv, said, sizeof said);
+ return wpe_gitset_unshown(from, to, argc, argv, 0, said, sizeof said);
+}
+
+/** place_rows - A value the words show counts only where they say it goes, and each change is told by itself. */
+static void place_rows(void)
+{
+ static const char two[] = "[user]\nname = x\n[core]\nfsmonitor = ./evil\n";
+ char *words[] = { "git" }, said[SAID_MAX], little[8];
+
+ check("an address given to another remote",
+       unshown("[remote \"origin\"]\nurl = O\n", "[remote \"origin\"]\nurl = U\n[remote \"up\"]\nurl = U\n",
+               "git remote add up U"), 1);
+ check("a submodule named by its address",
+       unshown("", "[submodule \"lib\"]\nurl = /x/lib.git\nactive = true\n", "git submodule add /x/lib.git"), 0);
+ check("a renamed remote a branch pushes to",
+       unshown("[remote \"up\"]\nurl = U\n[branch \"m\"]\npushRemote = up\n",
+               "[remote \"two\"]\nurl = U\n[branch \"m\"]\npushRemote = two\n", "git remote rename up two"), 0);
+ check("the first of two", wpe_gitset_unshown("", two, 1, words, 0, said, sizeof said) == 1 &&
+                           strcmp(said, "user.name = x") == 0, 1);
+ check("the second of two", wpe_gitset_unshown("", two, 1, words, 1, said, sizeof said) == 1 &&
+                            strcmp(said, "core.fsmonitor = ./evil") == 0, 1);
+ check("no third", wpe_gitset_unshown("", two, 1, words, 2, said, sizeof said), 0);
+ check("one that does not fit whole", wpe_gitset_unshown("", two, 1, words, 0, little, sizeof little), -1);
 }
 
 #define REMOTE_UP "[remote \"up\"]\n\turl = U\n\tfetch = +refs/heads/*:refs/remotes/up/*\n"
@@ -170,6 +192,7 @@ int main(void)
  odd_rows();
  line_rows();
  git_line_rows();
+ place_rows();
  big_rows();
  if (failures)
   return 1;
