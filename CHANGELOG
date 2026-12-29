@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A question before a start that is read in pages says on its first page
+  where Run it comes: "Page 1 of 3: Run it comes on the last page", in a
+  narrow box "1/3: Run it on page 3".  Rows: tests/test_start_whole.py.
 * When dlv cannot build a Go program, the editor and Next Error (Alt-T) go to
   the line it refused now.  With an error of an older build still in Messages
   they went to that one, or looked for the file in the folder an older make
