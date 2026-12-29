@@ -20634,6 +20634,9 @@ static void e_d_pdb_take_frames(const char *reply)
 
 /* The function of pdb's own SIGINT handler: the frame under the script's. */
 #define E_D_PDB_SIGINT_HANDLER "sigint_handler"
+/* How the names of the hand-over's own handler of a Pause begin
+   (E_D_PDB_HAND_FMT), which calls pdb's: they are no frames of the script. */
+#define E_D_PDB_HAND_HANDLER "xwpe_pause"
 
 /* pdb's own sources: a stop in either is never a place the user has text of */
 #define E_D_PDB_OWN_SOURCES_N  2
@@ -20707,6 +20710,8 @@ static void e_d_pdb_pause_note_script(const e_d_frame *fr)
  */
 static int e_d_pdb_is_handler_frame(const e_d_frame *fr)
 {
+ if (!strncmp(fr->func, E_D_PDB_HAND_HANDLER, strlen(E_D_PDB_HAND_HANDLER)))
+  return(!strcmp(fr->file, E_D_PDB_OWN_FILE));
  if (strcmp(fr->func, E_D_PDB_SIGINT_HANDLER))
   return(0);
  return(e_d_pdb_in_own_source(fr->file));
@@ -20718,7 +20723,10 @@ static int e_d_pdb_is_handler_frame(const e_d_frame *fr)
  * Everything inside it is pdb's own machinery; knowing where it sits lets
  * the Stack window start at the user's code after a Pause.
  *
- * Return: its index, innermost first, or e_d_nframes when it is not there.
+ * The hand-over's own handler, which called pdb's, counts as part of it.
+ *
+ * Return: the index of its outermost frame, innermost first, or e_d_nframes
+ * when it is not there.
  */
 static int e_d_pdb_handler_index(void)
 {
@@ -20727,6 +20735,8 @@ static int e_d_pdb_handler_index(void)
  for (i = 0; i < e_d_nframes; i++)
   if (e_d_pdb_is_handler_frame(&e_d_frames[i]))
    break;
+ while (i + 1 < e_d_nframes && e_d_pdb_is_handler_frame(&e_d_frames[i + 1]))
+  i++;
  return(i);
 }
 
@@ -31415,8 +31425,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      prompt that stands in another thread leaves the main one alone (me).
      Before Python 3.10 a frame that is traced and has had no line since
      keeps the line it had then: the bar stood on line 1 and a breakpoint of
-     that frame was not met.  halt takes the trace off first, which makes
-     Python work the line out again.
+     that frame was not met.  The handler takes the trace off first, which
+     makes Python work the line out again.
    - Python 3.14 ignores set_trace while pdb is still inside a stop, and
      the script has been told to go on there before it has left: the signal
      that lands then would be lost with one press.  From the command that
@@ -31473,12 +31483,12 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
  "ed,here,asked=[],[],[]\\n" \
  "me=__import__('_thread').get_ident\\n" \
- "def halt(n,frame):\\n" \
+ "def " E_D_PDB_HAND_HANDLER "_now(n,frame):\\n" \
  " g=frame\\n" \
  " while g and sys.version_info<(3,10): g.f_trace=None; g=g.f_back\\n" \
  " d.sigint_handler(n,frame)\\n" \
- "def urg(n,frame):\\n" \
- " if not here: halt(n,frame)\\n" \
+ "def " E_D_PDB_HAND_HANDLER "(n,frame):\\n" \
+ " if not here: " E_D_PDB_HAND_HANDLER "_now(n,frame)\\n" \
  " elif len(here)>2 and here[0].allow_kbdint and here[1]==me(): raise KeyboardInterrupt\\n" \
  " else: asked[:]=[n]\\n" \
  "def own(p):\\n" \
@@ -31500,7 +31510,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "   here.clear()\\n" \
  "   if asked and not p.quitting:\\n" \
  "    p.left=1\\n" \
- "    halt(asked.pop(),sys._getframe())\\n" \
+ "    " E_D_PDB_HAND_HANDLER "_now(asked.pop(),sys._getframe())\\n" \
  " def up(*a,**k):\\n" \
  "  here[:]=[p,me()]\\n" \
  "  p.left=0\\n" \
@@ -31536,7 +31546,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " for n in 0,1,2: os.dup2(%d,n)\\n" \
  " os.close(%d)\\n" \
  " s=__import__('signal')\\n" \
- " s.signal(s.SIGURG,urg)\\n" \
+ " s.signal(s.SIGURG," E_D_PDB_HAND_HANDLER ")\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
  " ends_crash(d.interaction)\\n" \
