@@ -203,6 +203,23 @@ def test_r_killed_with_the_basket_on_another_disk_loses_no_text(tmp_path, shim, 
     _killed_revert(make(tmp_path / "dies"), at, kept, then)
 
 
+# @scenario SC-ai-revert-killed-06
+@SECOND_DISK
+@pytest.mark.parametrize("then", ["r", "a"])
+@pytest.mark.parametrize("far", [False, True], ids=["one-disk", "two-disks"])
+def test_r_killed_between_the_basket_and_the_old_text(tmp_path, shim, other_disk, far, then):
+    """No git.  His loose file is in the wastebasket and over.txt has no text at all yet: it gets one, with r and with a."""
+    make = lambda top: Dies(top, shim, False, os.path.join(other_disk, top.name) if far else None)
+    whole = make(tmp_path / "whole")
+    steps = [line.split(" ", 2)[1:] for line in whole.answer("r")]
+    last_away = max(i for i, (what, at) in enumerate(steps) if at.endswith("/over.txt") and
+                    (at.startswith(whole.basket) or what.startswith("unlink")))
+    back = next(i for i in range(last_away + 1, len(steps)) if steps[i][1] == str(whole.ws.dir / "over.txt"))
+    d = make(tmp_path / "dies")
+    disk = _killed_revert(d, back + 1, whole.texts(), then)
+    assert "over.txt" not in disk[0] and HIS_LOOSE in disk[1].values(), "not the place between the two: %s" % (disk,)
+
+
 def _killed_revert(d, at, kept, then):
     """Die at step @at of r, look, and answer @then at the next start.  @kept: the texts a whole r keeps."""
     steps = d.answer("r", at)
@@ -221,6 +238,7 @@ def _killed_revert(d, at, kept, then):
         left_out = {"loose.txt"}
         assert {n: after.get(n) for n in d.before if n not in left_out} == \
             {n: t for n, t in d.before.items() if n not in left_out}, "%s\n%s" % (steps[-1], said)
+    return disk
 
 
 STAGED, STAGED_LATER = "his staged text\n", "his text after he staged\n"
