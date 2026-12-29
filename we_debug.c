@@ -10609,18 +10609,19 @@ static char *e_d_named_source(char *file, char *out, size_t n)
 /**
  * e_d_gdb_trust_ground - Where a file of the project may lie, for one start of gdb.
  * @g: receives it, the caller frees it; @p: the plan, its folders set;
- * @program: the program, or NULL.
+ * @program: the program, or NULL; @home: the user's home, or NULL.
  *
  * The program's folder, the one its links lead to, the editor's own, the one
  * whose options are used and the project's.  A plan that knows no folder of
  * its program leaves the ground in doubt, so nothing is trusted.
  */
-static void e_d_gdb_trust_ground(WpeGdbGround *g, const WpeStartPlan *p, const char *program)
+static void e_d_gdb_trust_ground(WpeGdbGround *g, const WpeStartPlan *p, const char *program,
+                                 const char *home)
 {
  const char *dir = p->program_dir ? p->program_dir : p->cwd;
  char project[WPE_PATH_SIZE];
 
- wpe_gdbtrust_ground_start(g, getenv("HOME"));
+ wpe_gdbtrust_ground_start(g, home);
  if (!dir)
   g->unsure = 1;
  wpe_gdbtrust_ground_add(g, dir);
@@ -10644,9 +10645,11 @@ static void e_d_gdb_trust_ground(WpeGdbGround *g, const WpeStartPlan *p, const c
 static void e_d_gdb_trust_fill(WpeStartPlan *p, const char *program)
 {
  WpeGdbGround ground;
+ char found[WPE_PATH_SIZE];
+ const char *home = wpe_user_home(found, sizeof found) == 0 ? found : NULL;
 
- e_d_gdb_trust_ground(&ground, p, program);
- wpe_gdbtrust_admit(p, &ground, wpe_gdbtrust_list(getenv("HOME")));
+ e_d_gdb_trust_ground(&ground, p, program, home);
+ wpe_gdbtrust_admit(p, &ground, wpe_gdbtrust_list(home));
  wpe_gdbtrust_ground_free(&ground);
 }
 
