@@ -307,8 +307,7 @@ def test_interrupted_pair(tmp_path, nth, how):
 
 def _providers(s, name):
     persist.open_dialog(s)
-    ol._save_provider_as(s, name)
-    s.key("\033o", delay=0.8)
+    ol._save_provider_as(s, name)                      # writes the file at once
     shown = screen(s)
     said = ol.SENTENCE_START in shown
     if said:
@@ -320,8 +319,7 @@ def test_a_second_other_provider_that_is_lost_is_said(tmp_path):
     home = str(tmp_path / "home")
     persist.write_xwperc(home, RC + ["AIProvider : keep|http://k/v1|km|"])
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
-        first = _providers(s, "odd")
-        persist.open_dialog(s)
+        first = _providers(s, "odd")                    # and leaves the dialog open
         s.key("\033v", delay=1.0)
         s.key("\033[B", delay=0.3)
         s.key("\033[B", delay=0.3)
@@ -329,7 +327,6 @@ def test_a_second_other_provider_that_is_lost_is_said(tmp_path):
         assert "Save provider as" in screen(s), screen(s)
         persist.type_text(s, "other")
         s.key("\r", delay=0.8)
-        s.key("\033o", delay=0.8)
         shown = screen(s)
     print(read(persist.xwperc_path(home)).decode())
     assert first
