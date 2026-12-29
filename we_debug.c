@@ -31281,7 +31281,8 @@ static int e_d_gdb_other_file(const char *text, int line, const char *file,
  char row[E_D_LINE_MAX];
  const char *p = text, *end;
 
- snprintf(row, sizeof row, E_D_GDB_PLACE_ROW, line);
+ if (WPE_FMT_WHOLE(row, E_D_GDB_PLACE_ROW, line) != WPE_FMT_OK)
+  return(0);
  while ((p = strstr(p, row)) != NULL)
  {
   p += strlen(row);
