@@ -170,10 +170,9 @@ the command has not gone out, or the interrupt cut it short, you stay where
 you stood and the row says @samp{Paused}.
 A Python script stops on its next line, also in a loop that a Step Over,
 Finish or Go to cursor would never come back from.  It gets no
-@code{KeyboardInterrupt}: pdb itself is sent SIGINT after a Run, and
-during a step or Finish a signal of its own (SIGURG), so your script's
-Ctrl-C handler is not run then.  A script that handles SIGURG itself gets
-that signal when you press Pause during @kbd{F8} or Finish function.
+@code{KeyboardInterrupt}, and its own Ctrl-C handler is not run: pdb is
+sent another signal, SIGURG.  A script that handles or blocks SIGURG itself
+is not stopped by Pause: set a breakpoint before you run it.
 Python now and then loses an interrupt that reaches it inside pdb: when a
 Python script that runs does not stop, press Pause again.
 pdb stops inside its own signal handler, so the bar goes to the frame
@@ -181,15 +180,16 @@ below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
 sends @code{return} until pdb is out of them, so the Stack window lists
 only your frames and one Continue runs the program on.  If pdb is still
-in its own code after 100 of these, the status row says so.  Python takes the
-interrupt only when a call such as @code{time.sleep(8)} has ended, and the bar
-goes where pdb says the script is then: the line of the call, or, under
-Python 3.12, the line after it, which has not run yet.  A call that
-never returns, such as a read nobody answers, has no next line: the
-status row then names @samp{^F2 Quit}, which ends the session.  a68g
+in its own code after 100 of these, the status row says so.  When the script
+waits in a call, such as @code{time.sleep(60)}, @code{input()}, a read nobody
+answers or @code{t.join()} of a thread that works on, the same one press stops
+it inside the call a moment later, with the bar on your line that made it.
+F8 or Run takes the wait up again.  Only a built-in function that computes
+for long, such as @code{sum(range(10**12))}, cannot be stopped before it ends:
+the status row then says what Python waits for and names @samp{^F2 Quit},
+which ends the session.  a68g
 prints the line and asks whether to terminate; xwpe answers no, and the
-bar goes to that line.  A program that handles SIGINT itself is not
-stopped by it: the status row says so at its next stop.
+bar goes to that line.
 Under pdb, a step off the end of a function of yours that a library
 called, or past the last line of your script, runs through the library
 and opens none of its files.  A library file you have open, or a line of
@@ -378,10 +378,11 @@ while to return.  If the program stops by itself (a breakpoint, its end)
 while the interrupt is on its way, that stop is yours: it is shown, the
 change is applied there, and the program does not run on until you say
 so.  Pause pressed meanwhile is a Pause.  A Python script that sets its
-own handler for @kbd{Ctrl-C} while it runs takes the interrupt itself
-and is not stopped by it: the change is then applied at the script's
-next stop, the status row says @samp{The program handles Ctrl-C itself},
-and later changes in that session wait for a stop too.  Under pdb a
+own handler for @kbd{Ctrl-C} gets the change at once too.  One that
+handles SIGURG, the signal pdb is sent, is not stopped by it: the change
+is then applied at the script's next stop, the status row says
+@samp{The program handles SIGURG itself}, and later changes in that
+session wait for a stop too.  Under pdb a
 script inside a long call such as @code{time.sleep(6)} gets the change
 at once, and the call then runs to its end.
 
@@ -1595,7 +1596,7 @@ waiting.
 @samp{Program exited with code 0}; one that
 calls @code{sys.exit(3)} says code 3.  The functions the script registered
 with @code{atexit} run to their end first, and what they print comes before
-that line; a breakpoint in one is not reached.  After an uncaught
+that line; a breakpoint in one stops there.  After an uncaught
 exception they run the same way when you go on from its stop, and the
 code is 1.
 @end itemize

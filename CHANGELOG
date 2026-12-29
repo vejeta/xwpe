@@ -32,6 +32,52 @@ Bugs fixed in 1.6.x:
 * When the editor is killed just after c made its commit, the next start says
   that the commit is in your branch and no longer asks you to review the run
   again.  Rows: tests/test_ai_revert_killed.py.
+* Python: Finish after a Pause that came inside a library's function leaves your own
+  function, the one with the marked line.  Before, it now and then left only the
+  library's function and stopped again inside yours.  Row:
+  test_finish_after_a_pause_in_a_library_function_leaves_his_own_function.
+* Python: Pause, or a breakpoint set while the script runs, just as the script stops
+  by itself leaves it stopped on that line.  Before, when the machine was busy, the
+  script could end there with a KeyboardInterrupt in Messages that was not its own,
+  and the row could say that the program handles SIGURG itself.  Row:
+  test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped.
+* Java: Pause pressed together with F7 or F8 marks the line the program stands on.
+  Before, when the step ended just as the Pause came, the row could say "Paused"
+  with no line marked, or stay at "Pausing the program".  When no thread is in code
+  of your own, the row says so.  Unit: test_debsess.
+* F7 Pause F7 Pause typed quickly leaves the program standing, as the last Pause
+  asks.  Before, under gdb with a program in a long sleep or read, the second F7
+  started after the last Pause: the row said "Paused", no line was marked and the
+  program ran on.  A step or Run that still waited is not applied now, and the row
+  names it: "Paused; not applied: Trace into".  Rows:
+  test_the_last_pause_of_a_quick_key_pause_key_pause_stands.
+* One press of Pause stops a Python script that waits in a call: a sleep, input(),
+  a read, or the join of a thread that works on.  The bar stands on your line that
+  made the call, and Run takes the wait up again.  Before, the script stopped when
+  the call was over, or at a second press.  A Pause that comes just as the call
+  goes back to its wait is not lost either: the editor asks again.  Rows:
+  test_one_pause_stops_a_script_inside_the_call_it_waits_in,
+  test_one_pause_is_enough_when_the_wait_slept_through_its_signal.
+* Pause stops a Python script that F7 took into a call that waits, and works
+  again after F7 from a Pause inside such a call.  Before, the script ran on until
+  the call was over.  Row:
+  test_pause_stops_a_script_that_f7_took_into_a_call_that_waits.
+* Pause pressed together with F7 or F8 on a line that calls the Python library,
+  such as subprocess.run(), stops the script on your line.  Before, the editor
+  could wait for pdb's answer to "where" for good, and only Quit ended it.  Row:
+  test_a_pause_that_meets_pdb_at_a_prompt_in_a_library_stops_on_his_line.
+* Pause pressed several times in quick succession no longer ends a Python script
+  with "RuntimeError: reentrant call".
+* Python 3.9 and 3.12: Run after a Pause takes the script on when a breakpoint is
+  set.  Before, it stopped once more in the same place.
+* Pause stops a Python script that has a Ctrl-C handler of its own, and the
+  handler is not run.  Before, the handler got the Pause and the script ran on.
+  A breakpoint you set while such a script runs works at once too.  A Pause that
+  comes just as the script stops by itself no longer ends the script with a
+  KeyboardInterrupt, also when the stop is in a thread.  Pause is no longer lost
+  at a breakpoint with pdb commands that go on by themselves.  With Python 3.9 the
+  bar stands on the line the script is at, where it stood on line 1 after a Pause
+  in a long call.  Rows: tests/test_pause_in_a_wait.py.
 * An Algol 68 program that ran to its end is no longer called "a68g ended
   unexpectedly (exit status 0)" when a process it left behind still holds its
   output: Messages says "Program exited.".  Rows:
@@ -316,7 +362,7 @@ Bugs fixed in 1.6.x:
   told as code 0.  They say 1, as Python does.
 * pdb: what a Python script's atexit functions print was never shown.  They run
   when the script is over, after its threads, and their output comes before the
-  line that says the program exited.  A breakpoint in one is not reached.
+  line that says the program exited.  A breakpoint in one stops there.
 * pdb: after you saved the file during a debug session, the next breakpoint you
   set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
   the file was edited goes to Messages and is no longer read as a refusal.
