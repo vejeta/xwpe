@@ -43,8 +43,9 @@ def test_read_only_own_folder(tmp_path):
         persist.open_dialog(s)
         s.key("\033o", delay=0.2)
         # Either the file is written or the editor says it is not: wait for one of the two, not for a time.
-        assert wait_until(s, lambda: read(p) != before or "not saved" in screen(s, 0), what="the save or its notice")
+        told = wait_until(s, lambda: read(p) != before or "not saved" in screen(s, 0), what="the save or its notice")
         shown = screen(s, 0)
+        assert told, "OK should save the file or say that it is not saved:\n" + shown
         s.key("\r", delay=0.4)
         os.chmod(os.path.dirname(p), 0o700)
     print("saved" if read(p) != before else "not saved, file whole")
