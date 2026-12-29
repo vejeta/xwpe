@@ -18,6 +18,7 @@ the PID file its stand-in writes, and only that PID is looked at or ended.
 """
 import os
 import signal
+import sys
 
 import pytest
 
@@ -346,6 +347,74 @@ def test_a_command_ended_at_its_deadline_ends_its_background_job(tmp_path, deaf)
                               GRACE_S + KILL_GRACE_S + 3,
                               what="the command's job to end at the deadline"), \
                 "the job (pid %d) outlived the command's end" % pids[0]
+            assert s.alive()
+    finally:
+        _end_members(pids)
+
+
+# ------------------------------------ a program in a session of its own ----
+
+def _detached_standin(tmp_path, gate, pidf, deaf, wait):
+    """A command that starts a program with setsid, so it is in no group of
+    the command's.  @wait: the shell stays until its deadline."""
+    apart = tmp_path / "apart"
+    ignore = "trap '' TERM\n" if deaf else ""
+    _write_executable(apart, "#!/bin/sh\n%secho $$ >> %s\n%s\n" % (ignore, pidf, gate.stay_line("sh")))
+    own_session = "%s -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])'" % sys.executable
+    return ("#!/bin/sh\n%s %s >/dev/null 2>&1 &\nwhile [ ! -s %s ]; do :; done\necho READY\n%s"
+            % (own_session, apart, pidf, "wait\n" if wait else ""))
+
+
+# @scenario SC-child-end-5
+@pytest.mark.parametrize("deaf", [False, True], ids=["plain", "deaf-to-term"])
+def test_a_detached_program_of_a_command_ends_with_the_editor(tmp_path, deaf):
+    """With the sandbox off, a program a command put in a session of its own
+    is kept past the step like any background job, said once, and ended by the
+    editor's own end."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _detached_standin(tmp_path, gate, pidf, deaf, wait=False))
+    ui = tmp_path / "ui.trace"
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            assert gui_owner.process_running(pids[0])
+            assert wait_until(s, lambda: _said_count(ui, KEPT_SAID) == 1, GRACE_S,
+                              what="the status row to say that the program is kept"), _text(ui)[-800:]
+            _quit_the_editor(s, tmp_path)
+            assert s.ended_within(EDITOR_END_BOUND_S, "the editor to quit") == 0
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
+                              what="the detached program to end with the editor")
+    finally:
+        _end_members(pids)
+
+
+# @scenario SC-child-end-5
+@pytest.mark.parametrize("deaf", [False, True], ids=["plain", "deaf-to-term"])
+def test_a_command_ended_at_its_deadline_ends_its_detached_program(tmp_path, deaf):
+    """The deadline of a command ends what it put in a session of its own too."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _detached_standin(tmp_path, gate, pidf, deaf, wait=True))
+    _seed_xwperc(tmp_path, [gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()])
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, 1)
+            pids = _pids(pidf)
+            assert wait_until(s, lambda: _trace_has(tmp_path / "ai.trace", TIMEOUT_TRACE),
+                              TOOL_TIMEOUT_S + GRACE_S + KILL_GRACE_S + 10,
+                              what="the step's deadline"), _text(tmp_path / "ai.trace")
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]),
+                              GRACE_S + KILL_GRACE_S + 3,
+                              what="the detached program to end at the deadline")
             assert s.alive()
     finally:
         _end_members(pids)
