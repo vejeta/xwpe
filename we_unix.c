@@ -2710,6 +2710,8 @@ static void e_exit_session(int keep_work)
  wpe_end_deadline_cancel();  /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
+ else
+  e_err_save_ahead_drop();   /* Quit saved a window of a slow folder last: no key came after it */
  wpe_end_keep(E_EXIT_END_KEPT_MS);  /* asked again from here on, the end is left to finish */
 #ifdef WPE_AI
  (void)wpe_conv_flush_pending();   /* a save that found the record held: one last try, with no wait */

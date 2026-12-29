@@ -15,7 +15,8 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 from procinfo import seen_by  # noqa: E402
-from test_dead_mount import (ALT_WINDOW, END_DEADLINE_S, F2, TEXT_OF_THE_FILE, _autosave_at_two_changes,  # noqa: E402
+from test_dead_mount import (ALT_WINDOW, ALT_X, END_DEADLINE_S, ESC, F2, TEXT_OF_THE_FILE,  # noqa: E402
+                             _autosave_at_two_changes,
                              _editor_over_dead_mount, _ended_with, _read, _rescued, _screen, _server, _session,
                              _type_into, dead_mount)
 from wpe_driver import WpeSession, wait_screen, wait_until  # noqa: E402
@@ -25,6 +26,10 @@ SLOW_END_S = 12                    # the end's five seconds, and a call or two o
 SAVE_DONE_S = 60                   # a whole Save at a second a call
 NEXT_START_SAYS = "could not write beside your files"
 CUT_SAYS = "did not end"
+CHANGED_SAYS = "changed or replaced since"
+FULL_SAYS = "No space left"
+SAVE_ALL_SAYS = "Save all and quit"
+ALT_S = "\x1bs"
 
 
 def _slow(flag, seconds):
@@ -105,6 +110,71 @@ def test_a_folder_that_dies_during_a_slow_save_costs_no_text(tmp_path, monkeypat
         _assert_both_texts_kept(tmp_path, "")
         os.kill(server, signal.SIGUSR2)          # not even SIGKILL ends the sleeper before the folder answers
         assert _ended_with(w) is not None, _screen(w)
+
+
+# @scenario SC-editor-end-188
+@dead_mount
+def test_a_save_after_the_question_about_a_changed_file_keeps_the_copies_too(tmp_path, monkeypatch):
+    """The box's own key took the copies away; the write that follows the Yes needs them as much as the first."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        path = os.path.join(seen_by(w.proc.pid, str(tmp_path / "mnt")), "a.txt")
+        with open(path, "w") as fh:
+            fh.write("somebody else's\n")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        _slow(flag, 0.3)
+        w.key(F2, delay=0)
+        assert wait_screen(w, CHANGED_SAYS, SAVE_DONE_S), _screen(w)
+        w.key("y", delay=0)
+        w._read_for(1.5, 0)
+        server = _server(w)
+        flag.write_text("hold")
+        w._read_for(1, 0)
+        os.kill(w.proc.pid, signal.SIGHUP)
+        w._read_for(1, 0)
+        assert w.proc.poll() is None, "the Save did not sleep in the folder"
+        _assert_both_texts_kept(tmp_path, "")
+        os.kill(server, signal.SIGUSR2)
+        assert _ended_with(w) is not None, _screen(w)
+
+
+# @scenario SC-editor-end-189
+@dead_mount
+def test_quit_that_saves_into_a_slow_folder_leaves_nothing_in_the_state_folder(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=2 * SAVE_DONE_S)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        _slow(flag, 0.15)
+        w.key(ALT_X)
+        assert wait_screen(w, SAVE_ALL_SAYS, END_DEADLINE_S), _screen(w)
+        w.key(ALT_S, delay=0)
+        assert wait_until(w, lambda: _left_in_the_state_folder(tmp_path), END_DEADLINE_S, what="the copies"), _screen(w)
+        assert _ended_with(w, SAVE_DONE_S) == 0, _screen(w)
+    assert _read(tmp_path / "local.txt").startswith("TWO")
+    rescue = os.path.join(str(tmp_path), *STATE_OF_THE_EDITOR, "rescue")
+    assert not _left_in_the_state_folder(tmp_path) and not os.listdir(rescue)
+
+
+# @scenario SC-editor-end-190
+@dead_mount
+def test_a_save_that_finds_a_slow_folder_full_costs_no_text(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",), env={"DEADFS_OUTLIVES": "1"}) as w:
+        _type_into(w, "ONE", "TWO")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        _slow(flag, "0.15 full")
+        w.key(F2, delay=0)
+        assert wait_screen(w, FULL_SAYS, SAVE_DONE_S), _screen(w)
+        w.key(ESC)
+        os.kill(w.proc.pid, signal.SIGHUP)
+        assert _ended_with(w, SLOW_END_S) is not None, _screen(w)
+        flag.unlink()
+    _assert_both_texts_kept(tmp_path, "")
+    assert len(_kept_anywhere(tmp_path, "local.txt")) == 1, "one text, one copy"
 
 
 # @scenario SC-editor-end-184

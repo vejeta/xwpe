@@ -5339,21 +5339,19 @@ static int write_file_is_newer_than_copy(const FENSTER *f, const char *path)
 }
 
 /**
- * write_window_after_question - A plain Save found another file under the
- * name: ask, and write it as a copy on Yes.
- * @f: the window; @path: the file; @o: the first pass's outcome, replaced by
- * the outcome of the question.
+ * write_overwrite_accepted - A plain Save found another file under the name:
+ * ask the user.
+ * @f: the window; @path: the file; @o: the first pass's outcome.
+ * Return: 1 for Yes.  No and Esc write nothing.
  *
  * Asked while no write is open, so nothing is held and no signal is
- * ignored while the box is up.  No and Esc write nothing.
+ * ignored while the box is up.
  */
-static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOutcome *o)
+static int write_overwrite_accepted(FENSTER *f, const char *path, const WpeWriteOutcome *o)
 {
  char question[WPE_PATH_SIZE + 128];
- WriteReplacedPolicy accepted;
+ int yes;
 
- accepted.how = WRITE_REPLACED_ACCEPTED;
- accepted.asked = o->asked;
  if (write_file_is_newer_than_copy(f, path))
   (void)WPE_FMT_SHOWN(question, "%s is newer than the copy this window was recovered "
                       "from. Write anyway?", write_base_name(path));
@@ -5364,15 +5362,9 @@ static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOu
   (void)WPE_FMT_SHOWN(question, "%s was replaced on disk since this window read it. "
                       "Overwrite it?", write_base_name(path));
  WpeMouseRestoreShape();
- if (e_message_default_no(question, f) != 'Y')
- {
-  WpeMouseChangeShape(WpeWorkingShape);
-  o->ask_overwrite = 0;
-  o->status = WPE_WRITE_DECLINED;
-  return;
- }
+ yes = (e_message_default_no(question, f) == 'Y');
  WpeMouseChangeShape(WpeWorkingShape);
- write_window_pass(f, path, &accepted, o);
+ return(yes);
 }
 
 /* 1 while a write of many windows is under way (Save all and quit, Save
@@ -5539,6 +5531,53 @@ int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder,
 }
 
 /**
+ * write_window_unheard - The question before each pass of a Save over the file:
+ * does the folder answer?  A slow one gets the copies of all unsaved text first.
+ * @f: the window; @o: receives the outcome of a Save that is not tried.
+ * Return: 1 when nobody answers, so nothing is to be written.
+ */
+static int write_window_unheard(const FENSTER *f, WpeWriteOutcome *o)
+{
+ char silent[WPE_PATH_SIZE];
+
+ if (!wpe_write_window_silent(f, write_folder_answers, silent, sizeof silent))
+  return(0);
+ memset(o, 0, sizeof *o);
+ o->status = WPE_WRITE_FAILED;
+ o->err = ETIMEDOUT;
+ o->no_answer = 1;
+ o->asked_no_more = (write_folder_spent != NULL && (*write_folder_spent)(silent));
+ write_set_path(o, f->datnam);
+ return(1);
+}
+
+/**
+ * write_window_after_question - The first pass found another file under the
+ * name: ask, and write it as a copy on Yes.
+ * @f: the window; @path: the file; @o: the first pass's outcome, replaced by
+ * the outcome of the question.
+ *
+ * What the user gets: the box can stand for an hour, so the folder is asked
+ * anew, and the text of every window is kept again before the write; the copies
+ * made for the first pass went when the box read its key.
+ */
+static void write_window_after_question(FENSTER *f, const char *path, WpeWriteOutcome *o)
+{
+ WriteReplacedPolicy accepted;
+
+ accepted.how = WRITE_REPLACED_ACCEPTED;
+ accepted.asked = o->asked;
+ if (!write_overwrite_accepted(f, path, o))
+ {
+  o->ask_overwrite = 0;
+  o->status = WPE_WRITE_DECLINED;
+  return;
+ }
+ if (!write_window_unheard(f, o))
+  write_window_pass(f, path, &accepted, o);
+}
+
+/**
  * write_window_file - Write the whole window to the file its name says.
  * @f: the window; @plain_save: a Save onto the window's own name, which asks
  * or refuses when that name leads to another file (a Save As is a copy and
@@ -5556,10 +5595,9 @@ int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder,
 static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
 {
  char *path;
- char silent[WPE_PATH_SIZE];
 
  memset(o, 0, sizeof *o);
- o->status = WPE_WRITE_WRITTEN;           /* nothing to write is written */
+ o->status = WPE_WRITE_WRITTEN;          /* nothing to write is written */
  f->write_refused = 0;
  if (!write_window_listed(f))
   return(0);
@@ -5574,15 +5612,8 @@ static int write_window_file(FENSTER *f, int plain_save, WpeWriteOutcome *o)
   o->status = WPE_WRITE_DECLINED;
   return(-1);
  }
- if (wpe_write_window_silent(f, write_folder_answers, silent, sizeof silent))
- {
-  o->status = WPE_WRITE_FAILED;
-  o->err = ETIMEDOUT;
-  o->no_answer = 1;
-  o->asked_no_more = (write_folder_spent != NULL && (*write_folder_spent)(silent));
-  write_set_path(o, f->datnam);
+ if (write_window_unheard(f, o))
   return(-1);
- }
  path = e_mkfilename(f->dirct, f->datnam);
  if (path == NULL)
  {
