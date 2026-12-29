@@ -496,6 +496,20 @@ def test_the_model_list_asks_his_host_and_the_field_shows_it(tmp_path):
     assert HIS in field and "/v1" not in field, field
 
 
+# @scenario SC-ai-options-ollama-list
+def test_an_address_the_model_list_changed_is_said_after_ok(tmp_path):
+    """Alt-M changes the address while the box is up, where the next key wipes the bar: Ok says it again."""
+    home = str(tmp_path / "home")
+    write_xwperc(home, ["AIBackend : 0", "AIEndpoint : " + HIS + "/v1", "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        s.key(alt("m"), delay=1.5)
+        s.key(ESC, delay=0.6)                           # the box that says why there is no list
+        press_ok(s)
+        said = s.display()[-1]
+    assert "/v1 is taken off" + ASKED_AT + HIS[:20] in said, said
+
+
 # @scenario SC-ai-options-ollama-chosen
 @pytest.mark.parametrize("address", [HIS + "/openai/v1", HIS + "/v1", "https://api.other.invalid/v1"],
                          ids=["longer-path", "root", "root-far-host"])

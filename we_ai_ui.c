@@ -20159,6 +20159,31 @@ static void ai_opt_claude_address(W_OPTSTR *o)
  free(field);
 }
 
+/* The last line the open dialog said: the user's next key wipes the bottom row before the box is gone. */
+static char *g_ai_opt_said;
+
+/** ai_opt_say_forget - Drop the kept line: a new dialog starts with nothing to repeat. */
+static void ai_opt_say_forget(void)
+{
+ free(g_ai_opt_said);
+ g_ai_opt_said = NULL;
+}
+
+/** ai_opt_say - Say @line on the bottom row, and keep it so Ok can say it again once the dialog is gone. */
+static void ai_opt_say(const char *line)
+{
+ ai_opt_say_forget();
+ g_ai_opt_said = strdup(line);
+ e_status_say_when_free(line);
+}
+
+/** ai_opt_say_again - After Ok: what the dialog changed or dropped is on the bottom row where he can read it. */
+static void ai_opt_say_again(void)
+{
+ if (g_ai_opt_said) e_status_say_when_free(g_ai_opt_said);
+ ai_opt_say_forget();
+}
+
 /* Said when a key was typed while the Endpoint field was empty. */
 #define AI_OPT_KEY_NOBODY_SAY "The key had no address: type it again"
 
@@ -20168,7 +20193,7 @@ static int ai_opt_drop_nobodys_key(void)
  if (!e_ai_key || e_ai_key_for) return 0;
  free(e_ai_key);
  e_ai_key = NULL;
- e_status_say_when_free(AI_OPT_KEY_NOBODY_SAY);
+ ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
  return 1;
 }
 
@@ -20234,7 +20259,7 @@ static int ai_opt_ollama_address(void)
  if (!instead) return 0;
  (void)wpe_fit_start(now, sizeof now, instead, AI_OPT_ADDRESS_COLS);
  WPE_FMT_SHOWN(line, "%s: Ollama is asked at %s", why, now);
- e_status_say_when_free(line);
+ ai_opt_say(line);
  free(e_ai_endpoint);
  e_ai_endpoint = instead;
  return 1;
@@ -20272,7 +20297,7 @@ static void ai_opt_server_picked(W_OPTSTR *o)
  if (o->wn <= AI_OPT_KEY_WSTR) return;
  typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]->txt);
  if (typed && (!e_ai_key || !e_ai_key_for || strcmp(e_ai_key, typed) != 0))
-  e_status_say_when_free(AI_OPT_KEY_NOBODY_SAY);
+  ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
  else if (typed)
   ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
  free(typed);
@@ -20961,6 +20986,7 @@ static void ai_opt_save_with_keys(FENSTER *f)
 static void ai_opt_opened_take(struct ai_opt_opened *was)
 {
  ai_opt_keys_drop();
+ ai_opt_say_forget();
  ai_opt_opened_at(e_ai_backend, e_ai_endpoint);
  g_ai_opt_opened = was;
  was->key_claude   = e_ai_key_claude;
@@ -21419,6 +21445,7 @@ static char *ai_opt_help_line(void)
 static void ai_opt_after_close(int agent_follows, int web_was_on)
 {
  if (agent_follows) ai_opt_engine_say();       /* the dialog's own repaint comes after this */
+ ai_opt_say_again();                           /* last: a key or an address of his was not kept as typed */
  ai_web_reaches_holders(web_was_on);
 }
 

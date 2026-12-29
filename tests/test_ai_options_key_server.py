@@ -329,6 +329,8 @@ def test_a_server_taken_from_the_list_does_not_get_the_active_provider_s_key(tmp
             s.key("\033m", delay=0.3)
             _await(s, lambda t: "found-listed" in t, "the server's model")
             s.key("\r", delay=0.8)
+            picked = _await(s, lambda t: "127.0.0.1:8080" in t and "found-listed" in t, "the picked server")
+            assert SAVED not in picked, "the key field still holds the key of the server before:\n" + picked
             _ok(s)
             _open_dialog(s)
             asked_before = len(srv.asked)
@@ -475,3 +477,94 @@ def test_a_claude_key_stays_away_from_another_provider(tmp_path, server, kept):
     screen = _ask_after_start(tmp_path, _env(config, **more), server)
     assert not any("x-api-key" in h or "anthropic-workspace-id" in h for h in server.seen), server.seen
     assert "only to api.anthropic.com" in _words(screen), screen
+
+
+# The dialog's half: what Options > AI takes for typed, keeps, empties and refuses.
+NO_ADDRESS = "The key had no address: type it again"
+
+
+def _mark_claude(s):
+    """In a dialog just opened: Tab into the Backend radios, down to Claude API, Space."""
+    s.key("\t", delay=0.35)
+    for _ in range(3):
+        s.key("\033[B", delay=0.35)
+    s.key(" ", delay=0.35)
+    _await(s, lambda t: "(*) Claude API" in t, "the mark on Claude API")
+
+
+# @scenario SC-ai-options-key-server
+def test_a_stored_key_shown_in_the_field_is_not_taken_for_one_typed_for_a_new_address(tmp_path, server):
+    other = Refusing()
+    try:
+        config = Config(tmp_path, endpoint=server.url)
+        with _start(tmp_path, _env(config)) as s:
+            _open_dialog(s)
+            _type_key(s)
+            _ok(s)
+            _asked(s, server)
+            _open_dialog(s)
+            _type_endpoint(s, other.url)
+            _ok(s)
+            _ask(s)
+            assert wait_until(s, lambda: other.sent, tmo=SEEN_WAIT_S), "the new address was never asked"
+        assert server.got(KEY) and not other.got(KEY), (server.sent, other.sent)
+        assert config.key_path().read_text() == "%s\n# for %s\n" % (KEY, server.url)
+    finally:
+        other.stop()
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("then", ["ok", "pick"])
+def test_a_key_typed_with_a_blank_endpoint_is_not_saved_and_the_bar_says_so(tmp_path, then):
+    config = Config(tmp_path, providers=[("two", QUIET)])
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _type_endpoint(s, "")
+        _type_key(s)
+        if then == "pick":
+            _pick(s, 0)
+        _ok(s)
+        _await(s, lambda t: NO_ADDRESS in t, "the word that the key had no address")
+    assert sorted(p.name for p in config.folder.glob("*api-key*")) == []
+
+
+# @scenario SC-ai-options-key-server
+def test_a_server_that_was_marked_claude_never_gets_the_claude_key(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _mark_claude(s)
+        _type_key(s)
+        _ok(s)                                    # nothing is asked here: the address is the maker's own
+    assert (config.folder / "anthropic-api-key").exists() and not config.key_path().exists()
+    _ask_after_start(tmp_path, _env(config, XWPE_AI_ENDPOINT=server.url), server)
+    assert not any("x-api-key" in h for h in server.seen), server.seen
+
+
+# @scenario SC-ai-options-key-server
+def test_save_current_as_is_refused_under_the_claude_api(tmp_path):
+    config = Config(tmp_path)
+    before = config.lines()
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _mark_claude(s)
+        _type_key(s)
+        _pick(s, 0)                               # "[ + Save current as... ]" is the only row
+        refusal = _await(s, lambda t: "Not saved" in t or "Save provider as" in t, "an answer to Save as")
+        s.key("\r", delay=0.5)
+        _cancel(s)
+    assert "OpenAI-compatible, mark" in _words(refusal), refusal
+    assert config.lines() == before and not list(config.folder.glob("*api-key*")), config.lines()
+
+
+# @scenario SC-ai-options-key-server
+def test_a_key_held_back_is_said_once_for_an_address(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add(NOBODY)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(config, VARIABLE), rows=60) as s:
+        _asked(s, server)
+        _asked(s, server)
+        screen = _await(s, lambda t: t.count("Invalid API Key") >= 2, "the second refusal")
+    said = _words(screen)                         # the server's error repeats it, the editor's own line does not
+    own = said.count(HELD + server.hostport) - said.count("Invalid API Key; " + HELD)
+    assert own == 1, screen
