@@ -139,6 +139,7 @@ we_startcmd.c|r8:startcmd_dir_trusted|1|keep|the start command's own private fol
 we_startcmd.c|r8:startcmd_dir_private|1|keep|the start command's own private folder, tightened on the descriptor it opened
 we_startcmd.c|r8:startcmd_make_dirs|1|keep|the start command's own private folder
 we_startcmd.c|r8:startcmd_save_file|4|keep|the start command's own file
+we_gdbtrust.c|r8:gdbtrust_walk_link|1|keep|reads a link to judge who can turn it, writes nothing
 we_startplan.c|r8:startplan_follow_dangling|1|keep|reads a link, writes nothing
 we_startplan.c|r8:wpe_startplan_debug_dir_end|1|keep|the debug run's own folder
 we_startplan.c|r8:wpe_startplan_debug_dir_new|1|keep|the debug run's own folder
