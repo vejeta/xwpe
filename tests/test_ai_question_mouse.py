@@ -9,7 +9,7 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_question_mouse.py
 import pytest
 from build_config import requires
 from test_ai_box_clicks import cell_of, click, press, release
-from test_ai_box_clicks_aim import ARMED, report
+from test_ai_box_clicks_aim import ARMED, WHEEL_UP, report
 from test_ai_pane_clicks import ANSWER_S, quiet
 from test_ai_pane_clicks_aim import CLICKED, WEB_ON, web, web_asked
 from test_ai_question_in_view import LONG, in_view
@@ -26,6 +26,9 @@ YES = "y = enable"
 ASKED = "query is sent"             # words of the question's text, in one row at any width used here
 WORD = "main"
 FILE_ROWS = 30                      # more than its window shows
+FILE_KEY, PANE_KEY = "\x1b1", "\x1b2"       # Alt-1, Alt-2
+SLEEPS = "question became unarmed"
+OPENS_IT = "Alt-A O"
 
 
 def unanswered(r):
@@ -143,3 +146,62 @@ def test_the_scroll_bar_of_his_file_scrolls_it_while_the_question_waits(tmp_path
         assert wait_until(s, lambda: not cell_of(s, SEED.strip()), ANSWER_S, what="the rows above"), r.scr()
         assert ARMED not in r.ai(), r.ai()[-600:]
         unanswered(r)
+
+
+# @scenario SC-ai-question-mouse-06
+@pytest.mark.parametrize("key,keys", [(FILE_KEY, "borland"), ("\x1b[17~", "borland"), ("\x1b[6;5~", "modern"),
+                                      ("\x1b[5;5~", "modern")], ids=["its-number", "next", "ctrl-pgdn", "ctrl-pgup"])
+def test_a_key_that_goes_to_another_window_does_what_a_click_in_his_file_does(tmp_path, monkeypatch, key, keys):
+    r = web(tmp_path, monkeypatch, more_env={"XWPE_KEYS": keys})
+    with r.s as s:
+        web_asked(r)
+        s.goes_to_questions = False             # he goes to his file, and stays there
+        s.key(key)
+        assert wait_until(s, lambda: SLEEPS in r.ai(), ANSWER_S, what="the question sleeps"), r.scr() + r.ai()[-600:]
+        assert wait_until(s, lambda: OPENS_IT in r.scr(), ANSWER_S, what="the key that opens it"), r.scr()
+        s.key("yn")
+        file_says(r, "yn" + SEED.strip())
+        unanswered(r)
+        s.key(key if key != FILE_KEY else PANE_KEY)       # and the way to the pane opens the question
+        assert wait_until(s, lambda: ARMED in r.ai(), ANSWER_S, what="the way to it"), r.scr() + r.ai()[-600:]
+        answers_yes(r)
+
+
+# @scenario SC-ai-question-mouse-07
+@pytest.mark.parametrize("state", ["waiting", "open"])
+def test_the_wheel_scrolls_the_window_under_the_pointer(tmp_path, monkeypatch, state):
+    """Over the pane the pane, over his file the file, whichever of them is in front."""
+    r = web(tmp_path, monkeypatch, before=LONG)
+    with r.s as s:
+        asked_while_he_types(r, "ab")
+        s.key("\r" * FILE_ROWS)
+        assert wait_until(s, lambda: cell_of(s, SEED.strip()) and bar(s)[3] > bar(s)[1] + 1, ANSWER_S,
+                          what="the end of his file"), r.scr()
+        in_file, in_pane = cell_of(s, SEED.strip()), cell_of(s, YES)
+        if state == "open":
+            s.key(ALT.AI)
+            s.key("o")
+            assert wait_until(s, lambda: ARMED in r.ai(), ANSWER_S, what="the way to it"), r.ai()[-600:]
+        for _ in range(ARROW_CLICKS):
+            report(s, WHEEL_UP, in_file)
+        assert wait_until(s, lambda: not cell_of(s, SEED.strip()), ANSWER_S, what="the file's rows above"), r.scr()
+        assert cell_of(s, YES) == in_pane, r.scr()
+        for _ in range(ARROW_CLICKS):
+            report(s, WHEEL_UP, in_pane)
+        assert wait_until(s, lambda: YES not in r.scr() and "of the answer" in r.scr(), ANSWER_S,
+                          what="the pane's rows above"), r.scr()
+        unanswered(r)
+        if state == "waiting":
+            s.key("y")                          # a letter of his file, where he looks now
+            assert wait_until(s, lambda: any(row[1:3] == "y " for row in s.display()), ANSWER_S,
+                              what="his letter"), r.scr()
+            assert not cell_of(s, SEED.strip()), r.scr()
+            assert ARMED not in r.ai(), r.ai()[-600:]
+            s.key(ALT.AI)
+            s.key("o")
+        else:
+            quiet(s)
+            s.key("y")                          # out of its view a yes only brings it back
+        assert in_view(r, YES), r.scr()
+        unanswered(r)
+        answers_yes(r)

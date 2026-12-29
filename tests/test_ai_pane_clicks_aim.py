@@ -30,11 +30,11 @@ SPLITS_THE_NO = 56          # the notice's row ends in "= not" and "now" is on t
 ZERO_WIDTH_NAME = "e\u0301a\u0301.c"
 
 
-def web(tmp_path, monkeypatch, before="", cols=UNCUT_COLS):
+def web(tmp_path, monkeypatch, before="", cols=UNCUT_COLS, more_env=None):
     """The question about web access is about to open, behind a reply that begins with @before."""
     reply, launch, key = KINDS["web"]
     monkeypatch.setitem(KINDS, "web", (before + reply, launch, key))
-    return Run(tmp_path, "web", cols=cols)
+    return Run(tmp_path, "web", cols=cols, more_env=more_env)
 
 
 def web_asked(r):

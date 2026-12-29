@@ -41,7 +41,7 @@ Bugs fixed in 1.6.x:
   script could end there with a KeyboardInterrupt in Messages that was not its own,
   and the row could say that the program handles SIGURG itself.  Row:
   test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped.
-*Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
+* Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
   Continue and Go to cursor stop only on the line you marked, not on the same
   line of another file, and every stop shows the file it is in.  A line the
   program prints that begins with a number is shown in Messages; it was lost.
@@ -87,7 +87,16 @@ Bugs fixed in 1.6.x:
   at a breakpoint with pdb commands that go on by themselves.  With Python 3.9 the
   bar stands on the line the script is at, where it stood on line 1 after a Pause
   in a long call.  Rows: tests/test_pause_in_a_wait.py.
-*While a question of the assistant is open in the pane the mouse works beside
+* With a question of the assistant open in the pane, Alt-1 to Alt-9, F6, Alt-N
+  and the other keys that go to another window bring you to your file: the
+  question waits, the bottom row names the key that opens it, and what you type
+  goes into the file.  They did nothing before.  The same keys bring you back to
+  the question.  Row: tests/test_ai_question_mouse.py.
+* While a question of the assistant waits in the pane, the mouse wheel scrolls the
+  window under the pointer: the pane, to read what stands above the question, or
+  your file.  It did nothing with your file in front.  Row:
+  tests/test_ai_question_mouse.py.
+* While a question of the assistant is open in the pane the mouse works beside
   its answers: the pane's scroll bar scrolls what you are asked about, a drag
   selects text there and Ctrl-C copies it, and in your file a click, a drag,
   the scroll bar, Ctrl-V and, on a graphical display, the middle button do what

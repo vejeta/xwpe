@@ -14909,6 +14909,77 @@ static int ai_net_take(WpeAsk *ask, int c)
  return step.act == WPE_NET_MOVES || (awake && step.act == WPE_NET_NOTHING) ? c : 0;
 }
 
+/**
+ * ai_question_to_file - He goes on in the file @wf beside the question, by a click or by a key.
+ *
+ * What the user gets: a question he had open sleeps then, its keys are letters of his file again, and the bottom
+ * row names the key that opens it.  Nothing is answered.
+ */
+static void ai_question_to_file(FENSTER *wf)
+{
+ if (g_ai_net_state != WPE_NET_ASLEEP) {
+  g_ai_net_state = WPE_NET_ASLEEP;
+  g_ai_net_his = 0;
+  g_ai_question_from = -1;             /* he went back himself */
+  ai_question_sleeps();
+ }
+ e_window_raise(WpeEditor, wf);
+}
+
+/** ai_question_goes_to - May he go to the window @wf while the question is there?  To its own, and to a file as a click may. */
+static int ai_question_goes_to(FENSTER *wf)
+{
+ if (wf == ai_question_place_window())
+  return 1;
+ return e_window_is_text(wf) && e_window_pane(wf) == WPE_PANE_FILE && !g_ai_net_unasked &&
+        wpe_paint_keys_kept() == 0;
+}
+
+/**
+ * ai_question_key_window - The window the key @c brings to the front, or NULL when it is no such key.
+ *
+ * What the user gets: Alt-1 to Alt-9 name their window; next and previous walk the ring past the windows that wait
+ * until the question is over, so one press is enough to be in his file.
+ */
+static FENSTER *ai_question_key_window(int c)
+{
+ WpeAction action = wpe_binding_action(c, ai_menu_style(), WPE_CTX_WINDOW);
+ int number = wpe_binding_window_number(c), behind = WpeEditor->mxedt - 1, i;
+
+ for (i = 1; number && i <= WpeEditor->mxedt; i++)
+  if (WpeEditor->edt[i] == number)
+   return ai_question_goes_to(WpeEditor->f[i]) ? WpeEditor->f[i] : NULL;
+ for (i = 1; action == WPE_ACT_NEXT_WINDOW && i <= behind; i++)
+  if (ai_question_goes_to(WpeEditor->f[i]))
+   return WpeEditor->f[i];
+ for (i = behind; action == WPE_ACT_PREV_WINDOW && i > 0; i--)
+  if (ai_question_goes_to(WpeEditor->f[i]))
+   return WpeEditor->f[i];
+ return NULL;
+}
+
+/**
+ * ai_question_window_key - A key that goes to another window does beside a question what a click in that window does.
+ * @c: the key.
+ *
+ * What the user gets: Alt-1 brings him to his file with the question open, as at any other time, and his letters go
+ * in there.  The key that goes to the question's own window opens it when it sleeps.
+ * Return: 0 when it is used up, AI_CLICK_OPENS when it opens the question, else @c.
+ */
+static int ai_question_window_key(int c)
+{
+ FENSTER *wf = g_ai_net_in_pane && !g_ai_net_prefix && c > 0 ? ai_question_key_window(c) : NULL;
+
+ if (!wf)
+  return c;
+ if (wf == ai_question_place_window())
+  return g_ai_net_state == WPE_NET_ASLEEP ? AI_CLICK_OPENS : c;
+ wpe_ai_trace("question lets a window key through");
+ ai_question_to_file(wf);
+ e_text_command_done(wf, 0);
+ return 0;
+}
+
 #if MOUSE
 static FENSTER *ai_window_under_pointer(void);      /* with the rows of a question, below */
 
@@ -14951,19 +15022,12 @@ static int ai_click_in_place(FENSTER *place)
  * ai_click_in_file - A click, or a selection by drag, in the text of a file beside the question.
  * @wf: the file's window; @part: where in it.
  *
- * What the user gets: he goes on in his file at the place he clicked.  A question he had open sleeps then, its
- * keys are letters of his file again, and the bottom row names the key that opens it.  A click on the edge of a
- * file that is not in front, where its scroll bar will be, only brings it there.
+ * What the user gets: he goes on in his file at the place he clicked (ai_question_to_file).  A click on the edge
+ * of a file that is not in front, where its scroll bar will be, only brings it there.
  */
 static void ai_click_in_file(FENSTER *wf, EMousePart part)
 {
- if (g_ai_net_state != WPE_NET_ASLEEP) {
-  g_ai_net_state = WPE_NET_ASLEEP;
-  g_ai_net_his = 0;
-  g_ai_question_from = -1;             /* he went back himself */
-  ai_question_sleeps();
- }
- e_window_raise(WpeEditor, wf);
+ ai_question_to_file(wf);
  if (part == E_MOUSE_PART_TEXT)
   e_cur_mouse(wf);
  if (e_window_is_open(WpeEditor, wf))
@@ -15130,6 +15194,30 @@ static int ai_net_click(int c)
 static int ai_question_browse_key(FENSTER *f, int c);      /* with the rows of a question, below */
 
 /**
+ * ai_question_wheel - The wheel beside a question scrolls the window under the pointer.
+ * @c: the key.
+ *
+ * What the user gets: over the pane he reads what stands above the question, over his file he looks at the file,
+ * whichever is in front and whether the question waits or is open.  Only the wheel over an open question's own
+ * window goes on to it, as a sign that he is looking at it.
+ * Return: 1 when it was used.
+ */
+static int ai_question_wheel(int c)
+{
+#if MOUSE
+ if ((c != WPE_SCROLL_UP && c != WPE_SCROLL_DOWN) || !g_ai_net_in_pane)
+  return 0;
+ if (g_ai_net_state != WPE_NET_ASLEEP && ai_window_under_pointer() == ai_question_place_window())
+  return 0;
+ g_ai_net_prefix = 0;                  /* like a click, it ends Alt-A */
+ return ai_question_browse_key(e_window_top(WpeEditor), c);
+#else
+ (void)c;
+ return 0;
+#endif
+}
+
+/**
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
  *
@@ -15158,9 +15246,10 @@ int wpe_ai_question_key(WpeAsk *ask)
    ai_question_keeps_text(c);          /* pasted into his file: no letter of it is a key of the question */
    continue;
   }
-  if (ai_question_edit_key(c))
+  if (ai_question_edit_key(c) || ai_question_wheel(c))
    continue;
-  c = ai_net_click(c);
+  c = ai_question_window_key(c);
+  if (c != AI_CLICK_OPENS) c = ai_net_click(c);
   if (c != 0) c = ai_net_take(ask, c);
   g_ai_net_selects = 0;
   if (c != 0 && g_ai_net_in_pane && ai_question_browse_key(e_window_top(WpeEditor), c))
@@ -15204,21 +15293,23 @@ static int ai_window_rows(const FENSTER *wf)
  * ai_window_scroll_to - Show a window from its row @top on.
  * @wf: the window, in front or behind others.
  *
- * What the user gets: the text moves and nothing else does.  The place he works at in a file of his is not
- * changed; in Messages, which he does not write in, the caret comes along, so the view is not pulled back.
+ * What the user gets: the text moves and nothing else does.  The place he works at in a file behind another window
+ * is not changed.  In the window in front the caret comes along when it would leave the view, as after the wheel at
+ * any other time, and in Messages, which he does not write in, always, so the view is not pulled back.
  */
 static void ai_window_scroll_to(FENSTER *wf, int top)
 {
  SCHIRM *s = e_window_screen(wf);
  BUFFER *b = e_window_text(wf);
  int rows = ai_window_rows(wf);
+ int caret_comes = e_window_pane(wf) == WPE_PANE_MESSAGES || wf == e_window_top(WpeEditor);
 
  if (top > b->mxlines - rows) top = b->mxlines - rows;
  if (top < 0) top = 0;
  if (top == s->c.y)
   return;
  s->c.y = top;
- if (e_window_pane(wf) == WPE_PANE_MESSAGES && (b->b.y < top || b->b.y >= top + rows))
+ if (caret_comes && (b->b.y < top || b->b.y >= top + rows))
   e_buffer_cursor_set(b, b->b.y < top ? top : top + rows - 1, 0);
  e_window_show_written(wf);
 }
