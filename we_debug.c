@@ -3744,6 +3744,24 @@ static void e_d_dialogue_goes_on(void)
 }
 
 /**
+ * e_d_run_take_kept_pause - A Pause pressed while this stop was read and not
+ * yet judged is the stop's: nothing runs on from it.
+ *
+ * What the user gets: a stop is held while he types the second key of Ctrl-G I
+ * (or has a box open), and many are not his: a step still on its line, a
+ * breakpoint in another file, the editor's own interrupt.  The run would go on
+ * from it behind his Pause.  It counts as the stop an interrupt was sent for,
+ * so every debugger shows it.
+ */
+static void e_d_run_take_kept_pause(void)
+{
+ if (!e_d_pause_kept || e_d_run.pause != E_D_PAUSE_NONE)
+  return;
+ e_d_run.pause = E_D_PAUSE_ASKED;
+ e_d_run.interrupt_for = E_D_INT_PAUSE;
+}
+
+/**
  * e_d_run_on_stop - The debugger stopped the program: mark where, then
  * tidy up after the run, and go on to the cursor if Go to cursor asked.
  *
@@ -3761,6 +3779,7 @@ static void e_d_run_on_stop(void)
  e_d_run_unwatch();
  e_d_refusal_said = 0;
  e_d_run.stop_on_loop = 0;
+ e_d_run_take_kept_pause();
  if (e_d_run_interrupt_handled(cn))
   return;
  e_d_dialogue_stopped(cn);
@@ -15589,7 +15608,8 @@ static void e_d_say_pausing(FENSTER *f, const char *late)
  * of it runs: before its first request is sent, or with a stop read and not
  * shown yet, or between two requests of its way out of a library; or after
  * Finish, Run or Go to cursor while the debugger still answers what the
- * editor asks it first.  There is no program to interrupt then.
+ * editor asks it first; or on any stop read and not shown yet, which the run
+ * may go on from.  There is no program to interrupt then.
  * @f: the window the key was pressed in.
  *
  * The row says "Pausing" at once; the stop of the step is shown as the Pause's
@@ -15599,7 +15619,9 @@ static void e_d_say_pausing(FENSTER *f, const char *late)
  */
 static int e_d_pause_in_step(FENSTER *f)
 {
- if (!e_d_step_open && !e_d_ga_go_pending())
+ int held = e_d_run_going() && e_d_run.stop_held;
+
+ if (!e_d_step_open && !held && !e_d_ga_go_pending())
   return(0);
  if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
   return(0);
@@ -21078,10 +21100,6 @@ static void e_d_a68g_spill(void *ctx, char *text, int mid_line)
 #define E_D_A68G_NEXT "next\n"
 #define E_D_A68G_STEP "step\n"
 #define E_D_A68G_FINISH "finish\n"
-/* How often one press of Step Over or Finish goes on from a stop that is not
-   its end, a second or two at most: a loop on one line that never ends then
-   shows the line, and the editor gives its keys back. */
-#define E_D_A68G_GOES_ON_MAX 20000
 /* Which call the program is in: a68g writes the row of the procedure's
    declaration, the column marker under it, then "Stack frame N at ...",
    where N grows with each call inside another.  In the main program it
@@ -21119,7 +21137,6 @@ typedef struct {
  int from_line;                 /* the line Step Over started from */
  char from_path[WPE_PATH_SIZE]; /* and its file */
  int from_depth;                /* and its call */
- int went_on;                   /* stops passed since the key was pressed */
  int kept_running;              /* the terminate question was answered "no" */
  int place_only;                /* "where" was sent: the program does not run */
  int leaves;                    /* Step Over or Finish: a call it is not to
@@ -21205,7 +21222,7 @@ static void e_d_a68g_begin(void)
 
  e_d_a68g_answer_reset();
  e_d_a68g_place_forget(&r->stop);
- r->asking = r->spill.unseen = r->went_on = 0;
+ r->asking = r->spill.unseen = 0;
  r->place_only = !strcmp(e_d_last_cmd, E_D_WHERE_CMD "\n");
  r->step_over = e_d_a68g_run_steps_over();
  r->from_line = e_d_a68g_cur_line;
@@ -21573,8 +21590,8 @@ static const char *e_d_a68g_judge_stop(E_D_A68G_RUN *r, int depth,
 {
  int same_call = depth == r->from_depth && r->goal == r->from_depth;
 
- if (e_d_run.pause != E_D_PAUSE_NONE || r->went_on++ >= E_D_A68G_GOES_ON_MAX)
-  return(NULL);
+ if (e_d_run.pause != E_D_PAUSE_NONE)
+  return(NULL);                 /* a line that never ends is his to stop */
  if (same_call && e_d_a68g_steps_on(r->stop.line))
   return(E_D_A68G_NEXT);
  if (depth == E_D_A68G_DEPTH_MAIN || r->stop.marked)
