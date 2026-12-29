@@ -15,7 +15,8 @@ from test_file_manager_copy import (ALT_R, DEFAULT, ESC, PROMPT_ASK_REMOVE, TAB,
                                     _seed, _typed, _wastebasket)
 from wpe_driver import WpeSession, wait_until
 
-WIDTHS = [80, 40]
+ROWS = {80: 24, 40: 24, 30: 10}        # the smallest screen is low as well
+WIDTHS = sorted(ROWS)
 REPLACE = "Replace it?"
 REMOVE = "Remove File:"
 ORIGINAL, SOURCE = "ORIGINAL\n", "SOURCE\n"
@@ -26,7 +27,7 @@ def _screen(s):
 
 
 def _session(wd, cols):
-    return WpeSession(wd, "int main;\n", cols=cols, rows=24, wait=1.5)
+    return WpeSession(wd, "int main;\n", cols=cols, rows=ROWS[cols], wait=1.5)
 
 
 def _asked(s, words):

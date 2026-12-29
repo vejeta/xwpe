@@ -4385,6 +4385,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_debugger_ends.py \
   tests/wayland/test_debug_no_ctty.py \
   tests/wayland/test_dialog_field_utf8.py \
+  tests/wayland/test_replace_back_from_cursor.py \
   tests/wayland/test_drag_keys.py \
   tests/wayland/test_empty_list_enter.py \
   tests/wayland/test_ai_input_wrap.py \
@@ -4560,6 +4561,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_debug_prefix_after_end.py \
   tests/x11/test_dialog_field_paste.py \
   tests/x11/test_dialog_field_utf8.py \
+  tests/x11/test_replace_back_from_cursor.py \
   tests/x11/test_drag_keys.py \
   tests/x11/test_empty_list_enter.py \
   tests/x11/test_expose.py \

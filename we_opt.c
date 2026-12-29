@@ -6099,14 +6099,57 @@ static int e_opt_element_visible(W_OPTSTR *o, int ex, int ey, int width)
  * e_opt_field_visible - Visibility of a labelled field (text or numeric).
  *
  * The label and the entry box are drawn at separate cells; the user sees the
- * field as one thing, so it is drawn only when both parts fit.
+ * field as one thing, so it is drawn only when both parts fit.  A label on a
+ * row of its own above the entry may be cut (e_opt_label_put): its length is
+ * no reason to hide the entry.
  */
 static int e_opt_field_visible(W_OPTSTR *o, int xt, int yt, const char *header,
                                int xw, int yw, int nw)
 {
- if (!e_opt_element_visible(o, xt, yt, wpe_fit_cells(header)))
+ int label_cells = (yt == yw) ? wpe_fit_cells(header) : 1;
+
+ if (!e_opt_element_visible(o, xt, yt, label_cells))
   return 0;
  return e_opt_element_visible(o, xw, yw, nw);
+}
+
+/* The most cells of a line of words a cut form shows. */
+#define E_OPT_WORDS_CUT_CELLS 200
+
+/**
+ * e_opt_cut_to_frame - The start of a text that is wider than the frame of the dialog.
+ * @o: the dialog; @x: the text's column in the frame, inside it; @text: the text.
+ * @out: receives what fits, "..." where the text goes on.
+ */
+static void e_opt_cut_to_frame(const W_OPTSTR *o, int x, const char *text,
+                               char out[WPE_FIT_SIZE(E_OPT_WORDS_CUT_CELLS)])
+{
+ int room = o->xe - o->xa - x - 2;      /* less the cell a text clears behind it */
+
+ if (room > E_OPT_WORDS_CUT_CELLS)
+  room = E_OPT_WORDS_CUT_CELLS;
+ if (room < 1)
+  room = 1;
+ wpe_fit_start(out, WPE_FIT_SIZE(E_OPT_WORDS_CUT_CELLS), text, room);
+}
+
+/**
+ * e_opt_label_put - Paint the label of a field the frame holds.
+ * @xt, @yt: its place in the frame; @header: the label; @nc: its underlined letter.
+ *
+ * What the user gets: a screen made narrower under a dialog still shows what
+ * the field is for, "..." where the label goes on.
+ */
+static void e_opt_label_put(W_OPTSTR *o, int xt, int yt, const char *header, int nc)
+{
+ char fitted[WPE_FIT_SIZE(E_OPT_WORDS_CUT_CELLS)];
+
+ if (!e_opt_element_visible(o, xt, yt, wpe_fit_cells(header)))
+ {
+  e_opt_cut_to_frame(o, xt, header, fitted);
+  header = fitted;
+ }
+ e_pr_str(o->xa + xt, o->ya + yt, header, o->ftt, nc, 1, o->fts, 0);
 }
 
 /**
@@ -6188,6 +6231,25 @@ static void e_opt_draw_button(W_OPTSTR *o, int i, int look)
  * it fits inside the frame, so a dialog clipped by a small screen keeps a
  * clean border.
  */
+/**
+ * e_opt_draw_words_cut - Paint the start of a line of words wider than a cut form.
+ * @o: the dialog; @t: the line.
+ *
+ * What the user gets: on a narrow screen a form still says what its field is
+ * for, "..." where the line goes on.  A question's words are never cut here:
+ * its yes waits until each of them was in view.
+ */
+static void e_opt_draw_words_cut(W_OPTSTR *o, const W_O_TXTSTR *t)
+{
+ char fitted[WPE_FIT_SIZE(E_OPT_WORDS_CUT_CELLS)];
+
+ if (o->ask != NULL || !e_opt_element_visible(o, t->x, t->y, 1))
+  return;
+ e_opt_cut_to_frame(o, t->x, t->txt, fitted);
+ e_pr_text(o->xa + t->x, o->ya + t->y, fitted, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
+}
+
+/** e_opt_draw_words - Paint the lines of words that stand in the frame. */
 static void e_opt_draw_words(W_OPTSTR *o)
 {
  int i;
@@ -6197,7 +6259,10 @@ static void e_opt_draw_words(W_OPTSTR *o)
   W_O_TXTSTR *t = o->tstr[i];
   t->owed = 0;
   if (!e_opt_element_visible(o, t->x, t->y, wpe_fit_cells(t->txt)))
+  {
+   e_opt_draw_words_cut(o, t);
    continue;
+  }
   if (o->words_only && o->pin_y > 0 && t->y >= e_opt_btn_top(o) - 1)
    continue;                 /* the words end above the pinned buttons */
   e_pr_text(o->xa + t->x, o->ya + t->y, t->txt, o->ftt, 0, E_OPT_NO_HOT, o->ftt);
@@ -6216,7 +6281,7 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
   W_O_WRSTR *w = o->wstr[i];
   if (!e_opt_field_visible(o, w->xt, w->yt, w->header, w->xw, w->yw, w->nw))
    continue;
-  e_pr_str(o->xa + w->xt, o->ya + w->yt, w->header, o->ftt, w->nc, 1, o->fts, 0);
+  e_opt_label_put(o, w->xt, w->yt, w->header, w->nc);
   e_opt_draw_text_field(o, i);
  }
  for (i = 0; i < o->nn; i++)
@@ -6224,7 +6289,7 @@ static void e_opt_draw_widgets(W_OPTSTR *o)
   W_O_NUMSTR *n = o->nstr[i];
   if (!e_opt_field_visible(o, n->xt, n->yt, n->header, n->xw, n->yw, n->nw))
    continue;
-  e_pr_str(o->xa + n->xt, o->ya + n->yt, n->header, o->ftt, n->nc, 1, o->fts, 0);
+  e_opt_label_put(o, n->xt, n->yt, n->header, n->nc);
   e_schr_nzif(n->num, o->xa + n->xw, o->ya + n->yw, n->nw, o->fwt);
  }
  for (i = 0; i < o->sn; i++)
@@ -6537,6 +6602,9 @@ static void e_opt_say(W_OPTSTR *o, const char *words)
 #define E_OPT_UNSEEN_WORDS "Read on first: PgDn shows more"
 /* ... and when the screen has no row for even one row of its words. */
 #define E_OPT_TOO_SMALL_FMT "Needs a screen of %d x %d; this one is %d x %d"
+/* The same two in a box too narrow for them: the key and the size are never what is cut. */
+#define E_OPT_UNSEEN_SHORT "PgDn shows more first"
+#define E_OPT_TOO_SMALL_SHORT_FMT "Needs a screen of %d x %d"
 
 /**
  * e_opt_least_rows - The rows of screen a cut question needs to show one row of its words and its buttons.
@@ -6577,8 +6645,12 @@ static void e_opt_refuse_unseen(W_OPTSTR *o, struct opt_run *r, int i)
  if (e_opt_words_in_view(o) < 1)       /* no row of the words fits: the words cannot be scrolled in */
  {
   WPE_FMT_SHOWN(small, E_OPT_TOO_SMALL_FMT, o->box->place.w, e_opt_least_rows(o), MAXSCOL, MAXSLNS);
+  if (wpe_fit_cells(small) > inner)
+   WPE_FMT_SHOWN(small, E_OPT_TOO_SMALL_SHORT_FMT, o->box->place.w, e_opt_least_rows(o));
   words = small;
  }
+ else if (wpe_fit_cells(words) > inner)
+  words = E_OPT_UNSEEN_SHORT;
  if (inner < 1)
   return;
  if (inner > E_OPT_ROW_CELLS)

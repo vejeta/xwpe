@@ -114,6 +114,29 @@ def test_no_step_shows_the_box_without_words(tmp_path):
         assert not _asking(s), "both sentences were read and the yes was refused:\n" + _screen(s)
 
 
+@pytest.mark.parametrize("rows,whole", [(8, "PgDn shows more first"), (6, "Needs a screen of 29 x 8")])
+def test_at_30_columns_the_line_keeps_the_key_and_the_size(tmp_path, rows, whole):
+    """It was cut to "PgDn sh..." and "29 x...": the part the user needs."""
+    with WpeSession(str(tmp_path), SEED, cols=30, rows=rows) as s:
+        s.key("zz", delay=0.3)
+        s.key(CLOSE, delay=1.6)
+        s.key(ALT_Y, delay=0.8)
+        assert whole in _screen(s), _screen(s)
+
+
+@pytest.mark.parametrize("cols,says", [(40, "2 files have unsaved changes "), (30, "2 files are not saved ")])
+def test_the_quit_box_says_a_whole_sentence_where_no_name_fits(tmp_path, cols, says):
+    (tmp_path / "b.c").write_text("int x;\n")
+    with WpeSession(str(tmp_path), SEED, cols=cols, rows=10, args=["b.c"]) as s:
+        s.key("zz", delay=0.3)
+        s.key("\033n", delay=0.4)
+        s.key("yy", delay=0.3)
+        s.key("\033x", delay=0.8)
+        assert says in _screen(s), _screen(s)
+        s.key(ESC, delay=0.8)
+        assert "Quit xwpe?" not in _screen(s), _screen(s)
+
+
 def test_a_no_that_gives_the_file_up_waits_for_the_words_too(tmp_path):
     with WpeSession(str(tmp_path), SEED, cols=COLS, rows=9) as s:
         _open_question(s)
