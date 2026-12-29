@@ -27643,7 +27643,7 @@ static void ai_web_notice_commands(FENSTER *f)
 }
 
 /**
- * ai_web_notice_answer - Ask once, at first need, whether the chat may reach the web.
+ * ai_web_notice - Ask once, at first need, whether the chat may reach the web.
  * @f: the window the pane belongs to.
  *
  * Shaped like the assistant's own first-use notice: plain lines saying what
@@ -27655,7 +27655,7 @@ static void ai_web_notice_commands(FENSTER *f)
  * names.  Any other key leaves the notice up.
  * Return: 1 when the web is now on, 0 for not now.
  */
-static int ai_web_notice_answer(FENSTER *f)
+static int ai_web_notice(FENSTER *f)
 {
  char host[AI_URL_HOST_MAX], line[AI_CHAT_NOTE_MAX];
  WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1, .in_text = 1 };
@@ -27697,16 +27697,16 @@ static int ai_web_notice_answer(FENSTER *f)
 }
 
 /**
- * ai_web_notice - Ask whether the chat may reach the web, and leave the question when it is answered.
+ * ai_web_ask - Ask whether the chat may reach the web, and leave the question when it is answered.
  * @f: the window the pane belongs to.
  *
  * What the user gets: Esc from his file refuses, and the bottom row does not ask on for a question that is over; the
  * line of an older one that waits is there again.  When he went to the question with Alt-A O he is in his file again.
  * Return: 1 when the web is now on, 0 for not now.
  */
-static int ai_web_notice(FENSTER *f)
+static int ai_web_ask(FENSTER *f)
 {
- int on = ai_web_notice_answer(f);
+ int on = ai_web_notice(f);
 
  ai_question_over();
  return on;
@@ -27727,7 +27727,7 @@ static enum ai_web_answer ai_chat_web_answer(ai_chat_session *s)
  if (state == WPE_AI_WEB_ON) return AI_WEB_ALLOWED;
  if (state == WPE_AI_WEB_OFF) return AI_WEB_OFF;
  if (s->web_declined) return AI_WEB_NOT_NOW;   /* asked once per question */
- if (ai_web_notice(s->ref)) return AI_WEB_ALLOWED;
+ if (ai_web_ask(s->ref)) return AI_WEB_ALLOWED;
  s->web_declined = 1;
  return AI_WEB_NOT_NOW;
 }
