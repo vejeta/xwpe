@@ -199,6 +199,30 @@ def test_one_pause_stops_a_script_inside_the_call_it_waits_in(tmp_path, name, br
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
+# One call into C that goes back to its wait after the first signal, and is over at the second.  A call of Python's
+# own does so when the signal comes after Python has looked for one and before the call sleeps again.
+WAITS_ON_AFTER_A_SIGNAL = """import ctypes
+c = ctypes.CDLL(None)
+c.bsearch.restype = None
+print('R' + 'DY', flush=True)
+c.bsearch(b'', b'xxx', ctypes.c_size_t(3), ctypes.c_size_t(1), c.pause)
+print('over')
+print('after')
+"""
+
+
+# @scenario SC-debug-172
+def test_one_pause_is_enough_when_the_wait_slept_through_its_signal(tmp_path):
+    """The first signal wakes nothing.  He presses Pause once, and the editor
+    asks again until the script stands on a line of his."""
+    require("python3")
+    with WpeSession(str(tmp_path), WAITS_ON_AFTER_A_SIGNAL, filename="p.py", wait=2.0) as w:
+        _script_waits(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in (5, 6),
+                          PAUSE_STOP_S, what="the stop at the call or behind it"), _text(w)
+
+
 # The keys after a Pause in a call that waits.  The call goes on with each, and the script is in it again.
 WAITS_ON_KEYS = {"into": ("\033[18~",), "over": ("\033[19~",), "into-twice": ("\033[18~", "\033[18~")}
 
