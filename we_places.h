@@ -117,6 +117,9 @@ int wpe_tmp_base_why(char *buf, size_t n, const char **why);
    nobody but the user and root can, else a text that begins "others can" or the like, fit to follow "because ".
    Stricter than the folder for temporary files: a folder others can write counts also with the sticky bit. */
 const char *wpe_places_planting_refusal(const char *real);
+/* Does @entry, "NAME=value" of an environment, name the folder of the user's own settings by a path that is not
+   whole?  1 or 0.  The editor takes such a value for none; another program would look in the folder it runs in. */
+int wpe_places_relative_home(const char *entry);
 /* Does @map, the text of /proc/self/uid_map, name every account there is, in one line or in several?  1 or 0.
    Where it does, an owner shown as nobody is that account; where not, it may be any account outside. */
 int wpe_places_map_names_everybody(const char *map);

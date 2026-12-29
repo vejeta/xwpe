@@ -1837,27 +1837,11 @@ static int startplan_env_is(const char *entry, const char *name)
 }
 
 /**
- * startplan_env_home_in_folder - Would this entry have a debugger look for the
- * user's own start-up files in the folder it runs in?
+ * startplan_env_drops_a_home - Is the child a debugger, and does the editor's
+ * environment name a home that is no whole path?
  *
- * gdb reads a HOME or XDG_CONFIG_HOME that is no whole path from its working
- * folder: with XDG_CONFIG_HOME=. the project's gdb/gdbinit would run as if it
- * were the user's, and nobody is asked.  The editor and the XDG rules take such
- * a value for none; the debugger is not given it.
- */
-static int startplan_env_home_in_folder(const char *entry)
-{
- const char *value;
-
- if (!startplan_env_is(entry, "HOME") && !startplan_env_is(entry, "XDG_CONFIG_HOME"))
-  return 0;
- value = strchr(entry, '=') + 1;
- return *value && *value != STARTPLAN_SEP;
-}
-
-/**
- * startplan_env_drops_a_home - Does the editor's environment hold such an entry,
- * and is the child a debugger?
+ * gdb would look for the user's init file in its working folder, so a file the
+ * project ships there would run as if it were the user's, and nobody is asked.
  */
 static int startplan_env_drops_a_home(const WpeStartPlan *run)
 {
@@ -1866,7 +1850,7 @@ static int startplan_env_drops_a_home(const WpeStartPlan *run)
  if (run->kind != WPE_START_DEBUGGER && run->kind != WPE_START_DEBUG_ADAPTER)
   return 0;
  for (i = 0; environ && environ[i]; i++)
-  if (startplan_env_home_in_folder(environ[i]))
+  if (wpe_places_relative_home(environ[i]))
    return 1;
  return 0;
 }
@@ -1891,7 +1875,7 @@ static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
  size_t len;
  int k;
 
- if (startplan_env_home_in_folder(entry) && startplan_env_drops_a_home(run))
+ if (wpe_places_relative_home(entry) &&startplan_env_drops_a_home(run))
   return 1;
 
  for (k = 0; k < run->nenv; k++)

@@ -44,6 +44,23 @@ static int places_is_absolute(const char *s)
  return s != NULL && s[0] == '/';
 }
 
+/** wpe_places_relative_home - See we_places.h. */
+int wpe_places_relative_home(const char *entry)
+{
+ static const char *const names[] = { "HOME=", "XDG_CONFIG_HOME=", NULL };
+ const char *value;
+ int i;
+
+ for (i = 0; names[i]; i++)
+ {
+  if (strncmp(entry, names[i], strlen(names[i])) != 0)
+   continue;
+  value = entry + strlen(names[i]);
+  return *value && !places_is_absolute(value);
+ }
+ return 0;
+}
+
 /**
  * places_password_home - The home folder the password file gives this user.
  * @buf/@n: receive it.
