@@ -155,9 +155,10 @@ Pause may be pressed right after Run, F7, F8 or Go to cursor, while the
 program is still built or the debugger still starts.  The status row says
 @samp{Pause asked: the program stops as soon as it starts}, and the
 program then stops on the first line of its main function (a Python
-script on its first line), before any breakpoint further on.  Run goes on
-from there.  When the start is given up, because the program does not
-compile or you press @key{Esc}, the Pause is forgotten.  Scala has no such
+script and an Algol 68 program on their first line), before any breakpoint
+further on.  Run goes on from there.  Run pressed again before that stop
+takes the Pause back.  When the start is given up, because the program does
+not compile or you press @key{Esc}, the Pause is forgotten.  Scala has no such
 first line: its program is interrupted once it runs.
 
 Pause works under
