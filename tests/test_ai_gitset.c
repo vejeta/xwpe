@@ -280,6 +280,12 @@ static void tracking_rows(void)
  check("a merge strategy does not move to another branch unasked",
        wpe_gitset_tracks(NOTED("old", "mergeOptions = -s x\n"), NOTED("new", "mergeOptions = -s x\n")), 0);
  check("a note of a branch that stays", wpe_gitset_tracks(NOTED("old", ""), "[branch \"old\"]\nnote = n\n"), 0);
+ check("a deleted branch whose note names a program", wpe_gitset_tracks(NOTED("old", "mergeOptions = -s x\n"), ""), 1);
+ check("notes that go to a branch with settings of its own",
+       wpe_gitset_tracks(NOTED("old", "") "[branch \"main\"]\nrebase = true\n", NOTED("main", "rebase = true\n")), 0);
+ check("notes that go to two branches", wpe_gitset_tracks(NOTED("old", ""), NOTED("a", "") NOTED("b", "")), 0);
+ check("a deleted branch and a new one that tracks",
+       wpe_gitset_tracks(NOTED("old", ""), "[branch \"new\"]\nremote = .\nmerge = refs/heads/m\n"), 1);
  check("a branch of a longer name is another one",
        wpe_gitset_tracks(NOTED("old", "") "[branch \"old.er\"]\nnote = n\n", "[branch \"old.er\"]\nnote = n\n"), 1);
 }

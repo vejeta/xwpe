@@ -548,6 +548,8 @@ typedef struct {
  int taken, given;                /* the changes of it so far: values that are gone, and new ones */
  const char *ended;               /* a branch that has no settings any more, "branch.old." of @ended_len bytes */
  size_t ended_len;
+ const char *came;                /* the one branch its settings came back under, in the same form */
+ size_t came_len;
  WpeGitsetChanged change_fn;      /* hears every change */
  WpeGitsetSaid name_fn;           /* hears the changed names */
  void *data;                      /* theirs */
@@ -627,14 +629,29 @@ static int set_is_plain(const WpeGitsetChange *c)
  return plain;
 }
 
+/** set_is_the_new_name - Is the branch of @c, whose key is at @key, the one new name of the branch that is gone:
+ *  one that had no settings before, and the only one its settings came to? */
+static int set_is_the_new_name(const WpeGitsetChange *c, const char *key, SetJudge *j)
+{
+ const size_t len = (size_t)(key - c->name);
+
+ if (j->came)
+  return j->came_len == len && strncmp(j->came, c->name, len) == 0;
+ if (set_has_branch(j->old, c->name, len))
+  return 0;
+ j->came = c->name;
+ j->came_len = len;
+ return 1;
+}
+
 /** set_was_the_ended - Had the branch that is gone this very setting, so that `git branch -m` brought it here? */
-static int set_was_the_ended(const WpeGitsetChange *c, const char *key, const SetJudge *j)
+static int set_was_the_ended(const WpeGitsetChange *c, const char *key, SetJudge *j)
 {
  char *name = j->ended && set_is_plain(c) ? wpe_fmt_dup("%.*s%s", (int)j->ended_len, j->ended, key) : NULL;
  const SetOne *was = name ? set_last(j->old, name) : NULL;
 
  free(name);
- return was && was->bare == c->bare && strcmp(was->value, c->value) == 0;
+ return was && was->bare == c->bare && strcmp(was->value, c->value) == 0 && set_is_the_new_name(c, key, j);
 }
 
 /** set_is_tracking - Is @c a branch's tracking of a known remote, or the end of one, or what else is noted of a
