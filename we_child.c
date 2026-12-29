@@ -172,8 +172,9 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
  */
 #define WPE_CHILD_TAG_NAME      "XWPE_START="
 #define WPE_CHILD_TAG_MAX       80    /* the name, the editor's number and start, a count */
-#define WPE_CHILD_OUT_MAX       16    /* held at once; the rest are found when these have gone */
-#define WPE_CHILD_OUT_SEEN      64    /* what one walk may name */
+#define WPE_CHILD_OUT_MAX       16    /* held at once; the rest are found again when a signal goes out */
+#define WPE_CHILD_OUT_SEEN      1024  /* what one walk may name */
+#define WPE_CHILD_OUT_ROUNDS    4     /* walks one SIGKILL may take */
 
 typedef struct {
  WpeProcidMark mark;
@@ -197,7 +198,8 @@ typedef struct {
  char tag[WPE_CHILD_TAG_MAX];        /* the word the command was started with, "" for none */
  WpeChildOut out[WPE_CHILD_OUT_MAX]; /* what carries it outside the group */
  volatile sig_atomic_t group_gone;   /* the group has emptied: its number is nobody's here */
- long due_ms;                    /* the next step or look, or WPE_CHILD_REST_NO_DUE */
+ int renumbered;                     /* a later child has that number: this record is not found by it */
+ long due_ms;                   /* the next step or look, or WPE_CHILD_REST_NO_DUE */
  long kill_ms;                       /* while the record is ending: when its grace is over */
  long serial;                        /* the order records were opened in */
  long runs;                          /* the member that ran at the last look, 0 for none */
@@ -2143,24 +2145,19 @@ int wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data)
  * wpe_child_rest_find - The open record of group @id, or NULL.
  * @id: a group's number; a process a child named has records of its own and
  * is never found by this.  A group that has emptied, its record open for what
- * left it, is found only when no newer group has the number.
+ * left it, is found until a later child has the number.
  */
 static WpeChildRest *wpe_child_rest_find(int id)
 {
- WpeChildRest *gone = NULL;
  int i;
 
  if (id <= 0)
   return(NULL);
  for (i = 0; i < WPE_CHILD_REST_MAX; i++)
- {
-  if (wpe_child_rests[i].id != id || wpe_child_rests[i].kind != WPE_CHILD_REST_GROUP)
-   continue;
-  if (!wpe_child_rests[i].group_gone)
+  if (wpe_child_rests[i].id == id && wpe_child_rests[i].kind == WPE_CHILD_REST_GROUP &&
+      !wpe_child_rests[i].renumbered)
    return(&wpe_child_rests[i]);
-  gone = &wpe_child_rests[i];
- }
- return(gone);
+ return(NULL);
 }
 
 /** wpe_child_rest_free_record - A record nobody holds, or NULL. */
@@ -2205,58 +2202,97 @@ static int wpe_child_rest_out_runs(WpeChildRest *r)
  return(runs);
 }
 
+/** wpe_child_signal_out - Send @sig to the program @pid through what holds it. */
+static void wpe_child_signal_out(int held, long pid, int sig)
+{
+ if (wpe_procid_signal_held(held, sig) == 0)
+  wpe_child_trace_end_signal(sig, (int)pid);
+}
+
+/**
+ * wpe_child_rest_out_place - Where a program found outside the group is held.
+ * @r: an open record; @pid: the program; @at: receives a free place, or -1
+ * when every one is taken.
+ * Return: 1 when the program is held already.
+ */
+static int wpe_child_rest_out_place(const WpeChildRest *r, long pid, int *at)
+{
+ int i;
+
+ *at = -1;
+ for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
+ {
+  if (r->out[i].held >= 0 && r->out[i].mark.pid == pid)
+   return(1);
+  if (r->out[i].held < 0 && *at < 0)
+   *at = i;
+ }
+ return(0);
+}
+
 /**
  * wpe_child_rest_hold_out - Hold one program found outside the group, if it
  * still carries the word once it is held.  One found after SIGKILL went out
  * gets it at once.
- * @r: an open record with a word; @pid: what the walk named.
+ * @r: an open record with a word; @pid: what the walk named; @sig: the signal
+ * that goes out now, or WPE_CHILD_NO_SIGNAL.
+ *
+ * With every place taken the program is held for the one signal and let go
+ * of, so a command that started more programs than there are places is still
+ * asked, and ended, whole.
+ * Return: 1 when it is a program not held before.
  */
-static void wpe_child_rest_hold_out(WpeChildRest *r, long pid)
+static int wpe_child_rest_hold_out(WpeChildRest *r, long pid, int sig)
 {
  WpeProcidMark mark;
- int i, at = -1, held;
+ int at, held;
 
- for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
- {
-  if (r->out[i].held >= 0 && r->out[i].mark.pid == pid)
-   return;
-  if (r->out[i].held < 0 && at < 0)
-   at = i;
- }
- if (at < 0)
-  return;
+ if (wpe_child_rest_out_place(r, pid, &at))
+  return(0);
  wpe_procid_mark(pid, &mark);
  held = wpe_procid_hold_marked(&mark);
  if (held < 0)
-  return;
+  return(0);
  if (!wpe_procid_carries(pid, r->tag))
  {
   close(held);
-  return;
+  return(0);
+ }
+ if (r->state == WPE_CHILD_REST_KILLED)
+  wpe_child_signal_out(held, pid, SIGKILL);
+ else if (at < 0 && sig != WPE_CHILD_NO_SIGNAL)
+  wpe_child_signal_out(held, pid, sig);
+ if (at < 0)
+ {
+  close(held);
+  return(1);
  }
  r->out[at].mark = mark;
  r->out[at].held = held;
  wpe_child_rest_trace(r, "found outside its group");
- if (r->state == WPE_CHILD_REST_KILLED && wpe_procid_signal_held(held, SIGKILL) == 0)
-  wpe_child_trace_end_signal(SIGKILL, (int)pid);
+ return(1);
 }
 
 /**
  * wpe_child_rest_gather - Find what the command of @r has running outside its
  * group, so that its end reaches that too.
  * @r: an open record; one without a word costs nothing.
+ * @sig: the signal the caller sends to what is held next, which a program
+ * there is no place for gets here; WPE_CHILD_NO_SIGNAL for a look.
+ * Return: how many programs were not held before.
  */
-static void wpe_child_rest_gather(WpeChildRest *r)
+static int wpe_child_rest_gather(WpeChildRest *r, int sig)
 {
  long pids[WPE_CHILD_OUT_SEEN];
- int i, n;
+ int i, n, found = 0;
 
  if (!r->tag[0])
-  return;
+  return(0);
  (void)wpe_child_rest_out_runs(r);
  n = wpe_procid_tagged(r->tag, r->group_gone ? 0L : (long)r->id, pids, WPE_CHILD_OUT_SEEN);
  for (i = 0; i < n; i++)
-  wpe_child_rest_hold_out(r, pids[i]);
+  found += wpe_child_rest_hold_out(r, pids[i], sig);
+ return(found);
 }
 
 /** wpe_child_rest_signal_out - Send @sig to what is held outside the group. */
@@ -2265,8 +2301,30 @@ static void wpe_child_rest_signal_out(const WpeChildRest *r, int sig)
  int i;
 
  for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
-  if (r->out[i].held >= 0 && wpe_procid_signal_held(r->out[i].held, sig) == 0)
-   wpe_child_trace_end_signal(sig, (int)r->out[i].mark.pid);
+  if (r->out[i].held >= 0)
+   wpe_child_signal_out(r->out[i].held, r->out[i].mark.pid, sig);
+}
+
+/**
+ * wpe_child_rest_kill_out - SIGKILL to everything of the command outside its
+ * group, however many there are.
+ * @r: an open record, whose group has had its SIGKILL.
+ *
+ * Looks again after each SIGKILL, for what a program started just before it
+ * died, until a look finds nothing new.  Bounded: a program that starts new
+ * ones faster than they are found does not hold the editor.
+ */
+static void wpe_child_rest_kill_out(WpeChildRest *r)
+{
+ int round, found;
+
+ for (round = 0; round < WPE_CHILD_OUT_ROUNDS; round++)
+ {
+  found = wpe_child_rest_gather(r, SIGKILL);
+  wpe_child_rest_signal_out(r, SIGKILL);
+  if (!found)
+   return;
+ }
 }
 
 /** wpe_child_rest_group_empty - Is nothing of the group, or named process, left? */
@@ -2305,7 +2363,7 @@ static int wpe_child_rest_empty(WpeChildRest *r)
  r->group_gone = 1;
  if (wpe_child_rest_out_runs(r))     /* a kept job costs no walk at each look */
   return(0);
- wpe_child_rest_gather(r);
+ (void)wpe_child_rest_gather(r, WPE_CHILD_NO_SIGNAL);
  return(!wpe_child_rest_out_runs(r));
 }
 
@@ -2364,6 +2422,9 @@ static void wpe_child_rest_signal_group(const WpeChildRest *r, int sig)
  * wpe_child_rest_signal - Send @sig to what the record holds: its group and
  * what left it, or the one process a child named.
  * @r: an open record.
+ *
+ * SIGKILL goes to the group first, so that nobody of it is left to start
+ * another program behind the look.
  */
 static void wpe_child_rest_signal(WpeChildRest *r, int sig)
 {
@@ -2374,10 +2435,14 @@ static void wpe_child_rest_signal(WpeChildRest *r, int sig)
   wpe_child_rest_signal_named(r, sig);
   return;
  }
- wpe_child_rest_gather(r);
+ if (sig != SIGKILL)
+  (void)wpe_child_rest_gather(r, sig);
  if (!r->group_gone)
   wpe_child_rest_signal_group(r, sig);
- wpe_child_rest_signal_out(r, sig);
+ if (sig == SIGKILL)
+  wpe_child_rest_kill_out(r);
+ else
+  wpe_child_rest_signal_out(r, sig);
 }
 
 /**
@@ -2398,6 +2463,7 @@ static void wpe_child_rest_close(WpeChildRest *r)
   wpe_child_rest_out_drop(r, i);
  r->tag[0] = '\0';
  r->group_gone = 0;
+ r->renumbered = 0;
  wpe_child_keeper_drop(r);
  r->kept = 0;
  r->keep_fd = WPE_CHILD_NO_FD;
@@ -2571,9 +2637,30 @@ static void wpe_child_rest_fill(WpeChildRest *r, int id, int kind, int policy,
  r->runs = 0;
  r->tag[0] = '\0';
  r->group_gone = 0;
+ r->renumbered = 0;
  for (int i = 0; i < WPE_CHILD_OUT_MAX; i++)
   r->out[i].held = WPE_PROCID_ANOTHER;
  r->id = id;
+}
+
+/**
+ * wpe_child_rest_renumber - A child just started has the number @id: a record
+ * that is still open for what an older command left outside its group keeps
+ * that, and is not found by the number again.
+ * @id: the new child's number.
+ *
+ * Without it the end of the new child would be taken for the older command's
+ * leader going, and would end the job the user was told is kept.
+ */
+static void wpe_child_rest_renumber(int id)
+{
+ WpeChildRest *r = wpe_child_rest_find(id);
+
+ if (!r || !r->tag[0])
+  return;
+ r->group_gone = 1;             /* a group with members keeps its number from being given out */
+ r->renumbered = 1;
+ (void)wpe_child_rest_look_one(r);
 }
 
 /**
@@ -2592,12 +2679,7 @@ static WpeChildRest *wpe_child_rest_open(int id, int policy, const char *what)
 {
  WpeChildRest *r = wpe_child_rest_find(id);
 
- if (r && r->tag[0])
- {
-  r->group_gone = 1;   /* the number was given out again: that group has emptied */
-  (void)wpe_child_rest_look_one(r);
- }
- else if (r && !wpe_child_rest_look_one(r))
+ if (r && !wpe_child_rest_look_one(r))
   wpe_child_rest_evict_record(r);
  r = wpe_child_rest_free_record();
  if (!r)
@@ -2877,10 +2959,10 @@ static void wpe_child_rest_leader_gone(WpeChildRest *r, int stage, long due_ms)
  if (wpe_child_rest_look_one(r))
   return;
  if (!r->group_gone)              /* the look made the walk for an empty group */
-  wpe_child_rest_gather(r);
+  (void)wpe_child_rest_gather(r, WPE_CHILD_NO_SIGNAL);
  wpe_child_rest_settle(r, stage, due_ms);
  if (r->state == WPE_CHILD_REST_KILLED)
-  wpe_child_rest_signal_out(r, SIGKILL);
+  wpe_child_rest_kill_out(r);
  if (r->state == WPE_CHILD_REST_ENDING && r->kill_ms <= wpe_child_now_ms())
   wpe_child_rest_kill_now(r);
  wpe_child_ladder_rearm();
@@ -5051,6 +5133,7 @@ static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid,
 {
  WpeChildRest *r;
 
+ wpe_child_rest_renumber((int)pid);
  if (!wpe_child_spec_leads_group(spec))
   return(1);
  r = wpe_child_rest_open((int)pid, (int)spec->rest, spec->what);
@@ -5449,11 +5532,13 @@ static void wpe_child_end_signal(WpeChild *c, int sig)
 
  if (sig == SIGKILL)
   c->killed_by_end = 1;
- if (r)
-  wpe_child_rest_gather(r);
+ if (r && sig != SIGKILL)
+  (void)wpe_child_rest_gather(r, sig);
  wpe_child_trace_end_signal(sig, (int)c->pid);
  wpe_child_signal(c, sig);
- if (r)
+ if (r && sig == SIGKILL)
+  wpe_child_rest_kill_out(r);
+ else if (r)
   wpe_child_rest_signal_out(r, sig);
 }
 
@@ -6068,6 +6153,28 @@ int wpe_child_rest_of_commands(void)
 void wpe_child_rest_look(void)
 {
  wpe_child_rest_look_all();
+}
+
+/**
+ * wpe_child_rest_kill_commands - The editor's end: SIGKILL to every command
+ * that carries a word of its own and still runs, and to what it started.
+ *
+ * What the user gets: he closes the terminal while a command of the assistant
+ * runs, and a program it put in a session of its own is gone with it.  The
+ * kill of the handlers cannot look for such a program, so the end that runs
+ * in order does it just before.  Not for a handler.
+ */
+void wpe_child_rest_kill_commands(void)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  WpeChildRest *r = &wpe_child_rests[i];
+
+  if (r->id > 0 && r->tag[0] && wpe_child_rest_ended_with_editor(r->policy, r->state))
+   wpe_child_rest_signal(r, SIGKILL);
+ }
 }
 
 /**

@@ -4041,6 +4041,88 @@ static void test_a_keeper_does_not_count_the_ended_nobody_waits_for(void)
 }
 #endif
 
+#ifdef __linux__
+#define SAME_NUMBER_ARG    "--same-number"
+#define SAME_NUMBER_SKIP   77
+#define LAST_NUMBER_FILE   "/proc/sys/kernel/ns_last_pid"   /* of a pid namespace of one's own: writable */
+#define LEAVES_A_SESSION   "setsid sh -c 'echo $$; exec sleep 30' 2>/dev/null & read go; exit 0"
+
+/** next_number - Have the system give @pid to the next process. */
+static int next_number(pid_t pid)
+{
+	FILE *f = fopen(LAST_NUMBER_FILE, "w");
+
+	if (!f)
+		return 0;
+	fprintf(f, "%ld", (long)pid - 1);
+	return fclose(f) == 0;
+}
+
+/* Inside a pid namespace: the kept job of a command whose number a later child
+ * got is not ended with that child, and still ends when the editor does. */
+static int same_number_main(void)
+{
+	static Run command, later;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t leader, job;
+
+	wpe_child_reap_install();
+	wpe_child_say_set(on_say);
+	memset(&command, 0, sizeof command);
+	spec_ai(&spec, argv, LEAVES_A_SESSION);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;
+	spec.reach = WPE_CHILD_REACH_TREE;
+	spec.keeper = NULL;
+	chk("a command that leaves a job in a session of its own", wpe_child_start(&spec, &command.c, on_ended, &command), 0);
+	leader = command.c.pid;
+	job = read_pid(command.c.out_fd);
+	release_leader(&command);
+	chk("its job is kept", wpe_child_rest_of_commands(), 1);
+
+	memset(&later, 0, sizeof later);
+	spec_sh(&spec, argv, "exec sleep 30");
+	spec.group = WPE_CHILD_EDITORS_GROUP;
+	if (!next_number(leader))
+		return SAME_NUMBER_SKIP;
+	chk("a later child", wpe_child_start(&spec, &later.c, on_ended, &later), 0);
+	chk("has the command's number", later.c.pid, leader);
+	wpe_child_end(&later.c, SIGTERM);
+	loop_until_ended(&later, 1, SLACK_MS);
+	loop_for(EARLIER_GROUP_END_MS);
+	chk("the job runs on when that child was ended", kill(job, 0), 0);
+	chk("and is still counted", wpe_child_rest_of_commands(), 1);
+	wpe_child_rest_kill_commands();
+	loop_until_no_record(SLACK_MS);
+	chk("the editor's end ends it", wpe_child_rest_of_commands(), 0);
+	return fails != 0;
+}
+
+static void test_a_later_child_with_a_commands_number_does_not_end_its_job(void)
+{
+	char line[PATH_MAX + 64];
+	int status;
+
+	fflush(stdout);
+	snprintf(line, sizeof line, "unshare -Urpf --mount-proc '%s' " SAME_NUMBER_ARG, self_path);
+	if (system("unshare -Urpf --mount-proc true 2>/dev/null") != 0) {
+		printf("SKIP: a number given out again: no pid namespace here\n");
+		return;
+	}
+	status = system(line);
+	if (WIFEXITED(status) && WEXITSTATUS(status) == SAME_NUMBER_SKIP) {
+		printf("SKIP: a number given out again: %s cannot be written\n", LAST_NUMBER_FILE);
+		return;
+	}
+	chk("the part in the namespace", status, 0);
+}
+#else
+static void test_a_later_child_with_a_commands_number_does_not_end_its_job(void)
+{
+	printf("SKIP: a number is given out again on purpose on Linux only\n");
+}
+#endif
+
 /* A child that leads a group in the editor's own session gets no keeper: what
  * the keeper ends beside its group is its session's, which would be his. */
 static void test_a_group_in_the_editors_session_has_no_keeper(void)
@@ -4484,6 +4566,10 @@ int main(int argc, char **argv)
 		return tty_probe_main();
 	if (argc > 1 && strcmp(argv[1], WAIT_ALL_PROBE_ARG) == 0)
 		return wait_all_probe_main();
+#ifdef __linux__
+	if (argc > 1 && strcmp(argv[1], SAME_NUMBER_ARG) == 0)
+		return same_number_main();
+#endif
 	self_path = realpath(argv[0], resolved) ? strdup(resolved) : argv[0];
 	chk_true("the keeper's helper is built beside the test",
 	         realpath(KEEPER_HELPER, keeper_path) != NULL);
@@ -4576,6 +4662,7 @@ int main(int argc, char **argv)
 	run_row(test_a_record_dropped_lets_its_keeper_go_and_ends_nothing);
 	run_row(test_a_silent_keeper_keeps_what_left_the_group);
 	run_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
+	run_row(test_a_later_child_with_a_commands_number_does_not_end_its_job);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
 	run_row(test_a_lost_keeper_signals_nothing);
 	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);

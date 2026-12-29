@@ -420,6 +420,84 @@ def test_a_command_ended_at_its_deadline_ends_its_detached_program(tmp_path, dea
         _end_members(pids)
 
 
+# More programs than the editor holds at once (16), and than two turns of that.
+MANY = 40
+MANY_LIVE_S = 120                 # a program the end missed goes by itself after this
+MANY_PROGRAM = """import os, signal, sys
+count, wait, pidf = int(sys.argv[1]), sys.argv[2] == "wait", sys.argv[3]
+def live():
+    signal.alarm(%d)
+    while True:
+        signal.pause()
+for i in range(count):
+    if os.fork() == 0:
+        os.setsid()
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        for fd in (0, 1, 2):
+            os.close(fd)
+        fd = os.open(pidf, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.write(fd, b"%%d\\n" %% os.getpid())
+        live()
+print("READY", flush=True)
+if wait:
+    live()
+""" % MANY_LIVE_S
+
+
+def _many_detached_standin(tmp_path, count, pidf, wait):
+    """A command that starts @count programs, each in a session of its own and
+    deaf to SIGTERM.  @wait: the command itself runs on."""
+    program = tmp_path / "many.py"
+    program.write_text(MANY_PROGRAM)
+    return "#!/bin/sh\nexec %s %s %d %s %s\n" % (sys.executable, program, count, "wait" if wait else "go", pidf)
+
+
+def _none_runs(s, pids):
+    return wait_until(s, lambda: not any(gui_owner.process_running(p) for p in pids), GONE_S,
+                      what="every detached program to end")
+
+
+# @scenario SC-child-end-5
+def test_quit_ends_more_detached_programs_than_are_held_at_once(tmp_path):
+    """However many programs a command put in sessions of their own, Quit
+    leaves none of them, those that ignore SIGTERM included."""
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _many_detached_standin(tmp_path, MANY, pidf, wait=False))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, MANY)
+            pids = _pids(pidf)
+            _quit_the_editor(s, tmp_path)
+            assert s.ended_within(EDITOR_END_BOUND_S, "the editor to quit") == 0
+            assert _none_runs(s, pids), "detached programs outlived the editor"
+    finally:
+        _end_members(pids or _pids(pidf))
+
+
+# @scenario SC-child-end-3
+def test_a_closed_terminal_ends_the_detached_program_of_a_running_command(tmp_path):
+    """The terminal is closed while the command still runs, so nothing has
+    looked for what it detached yet: that program is gone too."""
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _many_detached_standin(tmp_path, 1, pidf, wait=True))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, 1)
+            pids = _pids(pidf)
+            os.kill(s.proc.pid, signal.SIGHUP)        # the editor, by its own PID
+            s.ended_within(EDITOR_END_BOUND_S, "the editor to end by its closed terminal")
+            assert _none_runs(s, pids), "the detached program outlived the editor"
+    finally:
+        _end_members(pids)
+
+
 # ---------------------------------------- a helper leaves nothing behind ----
 
 # @scenario SC-child-end-5
