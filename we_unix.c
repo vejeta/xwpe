@@ -3916,8 +3916,8 @@ int e_frb_t_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 #else
   c = wpe_paint_modal_getch();
 #endif
- } while (c != WPE_ESC && c != WPE_CR && c > -2);
- if (c == WPE_ESC || c < -1) frb[sw] = e_n_clr(fsv);
+ } while (c != WPE_ESC && c != WPE_CR);
+ if (c == WPE_ESC) frb[sw] = e_n_clr(fsv);
  e_t_color_close(&box);
  return(frb[sw].fb);
 }

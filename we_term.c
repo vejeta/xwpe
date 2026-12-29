@@ -199,6 +199,9 @@ static int s_t_owed_mods = 0;
    these two lie far from every mask. */
 #define E_T_MOUSE_DEFERRED INT_MIN
 #define E_T_MOUSE_MOVED    (INT_MIN + 1)
+/* The left button in a button mask: the one button whose hold follows the
+   pointer (a drag, a menu, a scroll bar). */
+#define E_T_LEFT_BUTTON    1
 #if MOUSE
 static MEVENT s_t_mouse_queue[E_T_MOUSE_QUEUE_MAX];
 static int s_t_mouse_queue_mods[E_T_MOUSE_QUEUE_MAX];   /* a raw report's modifiers */
@@ -4901,6 +4904,28 @@ static int e_t_mouse_head_begins_click(void)
 }
 
 /**
+ * e_t_hold_ends_at_head - Is a hold over before the oldest queued report?
+ *
+ * What the user gets: a button let go where the terminal does not say it (in
+ * another pane of tmux) costs him nothing, the next click is a click.  The
+ * hold is over at a press when its own button is up; when that same button
+ * goes down again, whose release was lost; and when the left one goes down
+ * beside a middle or right one, which hold for their release only.  A middle
+ * or right press beside a left one that drags ends nothing.
+ * Return: non-zero when the report is left for the editor.
+ */
+static int e_t_hold_ends_at_head(void)
+{
+ int held = g_mouse_buttons & ~s_t_pending_click_release;
+ int pressed;
+
+ if (!e_t_mouse_head_begins_click())
+  return 0;
+ pressed = e_t_mouse_decode_button(s_t_mouse_queue[s_t_mouse_queue_head].bstate);
+ return held == 0 || (held & pressed) != 0 || pressed == E_T_LEFT_BUTTON;
+}
+
+/**
  * e_t_mouse_queue_curses - Take every report curses has queued, in order.
  *
  * Two clicks and a key that reach the editor in one read end curses' mouse
@@ -4927,9 +4952,8 @@ static int e_t_mouse_queue_curses(void)
  * @for_a_hold: the read is a held button's own.
  *
  * A hold reads the reports of its own press, so a report that begins another
- * click is not its: once the button is up (read, or made up for a click
- * curses folded) it stops there and the editor takes that click, in its
- * place, at its next read for a key.
+ * click is not its: it stops there (e_t_hold_ends_at_head) and the editor
+ * takes that click, in its place, at its next read for a key.
  *
  * What the user gets: the middle and the right button do what they do on X11
  * and Wayland, because a press gives the same value there and here, and a
@@ -4947,9 +4971,11 @@ static int e_t_mouse_take(int for_a_hold)
   MEVENT mev;
   int key;
 
-  if (for_a_hold && (s_t_pending_click_release || g_mouse_buttons == 0) &&
-      e_t_mouse_head_begins_click())
+  if (for_a_hold && e_t_hold_ends_at_head())
+  {
+   s_t_pending_click_release = g_mouse_buttons;   /* a lost release is made up */
    return E_T_MOUSE_DEFERRED;
+  }
   mev = s_t_mouse_queue[s_t_mouse_queue_head];
   s_t_raw_mods = s_t_mouse_queue_mods[s_t_mouse_queue_head];
   s_t_apply_place = s_t_mouse_queue_place[s_t_mouse_queue_head];

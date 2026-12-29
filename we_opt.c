@@ -974,7 +974,7 @@ static int e_dif_colors(WpeBox *box)
  COLOR *frb = &s->f->fb->er;
  int c = 0, xa, ya, entry;
 
- while (c != WPE_ESC && c > -2)
+ while (c != WPE_ESC)
  {
   e_color_list_at(box, &xa, &ya);
   e_pr_dif_colors(s->sw, xa, ya, s->f, 1, s->md);
@@ -1243,8 +1243,8 @@ int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 #else
   c = wpe_paint_modal_getch();
 #endif
- } while (c != WPE_ESC && c != WPE_CR && c > -2);
- if (c == WPE_ESC || c < -1)
+ } while (c != WPE_ESC && c != WPE_CR);
+ if (c == WPE_ESC)
   frb[sw] = e_n_clr(fsv);
  e_color_close(&box);
  return(frb[sw].fb);
