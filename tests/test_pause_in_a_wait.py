@@ -24,7 +24,8 @@ QUIET_LINE = "a second of silence is over"      # the editor's line when a box h
 
 CTRL_G = "\x07"
 CTRL_W = "\x17"
-CTRL_F2 = "\033[1;5Q"      # Quit the debugger, asked with y
+CTRL_Y = "\x19"            # delete the line
+CTRL_F2 = "\033[1;5Q"     # Quit the debugger, asked with y
 DOWN = "\x1b[B"
 PAUSE_START_S = 90         # a build, an adapter and the program's first words
 PAUSE_STOP_S = 15          # the stop after Pause
@@ -384,6 +385,93 @@ def test_pause_in_a_python_call_that_does_not_return_names_the_way_out(tmp_path)
 
 
 PY_COUNTS = "n = 0\nwhile True:\n    n += 1\n"
+
+
+C_COUNTS = "int main(void)\n{\n  volatile long n = 0;\n  while (1)\n    n++;\n}\n"
+JAVA_COUNTS = ("public class P {\n  public static void main(String[] a) {\n    long n = 0;\n    while (true)\n"
+               "      n++;\n  }\n}\n")
+# Its first statement is a call: dlv takes the loop itself for the start of a main that only counts.
+GO_COUNTS = "package main\n\nfunc main() {\n\tprintln(\"start\")\n\tn := 0\n\tfor {\n\t\tn++\n\t}\n}\n"
+# A program that counts for ever: its file, its text, the lines its start stands on, the line of the count, its tools.
+COUNTS = {
+    "pdb": ("p.py", PY_COUNTS, (1,), 3, ["python3"]),
+    "gdb": ("p.c", C_COUNTS, (2, 3), 5, ["gcc", "gdb"]),
+    "jdb": ("P.java", JAVA_COUNTS, (3,), 5, ["javac", "jdb"]),
+    "dlv": ("p.go", GO_COUNTS, (3, 4), 7,["dlv", "go"]),
+}
+
+
+def _counting_program(tmp_path, debugger):
+    """The row of COUNTS for @debugger, its tools there and its folder ready (Go builds a module)."""
+    filename, source, start, count, tools = COUNTS[debugger]
+    require(*tools)
+    if debugger == "dlv":
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    return filename, source, start, count
+
+
+def _breakpoint_on(w, line):
+    """From the first line of the file: down to @line, and a breakpoint there."""
+    for _ in range(line - 1):
+        w.key(DOWN, delay=0.2)
+    w.key(CTRL_G, "b", delay=0.4)
+
+
+# Pause pressed right behind the Run that starts the session: the program stops where it starts, on a marked
+# line, and not at a breakpoint further on; Run then goes on as from any Pause.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("mark", [False, True], ids=["plain", "breakpoint"])
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_pause_in_one_write_with_the_run_that_starts_the_session_stops_at_the_start(tmp_path, debugger, mark):
+    filename, source, start, count = _counting_program(tmp_path, debugger)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        if mark:
+            _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in start, PAUSE_START_S,
+                          what="the Pause's stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        if not mark:
+            w._drain(RUN_TO_THE_WAIT_S)
+            assert w.mark_line() is None, _text(w)
+            w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is not None and w.mark_line() not in start, PAUSE_STOP_S,
+                          what="the next stop"), _text(w)
+
+
+# Go to cursor with Pause right behind it: the program stands at its start and does not go on to the cursor.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_pause_in_one_write_with_go_to_cursor_stops_at_the_start(tmp_path, debugger):
+    filename, source, start, count = _counting_program(tmp_path, debugger)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        for _ in range(count - 1):
+            w.key(DOWN, delay=0.2)
+        w.key(CTRL_G + "u" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in start, PAUSE_START_S,
+                          what="the Pause's stop at the start"), _text(w)
+        w._drain(QUIET_AFTER_THE_STOP_S)
+        assert w.mark_line() in start, _text(w)
+
+
+QUIET_AFTER_THE_STOP_S = 2.0      # a program that went on would have reached the cursor's line by then
+
+
+# A Run that the compiler refuses takes the Pause pressed behind it along: the next Run, pressed alone, goes to
+# the breakpoint and nothing says "Paused".
+# @scenario SC-debug-172
+def test_a_pause_behind_a_run_that_does_not_compile_is_forgotten(tmp_path):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), "nonsense;;(\n" + C_COUNTS, filename="p.c", wait=1.5) as w:
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "error" in _text(w), PAUSE_START_S, what="the compiler's error"), _text(w)
+        assert wait_until(w, lambda: "as soon as it starts" not in w.display()[-1], PAUSE_STOP_S,
+                          what="the row without the promise of a stop"), _text(w)
+        w.key(CTRL_Y, delay=0.6)                  # the cursor stands on the line of the error
+        _breakpoint_on(w, COUNTS["gdb"][3])
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the breakpoint"), _text(w)
+        assert w.mark_line() == COUNTS["gdb"][3] and "Paused" not in w.display()[-1], _text(w)
 
 
 # Run and Pause typed faster than pdb reads them stop the script all the same.  pdb is held still while

@@ -11573,21 +11573,16 @@ def test_quit_from_its_key_with_no_session_says_the_same_line(tmp_path):
         assert not _children(w, "gdb"), "Quit must not start a debugger"
 
 
-# The line the owner of the session's states says while the program is still
-# being compiled for its session (edit.h, E_SAY_DEBUG_COMPILING).  Pause says
-# that line and not one of its own: the state is the session's, so its
-# sentence belongs to the entry every way in runs through.
-COMPILING_LINE = "The program is still being compiled for its debug session"
+# What Pause says while the session is on its way (we_debug.c, E_D_PAUSE_AT_START_LINE).
+PAUSE_AT_START_LINE = "Pause asked: the program stops as soon as it starts"
 HELD_COMPILER = '#!/bin/sh\nread _ < "%s"\nexec "%s" "$@"\n'
 
 
 # @scenario SC-debug-45
-def test_pause_while_the_program_compiles_says_it_is_being_compiled(tmp_path):
+def test_pause_while_the_program_compiles_is_kept_for_its_start(tmp_path):
     """A Rust session compiles first, in the background.  Until the compiler
-    ends there is a session being made and no program to pause: the status
-    row says the session is still compiling, in the line the owner of the
-    session's states owns, and never "no debugger session is running", which
-    was false."""
+    ends there is no program to pause: the status row says that the Pause is
+    kept, and the program stops on the first line of its main."""
     _need("rustc", "gdb")
     release = tmp_path / "release"
     os.mkfifo(str(release))
@@ -11604,15 +11599,14 @@ def test_pause_while_the_program_compiles_says_it_is_being_compiled(tmp_path):
                          STEP_TIMEOUT_S), \
             "the session should be compiling:\n%s" % _screen(w)
         w.key(*CTRL_G_I, delay=0.5)
-        assert _wait_for(w, lambda: COMPILING_LINE in _bottom_row(w),
+        assert _wait_for(w, lambda: PAUSE_AT_START_LINE in _bottom_row(w),
                          STEP_TIMEOUT_S), \
-            "Pause while compiling should say the line the owner of the " \
-            "session's states says:\n%s" % _screen(w)
-        assert "no debugger session is running" not in _bottom_row(w)
-        assert "Nothing to pause" not in _bottom_row(w), \
-            "the sentence is the session's state, not Pause's own:\n%s" % _screen(w)
+            "Pause while compiling should say that it is kept:\n%s" % _screen(w)
         with open(str(release), "w") as fh:     # let the compiler end
             fh.write("go\n")
+        assert _wait_for(w, lambda: "Paused" in _bottom_row(w) and _mark_line(w) in (1, 2),
+                         START_TIMEOUT_S), \
+            "the program should stand at its start:\n%s" % _screen(w)
 
 
 # Prints which of SIGINT and SIGPIPE its signal mask says are ignored, then
