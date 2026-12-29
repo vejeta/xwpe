@@ -41,7 +41,11 @@ Bugs fixed in 1.6.x:
   script could end there with a KeyboardInterrupt in Messages that was not its own,
   and the row could say that the program handles SIGURG itself.  Row:
   test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped.
-*Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
+* gdb: Go to cursor stops in the file you pressed it in, not first in a file of the
+  same name in another directory.  When the program does not hold that file, or has
+  no code at the line, the program stays where it is and the status row says so in
+  a sentence that fits it.  Rows: tests/test_brk_closed_window.py.
+* Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
   Continue and Go to cursor stop only on the line you marked, not on the same
   line of another file, and every stop shows the file it is in.  A line the
   program prints that begins with a number is shown in Messages; it was lost.
