@@ -159,13 +159,24 @@
 
      --err-out   a copy of its standard output (the one stream a result reads)
      --err-null  /dev/null
+     --err-own   the descriptor 2 it was started with, after one byte
+                 WPE_CONTAIN_ERRORS_MARK written on it just before the exec
 
-   Neither option: the command keeps the descriptor 2 it was started with (a
+   With --err-own the editor reads descriptor 2 itself and shows what the
+   command writes there: the bytes before the first mark are the sandbox's
+   words (they go to the trace), all after it are the command's, a later mark
+   byte included.  Without a sandbox there is no mark and every byte is the
+   command's.
+
+   No option: the command keeps the descriptor 2 it was started with (a
    helper run by hand).  --say-mark N makes the helper write N fixed lines on
    its own stream before the command starts: the test seam that shows words
    of the sandbox stay out of a result. */
 #define WPE_CONTAIN_OPT_ERR_OUT   "--err-out"
 #define WPE_CONTAIN_OPT_ERR_NULL  "--err-null"
+#define WPE_CONTAIN_OPT_ERR_OWN   "--err-own"
+#define WPE_CONTAIN_ERRORS_MARK   '\036'
+#define WPE_CONTAIN_ERRORS_MARK_OCTAL "\\036"  /* the same byte, as a shell's printf takes it */
 #define WPE_CONTAIN_OPT_SAY_MARK  "--say-mark"
 #define WPE_CONTAIN_MARK_LINE     "xwpe-contain: a word of the sandbox's own\n"
 

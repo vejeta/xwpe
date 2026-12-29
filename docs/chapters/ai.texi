@@ -2883,8 +2883,12 @@ read is read again before the engine starts, so a fetch it asks for is asked
 about as it was.  Any other task starts a new session.  A command of your own
 (@env{XWPE_AI_HOST_CMD}) is never given a session word, so nothing is offered
 for it and @kbd{/resume} says so; another program of the same name gets no word
-either, and the pane says which program the talk was with.  The engine's error stream is not shown or read: a program the engine starts
-writes there too, and its words are never the engine's.  A @kbd{/resume} the
+either, and the pane says which program the talk was with.  What the engine
+writes on its error stream, such as a request to log in, stands in the pane as
+the engine's own words; a word with no line end, such as @samp{Password:}, is
+shown after a short silence.  A turn shows 20 lines of it, or 4 KB, and says when
+more was left out; those words never end a turn, answer a question or join the
+talk, since a program the engine starts can write there too.  A @kbd{/resume} the
 engine cannot go on with is known by how it ended: no event at all before its
 end, with an exit that is not 0.  The pane then says that the conversation could
 not be gone on with now (a network that is down looks the same), the next task

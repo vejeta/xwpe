@@ -517,3 +517,8 @@ int wpe_fmt_cut_len(const char *s, size_t max)
 {
  return((int) fmt_keep_whole_chars(s, strlen(s), max));
 }
+
+size_t wpe_fmt_whole_len(const char *s, size_t have)
+{
+ return(fmt_whole_chars_of_prefix(s, have));
+}

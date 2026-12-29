@@ -2673,6 +2673,8 @@ static int contain_argv_streams(ContainVec *a, const WpeContainView *v)
   return -1;
  if (v->streams == WPE_CONTAIN_STREAMS_NULL && contain_vec_add(a, WPE_CONTAIN_OPT_ERR_NULL))
   return -1;
+ if (v->streams == WPE_CONTAIN_STREAMS_OWN && contain_vec_add(a, WPE_CONTAIN_OPT_ERR_OWN))
+  return -1;
  if (v->marks <= 0)
   return 0;
  if (WPE_FMT_WHOLE(count, "%ld", v->marks) != WPE_FMT_OK)
@@ -2761,6 +2763,17 @@ static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
    it write on descriptor 2 stays the sandbox's own stream. */
 #define CONTAIN_SHELL_ERR_OUT  "exec \"$@\" 2>&1"
 #define CONTAIN_SHELL_ERR_NULL "exec \"$@\" 2>/dev/null"
+#define CONTAIN_SHELL_ERR_OWN  "printf '" WPE_CONTAIN_ERRORS_MARK_OCTAL "' >&2; exec \"$@\""
+
+/** contain_shell_script - What the last shell does for the view's @streams. */
+static const char *contain_shell_script(int streams)
+{
+ if (streams == WPE_CONTAIN_STREAMS_NULL)
+  return CONTAIN_SHELL_ERR_NULL;
+ if (streams == WPE_CONTAIN_STREAMS_OWN)
+  return CONTAIN_SHELL_ERR_OWN;
+ return CONTAIN_SHELL_ERR_OUT;
+}
 
 /**
  * contain_argv_shell_streams - The shell that gives the command its standard
@@ -2771,13 +2784,10 @@ static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
  */
 static int contain_argv_shell_streams(ContainVec *a, const WpeContainView *v)
 {
- const char *script;
-
  if (v->streams == WPE_CONTAIN_STREAMS_MERGED || (v->helper && v->helper[0]))
   return 0;
- script = v->streams == WPE_CONTAIN_STREAMS_NULL ? CONTAIN_SHELL_ERR_NULL : CONTAIN_SHELL_ERR_OUT;
  return contain_vec_add(a, CONTAIN_SHELL) || contain_vec_add(a, "-c") ||
-        contain_vec_add(a, script) || contain_vec_add(a, "sh");
+        contain_vec_add(a, contain_shell_script(v->streams)) || contain_vec_add(a, "sh");
 }
 
 /** contain_argv_command - The command's own words, last. */
@@ -6874,6 +6884,8 @@ static void contain_view_lock(WpeContainView *v, const WpeContainProfile *p, con
  */
 static int contain_spec_streams(const WpeChildSpec *spec)
 {
+ if (spec->command_stderr_pipe)
+  return WPE_CONTAIN_STREAMS_OWN;
  if (spec->stderr_to_stdout)
   return WPE_CONTAIN_STREAMS_OUT;
  if (spec->stderr_to_null)
@@ -14477,6 +14489,21 @@ int wpe_contain_test_plan_pins(WpeContainPlan *plan, const WpeContainView *v)
 }
 
 /**
+ * contain_plan_stderr - What the owner of the child does with its descriptor 2
+ * in a sandbox that makes the command's standard error as @streams says.
+ * @plan: the plan being made; @streams: WPE_CONTAIN_STREAMS_*.
+ *
+ * The sandbox's words stay apart: on a stream of their own where the command
+ * gets another, or before the mark where the caller reads this one.
+ */
+static void contain_plan_stderr(WpeContainPlan *plan, int streams)
+{
+ plan->child.words_apart = streams == WPE_CONTAIN_STREAMS_OUT ||
+                           streams == WPE_CONTAIN_STREAMS_NULL;
+ plan->child.errors_marked = streams == WPE_CONTAIN_STREAMS_OWN;
+}
+
+/**
  * contain_plan_wrap - Have the child run inside its sandbox.
  * @plan: the plan being made; @p: the profile; @sys: what the system gives;
  * @spec: the start.
@@ -14527,7 +14554,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
    plan->child.hold_ud = &plan->hold;
   }
   contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name, v.scratch);
-  plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
+  contain_plan_stderr(plan, v.streams);
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
   if (contain_links_said_for(p))
    contain_links_unshown_keep(&v);
@@ -15015,7 +15042,7 @@ static int contain_plan_host(WpeContainPlan *plan, const WpeContainProfile *p,
    plan->child.places = plan->pins.v;
    plan->child.places_n = plan->pins.n;
    contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name, v.scratch);
-   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
+   contain_plan_stderr(plan, v.streams);
   }
   if (rc == 0)
    rc = contain_plan_tmpdir(plan, v.scratch);
@@ -15300,8 +15327,9 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
  * @plan: the plan being made.
  *
  * The descriptor 2 a sandboxed child is started with is the sandbox's own
- * stream (we_contain_proto.h); no caller needs a second one today, and one that
- * does gets a design for it, not a word of the sandbox in its stream.
+ * stream (we_contain_proto.h).  A spec that asks for the command's stream
+ * with command_stderr_pipe gets it after a mark; one that gives none of the
+ * stderr fields would read the sandbox's words as its own, so it is refused.
  */
 static void contain_refuse_own_stderr(WpeContainPlan *plan)
 {
@@ -15398,7 +15426,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  } else if (!plan->prog[0] &&
      wpe_contain_engine_note(p, spec->argv[0], workspace, plan->refusal, sizeof plan->refusal))
   plan->child.refusal = plan->refusal;
- if (plan->wrap && !plan->child.words_apart)
+ if (plan->wrap && !plan->child.words_apart && !plan->child.errors_marked)
   contain_refuse_own_stderr(plan);
  contain_plan_refuse_what_is_not_held(plan, p, in_sandbox);
  return 0;

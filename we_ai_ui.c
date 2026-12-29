@@ -30,6 +30,7 @@
 #include "we_ai_wait.h"
 #include "we_ai_opgen.h"
 #include "we_startcmd.h"
+#include "we_shown.h"
 #include "we_ai_step.h"
 #include "we_ai_budget.h"
 #include "we_ai_loop.h"
@@ -30043,7 +30044,7 @@ static void host_talk_keep_cut_off(void)
 /**
  * host_note_unheard_end - Note, as the session ends, whether the engine ended before its first event with an exit
  * that is not 0: that is how a resume it refuses looks, whatever its words, so the editor goes by that and not by words
- * (the engine's error stream goes nowhere: a program the engine starts could write whatever it likes there).
+ * (its error words are shown and never judged: a program the engine starts could write whatever it likes there).
  */
 static void host_note_unheard_end(void)
 {
@@ -30356,6 +30357,151 @@ static int host_holds_switched_off_web(void)
  return g_host_web == HOST_WEB_STARTED_WITH && ai_web_is_off();
 }
 
+/* The pane line when a turn's error words are more than it shows. */
+#define HOST_ERRORS_LEFT_OUT_LINE "[agent] more of the engine's error words was left out"
+/* Room for one line of them as shown: a byte that is not safe to show takes a few places. */
+#define HOST_ERRORS_SHOWN_MAX 4200
+
+/**
+ * host_errors_show - One line of the engine's error words for the pane (the wpe_host_errors_fn of the session).
+ * @line: the line, or NULL when more was written than a turn shows; @ud: unused.
+ *
+ * What the user gets: "Please run /login" and the like stand in the pane as the engine's own words, after the
+ * mark, with a control byte shown and not obeyed.  They are never part of the talk and answer nothing.
+ */
+static void host_errors_show(const char *line, void *ud)
+{
+ char safe[HOST_ERRORS_SHOWN_MAX];
+
+ (void)ud;
+ if (!g_host_win || !e_window_is_open(g_host_cn, g_host_win))
+  return;
+ if (!line) {
+  ai_pane(g_host_win, HOST_ERRORS_LEFT_OUT_LINE, AI_ROLE_MACHINERY, 0);
+  return;
+ }
+ wpe_shown_copy(safe, sizeof safe, line);
+ ai_pane_foreign(g_host_win, safe, AI_ROLE_MACHINERY, 0);
+}
+
+/** host_errors_drain - Show what the engine's error stream holds now: before a turn's or a session's last line. */
+static void host_errors_drain(void)
+{
+ wpe_host_errors_drain(g_host, host_errors_show, NULL);
+}
+
+/* How long the stream is left alone when its words are only dropped: a program that writes without end then waits
+   on its full pipe most of the time, and the editor does not use a core to read it. */
+#define HOST_ERRORS_DROP_PAUSE_MS 50L
+
+static int g_host_errors_quiet = WPE_TIMER_NONE;   /* one shot: a word with no line break waits for a silence */
+static int g_host_errors_pause = WPE_TIMER_NONE;   /* one shot: the stream is not watched until then */
+
+static void host_errors_cb(int fd, void *data);
+
+/** host_errors_timer_drop - @timer, one of the two above, runs no more. */
+static void host_errors_timer_drop(int *timer)
+{
+ wpe_timer_del(*timer);
+ *timer = WPE_TIMER_NONE;
+}
+
+/** host_errors_timer_set - Have @fire run once after @ms.  Return: 0, or -1 when there is no timer for it. */
+static int host_errors_timer_set(int *timer, long ms, wpe_timer_callback fire)
+{
+ host_errors_timer_drop(timer);
+ *timer = wpe_timer_add(ms, 0, fire, NULL);
+ if (*timer >= 0)
+  return 0;
+ *timer = WPE_TIMER_NONE;
+ return -1;
+}
+
+/** host_errors_quiet_over - The engine wrote a word with no line break and then nothing: show the word. */
+static void host_errors_quiet_over(void *data)
+{
+ (void)data;
+ g_host_errors_quiet = WPE_TIMER_NONE;      /* a one-shot is gone once it has run */
+ wpe_host_errors_part(g_host, host_errors_show, NULL);
+}
+
+/** host_errors_part_await - A word with no line break is shown when the stream has been silent for a moment. */
+static void host_errors_part_await(void)
+{
+ long quiet = wpe_host_errors_part_wait_ms(g_host);
+
+ if (quiet > 0)
+  (void)host_errors_timer_set(&g_host_errors_quiet, quiet, host_errors_quiet_over);   /* with none it is shown at the turn's end */
+ else
+  host_errors_timer_drop(&g_host_errors_quiet);
+}
+
+/** host_errors_pause_over - Look at the stream again; with no room in the loop now, a little later. */
+static void host_errors_pause_over(void *data)
+{
+ int fd = wpe_host_errors_fd(g_host);
+
+ (void)data;
+ g_host_errors_pause = WPE_TIMER_NONE;
+ if (fd >= 0 && wpe_fd_add(fd, POLLIN, host_errors_cb, NULL) != 0)
+  (void)host_errors_timer_set(&g_host_errors_pause, HOST_ERRORS_DROP_PAUSE_MS, host_errors_pause_over);
+}
+
+/** host_errors_drop - The words are only dropped until the next turn: empty the stream and leave it for a moment. */
+static void host_errors_drop(void)
+{
+ int fd;
+
+ host_errors_drain();
+ fd = wpe_host_errors_fd(g_host);
+ if (fd >= 0 && host_errors_timer_set(&g_host_errors_pause, HOST_ERRORS_DROP_PAUSE_MS, host_errors_pause_over) == 0)
+  wpe_fd_del(fd);                      /* with no timer it stays watched: the engine never stands still */
+}
+
+/** host_errors_look - One read of the error stream; what is behind its last line break waits for a silence. */
+static void host_errors_look(void)
+{
+ if (wpe_host_errors_read(g_host, host_errors_show, NULL))
+  host_errors_part_await();
+}
+
+/** host_errors_cb - The error stream has something. */
+static void host_errors_cb(int fd, void *data)
+{
+ (void)fd; (void)data;
+ if (wpe_host_errors_left_out(g_host))
+  host_errors_drop();
+ else
+  host_errors_look();
+}
+
+/**
+ * host_errors_watch - Read the engine's error words from the loop.
+ *
+ * Return: 0 when they are read (or there is no such stream any more), -1 when the loop has no room: the engine
+ * would stand still on a full pipe.
+ */
+static int host_errors_watch(void)
+{
+ int fd = wpe_host_errors_fd(g_host);
+
+ if (fd < 0)
+  return 0;
+ host_errors_part_await();
+ return e_fd_watch(fd, POLLIN, host_errors_cb, NULL, "the agent");
+}
+
+/** host_errors_wait - Read no error words while a question is up: nothing is written under its box. */
+static void host_errors_wait(void)
+{
+ int fd = wpe_host_errors_fd(g_host);
+
+ host_errors_timer_drop(&g_host_errors_quiet);
+ host_errors_timer_drop(&g_host_errors_pause);
+ if (fd >= 0)
+  wpe_fd_del(fd);
+}
+
 static void e_ai_host_end(const char *why)
 {
  int at_rest = g_host && !g_host_turn;
@@ -30369,6 +30515,8 @@ static void e_ai_host_end(const char *why)
   ai_question_unwait();                /* its request goes with the session */
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
+ host_errors_wait();                  /* the loop reads them no more */
+ host_errors_drain();                 /* its last words stand before the line that says why it ended */
  host_note_unheard_end();
  /* An engine that holds a web the user switched off is not left the time to save and quit. */
  if (g_host) { wpe_host_free(g_host, at_rest && !host_holds_switched_off_web()); g_host = NULL; }
@@ -30591,6 +30739,7 @@ static void host_end_judged(const char *fallback)
  g_host_end_deferred = 0;
  if (!g_host)
   return;
+ host_errors_drain();                 /* before the sentence, which points at what was written */
  g_ai_review_of_no_run = wpe_host_never_ran(g_host) && host_checkpoint_is_its_own();
  if (wpe_host_replaced_folder(g_host, folder, sizeof folder)) {
   host_end_replaced_line(line, sizeof line, folder);
@@ -30952,6 +31101,7 @@ static void host_turn_look(void *data)
 static void host_ev_result(const char *summary, int is_error, void *ud)
 {
  FENSTER *f = ud;
+ host_errors_drain();                       /* the turn's error words, a last one with no line break too, stand before its end */
  host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
@@ -31039,6 +31189,7 @@ static void host_loop_begin_turn(void)
 static void host_turn_begins(void)
 {
  g_host_turn = 1;
+ wpe_host_errors_turn(g_host);
  wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
@@ -32353,6 +32504,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   return 0;
  }
  g_host_in_prompt = 1;
+ host_errors_wait();
  if (act) host_work_over(act->tool_use_id);        /* not at work while he is asked */
  owed = host_taint_owes(f, tool, shown, host, sizeof host);
  if (owed == AI_TAINT_COMMAND_REFUSED)        /* he said no to this command and has not spoken since: no question */
@@ -32363,7 +32515,8 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
  if (ok) host_taint_learns(cls, tool, shown, act);
  if (ok && act) host_work_begins(tool, act->tool_use_id);
  g_host_in_prompt = 0;
- wpe_host_restart_silence(g_host);      /* the time the box and the check were up was the user's, not the engine's quiet */
+ (void)host_errors_watch();           /* it was watched before the question: its place in the loop is free */
+ wpe_host_restart_silence(g_host);     /* the time the box and the check were up was the user's, not the engine's quiet */
  if (!ok && !why[0]) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
  return ok;
 }
@@ -32715,6 +32868,7 @@ static void host_fd_cb(int fd, void *data)
  (void)fd; (void)data;
  if (!g_host || g_host_in_prompt) return;   /* not while a permission modal is up */
  if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
+ host_errors_look();                  /* a word written before an event stands before it */
  wpe_host_pump(g_host, &g_host_ev, g_host_win, &turn_done, &hup);
  if (hup) host_end_hung_up();
  else host_wait_if_held();
@@ -32913,7 +33067,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  g_host_net_open = wpe_contain_net_open(wpe_host_profile_now());
  g_host_web = wpe_host_command() ? HOST_WEB_NOT_ITS
               : ai_web_is_off() ? HOST_WEB_STARTED_WITHOUT : HOST_WEB_STARTED_WITH;
- if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0) {
+ if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0 || host_errors_watch() < 0) {
   e_ai_host_end(HOST_UNWATCHED_LINE);
   return 0;
  }

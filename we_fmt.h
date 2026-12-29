@@ -214,4 +214,11 @@ char *wpe_fmt_end_heap(WpeFmtText *t, size_t *len);
  */
 int wpe_fmt_cut_len(const char *s, size_t max);
 
+/**
+ * wpe_fmt_whole_len - How many of the @have bytes read so far of a text that
+ * may go on are whole characters: an accented letter whose second byte has
+ * not come yet is left for later, and is never shown as two bad bytes.
+ */
+size_t wpe_fmt_whole_len(const char *s, size_t have);
+
 #endif

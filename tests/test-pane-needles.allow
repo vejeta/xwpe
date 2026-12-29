@@ -39,3 +39,5 @@ tests/test_ai_contain_controls.py test_the_menu_row_prints_the_report_into_the_p
 tests/test_ai_record_forged.py _record the needles are the editor's own head and the command each row sends, and the row's phrase is a head it builds
 tests/test_ai_web_url_long.py _run the needles are the sentence or the address each row computes from its own sizes and its server's port
 tests/test_ai_tool_line_shown.py _run the needles are the phrases each row passes, the row's own end mark or size note
+tests/test_ai_host_talk.py _pane the needles are the caller's list, each row passes the phrases it asserts
+tests/test_ai_host_talk.py _declined_resume the second needle is `said`, the engine's reason for the mode, and is the phrase asserted by that name

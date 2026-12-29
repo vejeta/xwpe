@@ -653,6 +653,7 @@ typedef struct WpeContainView {
 #define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
 #define WPE_CONTAIN_STREAMS_OUT    1   /* a copy of its standard output: the one stream a result reads */
 #define WPE_CONTAIN_STREAMS_NULL   2   /* /dev/null */
+#define WPE_CONTAIN_STREAMS_OWN    3   /* descriptor 2 itself, after a mark: the editor reads it */
 /* What the helper's own restrictions are made from. */
 #define WPE_CONTAIN_LOCK_NONE 0   /* the helper is given none (a view the tests build) */
 #define WPE_CONTAIN_LOCK_NS   1   /* the places as the command sees them inside the namespaces */
