@@ -20208,7 +20208,7 @@ static void ai_opt_sync_widgets(void)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
   const char *held = ai_opt_key_held(e_ai_provider);
-  char *k = held ? strdup(held) : wpe_ai_read_openai_key_file(e_ai_provider);
+  char *k = held ? strdup(held) : wpe_ai_read_key_file(0, e_ai_provider);
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
   ai_opt_key_show(k);
   free(k);
@@ -20226,18 +20226,18 @@ static void ai_opt_sync_widgets(void)
 /**
  * ai_opt_save_key - Keep a key typed in the settings, and say when it is not kept.
  * @provider: the profile the key belongs to (NULL or "" for the generic one);
- * @key: the key typed.
+ * @key: the key typed; @address: the server it was typed for.
  *
  * The key stays in use for this session either way.  When the file cannot be
  * made (no home folder, a link or another user's file at its name) a box says
  * which file and why, so a key that will not survive the session is never a
  * surprise at the next start.
  */
-static void ai_opt_save_key(const char *provider, const char *key)
+static void ai_opt_save_key(const char *provider, const char *key, const char *address)
 {
  WpeWriteOutcome o;
 
- if (wpe_ai_write_openai_key(provider, key, &o) == 0 || !WpeEditor)
+ if (wpe_ai_write_key(0, provider, key, address, &o) == 0 || !WpeEditor)
   return;
  wpe_write_say(WpeEditor->f[WpeEditor->mxedt], &o, WPE_WRITE_THEN_NOTHING_MORE);
 }
@@ -20354,7 +20354,7 @@ static int ai_opt_would_strand_key(const char *name, const char *key)
  const struct wpe_ai_provider *p = wpe_ai_provider_find(name);
  char *stored;
  if (key || (p && wpe_ai_same_server(p->endpoint, e_ai_endpoint))) return 0;
- stored = wpe_ai_read_openai_key_file(name);
+ stored = wpe_ai_read_key_file(0, name);
  free(stored);
  return stored != NULL;
 }
@@ -20388,7 +20388,7 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
   free(provider_was);
   if (key) {
    ai_opt_key_hold(name, key, e_ai_endpoint);
-   ai_opt_save_key(name, key);
+   ai_opt_save_key(name, key, e_ai_endpoint);
   }
  } else {
   ai_opt_active_exchange(active);
@@ -20803,10 +20803,11 @@ static void ai_opt_save_with_keys(FENSTER *f)
 
  for (k = g_ai_opt_keys; k; k = k->next)
   ai_opt_move_profile(k, &k->moved);
+ wpe_ai_note_ok();       /* before the save: the line it writes is this Ok's */
  saved = e_save_opt(f) == 0;
  for (k = g_ai_opt_keys; k; k = k->next) {
   if (saved)
-   ai_opt_save_key(k->provider, k->key);
+   ai_opt_save_key(k->provider, k->key, k->at);
   else if (k->moved.name)
    ai_opt_profile_put_back(&k->moved);
   ai_opt_profile_release(&k->moved);
@@ -21348,7 +21349,7 @@ int e_ai_options(FENSTER *f)
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
  ai_opt_add_field(o, 5, 22, 12, 40, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */
  ai_opt_add_field(o, 5, 22, 13, 40, AltC, "CA file (Alt-C):", e_ai_cafile);       /* wstr[1] */
- { char *k = wpe_ai_read_openai_key_file(e_ai_provider);      /* show the saved key */
+ { char *k = wpe_ai_read_key_file(0, e_ai_provider);          /* show the saved key */
    ai_opt_add_field(o, 5, 22, 14, 40, AltK, "API key (Alt-K):", k);                /* wstr[2] */
    ai_opt_key_show(k); free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);

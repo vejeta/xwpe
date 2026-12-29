@@ -2193,6 +2193,30 @@ static void e_opt_write_provider_name(FILE *opt_file)
  e_opt_put_name(opt_file, "AIProviderName", name);
 }
 
+/** The key the address of an API key is written under. */
+#define E_OPT_KEY_ADDRESS "AIKeyAddress"
+
+/**
+ * e_opt_write_key_addresses - Write which server each key without an address of its own goes to.
+ * @opt_file: the file being written.
+ *
+ * What the user gets: after a restart a key goes where it went before and nowhere else.  A line is
+ * "source|address", an empty address meaning nobody yet: always for OPENAI_API_KEY, and for a key file
+ * only while the file does not name its server itself.
+ */
+static void e_opt_write_key_addresses(FILE *opt_file)
+{
+ const char *source, *address;
+ int i;
+
+ for (i = 0; (source = wpe_ai_note_at(i, &address)) != NULL; i++) {
+  const char *fields[] = {source, address};
+
+  if (strcmp(source, WPE_AI_VAR_OPENAI) == 0 || wpe_ai_key_file_lacks_address(source))
+   (void) wpe_optline_put_joined(&e_opt_w, opt_file, E_OPT_KEY_ADDRESS, fields, 2);
+ }
+}
+
 #ifdef WPE_AI_AGENT_HOST
 /**
  * e_opt_engine_word - The word an agent engine is saved as.
@@ -2229,6 +2253,9 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
  else if (WpeStrccmp("AIEndpoint", option) == 0) {
   free(e_ai_endpoint);
   e_ai_endpoint = WpeStrdup(value);
+  wpe_ai_loaded_endpoint_set(value);
+ } else if (WpeStrccmp("AIKeyAddress", option) == 0) {
+  wpe_ai_note_read(value);
  } else if (WpeStrccmp("AIModel", option) == 0) {
   free(e_ai_model);
   e_ai_model = WpeStrdup(value);
@@ -2335,6 +2362,7 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
     overrides it: a one-session override never lands in xwperc. */
  fprintf(opt_file, "AIBackend : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_BACKEND));
  e_opt_put_text(opt_file, "AIEndpoint", wpe_ai_cfg_str_to_save(WPE_AI_CFG_ENDPOINT));
+ e_opt_write_key_addresses(opt_file);
  e_opt_put_name(opt_file, "AIModel", wpe_ai_cfg_str_to_save(WPE_AI_CFG_MODEL));
  if (e_ai_model_fallback && *e_ai_model_fallback)
   e_opt_put_name(opt_file, "AIModelFallback", e_ai_model_fallback);

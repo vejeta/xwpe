@@ -15,6 +15,7 @@
 #include "we_path.h"  /* WPE_PATH_SIZE: the room a quoted path is sized from */
 #include "we_ai_http.h"
 #include "we_ai_usage.h"
+#include "we_ai_conn.h"      /* which key may go to which server */
 #include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
@@ -467,20 +468,22 @@ int         wpe_ai_provider_name_usable(const char *name);
 extern char *e_ai_key;        /* session OpenAI key from the dialog; NULL=use files */
 /* The address e_ai_key was typed for: it is sent to that server only (NULL: none was noted). */
 extern char *e_ai_key_for;
-/** wpe_ai_same_server - Do two addresses name one server: the same scheme, host and port? */
-int         wpe_ai_same_server(const char *a, const char *b);
-/** wpe_ai_saved_key_for - The stored key that may go to @endpoint under @provider: a named provider's own file,
- * only while the address is its profile's server; with no provider the unnamed file.  free it; NULL if none. */
+/** wpe_ai_saved_key_for - The key kept (variable or file, not one typed this session) that may go to @endpoint
+ * under @provider.  free it; NULL if none may. */
 char       *wpe_ai_saved_key_for(const char *provider, const char *endpoint);
+/** wpe_ai_note_ok - Ok in Options > AI: the address shown is the one OPENAI_API_KEY may go to from now on. */
+void        wpe_ai_note_ok(void);
 /** wpe_ai_provider_forget - Take the profile @name out of the list, as after a save of it that failed. */
 void        wpe_ai_provider_forget(const char *name);
-/* Persist an OpenAI key to <config folder>/openai-api-key[-<provider>] as a new
- * file readable by you alone, never through a link at that name.  0, or -1 with
- * @o saying why (no home folder, a link or another user's file in the way). */
-WPE_WRITE_RESULT int wpe_ai_write_openai_key(const char *provider, const char *key,
-                                             WpeWriteOutcome *o);
-/* Read the stored OpenAI key file for a provider (NULL => generic); NULL if none. */
-char       *wpe_ai_read_openai_key_file(const char *provider);
+/* Persist a key to <config folder>/openai-api-key[-<provider>] (or anthropic-api-key when @claude) with the
+ * server @address it is for, as a new file readable by you alone, never through a link at that name.  0, or -1
+ * with @o saying why (no home folder, a link or another user's file in the way). */
+WPE_WRITE_RESULT int wpe_ai_write_key(int claude, const char *provider, const char *key,
+                                      const char *address, WpeWriteOutcome *o);
+/* Read the stored key file for a provider (NULL => generic) or for Claude; NULL if none. */
+char       *wpe_ai_read_key_file(int claude, const char *provider);
+/** wpe_ai_key_file_lacks_address - Is there a key file @leaf that does not name its server itself? */
+int         wpe_ai_key_file_lacks_address(const char *leaf);
 int         wpe_ai_provider_count(void);
 const struct wpe_ai_provider *wpe_ai_provider_get(int i);
 const struct wpe_ai_provider *wpe_ai_provider_find(const char *name);
