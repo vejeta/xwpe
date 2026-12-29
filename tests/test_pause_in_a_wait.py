@@ -4008,6 +4008,7 @@ GO_INTERRUPTS = [("runtime.isAsyncSafePoint,runtime.doSigPreempt,runtime.sighand
                  ("runtime.sigtramp", "sigtramp"),
                  ("runtime.sigreturn", "sigreturn")]
 PREEMPTED_WORDS = "Paused in Go's own interrupt: the program may be past the line marked"
+HIDDEN_CALL_WORDS = "Paused in a call of the line marked: Go's own interrupt hides where"
 
 
 # @scenario SC-debug-172
@@ -4096,6 +4097,19 @@ def test_pause_during_a_step_that_met_gos_interrupt_says_the_line_is_not_exact(t
         assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
 
 
+# @scenario SC-debug-172
+def test_pause_where_dlv_lost_the_function_says_it_is_in_a_call_of_the_line(tmp_path):
+    """On the way into Go's handler dlv does not know the function it met: the
+    mark is on the line that called it, and the words say so."""
+    session, asked = _go_session(tmp_path, GO_SPINS, 1, XWPE_STUB_LOST_FUNCTION="1",
+                                 XWPE_STUB_PREEMPTED="runtime.sigtramp,runtime.sigreturn__sigaction")
+    with session as w:
+        _pause_in_the_step_over_spin(w)
+        assert wait_until(w, lambda: HIDDEN_CALL_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        assert w.mark_line() == GO_SPINS_CALL, _text(w)
+        assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
+
+
 # work() computes for good beside goroutines that do the same elsewhere, so a Pause stops whichever.
 GO_BESIDE = ("package main\n\nimport \"fmt\"\n\nfunc work() int {\n\tn := 0\n\tfor i := 0; i < 1<<62; i++ {\n"
              "\t\tn += i % 7\n\t\tn ^= i\n\t}\n\treturn n\n}\n\nfunc spin() {\n\tm := 0\n\tfor {\n\t\tm++\n\t}\n}\n\n"
@@ -4139,16 +4153,21 @@ def _go_beside(tmp_path, **more):
 # @scenario SC-debug-172
 def test_pause_during_a_finish_marks_the_goroutine_he_was_stepping(tmp_path):
     """Finish in work() while other goroutines compute, then Pause: the mark is
-    in work(), where he was, not in whichever goroutine dlv stopped."""
+    in work(), where he was, not in whichever goroutine dlv stopped.  Where dlv
+    lost the function it is on the line that called work(), and the row says so."""
     session, trace = _go_beside(tmp_path)
     with session as w:
         stop_after = _into_work(tmp_path, w, trace)
+
+        def marked():
+            return (w.mark_line() in GO_BESIDE_WORK_LINES
+                    or w.mark_line() == GO_BESIDE_CALL and HIDDEN_CALL_WORDS in _text(w))
+
         for _ in range(GO_BESIDE_ROUNDS):
             w.key(CTRL_G, "f", delay=0.5)
             assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="Finish runs"), _text(w)
             stop_after(PAUSE_STOP_S, CTRL_G, "i")
-            assert wait_until(w, lambda: w.mark_line() in GO_BESIDE_WORK_LINES, PAUSE_STOP_S,
-                              what="the mark in the goroutine he was stepping"), _text(w)
+            assert wait_until(w, marked, PAUSE_STOP_S, what="the mark in the goroutine he was stepping"), _text(w)
             assert OTHER_GOROUTINE_WORDS not in _text(w), _text(w)
 
 
