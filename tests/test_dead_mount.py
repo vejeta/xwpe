@@ -12,7 +12,6 @@ import shlex
 import signal
 import sys
 import termios
-import time
 
 import pytest
 
@@ -481,10 +480,10 @@ def _longest_key_ms(w, marks):
     typed, longest, said = "", 0.0, False
     for mark in marks:
         typed += mark
-        sent = time.monotonic()
+        sent = gui_owner.Stopwatch()
         w.key(mark, delay=0)
         assert wait_until(w, lambda: typed in _screen(w), END_DEADLINE_S, what=typed, turn_s=KEY_LOOK_S), _screen(w)
-        longest = max(longest, time.monotonic() - sent)
+        longest = max(longest, sent.took())
         said = said or AUTOSAVE_SAID in "\n".join(w.display(drain=KEY_LOOK_S))
     return longest * 1000, said
 
@@ -537,7 +536,7 @@ def test_keys_do_not_wait_for_an_autosave_on_a_dead_folder(tmp_path, monkeypatch
         print("longest key: live folder %.0f ms, dead folder %.0f ms" % (live, dead))
         assert dead < limit, "a key took %.0f ms (live folder %.0f ms)" % (dead, live)
         assert not said, "the sentence came again inside the pause:\n%s" % _screen(w)
-        time.sleep(PAST_FIRST_PAUSE_S)             # the next autosave asks again, and says nothing
+        w._read_for(PAST_FIRST_PAUSE_S, 0)         # the product's pause; the next autosave asks again
         _, said = _longest_key_ms(w, "qrst")
         assert not said, "the sentence came again after the pause:\n%s" % _screen(w)
         _hang_up(w, END_DEADLINE_S)
@@ -560,7 +559,7 @@ def test_the_autosave_copy_is_written_again_when_the_folder_answers(tmp_path, mo
         if ended_by == "the user's Save":
             _saves(w)                              # inside the pause: it asks
         else:
-            time.sleep(PAST_FIRST_PAUSE_S)
+            w._read_for(PAST_FIRST_PAUSE_S, 0)     # the product's pause, not to be stretched
         _clear_bottom_row(w)
         w.key("UV", delay=0.3)
         w.key("WX", delay=0.3)
