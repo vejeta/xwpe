@@ -32,6 +32,14 @@ Bugs fixed in 1.6.x:
 * When the editor is killed just after c made its commit, the next start says
   that the commit is in your branch and no longer asks you to review the run
   again.  Rows: tests/test_ai_revert_killed.py.
+* Pause pressed right after Run (or Go to cursor) stops the program where it starts,
+  with the line marked and "Paused" on the status row, under every debugger.  Before,
+  while the program was built or the debugger started, the key was lost ("No debug
+  session") and the program ran on to a breakpoint or for ever.  A Run that does not
+  compile, or that Esc ends, forgets the Pause.  Rows:
+  test_pause_in_one_write_with_the_run_that_starts_the_session_stops_at_the_start,
+  test_pause_in_one_write_with_go_to_cursor_stops_at_the_start,
+  test_a_pause_behind_a_run_that_does_not_compile_is_forgotten.
 * Python: Finish after a Pause that came inside a library's function leaves your own
   function, the one with the marked line.  Before, it now and then left only the
   library's function and stopped again inside yours.  Row:
