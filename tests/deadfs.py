@@ -8,10 +8,11 @@ or after SECONDS, and either end frees every caller, so a red row cannot leave a
 behind.  On SIGUSR1 to the server the mount is taken away (lazily), the folder is mounted
 anew at the same place and FLAGFILE is removed; what was asked of the old mount stays
 unanswered.  With "hold" in FLAGFILE the folder is slow instead of dead: requests are kept,
-and on SIGUSR2 FLAGFILE is removed and they are answered.  With DEADFS_OUTLIVES set the
+and on SIGUSR2 FLAGFILE is removed and they are answered.  With "slow S" in it each request
+is answered S seconds after it is taken up, as on a slow network.  With DEADFS_OUTLIVES set the
 server stays after the command has ended, up to SECONDS, for a child the command left
 writing."""
-import ctypes, errno, os, signal, stat, struct, sys
+import ctypes, errno, os, signal, stat, struct, sys, time
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -215,9 +216,12 @@ def answer_one():
         return
     if op != 26 and os.path.exists(flag):
         with open(flag) as fh:
-            if fh.read() == "hold":
-                held.append(req)                       # slow: answered when released
-        return                                         # dead: nobody answers
+            how = fh.read().split()
+        if how[:1] == ["hold"]:
+            held.append(req)                           # answered when released
+        if how[:1] != ["slow"]:
+            return                                     # dead: nobody answers
+        time.sleep(float(how[1]))
     reply(req)
 
 

@@ -57,9 +57,11 @@ typedef struct {
  FENSTER    *f;       /* the window whose text is written */
  const char *path;    /* the file a Save writes, NULL for any other write */
  int         kept;    /* the end was asked for and the text was kept, once */
+ int         noted;   /* a note for the next start says that this Save runs */
 } WriteEndWatch;
 static WriteEndWatch *write_end_watch;   /* the window write that runs now, or NULL */
 static void write_end_tick(void *arg);
+static void write_end_look(void);
 
 /** The permission bits a restore by rename would change for someone else. */
 #define WPE_WRITE_SHARED_BITS (S_IWGRP | S_IWOTH)
@@ -3645,6 +3647,7 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
  bk->result = BACKUP_NONE;
  bk->fd = -1;
  bk->held = 0;
+ write_end_look();                    /* each step is some calls, and each call can take a second */
  if (err != 0)
  {
   o->err = write_open_failure(path, aim, err, o);
@@ -3662,6 +3665,7 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
   bk->held = write_copy_is_held(&plan);
   bk->result = write_backup(path, &t->st, &plan, &bk->fd, o);
  }
+ write_end_look();
  if (write_backup_refuses_save(bk, o))
  {
   fclose(t->fp);
@@ -3678,6 +3682,7 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
   return(-1);
  }
  write_mode_before_data(t, s, aim);
+ write_end_look();
  write_test_emergency_hang(aim);
  write_test_emergency_slow(aim);
  return(0);
@@ -3815,6 +3820,7 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  again_err = errno;
  copy_id = (bk->held && bk->fd >= 0 ? fcntl(bk->fd, F_DUPFD_CLOEXEC, 0) : -1);
  err = write_source_put(&summed, t->fp, &written, &have_written, &final);
+ write_end_look();
  if (err == 0 && again >= 0)
   err = wpe_write_sync_before_bits(again, t->keep, t->durable);
  if (err != 0)
@@ -3858,7 +3864,10 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
    first (the copy is made whole under a temporary name and takes its name in one
    rename, so it is never short itself), a note says which Save is running, and then
    the Save goes on with what is left of the time.  A Save that ends takes the note
-   and its own copy away; one that is cut leaves both, and the next start says so. */
+   and its own copy away; one that is cut leaves both, and the next start says so.
+   On a slow network folder one call can take a second, and no look comes in time: a
+   folder that was slow to answer is written only after the copies were made
+   (write_ahead_of_slow), so there the end has nothing left to keep. */
 
 /** The folder below the state folder that holds the notes, and the longest note. */
 #define WRITE_CUT_SUB       "cut-saves"
@@ -3880,6 +3889,31 @@ void wpe_write_set_end_hooks(int (*asked)(void), void (*keep)(void))
  write_end_keep = keep;
 }
 
+/** A folder whose answer took this many milliseconds is slow: some twenty calls of a Save there
+    can be longer than the time the end has. */
+#define WRITE_SLOW_FOLDER_MS 100
+
+/** Who copies the text of the windows before a write goes to a slow folder (wpe_write_set_ahead_hook). */
+static void (*write_ahead)(const FENSTER *f, long ms);
+
+void wpe_write_set_ahead_hook(void (*ahead)(const FENSTER *f, long ms))
+{
+ write_ahead = ahead;
+}
+
+/**
+ * write_ahead_of_slow - The folder of @f answered after @ms milliseconds: if that is slow, have
+ * the text of every window copied before the write goes there.
+ *
+ * What the user gets: whatever the slow folder does next, and however the editor ends meanwhile,
+ * the unsaved text of all windows is on his own disk.
+ */
+static void write_ahead_of_slow(const FENSTER *f, long ms)
+{
+ if (ms >= WRITE_SLOW_FOLDER_MS && write_ahead != NULL)
+  (*write_ahead)(f, ms);
+}
+
 /**
  * write_cut_leaf - The name of this editor's note.
  * @leaf: receives the process number; @n: its size.
@@ -3892,16 +3926,15 @@ static int write_cut_leaf(char *leaf, size_t n)
 
 /**
  * write_cut_note_make - Leave the note that a Save is running that the end may cut.
- * @w: the watch of the Save.
+ * @w: the watch of the Save; @copy: the rescue copy of its window, "" for none.
  *
  * The note holds the file and its rescue copy ("" when none could be written) as two
  * strings, so a name with any byte but NUL is kept as it is.  It is the user's own
  * file in the state folder, private from its first byte.
  */
-static void write_cut_note_make(const WriteEndWatch *w)
+static void write_cut_note_make(WriteEndWatch *w, const char *copy)
 {
  char file[WPE_PATH_SIZE], leaf[WRITE_CUT_LEAF_MAX], bytes[WRITE_CUT_NOTE_MAX];
- const char *copy = w->f->copies.rescue_path;
  WpeWriteOutcome o;
  size_t a, b;
 
@@ -3913,6 +3946,7 @@ static void write_cut_note_make(const WriteEndWatch *w)
   return;
  memcpy(bytes, file, a);
  memcpy(bytes + a, copy, b);
+ w->noted = 1;
  if (wpe_write_own_bytes(WPE_OWN_STATE, WRITE_CUT_SUB, leaf, bytes, a + b, &o) != 0)
   return;                             /* no state folder: the end's own report still names the copy */
 }
@@ -3943,7 +3977,19 @@ static void write_end_notice(WriteEndWatch *w)
  if (write_end_keep != NULL)
   (*write_end_keep)();
  if (w->path != NULL)
-  write_cut_note_make(w);
+  write_cut_note_make(w, w->f->copies.rescue_path);
+}
+
+/**
+ * write_end_look - A window's write that is between two of its steps looks up for the end.
+ *
+ * What the user gets: on a folder where one call takes a second the text is kept after the call
+ * in which the end was asked for, not only once the rows are being written.
+ */
+static void write_end_look(void)
+{
+ if (write_end_watch != NULL)
+  write_end_notice(write_end_watch);
 }
 
 /**
@@ -3985,27 +4031,41 @@ static int write_end_watch_for(WriteEndWatch *w, const WriteSource *s, const cha
   return(0);
  w->f = s->f;
  w->path = (aim->kind == WRITE_AIM_SAVE ? path : NULL);
+ if (w->path != NULL && w->f->copies.ahead_path[0] != '\0')
+  write_cut_note_make(w, w->f->copies.ahead_path);
  return(1);
+}
+
+/** write_kept_copy_drop - The file holds the text: the copy @path of it, known as @id, goes. */
+static void write_kept_copy_drop(char *path, WpeFileIdentity *id)
+{
+ if (path[0] == '\0')
+  return;
+ wpe_write_copy_remove(path, id);
+ memset(id, 0, sizeof *id);
+ path[0] = '\0';
 }
 
 /**
  * write_end_watch_done - The write has returned.
  * @w: its watch; @o: its outcome.
  *
- * A Save that was written takes its rescue copy away, because its file holds the text; any
- * Save that returned has no note left, because the user was told how it ended.
+ * A Save that was written takes its rescue copies away, because its file holds the text; any
+ * Save that returned has no note left, because the user was told how it ended.  An end asked for
+ * in the last step is seen here: what the editor does after a Save can take long on a slow folder.
  */
 static void write_end_watch_done(WriteEndWatch *w, const WpeWriteOutcome *o)
 {
- if (!w->kept || w->path == NULL)
+ write_end_notice(w);
+ if (w->path == NULL)
   return;
- write_cut_note_drop();
- if (o->status == WPE_WRITE_WRITTEN && w->f->copies.rescue_path[0] != '\0')
- {
-  wpe_write_copy_remove(w->f->copies.rescue_path, &w->f->copies.rescue);
-  memset(&w->f->copies.rescue, 0, sizeof w->f->copies.rescue);
-  w->f->copies.rescue_path[0] = '\0';
- }
+ if (w->noted)
+  write_cut_note_drop();
+ if (o->status != WPE_WRITE_WRITTEN)
+  return;
+ if (w->kept)
+  write_kept_copy_drop(w->f->copies.rescue_path, &w->f->copies.rescue);
+ write_kept_copy_drop(w->f->copies.ahead_path, &w->f->copies.ahead);
 }
 
 /**
@@ -4197,7 +4257,20 @@ void wpe_write_rescue_note(const char *folder)
   return;                             /* the end's own report still names each copy */
 }
 
-/** write_folder_holds_a_file - Is there anything in @folder? */
+void wpe_write_rescue_undo(void)
+{
+ char sub[WRITE_RESCUE_SUB_MAX];
+
+ if (write_rescue_sub(sub, sizeof sub) != 0)
+  return;
+ wpe_write_own_remove(WPE_OWN_STATE, WRITE_RESCUE_NOTE_SUB, write_rescue_leaf);
+ wpe_write_own_remove_dir(WPE_OWN_STATE, WRITE_RESCUE_NOTE_SUB);
+ wpe_write_own_remove(WPE_OWN_STATE, sub, WPE_RESCUE_LIST);
+ wpe_write_own_remove_dir(WPE_OWN_STATE, sub);
+ write_rescue_leaf[0] = '\0';         /* the next copies take a folder that is theirs again */
+}
+
+/** write_folder_holds_a_file - Is there a copy in @folder, not only the list of them? */
 static int write_folder_holds_a_file(const char *folder)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER("the rescue copies of an ended editor");
@@ -4209,7 +4282,8 @@ static int write_folder_holds_a_file(const char *folder)
  if (dir == NULL)
   return(0);
  while (!holds && (de = readdir(dir)) != NULL)
-  holds = (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0);
+  holds = (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0 &&
+           strcmp(de->d_name, WPE_RESCUE_LIST) != 0);
  closedir(dir);
  return(holds);
 }
@@ -5402,14 +5476,39 @@ static int write_name_may_lead_away(const char *path)
  return(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
 }
 
-int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder, int ms),
-                            char *silent, size_t n)
+/** write_clock_ms - The monotonic clock in milliseconds. */
+static long write_clock_ms(void)
+{
+ struct timespec t;
+
+ if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
+  return(0);
+ return((long)t.tv_sec * 1000L + (long)(t.tv_nsec / 1000000L));
+}
+
+/** write_asked_ms - Ask @path; @took becomes the longest answer so far.  Return: what @answers says. */
+static int write_asked_ms(const char *path, int (*answers)(const char *folder, int ms), long *took)
+{
+ long asked = write_clock_ms(), ms;
+ int yes = (*answers)(path, WPE_FAR_ANSWER_MS);
+
+ ms = write_clock_ms() - asked;
+ if (ms > *took)
+  *took = ms;
+ return(yes);
+}
+
+/**
+ * write_window_unanswered - wpe_write_window_silent, the question alone.
+ * @took: receives how long the slowest answer took, in milliseconds.
+ */
+static int write_window_unanswered(const FENSTER *f, int (*answers)(const char *folder, int ms),
+                                   char *silent, size_t n, long *took)
 {
  char path[WPE_PATH_SIZE];
 
- if (answers == NULL || f->dirct == NULL || f->dirct[0] == '\0')
-  return(0);
- if (!(*answers)(f->dirct, WPE_FAR_ANSWER_MS))
+ *took = 0;
+ if (!write_asked_ms(f->dirct, answers, took))
  {
   if (wpe_path_copy(silent, n, f->dirct) != 0)
    silent[0] = '\0';
@@ -5417,11 +5516,26 @@ int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder,
  }
  /* The folder answers, so the name in it can be looked at; where it leads may still be silent. */
  if (wpe_path_join(path, sizeof path, f->dirct, f->datnam) != 0 || !write_name_may_lead_away(path) ||
-     (*answers)(path, WPE_FAR_ANSWER_MS))
+     write_asked_ms(path, answers, took))
   return(0);
  if (wpe_path_copy(silent, n, path) != 0)
   silent[0] = '\0';
  return(1);
+}
+
+int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder, int ms),
+                            char *silent, size_t n)
+{
+ long took;
+
+ if (answers == NULL || f->dirct == NULL || f->dirct[0] == '\0')
+  return(0);
+ if (write_window_unanswered(f, answers, silent, n, &took))
+  return(1);
+ write_ahead_of_slow(f, took);
+ if (took >= WRITE_SLOW_FOLDER_MS && write_end_asked != NULL && (*write_end_asked)() && write_end_keep != NULL)
+  (*write_end_keep)();             /* the end came during the question: before the write, not inside it */
+ return(0);
 }
 
 /**

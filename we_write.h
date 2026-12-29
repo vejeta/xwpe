@@ -413,6 +413,9 @@ typedef struct {
  WpeFileIdentity rescue;     /* the rescue copy the end wrote for this window, the one a Save
                                 that was running then (and finished) takes away again */
  char            rescue_path[WPE_PATH_SIZE]; /* where it is ("" when none was written) */
+ WpeFileIdentity ahead;      /* the copy made before a Save went to a slow folder; it goes when
+                                that Save is over */
+ char            ahead_path[WPE_PATH_SIZE]; /* where it is ("" when there is none) */
 } WpeWindowCopies;
 /* What the editor tells this owner about its end, so a Save that is still
    running when SIGTERM, SIGHUP or a lost display asks for it can keep the
@@ -420,6 +423,10 @@ typedef struct {
    was asked for, @keep writes every window with unsaved text to its rescue
    copy (and names each in window->copies.rescue_path).  Both NULL: none. */
 void wpe_write_set_end_hooks(int (*asked)(void), void (*keep)(void));
+/* Name who copies the unsaved text of every window, and of @f, to the state
+   folder before a write goes to a folder that took @ms milliseconds to answer
+   (and names each copy in window->copies.ahead_path).  NULL: nobody. */
+void wpe_write_set_ahead_hook(void (*ahead)(const struct FNST *f, long ms));
 /* A Save that the end of the editor cut leaves a note in the state folder.
    The next start takes each note (one call, one note, removed as it is
    taken) and says it: @file is the file the Save was writing, @copy the rescue
@@ -458,6 +465,8 @@ int wpe_write_rescue_sentence(char *out, size_t n, const char *folder);
 #define WPE_RESCUE_LIST "where-from.txt"
 void wpe_write_rescue_list(const char *text, size_t len);
 void wpe_write_rescue_private(const char *path);
+/* No copy is left in that folder: it goes, with its list and its note. */
+void wpe_write_rescue_undo(void);
 void wpe_write_copies_forget(WpeWindowCopies *c);
 /* Remove a copy when its window closes: only the file with identity @own (the
    one this window wrote or read this session), and only while it is still a

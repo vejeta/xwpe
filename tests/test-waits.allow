@@ -62,6 +62,8 @@
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11
+# The slowness of the slow folder itself (the server's pause before an answer), no wait of a row.
+tests/deadfs.py WS=3
 tests/frames_compare.py WS=1
 tests/harness/job_cut.py WS=5
 tests/net_probe.py WS=4

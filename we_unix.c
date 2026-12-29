@@ -2068,6 +2068,10 @@ static void e_err_save_note(const char *shown, int saved, const char *copy)
    folder, waiting for the state folder, or done. */
 enum { E_ESV_NONE, E_ESV_PENDING, E_ESV_NEEDS_STATE, E_ESV_DONE };
 
+/* A folder heard this much later than the state folder is slow: its window's
+   copy goes to the state folder. */
+#define E_ESV_LATE_MS 250L
+
 /* The folders the end asks about, and where it keeps the copies that cannot
    stand beside their files. */
 static struct {
@@ -2077,6 +2081,7 @@ static struct {
  char state[WPE_PATH_SIZE];
  int state_at;               /* its place in folder, -1 when it has none */
  int state_answers;          /* the state folder was asked, and answered */
+ long heard_at;              /* with the state folder heard, when the end began to wait for the others; else 0 */
  long asked_until;           /* when the wait for the folders is over, 0 once it is */
  char window[MAXEDT + 1];    /* E_ESV_..., each window */
  char shown[MAXEDT + 1][WPE_PATH_SIZE];   /* the file the report names for it */
@@ -2122,19 +2127,17 @@ static int e_err_save_stem(const char *name)
 }
 
 /**
- * e_err_save_in_state - Write a window's rescue copy in this editor's folder
- * below the state folder, because its own folder is silent or refused it.
- * @f: the window; @shown: receives the copy's name when it was written; @n: its
- * size.
+ * e_err_save_new_in_state - Write a window's text to a new copy in this
+ * editor's folder below the state folder, and add it to the list.
+ * @f: the window; @o: receives the outcome, its path the copy's.
  * Return: 0 when written, -1 when not.
  */
-static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
+static int e_err_save_new_in_state(FENSTER *f, WpeWriteOutcome *o)
 {
  char name[WPE_NAME_SIZE], path[WPE_PATH_SIZE];
- WpeWriteOutcome o;
  int fit, k;
 
- if (!e_esv_far.state_answers || (e_esv_far.dir.path[0] == '\0' && wpe_write_rescue_dir(&e_esv_far.dir) != 0))
+ if (e_esv_far.dir.path[0] == '\0' && wpe_write_rescue_dir(&e_esv_far.dir) != 0)
   return(-1);
  for (k = 1; k <= E_COPY_NAMES_MAX; k++)
  {
@@ -2144,19 +2147,62 @@ static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
                 : WPE_FMT_WHOLE(name, "%.*s%s.%d", stem, f->datnam, E_ESV_SUFFIX, k));
   if (fit != WPE_FMT_OK || wpe_path_join(path, sizeof path, e_esv_far.dir.path, name) != 0)
    return(-1);
-  if (wpe_write_copy_new(f, path, &o) == 0)
+  if (wpe_write_copy_new(f, path, o) == 0)
   {
-   wpe_write_rescue_private(o.path);
-   e_err_save_remember(f, &o);
+   wpe_write_rescue_private(o->path);
    e_err_save_list(name, f->dirct);
    e_esv_far.used = 1;
-   (void)wpe_fmt_shown(shown, n, "%s", o.path);
    return(0);
   }
-  if (!o.planted)
+  if (!o->planted)
    return(-1);
  }
  return(-1);
+}
+
+/**
+ * e_err_save_over_ahead - Write a window's text over the copy made of it
+ * before its Save went to a slow folder.
+ * @f: the window; @o: receives the outcome.
+ * Return: 0 when written, -1 when it has no such copy or it could not be.
+ *
+ * What the user gets: one copy of the window's text, under one name.
+ */
+static int e_err_save_over_ahead(FENSTER *f, WpeWriteOutcome *o)
+{
+ const char *name = strrchr(f->copies.ahead_path, '/');
+
+ if (name == NULL || wpe_write_copy_over(f, f->copies.ahead_path, &f->copies.ahead, o) != 0)
+  return(-1);
+ f->copies.ahead_path[0] = '\0';    /* it is the rescue copy now */
+ e_err_save_list(name + 1, f->dirct);
+ e_esv_far.used = 1;
+ return(0);
+}
+
+/**
+ * e_err_save_in_state - Write a window's rescue copy in this editor's folder
+ * below the state folder, because its own folder is silent, slow or refused it.
+ * @f: the window; @shown: receives the copy's name when it was written; @n: its
+ * size.
+ * Return: 0 when written, -1 when not.
+ */
+static int e_err_save_in_state(FENSTER *f, char *shown, size_t n)
+{
+ WpeWriteOutcome o;
+
+ if (!e_esv_far.state_answers)
+ {
+  if (f->copies.ahead_path[0] == '\0')
+   return(-1);
+  (void)wpe_fmt_shown(shown, n, "%s", f->copies.ahead_path);   /* it stands there since before the Save */
+  return(0);
+ }
+ if (e_err_save_over_ahead(f, &o) != 0 && e_err_save_new_in_state(f, &o) != 0)
+  return(-1);
+ e_err_save_remember(f, &o);
+ (void)wpe_fmt_shown(shown, n, "%s", o.path);
+ return(0);
 }
 
 /** e_err_save_keep - A second signal waits: for what is left of the question, and for the next copy. */
@@ -2212,6 +2258,19 @@ static int e_err_save_answered(const FENSTER *f)
 }
 
 /**
+ * e_err_save_heard_late - Are the folders that answer now slow ones?
+ *
+ * What the user gets: a copy is some twenty calls, so beside a file on a slow
+ * network it takes longer than the end may have; the state folder takes it at
+ * once.  Measured against the state folder, so on a machine that is slow as a
+ * whole the copies stay beside their files.
+ */
+static int e_err_save_heard_late(void)
+{
+ return(e_esv_far.heard_at != 0 && wpe_end_clock_ms() - e_esv_far.heard_at >= E_ESV_LATE_MS);
+}
+
+/**
  * e_err_save_heard - Write every copy that waits for nothing more, as the
  * folders answer: a window of a folder that lives is kept at once, whatever
  * stands before it, and the state folder is waited for only when a copy goes
@@ -2220,14 +2279,20 @@ static int e_err_save_answered(const FENSTER *f)
 static int e_err_save_heard(void *data)
 {
  ECNT *cn = data;
- int i, waiting = 0;
+ int i, waiting = 0, late = e_err_save_heard_late();
 
  e_esv_far.state_answers = (e_esv_far.state_at >= 0 && e_esv_far.answered[e_esv_far.state_at]);
  wpe_end_keep(WPE_END_COPY_MS);     /* a copy that hangs is not the question */
  for (i = 0; i <= cn->mxedt; i++)
-  if (e_esv_far.window[i] == E_ESV_PENDING && e_err_save_answered(cn->f[i]) &&
-      !e_err_save_copy_unheard(cn->f[i]))
+ {
+  if (e_esv_far.window[i] != E_ESV_PENDING || !e_err_save_answered(cn->f[i]) ||
+      e_err_save_copy_unheard(cn->f[i]))
+   continue;
+  if (late)
+   e_esv_far.window[i] = E_ESV_NEEDS_STATE;
+  else
    e_err_save_beside(cn->f[i], i);
+ }
  for (i = 0; i <= cn->mxedt; i++)
  {
   if (e_esv_far.window[i] == E_ESV_NEEDS_STATE && e_esv_far.state_answers)
@@ -2235,6 +2300,8 @@ static int e_err_save_heard(void *data)
   waiting |= (e_esv_far.window[i] == E_ESV_PENDING || e_esv_far.window[i] == E_ESV_NEEDS_STATE);
  }
  e_err_save_keep();                 /* back to waiting for the folders */
+ if (e_esv_far.state_answers)
+  e_esv_far.heard_at = wpe_end_clock_ms();
  return(waiting);
 }
 
@@ -2266,6 +2333,145 @@ static void e_err_save_say_where(void)
  wpe_write_rescue_note(e_esv_far.dir.path);
 }
 
+/* --- the copies ahead of a Save to a slow folder --- */
+
+static char e_esv_slow_folder[WPE_PATH_SIZE];  /* the folder that was slow, while copies ahead of it stand; else "" */
+
+/** e_err_save_was_slow - Is @f a window of the slow folder the copies were made for? */
+static int e_err_save_was_slow(const FENSTER *f)
+{
+ return(e_esv_slow_folder[0] != '\0' && f->copies.ahead_path[0] != '\0' &&
+        strcmp(f->dirct, e_esv_slow_folder) == 0);
+}
+
+/** e_err_save_one_ahead - Copy window @i to the state folder.  The end's report can name it from here on. */
+static void e_err_save_one_ahead(FENSTER *f, int i)
+{
+ WpeWriteOutcome o;
+
+ if (e_err_save_new_in_state(f, &o) != 0)
+  return;
+ f->copies.ahead = o.written;
+ if (WPE_FMT_WHOLE(f->copies.ahead_path, "%s", o.path) != WPE_FMT_OK)
+  f->copies.ahead_path[0] = '\0';
+ (void)WPE_FMT_SHOWN(e_esv_far.shown[i], "%s", o.path);
+}
+
+/**
+ * e_err_save_ahead - Before a write goes to a slow folder: copy the text of
+ * every window with unsaved changes, and of @saving, to the state folder.
+ * @saving: the window that is written; @ms: how long its folder took to answer.
+ *
+ * What the user gets: every text is on his own disk before the editor goes into
+ * a folder it may not come back from in time.  The list and the note for the
+ * next start are there too, so nothing is left for the end to do.  The state
+ * folder has to be at least twice as quick; with a home folder as slow as the
+ * other each Save would only take twice as long.
+ */
+void e_err_save_ahead(const FENSTER *saving, long ms)
+{
+ ECNT *cn = WpeEditor;
+ int i;
+
+ if (cn == NULL || e_esv_started || e_esv_running || e_esv_slow_folder[0] != '\0')
+  return;
+ e_esv_running = 1;                 /* no box, and an end asked for now waits these few milliseconds */
+ if (wpe_write_state_path(e_esv_far.state, sizeof e_esv_far.state) == 0 &&
+     wpe_far_answers(e_esv_far.state, (int)(ms / 2)) &&
+     wpe_path_copy(e_esv_slow_folder, sizeof e_esv_slow_folder, saving->dirct) == 0)
+ {
+  for (i = 0; i <= cn->mxedt; i++)
+   if (e_err_save_wanted(cn->f[i]) || cn->f[i] == saving)
+    e_err_save_one_ahead(cn->f[i], i);
+  e_err_save_say_where();
+ }
+ e_esv_running = 0;
+}
+
+/** e_err_save_list_again - The list of the copies in the state folder starts anew. */
+static void e_err_save_list_again(void)
+{
+ e_esv_far.used = 0;
+ e_esv_far.listed = 0;
+ e_esv_far.list[0] = '\0';
+}
+
+/** e_err_save_ahead_remove - The copy made ahead of window @f goes. */
+static void e_err_save_ahead_remove(FENSTER *f)
+{
+ if (f->copies.ahead_path[0] == '\0')
+  return;
+ wpe_write_copy_remove(f->copies.ahead_path, &f->copies.ahead);
+ f->copies.ahead_path[0] = '\0';
+}
+
+/** e_err_save_folder_undo - No copy stands in the state folder any more: this editor's folder there goes. */
+static void e_err_save_folder_undo(void)
+{
+ e_err_save_list_again();
+ wpe_write_rescue_undo();
+ e_esv_far.dir.path[0] = '\0';
+}
+
+/**
+ * e_err_save_ahead_drop - The slow write is over and the user goes on: the
+ * copies made ahead of it go.
+ *
+ * What the user gets: no copy of a text he still has in front of him is offered
+ * at a later start.
+ */
+static void e_err_save_ahead_drop(void)
+{
+ int i;
+
+ if (e_esv_slow_folder[0] == '\0' || e_esv_started)
+  return;
+ e_esv_slow_folder[0] = '\0';
+ for (i = 0; i <= WpeEditor->mxedt; i++)
+  e_err_save_ahead_remove(WpeEditor->f[i]);
+ e_err_save_folder_undo();
+}
+
+/**
+ * e_err_save_ahead_settle - The end has written its copies: one made ahead stays
+ * only where it is the window's copy.
+ * @cn: the desktop.
+ *
+ * What the user gets: each text once, beside its file when its folder is quick.
+ * Nothing is touched in a state folder that has gone silent since.
+ */
+static void e_err_save_ahead_settle(ECNT *cn)
+{
+ int i;
+
+ if (e_esv_slow_folder[0] == '\0' || (e_esv_far.state_at >= 0 && !e_esv_far.state_answers))
+  return;
+ e_esv_slow_folder[0] = '\0';
+ for (i = 0; i <= cn->mxedt; i++)
+  e_err_save_ahead_remove(cn->f[i]);
+ if (!e_esv_far.used)
+  e_err_save_folder_undo();
+}
+
+/**
+ * e_err_save_ahead_report_from_handler - Name the copies made ahead, when the
+ * editor is ended inside the slow write.  Only async-signal-safe calls.
+ */
+static void e_err_save_ahead_report_from_handler(void)
+{
+ int i;
+
+ if (e_esv_slow_folder[0] == '\0' || e_esv_started)
+  return;
+ for (i = 0; i <= WpeEditor->mxedt; i++)
+  if (WpeEditor->f[i]->copies.ahead_path[0] != '\0')
+  {
+   wpe_write_to_from_handler(STDOUT_FILENO, "File ");
+   wpe_write_to_from_handler(STDOUT_FILENO, e_esv_far.shown[i]);
+   wpe_write_to_from_handler(STDOUT_FILENO, " saved!\n");
+  }
+}
+
 /**
  * e_err_save_ask - Ask every folder the copies could go to, all at once: the
  * windows' and the state folder.  One wait, however many of them are dead, and
@@ -2274,17 +2480,21 @@ static void e_err_save_say_where(void)
  */
 static void e_err_save_ask(ECNT *cn)
 {
- int i;
+ int i, wanted = 0;
 
  e_esv_far.state_at = -1;
  for (i = 0; i <= cn->mxedt; i++)
   if (e_esv_far.window[i] == E_ESV_PENDING)
   {
+   wanted = 1;
    cn->f[i]->copies.rescue_path[0] = '\0';
    (void)WPE_FMT_SHOWN(e_esv_far.shown[i], "%s", cn->f[i]->datnam);
-   (void)e_err_save_folder_nr(cn->f[i]->dirct);
+   if (e_err_save_was_slow(cn->f[i]))
+    e_esv_far.window[i] = E_ESV_NEEDS_STATE;       /* its folder was slow a moment ago: not asked again */
+   else
+    (void)e_err_save_folder_nr(cn->f[i]->dirct);
   }
- if (e_esv_far.folders == 0)
+ if (!wanted)
   return;
  if (wpe_write_state_path(e_esv_far.state, sizeof e_esv_far.state) == 0)
   e_esv_far.state_at = e_err_save_folder_nr(e_esv_far.state);
@@ -2308,10 +2518,12 @@ void e_err_save()
   return;
  e_esv_started = 1;
  e_esv_running = 1;
+ e_err_save_list_again();           /* the copies made ahead are listed again when they stay */
  for (i = 0; i <= cn->mxedt; i++)
   e_esv_far.window[i] = (e_err_save_wanted(cn->f[i]) ? E_ESV_PENDING : E_ESV_NONE);
  e_err_save_ask(cn);
  e_err_save_the_rest(cn);
+ e_err_save_ahead_settle(cn);
  e_err_save_say_where();
  wpe_end_keep(0);
  e_esv_running = 0;
@@ -2356,6 +2568,7 @@ static void e_err_save_report_from_handler(void)
 
  if (e_esv_reported || (wpe_main_pid != 0 && getpid() != wpe_main_pid))
   return;
+ e_err_save_ahead_report_from_handler();
  for (i = 0; i < e_esv_results; i++)
  {
   wpe_write_to_from_handler(STDOUT_FILENO, "File ");      /* where the usual end names them */
@@ -2671,12 +2884,15 @@ static void wpe_end_on_wake(int fd, void *data)
  * windows saved, before the next key is taken, even while many keys wait (a fast typist, a paste, a
  * key held down).  The end used to be served only when no key was left to read, so a run of keys
  * that took more than the end's five seconds to apply ended the editor with no .ESV file.
- * Does not return when the end was asked for and has not begun; otherwise does nothing.
+ * Does not return when the end was asked for and has not begun; otherwise only the copies made
+ * ahead of a Save to a slow folder go, because the editor is back from it.
  */
 void wpe_end_serve(void)
 {
  int sig = wpe_end_signal;
 
+ if (sig == WPE_END_NONE)
+  e_err_save_ahead_drop();
  if (sig == WPE_END_NONE || e_exit_started)
   return;
  if (g_bracketed_paste)
