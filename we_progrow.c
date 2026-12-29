@@ -263,13 +263,44 @@ static int progrow_finish_row(BUFFER *b, int *dirty)
  * progrow_erase_char - Backspace: take one whole character off the line.
  *
  * What the user gets: a program that erases with backspace removes what one
- * cell of a terminal held: a whole character, with its accents.
+ * cell of a terminal held: a whole character, with its accents.  A letter of
+ * two cells takes two backspaces, as programs write them, so its first one
+ * leaves a blank in the cell that is still there and the letter before it is
+ * not taken.
  */
 static void progrow_erase_char(void)
 {
- if (g_progrow.len > 0)
-  g_progrow.len = e_utf8_cluster_before((const unsigned char *)g_progrow.text,
-                                        g_progrow.len, g_progrow.len);
+ const unsigned char *text = (const unsigned char *)g_progrow.text;
+ EUtf8Cluster letter;
+ int start;
+
+ if (g_progrow.len <= 0)
+  return;
+ start = e_utf8_cluster_before(text, g_progrow.len, g_progrow.len);
+ e_utf8_cluster_at(text + start, g_progrow.len - start, &letter);
+ g_progrow.len = start;
+ if (letter.cols == E_CLUSTER_WIDE_COLS)
+  g_progrow.text[g_progrow.len++] = ' ';
+}
+
+/**
+ * progrow_column - The column the line ends at, as the screen shows it.
+ *
+ * What the user gets: the columns of a table a program prints with tabs line
+ * up also behind words with accents or wide letters.
+ */
+static int progrow_column(void)
+{
+ const unsigned char *text = (const unsigned char *)g_progrow.text;
+ EUtf8Cluster letter;
+ int at = 0, col = 0;
+
+ while (at < g_progrow.len)
+ {
+  at += e_utf8_cluster_at(text + at, g_progrow.len - at, &letter);
+  col += letter.cols;
+ }
+ return(col);
 }
 
 /**
@@ -486,7 +517,7 @@ static int progrow_skip_escape(unsigned char c)
  */
 static int progrow_tab_room(const BUFFER *b)
 {
- int stop = PROGROW_TAB_STOP - (g_progrow.len % PROGROW_TAB_STOP);
+ int stop = PROGROW_TAB_STOP - (progrow_column() % PROGROW_TAB_STOP);
  int room = progrow_limit(b) - g_progrow.len;
 
  if (room < 0)

@@ -297,6 +297,45 @@ static void test_a_backspace_takes_a_letter_with_its_accent(void)
  free_buffer(b);
 }
 
+/* A letter of two cells is erased with two backspaces, as readline writes
+   them, and the letter before it stays. */
+static void test_two_backspaces_take_a_wide_letter_only(void)
+{
+ BUFFER *b = fresh_messages();
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "a\xe4\xb8\xad\b\b  \b\bx\n");
+ chk_row("two cells back over the wide letter", b, 0, "ax");
+ prog(b, "a\xe4\xb8\xad\bx\n");
+ chk_row("one cell back leaves the other blank", b, 1, "a x");
+ free_buffer(b);
+}
+
+/* An accent that comes in a write of its own joins its letter. */
+static void test_an_accent_in_a_second_write_joins_its_letter(void)
+{
+ BUFFER *b = fresh_messages();
+
+ prog(b, "ae");
+ prog(b, "\xcc\x81");
+ prog(b, "x\n");
+ chk_row("the letter, its accent and the next letter", b, 0, "ae\xcc\x81x");
+ free_buffer(b);
+}
+
+/* A tab goes to the next multiple of eight of the columns shown. */
+static void test_a_tab_counts_the_columns_shown(void)
+{
+ BUFFER *b = fresh_messages();
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "caf\xc3\xa9\tx\ncafe\xcc\x81\tx\n\xe4\xb8\xad\tx\n");
+ chk_row("an accented letter", b, 0, "caf\xc3\xa9    x");
+ chk_row("a letter and its accent", b, 1, "cafe\xcc\x81    x");
+ chk_row("a wide letter", b, 2, "\xe4\xb8\xad      x");
+ free_buffer(b);
+}
+
 /* A tab is the spaces to the next multiple of eight, so two words it
    separated stay apart and a table's columns line up. */
 static void test_a_tab_is_spaces_to_the_next_stop(void)
@@ -582,6 +621,9 @@ int main(void)
  test_a_tab_at_the_row_edge_fills_the_row_and_stops();
  test_an_escape_sequence_shows_nothing();
  test_a_backspace_takes_a_letter_with_its_accent();
+ test_two_backspaces_take_a_wide_letter_only();
+ test_an_accent_in_a_second_write_joins_its_letter();
+ test_a_tab_counts_the_columns_shown();
  test_a_lone_escape_takes_no_text();
  test_a_title_and_a_charset_switch_show_nothing();
  test_other_control_bytes_show_nothing();
