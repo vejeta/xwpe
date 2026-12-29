@@ -106,7 +106,7 @@ class Run:
         self.s.key(self.launch)
         self.s._drain(0.4)
         self.s.key("do it")
-        self.s.key("\r", delay=0.3)
+        self.s.key_at_his_pace("\r", pace=0.1)     # a scaled wait here would let the question's second go by
 
     def answers(self):
         p = self.ws / "answers.txt"

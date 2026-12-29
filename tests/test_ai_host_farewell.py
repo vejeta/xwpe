@@ -285,8 +285,8 @@ def test_a_key_typed_while_the_editor_waits_for_the_engine_ends_nothing(tmp_path
     os.mkfifo(side / "go")
     with session as s:
         _start(s, tmp_path / "ai.trace", side, True)
-        s.key(QUIT, delay=0.4)
-        s.key("z", delay=0.2)
+        s.key_at_his_pace(QUIT, pace=0.4)       # the editor waits for the engine by the real clock
+        s.key_at_his_pace("z", pace=0.2)
         assert wait_until(s, lambda: _release(side / "go"), 5, what="the engine at its last file")
         assert s.ended_within(30) is not None, "\n".join(s.display())
     assert (tmp_path / "ws" / "late.txt").exists(), "the engine was gone before it wrote"

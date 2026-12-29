@@ -672,7 +672,9 @@ def test_a_path_without_git_still_starts_the_command(tmp_path, home):
     assert "no-git" in run.report["run"]["command -v git || echo no-git"][1], run.report["run"]
 
 
-# Commands that fail, or not, without changing the repository: the exit code, and nothing about read-only.
+# Commands that fail, or not, without changing the repository: the exit code (every one git's versions
+# give), and nothing about read-only.
+STASH_LIST_OF_NO_REF = (1, 128)
 QUIET = {
     "git log -p | head -1": 0,
     "git grep -q no-such-word": 1,
@@ -681,7 +683,7 @@ QUIET = {
     "git check-ignore -q t.c": 1,
     "git comit": 1,
     "git stash list": 0,
-    "git stash list no-such-ref": 1,
+    "git stash list no-such-ref": STASH_LIST_OF_NO_REF,
     "git stash show 9": 128,
     "git -c branch.sort=nonsense branch": 128,
     "git branch --contains no-such-ref": 129,
@@ -716,7 +718,8 @@ def test_the_read_only_sentence_is_said_only_for_a_change_that_failed(tmp_path, 
     assert run.report, "the hosted command never ran:\n" + run.pane
     for command, expected in QUIET.items():
         rc, said = run.report["run"][command]
-        assert rc == expected and READ_ONLY_SAID not in said, "%s: %s %s" % (command, rc, said)
+        given = expected if isinstance(expected, tuple) else (expected,)
+        assert rc in given and READ_ONLY_SAID not in said, "%s: %s %s" % (command, rc, said)
     for command, expected in list(SPOKEN.items()) + [(elsewhere, 128)]:
         rc, said = run.report["run"][command]
         assert rc == expected and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
