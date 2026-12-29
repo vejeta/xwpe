@@ -2106,6 +2106,9 @@ int e_message_default_no(char *str, FENSTER *f)
 #define E_STARTCMD_FOLDER_FMT   "Folder: %s"
 #define E_STARTCMD_PAGE_FMT     "Page %d of %d"
 #define E_STARTCMD_PAGE_SHORT_FMT "%d/%d"
+/* What a page before the last one adds: where Run it comes. */
+#define E_STARTCMD_PAGE_RUN_FMT   "Page %d of %d: Run it comes on the last page"
+#define E_STARTCMD_PAGE_RUN_SHORT_FMT "%d/%d: Run it on page %d"
 #define E_STARTCMD_PAGE_SPACE   2    /* columns between those words and a button */
 #define E_STARTCMD_BOX_MAX_W   76   /* the widest the box gets            */
 #define E_STARTCMD_CUT         "Run it is not offered: the screen is too small to show what it runs."
@@ -2610,10 +2613,37 @@ static void e_startcmd_add_page_words(W_OPTSTR *o, int y, char *line, int room)
 }
 
 /**
+ * e_startcmd_page_words - What the page row says.
+ * @line/@n: receive the words; @s: the drawing; @room: the cells they have.
+ *
+ * What the user gets: a page before the one with Run it says where Run it
+ * comes, so he does not look for a button that is not there yet; where that
+ * has no room, the page's number alone.  A question that offers no Run it
+ * promises none.
+ */
+static void e_startcmd_page_words(char *line, size_t n, const e_startcmd_sheet *s, int room)
+{
+ int page = s->page + 1;
+
+ if (s->run_ok && page < s->pages)
+ {
+  wpe_fmt_shown(line, n, E_STARTCMD_PAGE_RUN_FMT, page, s->pages);
+  if ((int)strlen(line) <= room)
+   return;
+  wpe_fmt_shown(line, n, E_STARTCMD_PAGE_RUN_SHORT_FMT, page, s->pages, s->pages);
+  if ((int)strlen(line) <= room)
+   return;
+ }
+ wpe_fmt_shown(line, n, E_STARTCMD_PAGE_FMT, page, s->pages);
+ if ((int)strlen(line) > room)
+  wpe_fmt_shown(line, n, E_STARTCMD_PAGE_SHORT_FMT, page, s->pages);
+}
+
+/**
  * e_startcmd_add_page_row - The row that says which page this is, with the buttons that turn it.
  *
  * What the user gets: the buttons are whole on every screen; where the words
- * have no room beside them the page is said in fewer letters ("2/5"), and is
+ * have no room beside them they are said in fewer letters ("2/5"), and are
  * left out rather than covered.
  */
 static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *s)
@@ -2625,9 +2655,8 @@ static void e_startcmd_add_page_row(W_OPTSTR *o, int y, const e_startcmd_sheet *
   room = back_x - E_STARTCMD_PAGE_SPACE - E_STARTCMD_MARGIN;
  else
   room = next_x - E_STARTCMD_PAGE_SPACE - E_STARTCMD_MARGIN;
- WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_FMT, s->page + 1, s->pages);
- if ((int)strlen(line) > room)
-  WPE_FMT_SHOWN(line, E_STARTCMD_PAGE_SHORT_FMT, s->page + 1, s->pages);
+ e_startcmd_page_words(line, sizeof line, s, room);
+ wpe_ui_trace("startcmd page words %s", line);
  e_startcmd_add_page_words(o, y, line, room);
  if (s->page > 0)
   e_add_bttstr(back_x, y, 0, E_STARTCMD_BACK_KEY, "Back", NULL, o);
