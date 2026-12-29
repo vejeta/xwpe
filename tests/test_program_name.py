@@ -25,6 +25,7 @@ import pytest
 import procinfo
 from host_tools import needs
 import deep_folder
+from test_start_question_low import _read as box_rows_joined
 from wpe_driver import (ALT, COMPILER_LINE_TAIL, WpeSession, cols_for,
                         wait_until)
 
@@ -1052,7 +1053,8 @@ def test_a_debug_adapter_asks_before_loading_a_program_a_folder_placed_outside(t
         _intact(s, "Esc on the adapter's box")
     assert "startplan judge debug-compile/Rust 4" in d.traced(), d.traced()
     assert d.binary_arg() == os.path.realpath(str(elsewhere / "a.dbg")), d.args()
-    assert str(elsewhere) in shown or "a.dbg" in shown, shown
+    loaded = os.path.realpath(str(elsewhere / "a.dbg"))   # the box wraps a long one with a mark at its edge
+    assert loaded.replace(" ", "") in box_rows_joined(shown), shown
     assert not _adapter_asked(d), "the adapter ran after Esc"
 
 
