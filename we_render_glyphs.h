@@ -164,15 +164,16 @@ static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
 /**
  * wpe_glyph_fit_cells - Bring the ink of the character in @layout into the
  * width of its cells.
- * @cr: the target, its origin at the top left of the cell; the change is
- * made on its matrix, for the caller to save and restore.
+ * @place: where the layout is drawn, its origin at the top left of the cell;
+ * the move and the size are put into it.
  *
  * Ink wider than the cells is made smaller, on the same line of writing as
  * the letters beside it; ink that only stands to one side is moved in.  A
  * letter with accents is not asked here: its accents may reach out while the
  * letter itself has the right size.
  */
-static void wpe_glyph_fit_cells(cairo_t *cr, PangoLayout *layout, int cells_px)
+static void wpe_glyph_fit_cells(cairo_matrix_t *place, PangoLayout *layout,
+                                int cells_px)
 {
  PangoRectangle ink;
  double scale, baseline;
@@ -182,13 +183,14 @@ static void wpe_glyph_fit_cells(cairo_t *cr, PangoLayout *layout, int cells_px)
   return;
  if (ink.width <= cells_px)
  {
-  cairo_translate(cr, ink.x < 0 ? -ink.x : cells_px - ink.width - ink.x, 0);
+  place->x0 += ink.x < 0 ? -ink.x : cells_px - ink.width - ink.x;
   return;
  }
  scale = (double)cells_px / ink.width;
  baseline = (double)pango_layout_get_baseline(layout) / PANGO_SCALE;
- cairo_translate(cr, -ink.x * scale, baseline * (1.0 - scale));
- cairo_scale(cr, scale, scale);
+ place->xx = place->yy = scale;
+ place->x0 -= ink.x * scale;
+ place->y0 += baseline * (1.0 - scale);
 }
 
 /**
@@ -209,6 +211,7 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
                                int cells_px, int cell_h, const char *utf8,
                                int u8len)
 {
+ cairo_matrix_t place = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
  EUtf8Cluster c;
  int shift;
 
@@ -224,10 +227,11 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
  cairo_save(cr);
  cairo_rectangle(cr, x, y, cells_px, cell_h);
  cairo_clip(cr);
- cairo_translate(cr, x + shift, y);
+ place.x0 = x + shift;
+ place.y0 = y;
  if (c.nmarks == 0 || e_utf8_is_pictographic(c.base))
-  wpe_glyph_fit_cells(cr, layout, cells_px);
- cairo_move_to(cr, 0, 0);
+  wpe_glyph_fit_cells(&place, layout, cells_px);
+ cairo_transform(cr, &place);      /* the clip left no path: drawn from 0, 0 */
  pango_cairo_show_layout(cr, layout);
  cairo_restore(cr);
  return x + shift;

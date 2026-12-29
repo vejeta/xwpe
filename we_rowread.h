@@ -145,15 +145,14 @@ typedef struct WpeRowPlace { int from, to; } WpeRowPlace;
  */
 static inline WpeRowPlace wpe_row_place_at(const BUFFER *b, int y, int x)
 {
- int len;
- const unsigned char *row = wpe_row_bytes(b, y, &len);
+ int len = wpe_row_len(b, y);
  WpeRowPlace p = { x, x + 1 };
 
- if (x < 0 || x >= len ||
-     (row[x] < 0x80 && (x + 1 >= len || row[x + 1] < 0x80)))
+ if (x < 0 || x >= len || (wpe_row_byte(b, y, x) < 0x80 &&
+     (x + 1 >= len || wpe_row_byte(b, y, x + 1) < 0x80)))
   return p;
- p.from = e_utf8_place_floor(row, len, x);
- p.to = e_utf8_place_end(row, p.from, len);
+ p.from = e_utf8_place_floor(wpe_row_bytes(b, y, NULL), len, x);
+ p.to = e_utf8_place_end(wpe_row_bytes(b, y, NULL), p.from, len);
  return p;
 }
 
