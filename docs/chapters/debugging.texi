@@ -1240,7 +1240,9 @@ language: your own text is read as the shell reads it (quotes, @samp{*},
 @samp{$HOME}).  They go on gdb's run command (@samp{r @var{arguments}}),
 and the other debuggers get the words when they start the program.  A
 redirection (@samp{< file}) works under gdb, dbx, xdb and sdb only; the
-others do not carry it out, and never write to a file that exists.  a68g
+others do not carry it out, and never write to a file that exists.  A
+@samp{$(@var{command})} in your own text runs once for a start, and not
+before you have answered the start's question.  a68g
 counts its own words too: the program's first argument is the
 @code{argv} that follows @samp{--}, which the editor writes for you.
 When the @file{xwperc} of the folder you started in sets the Arguments,

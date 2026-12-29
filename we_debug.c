@@ -10467,7 +10467,7 @@ static const char *e_d_run_word(void)
 /* The user answered "Use mine": this session's program gets his own Arguments,
    never the folder's. */
 static int e_d_args_own;
-static int e_d_args_choose_words(FENSTER *f, int own);
+static int e_d_args_choose_words(FENSTER *f, int own, int answered);
 /* The words of the program's Arguments (e_d_args_words_ready). */
 static e_args_words e_d_args_words;
 /* The program that runs jdb's debuggee, and a debug adapter's request that
@@ -10514,13 +10514,15 @@ static int e_d_arguments_from(const char *args)
  * e_d_args_words_ready - Make the words the program gets of the Arguments in
  * force (e_d_args_words), for a debugger that is handed words.
  * @f: the window, for the status row; @dir: the folder the program runs in,
- * or NULL.
+ * or NULL; @answered: 1 once nothing is left to ask about the start.
  *
  * The words are those of Run.  Arguments with a line break start nothing, and
- * neither does a text the shell cannot read; the status row says why.
+ * neither does a text the shell cannot read; the status row says why.  The
+ * user's own text may hold a $(command), so the shell reads it once, after the
+ * answer: a start he cancels runs nothing of it.  Until then there are no words.
  * Return: 0, or -1 when the program may not be started.
  */
-static int e_d_args_words_ready(FENSTER *f, const char *dir)
+static int e_d_args_words_ready(FENSTER *f, const char *dir, int answered)
 {
  const char *args = e_d_arguments();
  char why[E_D_ARGS_WHY_MAX], line[E_D_LINE_MAX];
@@ -10533,6 +10535,8 @@ static int e_d_args_words_ready(FENSTER *f, const char *dir)
   (void)e_d_sendable(f, args, E_D_NOT_SENT_ARGS);
   return(-1);
  }
+ if (!answered && e_d_arguments_from(args) != WPE_FROM_FOLDER)
+  return(0);
  if (e_args_words_make(args, e_d_arguments_from(args), dir, &e_d_args_words,
                        why, sizeof why) == 0)
   return(0);
@@ -10743,8 +10747,8 @@ static int e_d_plan_args_told(WpeStartPlan *p, const char *starts)
  * the plan's input: a folder's Arguments are shown and asked about, and no
  * Arguments with a line break are ever sent.
  * @p: the plan.
- * pdb and a68g get them as words of their own command line, and jdb's VM is
- * started with them.
+ * pdb and a68g get them as words of their own command line (the user's own
+ * after the answer, e_d_args_into_plan), and jdb's VM is started with them.
  * Return: the Arguments' origin, WPE_FROM_*.
  */
 static int e_d_plan_arguments(WpeStartPlan *p)
@@ -11024,7 +11028,7 @@ static int e_d_args_are_folders(void)
 static int e_d_args_choose(FENSTER *f, int own)
 {
  if (!e_d_run_takes_arguments())
-  return(e_d_args_choose_words(f, own));
+  return(e_d_args_choose_words(f, own, 0));
  e_d_args_own = own;
  return(0);
 }
@@ -11032,19 +11036,42 @@ static int e_d_args_choose(FENSTER *f, int own)
 /**
  * e_d_args_choose_words - e_d_args_choose for a debug adapter too, whose
  * launch carries the words.
+ * @answered: 0 while the start may still be asked about, 1 when it goes on
+ * (e_d_args_words_ready).
  * Return: as e_d_args_choose.
  */
-static int e_d_args_choose_words(FENSTER *f, int own)
+static int e_d_args_choose_words(FENSTER *f, int own, int answered)
 {
  char *dir;
  int rc;
 
  e_d_args_own = own;
  dir = e_build_dir(f);
- rc = e_d_args_words_ready(f, dir);
+ rc = e_d_args_words_ready(f, dir, answered);
  if (dir)
   FREE(dir);
  return(rc);
+}
+
+/**
+ * e_d_args_into_plan - The start goes on: read the user's own Arguments and
+ * put them on the command line of a debugger that takes them there.
+ * @f: the source window; @plan: the answered plan.
+ *
+ * A folder's words are in the plan since before the question.
+ * Return: 0, or -1 when the program may not be started (said).
+ */
+static int e_d_args_into_plan(FENSTER *f, WpeStartPlan *plan)
+{
+ WpeStartPlan *run = wpe_startplan_running(plan);
+
+ if (e_d_run_takes_arguments())
+  return(0);
+ if (e_d_args_choose_words(f, e_d_args_own, 1))
+  return(-1);
+ if (e_deb_type != DEB_JDB && !e_d_args_are_folders() && e_d_plan_ends_in_operand(run))
+  e_d_plan_args_words(run, WPE_FROM_USER);
+ return(0);
 }
 
 /**
@@ -12002,7 +12029,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
   wpe_startplan_free(plan);
   return(E_D_EXEC_NOT_FOUND);
  }
- if (e_d_contain_keep(plan, f) < 0)
+ if (e_d_args_into_plan(f, plan) || e_d_contain_keep(plan, f) < 0)
  {
   wpe_startplan_free(plan);
   return(E_D_EXEC_CANCELLED);
@@ -13799,8 +13826,8 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  if (shown)
   FREE(shown);
- if (verdict == WPE_STARTCMD_USE_OWN &&
-     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 1))
+ if (verdict != WPE_STARTCMD_CANCEL &&
+     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1))
   verdict = WPE_STARTCMD_CANCEL;
  if (verdict != WPE_STARTCMD_CANCEL)
   return(p);
@@ -13860,7 +13887,7 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
  e_d_dap_plan_cancelled = 0;
  wpe_startplan_last_refusal_clear();
  e_dap_set_planner(e_d_dap_plan);
- if (e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 0))
+ if (e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 0, 0))
  {
   e_d_dap_plan_cancelled = 1;        /* the status row says why */
   return(NULL);
@@ -14562,10 +14589,8 @@ static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *c
  show.own = e_d_bsp_plan_set_own(p, rootdir, file, argv, from);
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  FREE(text);
- if (verdict == WPE_STARTCMD_USE_OWN && show.own &&
-     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 1) == 0)
-  return(p);
- if (verdict == WPE_STARTCMD_RUN)
+ if ((verdict == WPE_STARTCMD_RUN || (verdict == WPE_STARTCMD_USE_OWN && show.own)) &&
+     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1) == 0)
   return(p);
  wpe_startplan_free(p);
  return(NULL);
@@ -14594,12 +14619,12 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
   e_d_bsp.timer[i] = E_D_BSP_NO_TIMER;
  e_d_bsp.held = e_d_bsp.ready = e_d_bsp.ok = 0;
  e_bsp_set_planner(e_d_bsp_plan);
- if (e_d_args_choose_words(f, 0))
+ if (e_d_args_choose_words(f, 0, 0))
  {
   e_d_resume_drop();
   return(-1);
  }
- e_d_bsp.b =e_bsp_start_async(dir, &e_d_bsp.io, e_d_bsp_done, NULL,
+ e_d_bsp.b = e_bsp_start_async(dir, &e_d_bsp.io, e_d_bsp_done, NULL,
                                err, sizeof err);
  if (!e_d_bsp.b)
  {
