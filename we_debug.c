@@ -25311,6 +25311,21 @@ static void e_d_stands_in_library_say(ECNT *cn)
  e_status_say_until_key(cn->f[cn->mxedt], E_D_STANDS_IN_LIBRARY_LINE);
 }
 
+#define E_D_HELD_FOR_HIT_LINE \
+ " Not gone on yet: another thread is at a breakpoint too. Press the key again"
+
+/**
+ * e_d_dap_held_say - F8 (or Run, F7, Finish, Go to cursor) led to another
+ * thread's breakpoint and not to where he asked: the row says why, and that
+ * the same key goes on.
+ * @cn: the editor, the stop just shown.
+ */
+static void e_d_dap_held_say(ECNT *cn)
+{
+ if (e_dap_held_for_hit(g_dap))
+  e_status_say_until_key(cn->f[cn->mxedt], E_D_HELD_FOR_HIT_LINE);
+}
+
 /**
  * e_d_dap_step_out_again - The stop is left by one more step out, up to the
  * bound; at the bound it is shown and the row says where he stands.
@@ -25985,11 +26000,12 @@ static void e_d_dap_stop_tail(ECNT *cn, int shown)
   g_dap_say_stands = 0;
   e_d_stands_in_library_say(cn);
  }
+ e_d_dap_held_say(cn);
  e_d_act_schedule();
 }
 
 /**
- * e_d_dc_stop_show - The screen's owner draws the adapter's stop: the mark
+ * e_d_dc_stop_show- The screen's owner draws the adapter's stop: the mark
  * and the windows, now when no box is open, else once the box has closed.
  * @data: unused.
  */

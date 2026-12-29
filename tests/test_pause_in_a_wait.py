@@ -1663,6 +1663,43 @@ def test_finish_shows_the_hit_of_a_thread_that_met_the_breakpoint_together(tmp_p
         assert rounds and not passed_by, "passed by %s, shown %s:\n%s" % (passed_by, seen, _text(w))
 
 
+HELD_FOR_HIT = "Not gone on yet: another thread is at a breakpoint too"
+HELD_TRIES = 9
+
+
+# @scenario SC-debug-181
+@pytest.mark.parametrize("step", [F8, F7], ids=["F8", "F7"])
+def test_a_step_shows_the_hit_of_a_thread_that_met_the_breakpoint_together(tmp_path, step):
+    """Three threads come to one breakpoint at the same moment: the step key shows the stop of the
+    next one, the row says that the program has not gone on, and the key steps once each was shown."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), THREE_MEET, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        _go_to_line(w, THREE_MEET_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after(*keys):
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(*keys, delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the mark"), _text(w)
+
+        stop_after(CTRL_G, "r")
+        held = 0
+        for _ in range(HELD_TRIES):          # until a stop had more than one hit
+            stop_after(step)
+            while w.mark_line() == THREE_MEET_LINE and HELD_FOR_HIT in _text(w):
+                held += 1
+                stop_after(step)
+            if held:
+                break
+            stop_after(CTRL_G, "r")
+        assert held, "no step showed another thread's hit and said so:\n" + _text(w)
+        assert HELD_FOR_HIT not in _text(w), "the row still says so after the step:\n" + _text(w)
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("name,filename,text,line,tools,env",
                          [pytest.param(*c, id=c[0]) for c in SORT_CASES])

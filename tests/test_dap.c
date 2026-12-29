@@ -2127,10 +2127,10 @@ static void lldb_stopped(char *dst, size_t sz, const char *reason, int thread,
 static struct json_object *stack_asked_by_now(int conn, e_dap_reader *rd,
                                               e_dap_session *s)
 {
- static const int line = 6;
+ static const int lines[2] = { 9, 17 };      /* those of set_hit_breakpoints: none is taken off */
  struct json_object *m, *asked = NULL;
 
- CHECK(e_dap_set_file_breakpoints_async(s, TEST_FILE, &line, 1) == 0,
+ CHECK(e_dap_set_file_breakpoints_async(s, TEST_FILE, lines, 2) == 0,
        "async setBreakpoints refused");
  m = next_request(conn, rd);
  if (m && str_field(m, "command") && !strcmp(str_field(m, "command"), "stackTrace"))
@@ -2259,13 +2259,13 @@ static void test_lldb_second_hit_of_a_stop_is_shown_by_the_next_run(void)
  lldb_hit(one, sizeof one, 1, 0, 1);
  lldb_hit(two, sizeof two, 2, 1, 2);
  CHECK(stop_of_two(conn, &rd, s, one, two, 17) == 2, "the first of the two");
- resume(conn, &rd, s, "next");
- lldb_stopped(one, sizeof one, "step", 2, 0);
- lldb_hit(two, sizeof two, 1, 1, 1);
- CHECK(stop_of_two(conn, &rd, s, one, two, 18) == 2, "the step left its thread");
  CHECK(run_shows_kept_hit(conn, &rd, s, &r, 1),
        "Run went on past a hit never shown");
- resume(conn, &rd, s, "continue");                /* shown once, not again */
+ resume(conn, &rd, s, "next");                    /* shown once: a step goes on */
+ lldb_stopped(one, sizeof one, "step", 1, 0);
+ lldb_hit(two, sizeof two, 2, 1, 2);
+ CHECK(stop_of_two(conn, &rd, s, one, two, 10) == 1, "the step left its thread");
+ resume(conn, &rd, s, "continue");                /* told again, not shown again */
  lldb_hit(one, sizeof one, 1, 0, 1);
  lldb_hit(two, sizeof two, 2, 1, 2);
  CHECK(stop_of_two(conn, &rd, s, one, two, 17) == 2, "the next two");
@@ -2297,10 +2297,11 @@ static void test_lldb_another_breakpoint_of_a_thread_is_a_new_hit(void)
  lldb_hit(one, sizeof one, 2, 0, 2);
  lldb_hit(two, sizeof two, 1, 1, 1);
  CHECK(stop_of_two(conn, &rd, s, one, two, 9) == 1, "the first stop of two");
+ CHECK(run_shows_kept_hit(conn, &rd, s, &r, 2), "Run went on past a hit never shown");
  resume(conn, &rd, s, "next");
- lldb_stopped(one, sizeof one, "step", 1, 0);
- lldb_hit(two, sizeof two, 2, 1, 1);               /* gone from 2 to 1 */
- CHECK(stop_of_two(conn, &rd, s, one, two, 9) == 2,
+ lldb_stopped(one, sizeof one, "step", 2, 0);
+ lldb_hit(two, sizeof two, 1, 1, 2);               /* gone from 1 to 2 */
+ CHECK(stop_of_two(conn, &rd, s, one, two, 17) == 1,
        "a hit at another breakpoint was dropped as an old one");
  end_session(s, conn, lfd, &rd);
 }
@@ -2477,6 +2478,8 @@ static void test_lldb_pause_at_the_end_of_an_old_step_is_kept(void)
  s = lldb_session(&host, &conn, &lfd, &rd);
  if (!s)
   return;
+ resume(conn, &rd, s, "next");
+ CHECK(stop_at(conn, &rd, s, 17, "breakpoint", 2) == E_DAP_RUN_STOPPED, "the breakpoint on the way");
  resume(conn, &rd, s, "continue");
  lldb_stopped(buf, sizeof buf, "step", 1, 0);
  seq = stack_asked_for(conn, &rd, s, buf);
@@ -2530,6 +2533,220 @@ static void test_lldb_finish_shows_a_kept_hit_first(void)
   CHECK(!strcmp(r.reason, "breakpoint") && e_dap_thread(s) == 1, "the kept hit was not told");
   end_session(s, conn, lfd, &rd);
  }
+}
+
+/* An lldb session at a stop of two hits: thread 2's is shown (line 17),
+   thread 1's, at the breakpoints @ids (1 is line 9), is kept. */
+static e_dap_session *kept_hit_session(const e_dap_host *host, int *conn, int *lfd,
+                                       e_dap_reader *rd, const char *ids)
+{
+ char one[ADAPTER_BUF / 4], two[ADAPTER_BUF / 4];
+ e_dap_session *s = lldb_session(host, conn, lfd, rd);
+
+ if (!s)
+  return NULL;
+ resume(*conn, rd, s, "continue");
+ snprintf(one, sizeof one, "{\"seq\":1,\"type\":\"event\",\"event\":\"stopped\","
+          "\"body\":{\"reason\":\"breakpoint\",\"threadId\":1,"
+          "\"hitBreakpointIds\":[%s]}}", ids);
+ lldb_hit(two, sizeof two, 2, 1, 2);
+ CHECK(stop_of_two(*conn, rd, s, one, two, 17) == 2, "the first of the two");
+ return s;
+}
+
+/* The command @verb at a stop: does the engine ask for thread 1's stack, and
+   send the program nowhere?  Answers it, so the kept hit is told. */
+static int shows_thread_one(int conn, e_dap_reader *rd, e_dap_session *s,
+                            const char *verb)
+{
+ char buf[ADAPTER_BUF];
+ struct json_object *m;
+ int seq, asked;
+
+ CHECK(e_dap_resume(s, verb) == 0, "a command at a stop refused");
+ m = next_request(conn, rd);
+ asked = m && !strcmp(str_field(m, "command"), "stackTrace") && arg_int(m, "threadId") == 1;
+ seq = m ? req_seq(m) : 0;
+ if (m)
+  json_object_put(m);
+ if (!asked)
+  return 0;
+ answer_stack(buf, sizeof buf, seq, 9);
+ put_msg(conn, buf);
+ return pump_when_readable(s) == E_DAP_RUN_STOPPED;
+}
+
+/* F8 and F7 let the other threads run over a call: a hit not shown yet comes
+   first, and the same key then steps.
+   @scenario SC-debug-181 */
+static void test_lldb_a_step_shows_a_kept_hit_first(void)
+{
+ static const char *const verbs[] = { "next", "stepIn" };
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+ size_t i;
+
+ for (i = 0; i < sizeof verbs / sizeof verbs[0]; i++)
+ {
+  e_dap_reader_init(&rd);
+  seen_host(&host, &r);
+  s = kept_hit_session(&host, &conn, &lfd, &rd, "1");
+  if (!s)
+   return;
+  if (shows_thread_one(conn, &rd, s, verbs[i]))
+  {
+   CHECK(!strcmp(r.reason, "breakpoint") && e_dap_thread(s) == 1, "the kept hit was not told");
+   resume(conn, &rd, s, verbs[i]);
+  }
+  else
+   CHECK(0, "a step ran on past a hit never shown");
+  end_session(s, conn, lfd, &rd);
+ }
+}
+
+/* Tell the adapter the file's breakpoints; it has not answered yet. */
+static void send_marks(int conn, e_dap_reader *rd, e_dap_session *s,
+                       const int *lines, int n)
+{
+ CHECK(e_dap_set_file_breakpoints_async(s, TEST_FILE, lines, n) == 0,
+       "async setBreakpoints refused");
+ (void)expect_request(conn, rd, "setBreakpoints");
+}
+
+/* Run pressed right after a breakpoint was changed: a hit on the one taken off
+   does not stop him, though the adapter has not answered; one taken off and
+   set again is still shown, and so is one behind four others.
+   @scenario SC-debug-05 */
+static void test_lldb_a_kept_hit_follows_the_users_marks(void)
+{
+ static const int both[] = { 9, 17 };
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = kept_hit_session(&host, &conn, &lfd, &rd, "1");
+ if (!s)
+  return;
+ send_marks(conn, &rd, s, both + 1, 1);
+ CHECK(!shows_thread_one(conn, &rd, s, "continue"), "stopped at a breakpoint he took off");
+ end_session(s, conn, lfd, &rd);
+ e_dap_reader_init(&rd);
+ s = kept_hit_session(&host, &conn, &lfd, &rd, "1");
+ if (!s)
+  return;
+ set_hit_breakpoints(conn, &rd, s, 1);
+ send_marks(conn, &rd, s, both, 2);
+ CHECK(shows_thread_one(conn, &rd, s, "continue"), "the hit of a breakpoint set again was passed by");
+ end_session(s, conn, lfd, &rd);
+ e_dap_reader_init(&rd);
+ s = kept_hit_session(&host, &conn, &lfd, &rd, "31,32,33,34,1");
+ if (!s)
+  return;
+ CHECK(shows_thread_one(conn, &rd, s, "continue"), "the hit of a fifth breakpoint was passed by");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* A step has ended before, and the adapter then refuses Run: that is told, and
+   not taken for the end of an old step and sent again without end.
+   @scenario SC-debug-181 */
+static void test_lldb_a_refused_run_after_a_step_is_told(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = lldb_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ resume(conn, &rd, s, "next");
+ CHECK(stop_at(conn, &rd, s, 10, "step", 1) == E_DAP_RUN_STOPPED, "the step's end");
+ CHECK(e_dap_resume(s, "continue") == 0, "Run at a stop refused");
+ seq = expect_request(conn, &rd, "continue");
+ answer_plain(buf, sizeof buf, seq, "continue", 0);
+ seq = stack_asked_for(conn, &rd, s, buf);
+ answer_stack(buf, sizeof buf, seq, 10);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_STOPPED, "a refused Run was sent again");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* The adapter calls the program's first stop a step's end: he made no step
+   yet, so it is no old one and is shown.
+   @scenario SC-debug-181 */
+static void test_lldb_a_first_stop_called_a_step_is_told(void)
+{
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = ready_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_lldb(s);
+ CHECK(stop_at(conn, &rd, s, 6, "step", 1) == E_DAP_RUN_STOPPED, "the first stop was run past");
+ end_session(s, conn, lfd, &rd);
+}
+
+/* Finish comes to its end in the stop where another thread's old step ends,
+   which the adapter puts in focus: Finish's end is shown.
+   @scenario SC-debug-181 */
+static void test_lldb_finish_ending_beside_an_old_step_is_shown(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ struct json_object *m;
+ int conn = -1, lfd = -1, seq;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = lldb_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ resume(conn, &rd, s, "next");
+ CHECK(stop_at(conn, &rd, s, 17, "breakpoint", 2) == E_DAP_RUN_STOPPED, "the breakpoint on the way");
+ CHECK(e_dap_run_out_to(s, OUT_CALLER, OUT_HERE) == 0, "a way out at a stop refused");
+ answer_evaluate(conn, &rd, s, OUT_CALLER, "$sp", OUT_SP);
+ answer_evaluate(conn, &rd, s, OUT_CALLER, "$pc", OUT_PC);
+ answer_evaluate(conn, &rd, s, OUT_HERE, OUT_SHARED, "false");
+ seq = expect_out_break(conn, &rd, OUT_WHEN);
+ answer_body(buf, sizeof buf, seq, "setInstructionBreakpoints",
+             "{\"breakpoints\":[{\"id\":4,\"verified\":true}]}");
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "the way out is not going");
+ request_within(conn, &rd, OUT_ASK_WAIT_MS, "continue");
+ lldb_stopped(buf, sizeof buf, "step", 1, 0);
+ seq = stack_asked_for(conn, &rd, s, buf);
+ lldb_stopped(buf, sizeof buf, "instruction breakpoint", 2, 1);
+ put_msg(conn, buf);
+ (void)pump_when_readable(s);
+ answer_stack(buf, sizeof buf, seq, 13);
+ put_msg(conn, buf);
+ (void)pump_when_readable(s);
+ m = next_request(conn, &rd);
+ CHECK(m && !strcmp(str_field(m, "command"), "stackTrace") && arg_int(m, "threadId") == 2,
+       "the program ran on from the end of Finish");
+ if (m)
+  json_object_put(m);
+ end_session(s, conn, lfd, &rd);
 }
 
 #define MANY_THREADS 40
@@ -5177,6 +5394,11 @@ int main(int argc, char **argv)
  RUN(test_lldb_pause_at_the_end_of_an_old_step_is_kept);
  RUN(test_lldb_finish_shows_a_kept_hit_first);
  RUN(test_lldb_run_shows_the_hit_of_each_of_many_threads);
+ RUN(test_lldb_a_step_shows_a_kept_hit_first);
+ RUN(test_lldb_a_kept_hit_follows_the_users_marks);
+ RUN(test_lldb_a_refused_run_after_a_step_is_told);
+ RUN(test_lldb_a_first_stop_called_a_step_is_told);
+ RUN(test_lldb_finish_ending_beside_an_old_step_is_shown);
  RUN(test_pause_on_a_way_out_stops_at_the_next_call);
  RUN(test_a_function_in_its_caller_is_left_by_the_adapters_step);
  RUN(test_stop_read_with_the_starts_last_answer);

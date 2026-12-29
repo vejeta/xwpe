@@ -52,8 +52,6 @@
 #define DAP_NO_BP_ID        0
 #define DAP_FIRST_REALTIME_SIGNAL 32
 #define DAP_VERB_CONTINUE  "continue"
-#define DAP_VERB_OUT       "stepOut"
-#define DAP_HIT_IDS_MAX     4  /* breakpoints one thread's hit is told apart by */
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
 /* Who owns the answer to a request: the dispatcher hands each response to
@@ -151,15 +149,18 @@ typedef struct {
  int   id;
  int   line;
  char *file;
+ int   marked;               /* the list last sent for the file has the line */
 } dap_bp_id;
 
 /* A thread told by lldb-dap to stand at breakpoints, and whether the user has
-   been shown it.  Thread and ids together make it the same hit. */
+   been shown it.  Thread and ids together make it the same hit.  The places
+   are copies, so a breakpoint taken off and set again under a new id is still
+   the one it stands at. */
 typedef struct {
- int thread;
- int ids[DAP_HIT_IDS_MAX];
- int n_ids;
- int shown;
+ int        thread;
+ dap_bp_id *at;              /* file NULL: none the user set */
+ int        n_at;
+ int        shown;
 } dap_hit;
 
 /**
@@ -293,8 +294,10 @@ struct e_dap_session {
  int           was_at_brk_cap;
  int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
  int           step_of;        /* the thread the user steps; 0 while he runs the program */
+ int           stepped;        /* the adapter was asked for a step in this session */
  int           step_ended;     /* the stop taken is one the adapter calls a step's end */
- int           own_step_beside; /* and the step he asked for has ended in the same stop */
+ int           own_end;        /* the thread whose step or way out, his last, ended in this stop */
+ int           held_for_hit;   /* his command showed a kept hit: the program has not gone on */
  char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
@@ -918,7 +921,67 @@ static void dap_bp_ids_remember(e_dap_session *s, int id, const char *file,
  s->bp_ids[s->bp_ids_n].id = id;
  s->bp_ids[s->bp_ids_n].line = line;
  s->bp_ids[s->bp_ids_n].file = copy;
+ s->bp_ids[s->bp_ids_n].marked = 1;
  s->bp_ids_n++;
+}
+
+/**
+ * dap_places_marked - Note which of these places the user still has a
+ * breakpoint at.
+ * @at, @n_at: the places; @file, @lines, @n: the file's list as just sent.
+ */
+static void dap_places_marked(dap_bp_id *at, int n_at, const char *file,
+                              const int *lines, int n)
+{
+ int i, k;
+
+ for (i = 0; i < n_at; i++)
+ {
+  if (!at[i].file || strcmp(at[i].file, file))
+   continue;
+  at[i].marked = 0;
+  for (k = 0; k < n; k++)
+   if (lines[k] == at[i].line)
+    at[i].marked = 1;
+ }
+}
+
+/**
+ * dap_marks_sent - A file's breakpoints were sent: a hit kept for the user
+ * follows them at once, not when the adapter has answered.  One he took off
+ * does not stop him, and one he set again does.
+ * @s: the session; @file: the absolute path; @lines, @n: its whole list.
+ */
+static void dap_marks_sent(e_dap_session *s, const char *file,
+                           const int *lines, int n)
+{
+ int i;
+
+ dap_places_marked(s->bp_ids, s->bp_ids_n, file, lines, n);
+ for (i = 0; i < s->n_at_brk; i++)
+  dap_places_marked(s->at_brk[i].at, s->at_brk[i].n_at, file, lines, n);
+}
+
+/**
+ * dap_hit_free - Give back what a hit holds.
+ * @hit: the hit.
+ */
+static void dap_hit_free(dap_hit *hit)
+{
+ while (hit->n_at > 0)
+  free(hit->at[--hit->n_at].file);
+ free(hit->at);
+ hit->at = NULL;
+}
+
+/**
+ * dap_hits_drop - Forget a stop's hits.
+ * @hits, @n: the list and its length, 0 afterwards.
+ */
+static void dap_hits_drop(dap_hit *hits, int *n)
+{
+ while (*n > 0)
+  dap_hit_free(&hits[--*n]);
 }
 
 /**
@@ -1298,6 +1361,7 @@ static struct json_object *dap_out_break(const char *at, const char *when)
 }
 
 static const dap_hit *dap_hit_kept(e_dap_session *s);
+static int dap_hit_is_panic(const e_dap_session *s, const dap_hit *hit);
 
 /**
  * dap_locate_hit - The stop to show is a hit of this stop not shown yet.
@@ -1306,7 +1370,7 @@ static const dap_hit *dap_hit_kept(e_dap_session *s);
 static void dap_locate_hit(e_dap_session *s, const dap_hit *hit)
 {
  s->thread_id = hit->thread;
- s->stop_hit_panic = s->stop_only_panic = 0;
+ s->stop_hit_panic = s->stop_only_panic = dap_hit_is_panic(s, hit);
  s->step_ended = 0;
  (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_BREAKPOINT);
  dap_locate(s);
@@ -1339,15 +1403,20 @@ static void dap_leave_breakpoints(e_dap_session *s, const char *verb)
  dap_hit *old = s->was_at_brk;
  int old_cap = s->was_at_brk_cap;
 
+ dap_hits_drop(s->was_at_brk, &s->n_was_at_brk);
  s->was_at_brk = s->at_brk;
  s->was_at_brk_cap = s->at_brk_cap;
- s->n_was_at_brk = steps ? s->n_at_brk : 0;
+ s->n_was_at_brk = s->n_at_brk;
  s->at_brk = old;
  s->at_brk_cap = old_cap;
  s->n_at_brk = 0;
+ if (!steps)
+  dap_hits_drop(s->was_at_brk, &s->n_was_at_brk);
  s->brk_news = 0;
  s->step_of = steps ? s->thread_id : 0;
- s->own_step_beside = 0;
+ s->stepped |= steps;
+ s->step_ended = 0;
+ s->own_end = 0;
 }
 
 /**
@@ -1589,11 +1658,12 @@ static const char *dap_frame_file(struct json_object *fr)
  * @s: the session, stopped and not told yet.
  *
  * lldb keeps such a step and ends it when the thread next runs, during a Run
- * or while another thread is stepped; gdb drops it.
+ * or while another thread is stepped; gdb drops it.  Before the first step
+ * there is none, whatever the adapter calls the stop at the start.
  */
 static int dap_is_old_step(const e_dap_session *s)
 {
- return s->lldb && s->step_ended && s->thread_id != s->step_of;
+ return s->lldb && s->stepped && s->step_ended && s->thread_id != s->step_of;
 }
 
 /**
@@ -1601,8 +1671,8 @@ static int dap_is_old_step(const e_dap_session *s)
  * stops only where the user asked.
  * @s: the session, its stop's events all read.
  *
- * What he did ask for and is in the same stop is shown: his own step's end, or
- * a breakpoint hit.  A step of his goes on under `continue`: lldb still ends it.
+ * What he did ask for and is in the same stop is shown: the end of his own
+ * step or Finish, or a breakpoint hit.  A step of his goes on under `continue`: lldb still ends it.
  * Return: 1 when this stop is not to be told.
  */
 static int dap_go_past_old_step(e_dap_session *s)
@@ -1618,9 +1688,10 @@ static int dap_go_past_old_step(e_dap_session *s)
   dap_locate_hit(s, kept);
   return 1;
  }
- if (s->own_step_beside)
+ if (s->own_end)
  {
-  s->thread_id = step_of;
+  s->thread_id = s->own_end;
+  s->step_ended = 0;
   dap_locate(s);
   return 1;
  }
@@ -1789,6 +1860,20 @@ const char *e_dap_stop_text(const e_dap_session *s)
 }
 
 /**
+ * dap_is_panic_id - Is breakpoint @id one the panic entry is met by?
+ * @s: the session; @id: the adapter's id.
+ */
+static int dap_is_panic_id(const e_dap_session *s, int id)
+{
+ int k;
+
+ for (k = 0; k < s->n_panic_ids; k++)
+  if (id == s->panic_ids[k])
+   return 1;
+ return 0;
+}
+
+/**
  * dap_note_panic_hit - Did the stopped event hit one of the panic entry's
  * breakpoints?  Told by the adapter's ids, never by a function's name, so a
  * function of his that goes by the same name is no panic.
@@ -1797,9 +1882,7 @@ const char *e_dap_stop_text(const e_dap_session *s)
 static void dap_note_panic_hit(e_dap_session *s, struct json_object *body)
 {
  struct json_object *ids = NULL;
- int i, k, n;
-
- int own;
+ int i, n;
 
  s->stop_hit_panic = 0;
  s->stop_only_panic = 0;
@@ -1808,11 +1891,7 @@ static void dap_note_panic_hit(e_dap_session *s, struct json_object *body)
  n = (int)json_object_array_length(ids);
  for (i = 0; i < n; i++)
  {
-  own = 0;
-  for (k = 0; k < s->n_panic_ids; k++)
-   if (json_object_get_int(json_object_array_get_idx(ids, i)) == s->panic_ids[k])
-    own = 1;
-  if (own)
+  if (dap_is_panic_id(s, json_object_get_int(json_object_array_get_idx(ids, i))))
    s->stop_hit_panic = 1;
   else
    return;                     /* a breakpoint of the user's was hit too: the stop is his */
@@ -1833,11 +1912,13 @@ int e_dap_stopped_at_panic(const e_dap_session *s)
 /**
  * dap_hit_read - What a `stopped` event at a breakpoint says of its thread,
  * so the same hit told again is known from a new one.
- * @body: the event's body; @hit: filled, not yet shown.
+ * @s: the session; @body: the event's body; @hit: filled, not yet shown.
  */
-static void dap_hit_read(struct json_object *body, dap_hit *hit)
+static void dap_hit_read(e_dap_session *s, struct json_object *body, dap_hit *hit)
 {
  struct json_object *ids = NULL;
+ const dap_bp_id *known;
+ dap_bp_id *place;
  int i, n = 0;
 
  memset(hit, 0, sizeof *hit);
@@ -1845,8 +1926,38 @@ static void dap_hit_read(struct json_object *body, dap_hit *hit)
  if (json_object_object_get_ex(body, "hitBreakpointIds", &ids) &&
      json_object_is_type(ids, json_type_array))
   n = (int)json_object_array_length(ids);
- for (i = 0; i < n && i < DAP_HIT_IDS_MAX; i++)
-  hit->ids[hit->n_ids++] = json_object_get_int(json_object_array_get_idx(ids, i));
+ if (n > 0)
+  hit->at = calloc((size_t)n, sizeof *hit->at);
+ if (!hit->at)
+  return;
+ hit->n_at = n;
+ for (i = 0; i < n; i++)
+ {
+  place = &hit->at[i];
+  place->id = json_object_get_int(json_object_array_get_idx(ids, i));
+  known = dap_bp_ids_find(s, place->id);
+  if (!known)
+   continue;
+  place->file = strdup(known->file);
+  place->line = known->line;
+  place->marked = known->marked;
+ }
+}
+
+/**
+ * dap_hit_same_places - Do two hits name the same breakpoints?
+ * @a, @b: the hits.
+ */
+static int dap_hit_same_places(const dap_hit *a, const dap_hit *b)
+{
+ int i;
+
+ if (a->n_at != b->n_at)
+  return 0;
+ for (i = 0; i < a->n_at; i++)
+  if (a->at[i].id != b->at[i].id)
+   return 0;
+ return 1;
 }
 
 /**
@@ -1862,8 +1973,7 @@ static const dap_hit *dap_hit_told_before(const e_dap_session *s, const dap_hit 
  for (i = 0; i < s->n_was_at_brk; i++)
  {
   was = &s->was_at_brk[i];
-  if (was->thread == hit->thread && was->n_ids == hit->n_ids &&
-      !memcmp(was->ids, hit->ids, sizeof hit->ids))
+  if (was->thread == hit->thread && dap_hit_same_places(was, hit))
    return was;
  }
  return NULL;
@@ -1872,30 +1982,50 @@ static const dap_hit *dap_hit_told_before(const e_dap_session *s, const dap_hit 
 /**
  * dap_hit_still_marked - Is a breakpoint of @hit still one of the user's?
  * One he has taken off since is not worth a stop.
- * @s: the session; @hit: a hit of this stop.
+ * @hit: a hit of this stop.
  */
-static int dap_hit_still_marked(e_dap_session *s, const dap_hit *hit)
+static int dap_hit_still_marked(const dap_hit *hit)
 {
  int i;
 
- for (i = 0; i < hit->n_ids; i++)
-  if (dap_bp_ids_find(s, hit->ids[i]))
+ for (i = 0; i < hit->n_at; i++)
+  if (hit->at[i].marked)
    return 1;
  return 0;
 }
 
 /**
- * dap_hit_kept - A thread that came to a breakpoint of the user's at this
- * stop and was not shown, as two threads do at once; NULL when none.
+ * dap_hit_is_panic - Does a thread stand where a panic begins, and at no
+ * breakpoint of the user's?
+ * @s: the session; @hit: a hit of this stop.
+ */
+static int dap_hit_is_panic(const e_dap_session *s, const dap_hit *hit)
+{
+ int i;
+
+ for (i = 0; i < hit->n_at; i++)
+  if (!dap_is_panic_id(s, hit->at[i].id))
+   return 0;
+ return hit->n_at > 0;
+}
+
+/**
+ * dap_hit_kept - A thread that came to a breakpoint of the user's, or
+ * panicked, at this stop and was not shown, as two threads do at once; NULL
+ * when none.
  * @s: the stopped session.
  */
 static const dap_hit *dap_hit_kept(e_dap_session *s)
 {
+ const dap_hit *hit;
  int i;
 
  for (i = 0; i < s->n_at_brk; i++)
-  if (!s->at_brk[i].shown && dap_hit_still_marked(s, &s->at_brk[i]))
-   return &s->at_brk[i];
+ {
+  hit = &s->at_brk[i];
+  if (!hit->shown && (dap_hit_still_marked(hit) || dap_hit_is_panic(s, hit)))
+   return hit;
+ }
  return NULL;
 }
 
@@ -1918,12 +2048,14 @@ static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
 
  if (!s->lldb || !why || strcmp(why, DAP_REASON_BREAKPOINT))
   return 0;
- dap_hit_read(body, &hit);
+ dap_hit_read(s, body, &hit);
  was = dap_hit_told_before(s, &hit);
  if (was)
   hit.shown = was->shown;
  if (dap_grow((void **)&s->at_brk, &s->at_brk_cap, s->n_at_brk + 1, sizeof *s->at_brk))
   s->at_brk[s->n_at_brk++] = hit;
+ else
+  dap_hit_free(&hit);
  return !was && !s->brk_news && obj_bool(body, "preserveFocusHint");
 }
 
@@ -1956,14 +2088,29 @@ static void dap_note_step_end(e_dap_session *s, struct json_object *body, int pa
  (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
 }
 
+/**
+ * dap_ends_his_step - Does this event tell the end of the step, or of the way
+ * out, the user asked for last?
+ * @s: the session; @body: the `stopped` event's body.
+ */
+static int dap_ends_his_step(const e_dap_session *s, struct json_object *body)
+{
+ const char *why = obj_str(body, "reason");
+ int thread = obj_int(body, "threadId", 0);
+
+ if (s->step_of && thread == s->step_of)
+  return dap_says_step(body);
+ return s->out_at[0] && thread == s->out_thread && why && !strcmp(why, DAP_REASON_ADDRESS);
+}
+
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
  int news = dap_met_breakpoint_beside(s, body);
  int paused;
 
  s->launch_told = 1;
- if (s->step_of && obj_int(body, "threadId", 0) == s->step_of && dap_says_step(body))
-  s->own_step_beside = 1;
+ if (dap_ends_his_step(s, body))
+  s->own_end = obj_int(body, "threadId", 0);
  if (!news && (s->brk_news || dap_stop_is_beside_the_focus(s, body)))
   return;                      /* the focus event after a breakpoint taken is left too */
  if (news && s->run == DAP_RUN_LOCATING)
@@ -3704,7 +3851,10 @@ int e_dap_stage_breakpoints(e_dap_session *s, const char *file,
                 cmd, n))
   return 0;
  if (dap_stage_keep_lines(s, abspath, lines, count) == 0)
+ {
+  dap_marks_sent(s, abspath, lines, count);
   return 1;
+ }
  dap_stage_clear(s);
  return 0;
 }
@@ -5169,6 +5319,7 @@ int e_dap_set_file_breakpoints_async(e_dap_session *s, const char *file,
  if (seq == DAP_NO_SEQ)
   return -1;
  dap_pending_keep_lines(dap_pending_find(s, seq), abspath, lines, n);
+ dap_marks_sent(s, abspath, lines, n);
  return 0;
 }
 
@@ -5185,6 +5336,13 @@ static void dap_run_going(e_dap_session *s)
  s->stop_reported = 0;
  memcpy(s->went_on_from, s->stop_desc, sizeof s->went_on_from);
  s->stop_desc[0] = s->stop_text[0] = '\0';
+ s->step_ended = 0;
+ s->held_for_hit = 0;
+}
+
+int e_dap_held_for_hit(const e_dap_session *s)
+{
+ return s ? s->held_for_hit : 0;
 }
 
 const char *e_dap_went_on_from(const e_dap_session *s)
@@ -5193,12 +5351,13 @@ const char *e_dap_went_on_from(const e_dap_session *s)
 }
 
 /**
- * dap_shows_kept_hit - Run or Finish finds a thread already at a breakpoint:
- * that stop is shown first, and the program has not gone on.
+ * dap_shows_kept_hit - Run, a step or Finish finds another thread already at
+ * a breakpoint: that stop is shown first, and the program has not gone on.
  * @s: the stopped session.
  *
- * Both let every thread run, and lldb never tells a hit again that its thread
- * has gone on from.
+ * All of them let the other threads run (a step does over a call), and lldb
+ * never tells a hit again that its thread has gone on from.  A hit shown once
+ * holds no command.
  * Return: 1 when there was one.
  */
 static int dap_shows_kept_hit(e_dap_session *s)
@@ -5208,6 +5367,7 @@ static int dap_shows_kept_hit(e_dap_session *s)
  if (!kept)
   return 0;
  dap_run_going(s);
+ s->held_for_hit = 1;
  dap_locate_hit(s, kept);
  return 1;
 }
@@ -5217,17 +5377,15 @@ static int dap_shows_kept_hit(e_dap_session *s)
  * @s: the session; @verb: "continue", "next", "stepIn" or "stepOut".
  *
  * Returns at once; the stop or the end comes through e_dap_run_pump, so
- * the editor takes keys while the program runs.  A continue and a step out
- * first show a breakpoint hit of this stop that the user has not seen.
+ * the editor takes keys while the program runs.  A breakpoint hit of this
+ * stop that the user has not seen is shown first (e_dap_held_for_hit).
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 int e_dap_resume(e_dap_session *s, const char *verb)
 {
- int all_run = !strcmp(verb, DAP_VERB_CONTINUE) || !strcmp(verb, DAP_VERB_OUT);
-
  if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
   return -1;
- if (all_run && dap_shows_kept_hit(s))
+ if (dap_shows_kept_hit(s))
   return 0;
  if (dap_send_resume(s, verb) == DAP_NO_SEQ)
   return -1;
@@ -5552,6 +5710,8 @@ static void dap_free_now(e_dap_session *s)
  free(s->program_tty);
  free(s->panic_func);
  free(s->exit_query);
+ dap_hits_drop(s->at_brk, &s->n_at_brk);
+ dap_hits_drop(s->was_at_brk, &s->n_was_at_brk);
  free(s->at_brk);
  free(s->was_at_brk);
  free(s);
