@@ -822,9 +822,16 @@ static int palette_is_text_key(int c)
  * palette_key - Act on one key.
  * @p: the palette; @c: the key.
  * Return: PALETTE_GO_ON, PALETTE_CLOSED or PALETTE_CHOSEN.
+ *
+ * The query is a one-line input: of a terminal paste it takes the printable
+ * characters, so a pasted name is searched and a pasted line end runs nothing.
  */
 static int palette_key(Palette *p, int c)
 {
+ extern int g_bracketed_paste;      /* set while a terminal paste streams */
+
+ if (g_bracketed_paste && c > 0 && c != WPE_RESIZE && e_pasted_control_byte(c))
+  return(PALETTE_GO_ON);
  c = wpe_binding_fold(c, p->style, WPE_CTX_BOX);
  if (c == WPE_RESIZE || c == 0)
   return(PALETTE_GO_ON);
@@ -1054,7 +1061,7 @@ static int palette_loop(Palette *p)
  fk_cursor(0);
  for (;;)
  {
-  how = palette_key(p, wpe_paint_modal_getch());
+  how = palette_key(p, wpe_paint_field_getch());
   if (how != PALETTE_GO_ON)
    break;
   palette_paint(p);

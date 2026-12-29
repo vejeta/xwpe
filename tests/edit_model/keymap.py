@@ -37,12 +37,14 @@ UNAVAILABLE = {
         # file_start and file_end there.
         "file_start_primary", "file_end_primary",
         "window_top_primary", "window_bottom_primary",
+        "matching_bracket",
     )),
     # The line commands are Modern keys; in Borland Alt-Up and Alt-Down page
     # and the others have no key.
     STYLE_OLD: frozenset((
         "comment_toggle", "comment_add", "comment_remove", "move_line_up",
         "move_line_down", "duplicate_line", "duplicate_line_up", "unindent",
+        "select_word",
     )),
 }
 
@@ -106,6 +108,8 @@ _OLD = {
     "literal_toggle": [alt("j")],
     "save": [F2],
     "eol_toggle": [alt("f"), "b"],     # File > Line Breaks
+    "matching_bracket": [ctrl("o"), "k"],
+    "select_word": [ctrl("d")],
     "undo": [ctrl("u")],
     "redo": [ctrl("r")],
 }
@@ -198,6 +202,11 @@ def keys_for(style, action_name, arg=None, locked=False):
         letter, digits = OPTION_FIELD_KEYS[field]
         return ([alt("o"), "e", alt(letter), FIELD_CLEAR]
                 + [c for c in str(value)] + [ENTER])
+    if action_name == "goto_line":
+        return [alt("g"), FIELD_CLEAR] + list(str(arg)) + [ENTER]
+    if action_name == "change_case":
+        # with nothing to change (arg None) the dialog does not open, and only the two keys are typed
+        return [CK, "d"] + ([alt(arg), alt("o")] if arg else [])
     if action_name == "marker_set":
         return [CK, str(arg)]
     if action_name == "marker_goto":
@@ -208,7 +217,7 @@ def keys_for(style, action_name, arg=None, locked=False):
 def sample_arg(action_name):
     """An argument that makes @action_name's keys, for a table check."""
     return {"type": b"x", "replace_all": (b"a", b"b"), "option_set": ("tabn", 4),
-            "marker_set": 1, "marker_goto": 1}.get(action_name)
+            "marker_set": 1, "marker_goto": 1, "goto_line": 2, "change_case": "u"}.get(action_name)
 
 
 def model_action(action_name):

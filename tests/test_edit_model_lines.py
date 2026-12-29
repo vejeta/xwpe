@@ -177,7 +177,7 @@ def test_a_copy_has_no_breakpoint_and_the_cursor_goes_to_a_copy_below_but_not_ab
     assert _text(down) == [b"a", b"a", b"b"] and down.brp_rows() == [0]
     assert (down.y, down.x) == (1, 0) and down.ud == 1
     up = _do(st, "duplicate_line_up")
-    assert _text(up) == [b"a", b"a", b"b"] and up.brp_rows() == [1]
+    assert _text(up) == [b"a", b"a", b"b"] and up.brp_rows() == [0]      # it stays on the upper line
     assert (up.y, up.x) == (0, 0)
 
 

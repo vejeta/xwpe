@@ -150,12 +150,26 @@ int e_run_kind_parse(const char *name);
 int e_run_kind_default(const struct e_s_prog *p);
 /* The java beside @beside (a tool the class was made with, or the debugger),
    else java on PATH, else "java"; and the VM's words on a start plan: the
-   java, @agent when not NULL, then the class.  Both Run and jdb start the
-   VM through them.  The words refuse a class java would read as an option. */
+   java, @agent when not NULL, the class path when not NULL, then the class.
+   Both Run and jdb start the VM through them.  The words refuse a class java
+   would read as an option. */
 struct WpeStartPlan;
 int e_java_vm_path(const char *beside, char *out, size_t n);
 int e_java_vm_words(struct WpeStartPlan *p, const char *java, const char *agent,
-                    const char *cls, int from);
+                    const char *classpath, int cp_from, const char *cls, int from);
+/* The class of a Java program and where java and jdb look for it. */
+typedef struct {
+ char cls[WPE_PATH_SIZE];     /* the class with its package                  */
+ char folder[WPE_PATH_SIZE];  /* what the class path holds first, "" for none */
+ char root[WPE_PATH_SIZE];    /* the folder the packages lie in, "" for none  */
+ int out_here;                /* javac is told "-d ."                         */
+} WpeJavaPlace;
+int e_java_place(WpeJavaPlace *place, const char *source, const char *name,
+                 const char *executable, const char *options);
+char *e_java_class_path(const char *folder, const char *options);
+char *e_java_debug_class_path(const char *folder);
+int e_java_out_from(void);
+void e_java_out_choice(struct WpeStartPlan *p);
 /* A language's compile and link line as the question shows it (malloc'd). */
 char *e_prog_command_text(const struct e_s_prog *p);
 /* How a box and a plan name a language's compiler, and the window's own file

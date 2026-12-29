@@ -1386,10 +1386,32 @@ the system picks, and xwpe starts the JVM itself with the program's
 class, telling it to connect to that port.  Nothing listens that another
 user could reach to run code.  The JVM is the @command{java} next to
 @command{jdb}, so a class built by that JDK's @command{javac} runs.
-The VM starts in the source's folder with no class path of its own, as
-@kbd{Ctrl-F9} starts it (@pxref{Compiling}), so your @env{CLASSPATH} is
-honoured as @command{java} honours it: when it is set it must hold
-@file{.} for the class to be found, for Run and for the debugger alike.
+The VM starts in the source's folder with the class and the class path
+that @kbd{Ctrl-F9} uses (@pxref{Compiling}).
+
+@item
+@strong{Packages}: a main class in a package runs and debugs with
+nothing to set.  xwpe reads the @code{package} line, starts
+@code{app.Main}, and looks for the classes from the folder that holds
+@file{app/}.  If the file's folder does not match its package, the
+build writes the classes below that folder with @code{-d .}.
+
+@item
+@strong{Compiler options}: if they hold @code{-d @var{folder}}, the
+classes are looked for in that folder.  A relative @var{folder} starts
+in the source's folder.  The options are split at blanks, so a folder
+with a blank in its name cannot be named.  If they hold @code{-cp},
+@code{-classpath} or @code{--class-path}, your path follows the folder
+of the packages for @command{javac}, and the classes' folder when the
+program starts.  With @code{-sourcepath} or @code{--source-path},
+@command{javac} gets no class path from xwpe.  When a folder's
+@file{xwperc} holds @code{-d}, xwpe asks you first.  The same file adds
+no class path of its own to the program.
+
+@item
+@strong{Breakpoints}: they stop in every class of the file, also a
+nested, an anonymous or a second class, and in classes of other
+packages.
 While jdb waits for it the waiting line in Messages says
 @samp{jdb starting the Java VM}; Esc ends both.  A JVM that cannot
 start says why in Messages (@samp{Could not find or load main class P},
@@ -1440,11 +1462,12 @@ stop lines are what xwpe reads; the program keeps your locale.
 file.  xwpe marks the line in that class's source window (@file{P.java}
 for class @code{P} or @code{P$Inner}), whichever window is on top.
 A class in a package whose file is not open is opened from its
-package's directory, below the directory of the file you debug or the
-current directory (@file{com/x/Q.java} for @code{com.x.Q}).  When no
-source is found (a library class, or a second class written in another
-class's file), the status row says @samp{R: source not found} the first
-time and the session goes on.
+package's directory, below the folder your packages lie in, the folder
+of the file you debug or the current directory (@file{com/x/Q.java} for
+@code{com.x.Q}).  A second class written in another class's file is found
+in the file you debug and in files with breakpoints.  When no source is
+found (a library class, say), the status row says
+@samp{R: source not found} the first time and the session goes on.
 
 @item
 @strong{Watches}: @kbd{Ctrl-G W} sends @code{print @var{expr}} and

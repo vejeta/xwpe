@@ -6843,7 +6843,8 @@ JAVA_PKG_CLASS = (
 JAVA_PKG_CALL_LINE = 5      # int y = Q.sq(x);
 JAVA_PKG_CALLEE_TEXT = "return v * v;"   # line 4 of com/x/Q.java
 JAVA_SECOND_CALL_LINE = 6   # int z = R.one();
-JAVA_SECOND_CLASS_NOTE = "R: source not found"
+JAVA_SECOND_TEXT = "return 1;"            # line 12 of P.java
+JAVA_NO_SOURCE_NOTE = "Q: source not found"
 
 
 def _marked_text(w):
@@ -6858,12 +6859,17 @@ def _marked_text(w):
     return ""
 
 
-def _java_package_session(tmp_path, break_line):
+def _java_package_session(tmp_path, break_line, with_source=True):
     """P.java in the work directory calling com.x.Q from com/x/Q.java (and
-    R, a second class written in P.java); stopped on break_line."""
+    R, a second class written in P.java); stopped on break_line.  Without
+    @with_source only the compiled Q is there, as in a library."""
     pkg = tmp_path / "com" / "x"
     pkg.mkdir(parents=True)
-    (pkg / "Q.java").write_text(JAVA_PKG_CLASS)
+    source = pkg / "Q.java"
+    source.write_text(JAVA_PKG_CLASS)
+    if not with_source:
+        subprocess.run(["javac", str(source)], check=True, timeout=JDB_START_TIMEOUT_S)
+        source.unlink()
     w = WpeSession(str(tmp_path), JAVA_PKG_MAIN, filename="P.java", wait=1.5)
     try:
         _move_down(w, break_line - 1)
@@ -6895,14 +6901,25 @@ def test_jdb_stop_in_a_package_class_opens_its_source(tmp_path):
 
 
 # @scenario SC-debug-20
-def test_jdb_stop_without_source_says_so_once_and_runs_on(tmp_path):
-    """F7 into R, a second class written in P.java: the status row says
-    "R: source not found", no dialog opens at this or the next stop, and
-    the session goes on."""
+def test_jdb_stop_in_a_second_class_of_the_file_marks_its_line(tmp_path):
+    """F7 into R, a second class written in P.java, marks its line there."""
     _need("jdb", "javac")
     with _java_package_session(tmp_path, JAVA_SECOND_CALL_LINE) as w:
         w.key(F7, delay=0.3)
-        assert _wait_for(w, lambda: JAVA_SECOND_CLASS_NOTE in
+        assert _wait_for(w, lambda: JAVA_SECOND_TEXT in _marked_text(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        assert "source not found" not in _screen(w), _screen(w)
+
+
+# @scenario SC-debug-20
+def test_jdb_stop_without_source_says_so_once_and_runs_on(tmp_path):
+    """F7 into Q, whose source is not there: the status row says
+    "Q: source not found", no dialog opens at this or the next stop, and
+    the session goes on."""
+    _need("jdb", "javac")
+    with _java_package_session(tmp_path, JAVA_PKG_CALL_LINE, with_source=False) as w:
+        w.key(F7, delay=0.3)
+        assert _wait_for(w, lambda: JAVA_NO_SOURCE_NOTE in
                          w.display(drain=0)[-1], STEP_TIMEOUT_S), \
             "the status row should say the source is missing:\n%s" % _screen(w)
         assert "Can't find" not in _screen(w), _screen(w)

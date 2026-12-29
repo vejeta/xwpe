@@ -143,6 +143,7 @@ we_SOURCES = \
   we_brkmatch.c \
   we_debug.c \
   we_debpath.c \
+  we_javasrc.c \
   we_debsess.c \
   we_debreq.c \
   we_debkeys.c \
@@ -314,6 +315,7 @@ noinst_HEADERS = \
   WeProg.h \
   WeExpArr.h \
   we_debpath.h \
+  we_javasrc.h \
   we_debsess.h \
   we_debreq.h \
   we_debkeys.h \
@@ -1692,6 +1694,13 @@ TESTS += test_rowread tests/check-brk-bounds.sh
 # debugger command by a number of its own; the caps that are not debugger
 # lines are in tests/debug-command.allow, each with its reason.
 TESTS += tests/check-debug-command.sh
+
+# What a Java source says of its classes: we_javasrc.c only, always runs.  A
+# breakpoint is told to jdb by the class javac put its line into.
+check_PROGRAMS += test_javasrc
+TESTS += test_javasrc
+test_javasrc_SOURCES = tests/test_javasrc.c we_javasrc.c we_fmt.c
+test_javasrc_CFLAGS = $(TEST_CFLAGS)
 
 # One writer for each of the debugger's lists: the watch list is written only
 # by e_d_watch_list_*, the breakpoint list only by e_d_brk_list_* and
@@ -3267,6 +3276,7 @@ EXTRA_DIST = \
   tests/stubs/gdb-long-record/gdb \
   tests/stubs/dlv-pause-runtime/dlv \
   tests/stubs/dap-late-launch/gdb \
+  tests/stubs/gdb-dap-no-pause/gdb \
   tests/stubs/gdb-dap-no-program/gdb \
   tests/stubs/gdb-dap-pause-between-lines/gdb \
   tests/stubs/gdb-dap-pause-thread/gdb \
@@ -3429,6 +3439,11 @@ tests/stubs/slowbuild/gcc \
   tests/test_ga68.py \
   tests/test_ga68_debug.py \
   tests/test_go_dap.py \
+  tests/test_brk_closed_window.py \
+  tests/test_break_places.py \
+  tests/test_java_packages.py \
+  tests/test_java_places.py \
+  tests/test_pause_unanswered.py \
   tests/test_rust_dap.py \
   tests/test_lldb_exit_words.py \
   tests/test_scala_dap.py \
@@ -3743,6 +3758,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_complete_preview.py \
   tests/test_ai_complete.py \
   tests/test_ai_compose.py \
+  tests/test_ai_compose_paste.py \
   tests/test_ai_consent_contracts.py \
   tests/test_ai_consent.py \
   tests/test_ai_contain_abstract_sockets.py \
@@ -4246,6 +4262,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_wait_esc_at_once.py \
   tests/wayland/test_ai_capture_wait.py \
+  tests/wayland/test_ai_compose_paste.py \
   tests/wayland/test_ai_stall_keys.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
   tests/wayland/test_ai_contain_box_view.py \
@@ -4411,6 +4428,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_wait_esc_at_once.py \
   tests/x11/test_ai_capture_wait.py \
+  tests/x11/test_ai_compose_paste.py \
   tests/x11/test_ai_stall_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \

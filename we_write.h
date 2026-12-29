@@ -452,6 +452,30 @@ void wpe_write_set_far_hook(int (*answers)(const char *folder, int ms),
  */
 int wpe_write_window_silent(const struct FNST *f,int (*answers)(const char *folder, int ms),
                             char *silent, size_t n);
+/* What the autosave does about the window's folder. */
+typedef enum
+{
+ WPE_AUTOSAVE_HEARD,        /* it answers: write the copy */
+ WPE_AUTOSAVE_SILENT,       /* no answer, and the user has not been told yet */
+ WPE_AUTOSAVE_SILENT_SAID   /* still no answer: nothing to say again */
+} WpeAutosaveFolder;
+/**
+ * wpe_write_autosave_folder - wpe_write_window_silent for the autosave, which
+ * the user did not ask for: a folder that gave no answer is left alone, without
+ * a question, for a pause that doubles with each silence.  Any answer, one to
+ * the user's own Save included, ends the pause.
+ *
+ * What the user gets: typing does not stop at each autosave on a dead mount,
+ * and the bottom row tells him once.
+ */
+WpeAutosaveFolder wpe_write_autosave_folder(const struct FNST *f,
+                                            int (*answers)(const char *folder, int ms));
+/* The pauses behind it, on the caller's monotonic clock in milliseconds.
+   note: @path gave no answer; 1 when this silence is new.  paused: is it being
+   left alone?  forget: it answered. */
+int wpe_write_unheard_note(const char *path, long now_ms);
+int wpe_write_unheard_paused(const char *path, long now_ms);
+void wpe_write_unheard_forget(const char *path);
 /* The rescue copies that could not stand beside their files.  The end makes
    this editor's folder for them in the state folder (wpe_write_rescue_dir),
    and leaves a note so the next start names it.  Take: one note of a gone

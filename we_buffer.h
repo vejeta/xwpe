@@ -126,6 +126,7 @@ int    e_buffer_splice_text(BUFFER *b, int y, int n_del, const unsigned char *te
 int    e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step);
 int    e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step);
 int    e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferStep step);
+void   e_buffer_markers_copied(BUFFER *b, int y, int n);
 int    e_buffer_open_row(BUFFER *b, int y);
 int    e_buffer_split_line(BUFFER *b, int y, int x, WpeBufferStep step, int head_term);
 int    e_buffer_detach_lines(BUFFER *b, int y, int n, STRING *out, int *brk_out, int *nbrk);

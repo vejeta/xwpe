@@ -248,7 +248,7 @@ def _duplicate(st, action, down):
     n = last - first + 1
     noted = _note(st)
     before = Snapshot(st)
-    at = last + 1 if down else first
+    at = last + 1       # the text goes in below, also when the cursor stays on the upper lines
     if _end_the_last(st, last):
         st.save += 2 * model.SAVE_PER_LINE      # the row goes out and comes in again with its break
     copy = []

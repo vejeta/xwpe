@@ -214,6 +214,22 @@ def test_java_runs_its_class_on_the_vm_beside_javac(tmp_path):
         "-cp" in l or "-classpath" in l for l in kit.starts("java")), kit.lines()
 
 
+@needs_sh
+def test_run_of_a_file_without_a_package_starts_by_the_same_words(tmp_path):
+    """No package and no -d: javac and java get the words they always got,
+    also when a CLASSPATH is set."""
+    kit = _vm_kit(tmp_path, "javac", "java")
+    kit.own_config(ARGS)
+    env = {"CLASSPATH": str(tmp_path / "lib.jar")}
+    with kit.session(filename="T.java", seed=SEED_J, env=env) as s:
+        s.key(CTRL_F9, delay=2.0)
+        assert pn._until(s, lambda: kit.starts("java"), 20), \
+            "no java: %r\n%s" % (kit.lines(), pn._text(s))
+    source = os.path.join(str(kit.ws), "T.java")
+    assert kit.starts("javac") == ["javac [-g] [%s]" % source], kit.lines()
+    assert kit.starts("java") == ["java [T] [A1]"], kit.lines()
+
+
 # @scenario SC-program-name-22b
 @needs_sh
 def test_a_folders_java_is_shown_with_its_class_in_the_box(tmp_path):
@@ -1133,14 +1149,16 @@ def test_run_and_the_debugger_share_the_class_path_rule(tmp_path):
 @needs_sh
 @real_jdk
 def test_the_class_a_source_makes_is_its_stem_for_run_as_for_the_debugger(tmp_path):
-    """Finding F5 pinned: p/T.java with `package p;`, Ctrl-F9: Run starts
-    class T in the folder p and the VM refuses it ("wrong name: p/T"), as the
-    Java debugger's VM does today.  A later fix moves both."""
+    """p/T.java with `package p;`, Ctrl-F9: Run starts the class of the stem
+    with its package, p.T, from the folder that holds p."""
     kit = _real_kit(tmp_path)
     (kit.ws / "p").mkdir()
-    with kit.session(filename="p/T.java", seed="package p;\n" + SEED_J) as s:
+    seed = "package p;\n" + SEED_J.replace("{ }", "{ System.out.println(6 * 7); }")
+    with kit.session(filename="p/T.java", seed=seed) as s:
         s.key(CTRL_F9, delay=3.0)
-        assert pn._until(s, lambda: "wrong name: p/T" in _flat_gap(s), 40), pn._text(s)
+        assert pn._until(s, lambda: " 42 " in _flat_gap(s).replace("x", " "), 40), \
+            pn._text(s)
+        assert "wrong name" not in _flat_gap(s), pn._text(s)
         pn._intact(s, "Run of a class in a package")
 
 

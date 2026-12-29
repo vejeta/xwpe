@@ -5556,6 +5556,20 @@ int e_dap_pause(e_dap_session *s)
 }
 
 /**
+ * e_dap_pause_pending - Is the user still waiting for the stop of a Pause?
+ * @s: the session.
+ *
+ * Lets the editor tell him that the adapter is silent, rather than leave him
+ * at "Pausing".
+ * Return: 1 when one was sent to a running session and no stop answered it.
+ */
+int e_dap_pause_pending(const e_dap_session *s)
+{
+ return s && !s->ended && !s->eof && s->run == DAP_RUN_GOING &&
+        s->pause_pending;
+}
+
+/**
  * e_dap_pause_again - Ask once more for the stop of the user's Pause, after
  * the program was let go on from a place that shows nothing of theirs.
  * @s: the session.

@@ -307,7 +307,7 @@ void e_pr_nstr_cut(int x, int y, int n, char *str, int col, int col2, int cut)
  * stray Esc would cancel it, all before the user has seen what landed in the
  * field.  Inside a one-line field only the printable characters are wanted.
  */
-static int e_pasted_control_byte(int c)
+int e_pasted_control_byte(int c)
 {
  if (c == WPE_CR || c == '\n' || c == WPE_TAB || c == WPE_BTAB)
   return 1;                       /* line ends and Tab: dropped as always, not counted */
@@ -319,6 +319,11 @@ static int e_pasted_control_byte(int c)
 
 /* How many control bytes of the paste that streams were left out. */
 static int e_paste_left_out_n = 0;
+
+/* What the words for a full input start with, and the room for them with the
+   line about the bytes left out. */
+#define E_INPUT_LIMIT_WORDS_HEAD " Input at its limit"
+#define E_PASTE_BOTH_MAX 200
 
 /**
  * e_paste_left_out - A reader that cannot hold a pasted control byte left it out.
@@ -342,14 +347,23 @@ void e_paste_left_out(int n)
  */
 void e_paste_left_out_say(void)
 {
- char line[128];
+ char line[128], both[E_PASTE_BOTH_MAX];
+ const char *said;
 
  if (e_paste_left_out_n <= 0)
   return;
  WPE_FMT_SHOWN(line, "%d control byte%s of the paste left out", e_paste_left_out_n,
                e_paste_left_out_n == 1 ? "" : "s");
+ wpe_ui_trace("paste: %s", line);
  e_paste_left_out_n = 0;
- e_status_say_when_free(line);
+ said = e_status_held_begins(E_INPUT_LIMIT_WORDS_HEAD);
+ if (said)          /* the paste was cut too: the limit first, then this */
+ {
+  WPE_FMT_SHOWN(both, "%s, %s", said, line);
+  e_status_say_when_free(both);
+ }
+ else
+  e_status_say_when_free(line);
 }
 
 /**
@@ -363,7 +377,7 @@ void e_paste_left_out_say(void)
  */
 int e_input_limit_words(char *buf, size_t n, int limit)
 {
- (void)wpe_fmt_shown(buf, n, " Input at its limit (%d bytes)", limit);
+ (void)wpe_fmt_shown(buf, n, E_INPUT_LIMIT_WORDS_HEAD " (%d bytes)", limit);
  return n > 0 ? (int)strlen(buf) : 0;
 }
 
@@ -586,7 +600,7 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs, WpeFieldMem
  fk_cursor(1);
  /* `|| g_bracketed_paste` keeps the loop alive on an Esc byte arriving inside
     a terminal paste; the pasted digits are typed, the control bytes dropped. */
- while ((c = wpe_paint_modal_getch()) != WPE_ESC || g_bracketed_paste)
+ while ((c = wpe_paint_field_getch()) != WPE_ESC || g_bracketed_paste)
  {
   if (c == 0)
    continue;          /* a notice the box threw away: it is no key, "first" stays */
@@ -858,7 +872,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     terminal paste (mode 2004); such control bytes are swallowed just below so a
     pasted API key -- or any text ending in a newline -- inserts its printable
     characters without confirming, cancelling or navigating the dialog. */
- while ((c = wpe_paint_panel_getch()) != WPE_ESC || g_bracketed_paste)
+ while ((c = wpe_paint_field_panel_getch()) != WPE_ESC || g_bracketed_paste)
  {
   if (c == 0)
   {

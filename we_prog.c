@@ -29,6 +29,8 @@
 #include "we_endwork.h"
 #include "we_seen.h"     /* are two files of a project one */
 #include "we_headers.h"
+#include "we_far.h"      /* a source's folder is asked before the file is read */
+#include "we_javasrc.h"
 
 #ifdef PROG
 
@@ -1849,6 +1851,11 @@ int e_run(FENSTER *f)
 #define E_RUN_REFUSED_FMT  "not run: the class %s would be read by %s as an option"
 #define E_RUN_NONE_FMT     "%s makes no program to run"
 #define E_JAVA_NAME        "java"
+#define E_JAVA_SUFFIX      ".java"
+#define E_JAVA_OPT_CP      "-cp"     /* java's and javac's class path         */
+#define E_JAVA_OPT_OUT     "-d"      /* the folder javac writes the classes to */
+#define E_JAVA_HERE        "."       /* the folder of the build               */
+#define E_JAVA_OPTIONS_KEY "CompilerOptions"
 #define E_SCALA_NAME       "scala"   /* Scala's runner: it puts scala-library on the class path */
 #define E_SCALA_LANGUAGE   "Scala"
 #define E_RUN_HERE        "."       /* the program's folder when Exedir is empty */
@@ -1932,17 +1939,18 @@ int e_java_vm_path(const char *beside, char *out, size_t n)
 /**
  * e_java_vm_words - The words of a VM start, added to a plan.
  * @p: the plan; @java: the java; @agent: an option the editor puts between
- * the java and the class (jdb's agent), or NULL; @cls: the class;
- * @from: whose the java and the class are (WPE_FROM_*).
+ * the java and the class (jdb's agent), or NULL; @classpath: the class path
+ * (e_java_class_path), or NULL to leave java its own; @cp_from: whose that
+ * path is; @cls: the class; @from: whose the java and the class are
+ * (WPE_FROM_*).
  *
- * Run and the Java debugger start the VM through here, with the class path
- * java reads from the user's own CLASSPATH and the build folder as the
- * working folder.  A class named like an option is no class java could
- * run, and is never handed to it.
+ * Run and the Java debugger start the VM through here, in the build folder.
+ * A class named like an option is no class java could run, and is never
+ * handed to it.
  * Return: 0, -1 for such a class (no word is added), -2 out of memory.
  */
-int e_java_vm_words(WpeStartPlan *p, const char *java, const char *agent, const char *cls,
-                    int from)
+int e_java_vm_words(WpeStartPlan *p, const char *java, const char *agent,
+                    const char *classpath, int cp_from, const char *cls, int from)
 {
  if (cls[0] == '-' || cls[0] == '@')
   return(-1);
@@ -1950,9 +1958,224 @@ int e_java_vm_words(WpeStartPlan *p, const char *java, const char *agent, const 
   return(-2);
  if (agent && wpe_startplan_word(p, agent, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
   return(-2);
+ if (classpath &&
+     (wpe_startplan_word(p, E_JAVA_OPT_CP, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0 ||
+      wpe_startplan_word(p, classpath, WPE_WORD_TEXT, cp_from, NULL) < 0))
+  return(-2);
  if (wpe_startplan_word(p, cls, WPE_WORD_TEXT, from, NULL) < 0)
   return(-2);
  return(0);
+}
+
+/* The spellings javac takes a class path, the folders of the sources and the
+   folder of the classes by. */
+static const char *const e_java_cp_options[] =
+ { E_JAVA_OPT_CP, "-classpath", "--class-path", NULL };
+static const char *const e_java_source_options[] =
+ { "-sourcepath", "--source-path", NULL };
+static const char *const e_java_out_options[] = { E_JAVA_OPT_OUT, NULL };
+
+/**
+ * e_java_option - The folder the compile options name by one of @names.
+ * Return: 1 when they hold it, else 0 with @out "".
+ */
+static int e_java_option(const char *options, const char *const *names,
+                         char *out, size_t n)
+{
+ out[0] = '\0';
+ return(options && wpe_javasrc_option(options, names, out, n));
+}
+
+/**
+ * e_java_is_source - Is @path a Java file?
+ */
+static int e_java_is_source(const char *path)
+{
+ size_t len = path ? strlen(path) : 0;
+ size_t end = sizeof E_JAVA_SUFFIX - 1;
+
+ return(len > end && !strcmp(path + len - end, E_JAVA_SUFFIX));
+}
+
+/**
+ * e_java_package_of - The package a Java file says it is in, and its folder.
+ * @source: the file; @dir: receives its folder; @pkg: its package, "" for
+ * none or for a file that cannot be read.
+ *
+ * A folder that does not answer is not read, so it never holds the editor.
+ */
+static void e_java_package_of(const char *source, char *dir, size_t dn,
+                              char *pkg, size_t pn)
+{
+ WpeJavaSource *src;
+ char *slash;
+
+ pkg[0] = dir[0] = '\0';
+ if (!e_java_is_source(source) || wpe_path_copy(dir, dn, source) != 0 ||
+     !(slash = strrchr(dir, DIRC)))
+  return;
+ slash[slash == dir ? 1 : 0] = '\0';
+ if (!wpe_far_answers(dir, WPE_FAR_ANSWER_MS) ||
+     !(src = wpe_javasrc_read(source)))
+  return;
+ if (wpe_fmt_whole(pkg, pn, "%s", wpe_javasrc_package(src)) != WPE_FMT_OK)
+  pkg[0] = '\0';
+ wpe_javasrc_free(src);
+}
+
+/**
+ * e_java_place - The class and the class path of a Java program.
+ * @place: receives them; @source: the program's file, or NULL; @name: the
+ * class as the build names it (the file's name, or Executable);
+ * @executable: the Executable in force, or NULL; @options: the compile
+ * options.
+ *
+ * The user sets nothing: a main class in a package is started by its name
+ * with the package, and its class is looked for where javac wrote it - the
+ * folder of "-d", else the folder the packages lie in.  A file whose folder
+ * is not named as its package has its classes written below that folder.
+ * A file with no package and no "-d" starts as it always did.
+ * Return: 0, or -1 when the class does not fit.
+ */
+int e_java_place(WpeJavaPlace *place, const char *source, const char *name,
+                 const char *executable, const char *options)
+{
+ char dir[WPE_PATH_SIZE], pkg[WPE_PATH_SIZE];
+ int named = executable && executable[0];
+ int given;
+
+ memset(place, 0, sizeof *place);
+ if (!e_java_is_source(source))
+  return(wpe_path_copy(place->cls, sizeof place->cls, name));
+ given = e_java_option(options, e_java_out_options, place->folder,
+                       sizeof place->folder);
+ e_java_package_of(source, dir, sizeof dir, pkg, sizeof pkg);
+ if (!pkg[0] || named)
+ {
+  if (wpe_path_copy(place->cls, sizeof place->cls, name) != 0)
+   return(-1);
+ }
+ else if (WPE_FMT_WHOLE(place->cls, "%s.%s", pkg, name) != WPE_FMT_OK)
+  return(-1);
+ if (!pkg[0])
+  return(0);
+ if (wpe_javasrc_root(dir, pkg, place->root, sizeof place->root) != 0)
+  place->root[0] = '\0';
+ if (given)
+  return(0);
+ place->out_here = !place->root[0];
+ return(wpe_path_copy(place->folder, sizeof place->folder,
+                      place->out_here ? E_JAVA_HERE : place->root));
+}
+
+/**
+ * e_java_class_path - A class path that starts at @folder.
+ * @folder: the folder; @options: the compile options, or NULL.
+ *
+ * What the user's compile options name as their class path, else his
+ * CLASSPATH, follows, so the libraries javac found are found again.
+ * Return: the path, which the caller frees, or NULL.
+ */
+char *e_java_class_path(const char *folder, const char *options)
+{
+ char named[WPE_PATH_SIZE];
+ const char *rest = e_java_option(options, e_java_cp_options, named, sizeof named)
+                    ? named : getenv("CLASSPATH");
+ size_t n;
+ char *path;
+
+ if (!rest)
+  rest = "";
+ n = strlen(folder) + strlen(rest) + 2;
+ if (!(path = MALLOC(n)))
+  return(NULL);
+ if (wpe_fmt_whole(path, n, "%s%s%s", folder, rest[0] ? ":" : "", rest) == WPE_FMT_OK)
+  return(path);
+ FREE(path);
+ return(NULL);
+}
+
+/* The words javac gets beyond the user's: "-d .", "-cp <root>". */
+#define E_JAVA_EXTRA_MAX 4
+typedef struct {
+ const char *word[E_JAVA_EXTRA_MAX];
+ int n;
+ char *path;                  /* the class path word, ours to release */
+} e_java_extra;
+
+/**
+ * e_java_compile_extra - What javac is told so that it finds the other
+ * packages of a file in a package and writes its classes where java looks.
+ * @extra: receives the words, released by e_java_extra_free; @source: the
+ * file compiled; @options: the compile options.
+ *
+ * A class path of the user's (a library) follows the folder of the packages:
+ * javac takes the last "-cp", so his is written again in it.  A source path
+ * of his stays his word on where the sources are.
+ */
+static void e_java_compile_extra(e_java_extra *extra, const char *source,
+                                 const char *options)
+{
+ char said[WPE_PATH_SIZE];
+ WpeJavaPlace place;
+
+ memset(extra, 0, sizeof *extra);
+ if (e_java_place(&place, source, "", NULL, options))
+  return;
+ if (place.out_here)
+ {
+  extra->word[extra->n++] = E_JAVA_OPT_OUT;
+  extra->word[extra->n++] = E_JAVA_HERE;
+ }
+ if (place.root[0] &&
+     !e_java_option(options, e_java_source_options, said, sizeof said) &&
+     (extra->path = e_java_class_path(place.root, options)) != NULL)
+ {
+  extra->word[extra->n++] = E_JAVA_OPT_CP;
+  extra->word[extra->n++] = extra->path;
+ }
+}
+
+/** e_java_extra_free - Release the words of e_java_compile_extra. */
+static void e_java_extra_free(e_java_extra *extra)
+{
+ if (extra->path)
+  FREE(extra->path);
+}
+
+/**
+ * e_comp_source_words - Add the file a compile reads to its command, after
+ * the words a Java file in a package adds.
+ * @arg, @argc: the command so far; @source: the file compiled.
+ * Return: the new word count.
+ */
+static int e_comp_source_words(char ***arg, int argc, char *source)
+{
+ e_java_extra extra;
+ int i;
+
+ e_java_compile_extra(&extra, source, e_s_prog.comp_str);
+ for (i = 0; i < extra.n; i++)
+  argc = e_add_arg(arg, (char *)extra.word[i], argc, argc);
+ e_java_extra_free(&extra);
+ return(e_add_arg(arg, source, argc, argc));
+}
+
+/**
+ * e_java_plan_words - The same words on the plan of a compile, which starts
+ * no word it does not hold.
+ * @plan: the plan; @source: the file compiled; @options: the plan's options.
+ */
+static void e_java_plan_words(WpeStartPlan *plan, const char *source,
+                              const char *options)
+{
+ e_java_extra extra;
+ int i;
+
+ e_java_compile_extra(&extra, source, options);
+ for (i = 0; i < extra.n; i++)
+  wpe_startplan_word(plan, extra.word[i], WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ e_java_extra_free(&extra);
 }
 
 /* The values one Run takes, and whose they are. */
@@ -2268,17 +2491,104 @@ static int e_run_switch_from(const e_run_values *v)
 }
 
 /**
+ * e_run_java_out_from - Whose the "-d" of a Java run is.
+ * @v: the values.
+ *
+ * "-d" says where the classes are looked for, so a folder's options that
+ * hold it chose what starts.
+ * Return: WPE_FROM_FOLDER or WPE_FROM_USER (also with no "-d").
+ */
+static int e_run_java_out_from(const e_run_values *v)
+{
+ char folder[WPE_PATH_SIZE];
+
+ if (!e_java_option(v->entry->comp_str, e_java_out_options, folder, sizeof folder))
+  return(WPE_FROM_USER);
+ return(e_run_lang_from(v, E_JAVA_OPTIONS_KEY, v->entry->comp_str));
+}
+
+/**
+ * e_run_class_path - The class path a Java run is given.
+ * @v: the values; @folder: what it starts at.
+ *
+ * The compile options' own class path follows @folder only when the options
+ * are the user's: a folder's xwperc adds no code to what java loads.
+ * Return: the path, which the caller frees, or NULL.
+ */
+static char *e_run_class_path(const e_run_values *v, const char *folder)
+{
+ const char *options = v->entry->comp_str;
+
+ if (e_run_lang_from(v, E_JAVA_OPTIONS_KEY, options) == WPE_FROM_FOLDER)
+  options = NULL;
+ return(e_java_class_path(folder, options));
+}
+
+/**
+ * e_java_values_in_force - The values of a Run with the options in force, as
+ * the debugger asks about them.
+ * @v: filled in; @base: receives the user's own entry, which the caller
+ * frees with e_prog_entry_free.
+ */
+static void e_java_values_in_force(e_run_values *v, struct e_s_prog *base)
+{
+ int has_base = 0;
+
+ memset(base, 0, sizeof *base);
+ if (e_opt_start_folder() && e_s_prog.language)
+  has_base = e_opt_own_language_for(e_s_prog.language, &e_s_prog, base) == 0;
+ e_run_values_of(v, &e_s_prog, has_base ? base : NULL, e_prog.exedir,
+                 e_prog.arguments, 0);
+}
+
+/**
+ * e_java_out_from - Whose the "-d" in force is, for the debugger.
+ * Return: WPE_FROM_FOLDER or WPE_FROM_USER.
+ */
+int e_java_out_from(void)
+{
+ struct e_s_prog base;
+ e_run_values v;
+ int from;
+
+ e_java_values_in_force(&v, &base);
+ from = e_run_java_out_from(&v);
+ e_prog_entry_free(&base);
+ return(from);
+}
+
+/**
+ * e_java_debug_class_path - The class path the debugger's VM is given: the
+ * one Run gives.
+ * @folder: what it starts at.
+ * Return: the path, which the caller frees, or NULL.
+ */
+char *e_java_debug_class_path(const char *folder)
+{
+ struct e_s_prog base;
+ e_run_values v;
+ char *path;
+
+ e_java_values_in_force(&v, &base);
+ path = e_run_class_path(&v, folder);
+ e_prog_entry_free(&base);
+ return(path);
+}
+
+/**
  * e_run_vm_from - Whose the java and the class of a VM run are.
  * @f: the source window; @v: the values.
  *
- * The java sits beside the Compiler, and the class is named by the style
- * and the Executable, so a folder that set any of them chose what starts.
+ * The java sits beside the Compiler, the class is named by the style and the
+ * Executable, and "-d" says where it is looked for, so a folder that set any
+ * of them chose what starts.
  * Return: WPE_FROM_FOLDER or WPE_FROM_USER.
  */
 static int e_run_vm_from(FENSTER *f, const e_run_values *v)
 {
  if (e_run_lang_from(v, E_RUN_KEY_COMPILER, v->runner) == WPE_FROM_FOLDER ||
-     e_run_kind_from(v) == WPE_FROM_FOLDER || e_run_switch_from(v) == WPE_FROM_FOLDER)
+     e_run_kind_from(v) == WPE_FROM_FOLDER || e_run_switch_from(v) == WPE_FROM_FOLDER ||
+     e_run_java_out_from(v) == WPE_FROM_FOLDER)
   return(WPE_FROM_FOLDER);
  if (e_run_self_linked(f, v) &&
      e_run_lang_from(v, E_RUN_KEY_EXECUTABLE, v->exe_name) == WPE_FROM_FOLDER)
@@ -2301,6 +2611,25 @@ static void e_run_note_choice(WpeStartPlan *plan, const char *key, const char *v
  wpe_startplan_value(plan, E_STARTCMD_XWPERC, key, value, NULL);
  snprintf(what, sizeof what, "%s = %s", key, value);
  wpe_startplan_folder_chose(plan, what);
+}
+
+/**
+ * e_java_out_choice - Have the debugger's start ask when a folder's "-d"
+ * says where its VM looks for classes, as Run asks.
+ * @plan: the debugger's plan.
+ *
+ * The VM is started once jdb listens, too late for a question, so the box
+ * before jdb names the key.
+ */
+void e_java_out_choice(WpeStartPlan *plan)
+{
+ struct e_s_prog base;
+ e_run_values v;
+
+ e_java_values_in_force(&v, &base);
+ if (e_run_java_out_from(&v) == WPE_FROM_FOLDER)
+  e_run_note_choice(plan, E_JAVA_OPTIONS_KEY, v.entry->comp_str);
+ e_prog_entry_free(&base);
 }
 
 /** A project's compiler style, as its file writes it. */
@@ -2351,6 +2680,8 @@ static void e_run_note_choices(WpeStartPlan *plan, FENSTER *f, const e_run_value
   e_prog_switch_text(v->entry, text, sizeof text);
   e_run_note_choice(plan, E_RUN_KEY_SWITCH, text);
  }
+ if (v->kind == E_RUN_VM && e_run_java_out_from(v) == WPE_FROM_FOLDER)
+  e_run_note_choice(plan, E_JAVA_OPTIONS_KEY, v->entry->comp_str);
  if (v->exe_name && v->exe_name[0] && e_run_self_linked(f, v) &&
      e_run_lang_from(v, E_RUN_KEY_EXECUTABLE, v->exe_name) == WPE_FROM_FOLDER)
   e_run_note_choice(plan, E_RUN_KEY_EXECUTABLE, v->exe_name);
@@ -2407,15 +2738,23 @@ static int e_run_plan_program(WpeStartPlan *plan, FENSTER *f, const e_run_values
 }
 
 /**
- * e_run_vm_parts - The java and the class a VM run starts.
- * @f: the source window; @v: the values; @java/@jsz and @cls/@csz: receive
- * them.
+ * e_run_vm_parts - The java, the class and the class path a VM run starts.
+ * @f: the source window; @v: the values; @java/@jsz and @place: receive
+ * them; @path: receives the class path, which the caller frees, or NULL.
  * Return: 0, or -1 when one does not fit (the user is told which).
  */
 static int e_run_vm_parts(FENSTER *f, const e_run_values *v, char *java, size_t jsz,
-                          char *cls, size_t csz)
+                          WpeJavaPlace *place, char **path)
 {
- if (e_run_vm_class(f, v, cls, csz))
+ char name[WPE_PATH_SIZE], source[WPE_PATH_SIZE];
+ const char *file = source;
+
+ *path = NULL;
+ if (e__project || !e_run_src_dirct ||
+     wpe_path_join(source, sizeof source, e_run_src_dirct, e_run_src_datnam) != 0)
+  file = NULL;
+ if (e_run_vm_class(f, v, name, sizeof name) ||
+     e_java_place(place, file, name, v->exe_name, v->entry->comp_str))
  {
   e_build_path_too_long(f, "program");
   return(-1);
@@ -2425,6 +2764,8 @@ static int e_run_vm_parts(FENSTER *f, const e_run_values *v, char *java, size_t 
   e_build_path_too_long(f, "program");
   return(-1);
  }
+ if (place->folder[0])
+  *path = e_run_class_path(v, place->folder);
  return(0);
 }
 
@@ -2432,22 +2773,27 @@ static int e_run_vm_parts(FENSTER *f, const e_run_values *v, char *java, size_t 
  * e_run_plan_vm - The java and the class a build made: "$1" and "$2".
  * @plan: the plan; @f: the source window; @v: the values.
  *
- * The same start the Java debugger makes, in the build's folder, so the
- * class path is the user's own CLASSPATH.  A class named like an option is
- * refused and said, never handed to java.
+ * The same start the Java debugger makes, in the build's folder, with the
+ * class path e_java_place gives.  A class named like an option is refused
+ * and said, never handed to java.
  * Return: 0, or -1 when nothing may start.
  */
 static int e_run_plan_vm(WpeStartPlan *plan, FENSTER *f, const e_run_values *v)
 {
- char java[WPE_PATH_SIZE], cls[WPE_PATH_SIZE], msg[WPE_PATH_SIZE + 64];
+ char java[WPE_PATH_SIZE], msg[WPE_PATH_SIZE + 64];
+ WpeJavaPlace place;
+ char *path;
  int rc;
 
- if (e_run_vm_parts(f, v, java, sizeof java, cls, sizeof cls))
+ if (e_run_vm_parts(f, v, java, sizeof java, &place, &path))
   return(-1);
- rc = e_java_vm_words(plan, java, NULL, cls, e_run_vm_from(f, v));
+ rc = e_java_vm_words(plan, java, NULL, path, e_run_java_out_from(v), place.cls,
+                      e_run_vm_from(f, v));
+ if (path)
+  FREE(path);
  if (rc == -1)
  {
-  snprintf(msg, sizeof msg, E_RUN_REFUSED_FMT, cls, e_run_vm_name(v));
+  snprintf(msg, sizeof msg, E_RUN_REFUSED_FMT, place.cls, e_run_vm_name(v));
   e_status_say(f, msg);
  }
  return(rc);
@@ -2545,7 +2891,8 @@ static WpeStartPlan *e_run_plan_make(FENSTER *f, const e_run_values *v)
 static char *e_run_shown(FENSTER *f, const e_run_values *v)
 {
  char path[WPE_PATH_SIZE], java[WPE_PATH_SIZE];
- char *text = NULL;
+ WpeJavaPlace place;
+ char *text = NULL, *classpath;
 
  if (v->kind == E_RUN_INTERPRETER)
  {
@@ -2555,10 +2902,16 @@ static char *e_run_shown(FENSTER *f, const e_run_values *v)
  }
  else if (v->kind == E_RUN_VM)
  {
-  if (e_run_vm_parts(f, v, java, sizeof java, path, sizeof path) == 0)
+  if (e_run_vm_parts(f, v, java, sizeof java, &place, &classpath) == 0)
   {
    text = e_prog_text_add(text, java);
-   text = e_prog_text_add(text, path);
+   if (classpath)
+   {
+    text = e_prog_text_add(text, E_JAVA_OPT_CP);
+    text = e_prog_text_add(text, classpath);
+    FREE(classpath);
+   }
+   text = e_prog_text_add(text, place.cls);
   }
  }
  else if (e_run_program_path(f, v, path, sizeof path) == 0)
@@ -3250,6 +3603,18 @@ static int e_build_plan_paths(WpeStartPlan *plan, FENSTER *f, const e_build_valu
 }
 
 /**
+ * e_build_plan_java - The words a Java file in a package adds to its compile.
+ * @plan: the plan; @f: the file's window; @v: the values.
+ */
+static void e_build_plan_java(WpeStartPlan *plan, FENSTER *f, const e_build_values *v)
+{
+ char source[WPE_PATH_SIZE];
+
+ if (wpe_path_join(source, sizeof source, f->dirct, f->datnam) == 0)
+  e_java_plan_words(plan, source, v->comp_str);
+}
+
+/**
  * e_build_plan_make - The plan of a file's compile and link (F9, Alt-C).
  * @f: the file's window; @v: the values, the folder's or the user's own.
  *
@@ -3272,6 +3637,7 @@ static WpeStartPlan *e_build_plan_make(FENSTER *f, const e_build_values *v)
   FREE(dir);
  }
  e_build_plan_words(plan, v);
+ e_build_plan_java(plan, f, v);
  if (e_build_plan_paths(plan, f, v))
  {
   wpe_startplan_free(plan);
@@ -3481,7 +3847,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
    arg[k] = arg[k + 1];
   argc--;
  }
- argc = e_add_arg(&arg, fstr, argc, argc);
+ argc = e_comp_source_words(&arg, argc, fstr);
  e_p_set_compiled_source(fstr);
 #ifndef NO_MINUS_C_MINUS_O
  if (!(e_s_prog.comp_sw & 1))
@@ -6962,19 +7328,17 @@ int e_make_arg(char ***arg, char *str)
   (*arg)[2] = NULL;
   return(2);
  }
- for (j = 2, i = 0; p[i] != '\0'; j++)
+ /* several blanks part two words as one does: an empty word is an option no
+    compiler knows */
+ for (j = 2, p += strspn(p, " "); *p != '\0'; j++)
  {
-  for (; p[i] != '\0' && p[i] != ' '; i++)
-   ;
+  i = (int)strcspn(p, " ");
   (*arg)[j] = MALLOC(i + 1);
   strncpy((*arg)[j], p, i);
   (*arg)[j][i] = '\0';
   *arg = (char **) REALLOC(*arg, (j + 3)*sizeof(char *));
-  if (p[i] != '\0')
-  {
-   p += (i + 1);
-   i = 0;
-  }
+  p += i;
+  p += strspn(p, " ");
  }
  (*arg)[j] = NULL;
  return(j);

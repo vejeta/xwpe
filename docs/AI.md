@@ -253,7 +253,8 @@ its hint shorter (`Enter Send, Esc Cancel`, or just `Prompt:`); the keys are the
 The field holds one line: a paste with line breaks opens the composer with the
 pasted text in it. The field and the composer hold 32768 bytes, like the chat
 input; the byte past that is refused with `Input at its limit (32768 bytes)`,
-and the composer sends exactly the text it shows. A block pasted whole (Ctrl-V,
+and the composer sends exactly the text it shows. A paste leaves out control bytes,
+an Esc for example, and the status row says how many. A block pasted whole (Ctrl-V,
 Ctrl-K C) can take the composer past the limit; Esc then asks, with the
 composer still open, whether to go back and shorten it. Y, Esc and Cancel go back
 to the text; only N gives it up. Nothing is sent cut. Ctrl-W in the composer

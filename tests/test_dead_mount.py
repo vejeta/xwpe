@@ -24,7 +24,7 @@ from test_crash_handler import skip_where_the_crash_cannot_be_made  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants, descriptor_targets, seen_by  # noqa: E402
 from test_startplan import Folder  # noqa: E402
-from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
+from wpe_driver import ALT, CURRENT_LINE_BG, WpeSession, wait_screen, wait_until  # noqa: E402
 
 dead_mount = needs("fact:fuse-mount", "unshare")
 refusing_folder = pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a folder of mode 555")
@@ -59,6 +59,10 @@ END_DEADLINE_S = 10                # the editor has closed or ended this long af
 ASSISTANT_DEADLINE_S = 30          # a run's checkpoint and review, each asking the folder that is silent
 HANGUP_DEADLINE_S = 5              # and this long after the terminal is gone
 ONE_WAIT_S = 3.5                   # one folder's wait (2 s) and not two
+AUTOSAVE_SAID = "Autosave:"
+STALL_MS = 800                     # a key held by a folder's wait (2 s) is past the live folder's longest and this
+KEY_LOOK_S = 0.05                  # how often a timed key's mark is looked for
+PAST_FIRST_PAUSE_S = 5.5           # the autosave leaves a silent folder alone for 5 s the first time
 MOUNT_LIFE_S = 40                  # then the folder answers again, so a red row leaves no sleeper
 CRASH_FILE_DEADLINE_S = 30         # a slow folder's crash file is whole by then
 NUMBERED_FOLDERS = 10000           # the numbered names of rescue folders one process number has (we_write.c)
@@ -468,6 +472,101 @@ def test_typing_past_the_autosave_count_on_a_dead_mount_keeps_the_editor(tmp_pat
         assert wait_screen(w, "SIX", END_DEADLINE_S), _screen(w)
         _hang_up(w, END_DEADLINE_S)
     assert "SIX" in _read(tmp_path / "local.txt.ESV")
+
+
+def _longest_key_ms(w, marks):
+    """Each of @marks typed on its own; the longest time from a key to its mark on the screen, and whether the
+    autosave's sentence stood on the screen after any of them."""
+    typed, longest, said = "", 0.0, False
+    for mark in marks:
+        typed += mark
+        sent = gui_owner.Stopwatch()
+        w.key(mark, delay=0)
+        assert wait_until(w, lambda: typed in _screen(w), END_DEADLINE_S, what=typed, turn_s=KEY_LOOK_S), _screen(w)
+        longest = max(longest, sent.took())
+        said = said or AUTOSAVE_SAID in "\n".join(w.display(drain=KEY_LOOK_S))
+    return longest * 1000, said
+
+
+def _type_until_autosave_says(w):
+    """Changes, one at a time, until the autosave has said on the bottom row that it wrote no copy."""
+    typed = ""
+    for mark in "456789":
+        typed += mark
+        w.key(mark, delay=0.3)
+        assert wait_until(w, lambda: typed in _screen(w), END_DEADLINE_S, what=typed), _screen(w)
+        if AUTOSAVE_SAID in "\n".join(w.display(drain=0.3)):
+            return
+    assert wait_screen(w, AUTOSAVE_SAID, END_DEADLINE_S), _screen(w)
+
+
+def _clear_bottom_row(w):
+    """The sentence stays through typing; a menu opened and closed draws the row anew.  After it, a sentence on the
+    screen is one said since."""
+    w.key(ALT.FILE, delay=0.3)
+    w.key(ESC, delay=0.5)
+    assert AUTOSAVE_SAID not in _screen(w), _screen(w)
+
+
+def _window_with_a_stuck_folder(w, flag, how):
+    """One change, the folder falls silent, and Saves leave it the most asking children it may have."""
+    assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S) or "local text" in _screen(w), _screen(w)
+    w.key("ONE")
+    flag.write_text(how)
+    for _ in range(CHILDREN_A_FOLDER):
+        _refused_save(w)
+
+
+# @scenario SC-editor-end-192
+@dead_mount
+def test_keys_do_not_wait_for_an_autosave_on_a_dead_folder(tmp_path, monkeypatch):
+    """Three children are stuck there.  The autosave says it once; typing on is as quick as on a live folder."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    _autosave_at_two_changes(tmp_path)
+    with _session(tmp_path, "mnt/a.txt") as w:
+        assert wait_screen(w, TEXT_OF_THE_FILE, END_DEADLINE_S), _screen(w)
+        live, _ = _longest_key_ms(w, "abcdefgh")
+        flag.write_text("")
+        for _ in range(CHILDREN_A_FOLDER):
+            _refused_save(w)
+        _type_until_autosave_says(w)
+        _clear_bottom_row(w)
+        dead, said = _longest_key_ms(w, "ijklmnop")
+        limit = live + gui_owner.scaled(STALL_MS)
+        print("longest key: live folder %.0f ms, dead folder %.0f ms" % (live, dead))
+        assert dead < limit, "a key took %.0f ms (live folder %.0f ms)" % (dead, live)
+        assert not said, "the sentence came again inside the pause:\n%s" % _screen(w)
+        w._read_for(PAST_FIRST_PAUSE_S, 0)         # the product's pause; the next autosave asks again
+        _, said = _longest_key_ms(w, "qrst")
+        assert not said, "the sentence came again after the pause:\n%s" % _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+
+
+# @scenario SC-editor-end-193
+@dead_mount
+@pytest.mark.parametrize("ended_by", ["the pause", "the user's Save"])
+def test_the_autosave_copy_is_written_again_when_the_folder_answers(tmp_path, monkeypatch, ended_by):
+    """link.txt is local, the file behind it is on the mount; its copy stands beside the link."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    _autosave_at_two_changes(tmp_path)
+    os.symlink("mnt/a.txt", str(tmp_path / "link.txt"))
+    copy = tmp_path / "link.txt.ASV"
+    with _session(tmp_path, "link.txt") as w:
+        _window_with_a_stuck_folder(w, flag, "hold")
+        _type_until_autosave_says(w)
+        os.kill(_server(w), signal.SIGUSR2)        # the folder answers what was kept, and all that follows
+        assert wait_until(w, lambda: not flag.exists(), END_DEADLINE_S, what="the folder to answer")
+        if ended_by == "the user's Save":
+            _saves(w)                              # inside the pause: it asks
+        else:
+            w._read_for(PAST_FIRST_PAUSE_S, 0)     # the product's pause, not to be stretched
+        _clear_bottom_row(w)
+        w.key("UV", delay=0.3)
+        w.key("WX", delay=0.3)
+        assert wait_until(w, lambda: copy.exists() and "UVW" in _read(copy), ONE_WAIT_S,
+                          what="the autosave copy"), _screen(w)
+        assert AUTOSAVE_SAID not in _screen(w), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
 
 
 # @scenario SC-editor-end-161
@@ -1096,3 +1195,90 @@ def _whole_crash_file(name, folder):
     except OSError:
         return None
     return lines if lines and lines[-1].startswith("MAXSLNS=") else None
+
+
+CTRL_G = "\x07"                     # debugger command prefix
+BREAK_FILES = ("mnt/a.py", "mnt/d1/b.py", "mnt/d2/c.py", "mnt/many/d.py")    # four folders of the mount
+NOT_ANSWERING_THE_FOLDER = "the folder does not answer"
+START_AFTER_ONE_WAIT_S = 6          # the start and one wait; a wait for each folder is 8 s
+
+
+def _editor_over_python_files(tmp_path, monkeypatch, names):
+    """_editor_over_dead_mount with the Python files @names written into the mount before the editor starts."""
+    inner = tmp_path / "wpe"
+    written = "".join("echo 'print(1)' > %s\n" % shlex.quote(str(tmp_path / name)) for name in names)
+    inner.write_text("#!/bin/sh\n%sexec %s \"$@\"\n" % (written, shlex.quote(os.path.abspath(wpe_driver.WPE_BIN))))
+    inner.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(inner))
+    return _editor_over_dead_mount(tmp_path, monkeypatch)
+
+
+PROGRAM = "first = 1\nsecond = 2\nthird = 3\n"
+CTRL_HOME = "\x1b[1;5H"
+TYPED = "# typed "
+DIES = ("before-a-session", "at-a-stop", "through-a-link")
+
+
+# @scenario SC-debug-07
+@dead_mount
+@needs("python3")
+@pytest.mark.parametrize("dies", DIES)
+def test_a_breakpoints_folder_that_falls_silent_keeps_the_editor(tmp_path, monkeypatch, dies):
+    """The folder of a breakpoint's file dies: the other windows are edited, stepped, ended and left as before."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/a.py",))
+    far = "mnt/a.py"
+    if dies == "through-a-link":
+        far = "near.py"
+        (tmp_path / far).symlink_to(tmp_path / "mnt" / "a.py")
+    with WpeSession(str(tmp_path), PROGRAM, filename="main.py", args=(far,),
+                    env_extra={"XWPE_TEST_TOOLS": "unshare python3"}, cols=100) as w:
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(CTRL_G, "b", delay=0.5)
+        assert w.breakpoint_lines(), _screen(w)
+        w.key(CTRL_W, delay=0.5)
+        w.key(CTRL_G, "b", delay=0.5)
+        stopped = lambda words: any(words in w.display(drain=0)[row] for row in w.rows_with_bg(CURRENT_LINE_BG))
+        if dies != "before-a-session":
+            w.key(CTRL_G, "r", delay=0.5)
+            assert wait_until(w, lambda: stopped("first = 1"), END_DEADLINE_S, what="the first stop"), _screen(w)
+        flag.touch()
+        if dies != "before-a-session":
+            w.key(CTRL_G, "s", delay=0.5)
+            assert wait_until(w, lambda: stopped("second = 2"), END_DEADLINE_S, what="the step"), _screen(w)
+            w.key(CTRL_G, "q", delay=1.0)
+            w.key(ALT_WINDOW % 2, delay=0.5)        # Messages took the number 1
+        w.key(CTRL_HOME, delay=0.2)
+        w.key(TYPED, "\r", delay=0.5)
+        assert wait_screen(w, TYPED.strip(), END_DEADLINE_S), _screen(w)
+        w.key(F2, delay=0.5)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+    assert _read(tmp_path / "main.py").startswith(TYPED.strip()), _read(tmp_path / "main.py")
+
+
+@dead_mount
+@needs("python3")
+def test_breakpoints_in_silent_folders_cost_the_debugger_one_wait(tmp_path, monkeypatch):
+    """Four folders stop answering: each breakpoint is named with that, after one wait, and nothing hangs."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, BREAK_FILES)
+    with WpeSession(str(tmp_path), "print(1)\n", filename="main.py", args=BREAK_FILES,
+                    env_extra={"XWPE_TEST_TOOLS": "unshare python3"}, cols=100) as w:
+        for number in range(len(BREAK_FILES), 0, -1):
+            w.key(ALT_WINDOW % number, delay=0.5)
+            w.key(CTRL_G, "b", delay=0.5)
+            assert w.breakpoint_lines(), _screen(w)
+            w.key(CTRL_W, delay=0.5)
+        w.key(CTRL_G, "b", delay=0.5)          # and one in the program, which answers
+        flag.touch()
+        w.key(CTRL_G, "r", delay=0.1)
+        # the list holds the last window's first: its line has left the four rows of Messages
+        wanted = ["%s:1, %s" % (name, NOT_ANSWERING_THE_FOLDER) for name in BREAK_FILES[:-1]]
+        assert wait_until(w, lambda: all(line in _screen(w) for line in wanted),
+                          START_AFTER_ONE_WAIT_S, what="the breakpoints named"), _screen(w)
+        assert "the file is not there" not in _screen(w), _screen(w)
+        stopped = lambda: any("print(1)" in w.display(drain=0)[row] for row in w.rows_with_bg(CURRENT_LINE_BG))
+        assert wait_until(w, stopped, END_DEADLINE_S, what="the stop in the program"), _screen(w)
+        w.key(CTRL_G, "q", delay=1.0)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)

@@ -366,7 +366,7 @@ static int place_class_byte(unsigned char c)
 	if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
 	    (c >= '0' && c <= '9'))
 		return (1);
-	return (c == '_' || c == '$' || c == '.');
+	return (c == '_' || c == '$' || c == '.' || c >= 0x80);  /* a letter of UTF-8 */
 }
 
 /**
