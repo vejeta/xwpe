@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Python: Finish after a Pause that came inside a library's function leaves your own
+  function, the one with the marked line.  Before, it now and then left only the
+  library's function and stopped again inside yours.  Row:
+  test_finish_after_a_pause_in_a_library_function_leaves_his_own_function.
 * Python: Pause, or a breakpoint set while the script runs, just as the script stops
   by itself leaves it stopped on that line.  Before, when the machine was busy, the
   script could end there with a KeyboardInterrupt in Messages that was not its own,
