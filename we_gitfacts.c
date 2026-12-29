@@ -1235,6 +1235,48 @@ int wpe_gitfacts_stood_still(const WpeGitFacts *f, const WpeGitFactsBefore *user
 }
 
 /**
+ * gf_carry_home - Name each place of an answer that lies in the home a name had in the new home too.
+ * @f: the answer; @h: a name whose home changed in this task.
+ *
+ * The answer has the places and not the words of the config, so a place written out in the old home is carried with
+ * those of "~name": one name more is asked about, and none less.
+ */
+static void gf_carry_home(WpeGitFacts *f, const GfHome *h)
+{
+ char was[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+ size_t i, places = f->n, len;
+
+ if (wpe_path_copy(was, sizeof was, h->was) != 0 || was[0] != '/')
+  return;
+ gf_normalise(was);
+ len = strlen(was);
+ for (i = 0; i < places; i++) {
+  const char *rest = f->v[i].lex + len;
+
+  if (strncmp(f->v[i].lex, was, len) != 0 || (*rest && *rest != '/'))
+   continue;
+  if ((*rest ? wpe_path_join(path, sizeof path, h->home, rest + 1) : wpe_path_copy(path, sizeof path, h->home)) != 0 ||
+      gf_add(f, path, f->v[i].folder, f->v[i].runs) != 0)
+   f->failed = 1;                /* a place is missing: the answer is not whole */
+ }
+}
+
+/**
+ * gf_carry_homes - An answer that is held was given for the homes of its day: have it name those of today as well.
+ *
+ * What the user gets: git cannot read a config, and the user database moves a home named in it.  A hook that a run
+ * puts into the new home is asked about like one in the old.
+ */
+static void gf_carry_homes(WpeGitFacts *f)
+{
+ size_t i;
+
+ for (i = 0; f->named && i < gf_nhomes; i++)
+  if (gf_homes[i].was)
+   gf_carry_home(f, &gf_homes[i]);
+}
+
+/**
  * gf_cache_hold - Git refuses a repository now: hold its last answer until the files change again.
  * @f: the refusal, freed here when an answer is held; @now: the files as they were when it refused, taken over then.
  * Return: the answer, or NULL when there was none.
@@ -1249,6 +1291,7 @@ static const WpeGitFacts *gf_cache_hold(const char *dir, WpeGitFacts *f, WpeRunH
  e->ids = *now;
  wpe_runhash_init(now);
  e->facts.held = 1;
+ gf_carry_homes(&e->facts);
  e->stale = 0;
  wpe_gitfacts_free(f);
  return &e->facts;

@@ -3347,6 +3347,50 @@ static void test_the_scan_finds_every_git_entry_a_workspace_holds(void)
 	rm_tree(root);
 }
 
+/** is_known_as_gits - Does the last scan know the folder NAME below @root as one of git's own? */
+static int is_known_as_gits(const char *root, const char *name)
+{
+	char p[PATH_MAX];
+	struct stat st;
+
+	snprintf(p, sizeof p, "%s/%s", root, name);
+	return stat(p, &st) == 0 && wpe_git_scan_is_git_folder(st.st_dev, st.st_ino);
+}
+
+/* @scenario SC-ai-contain-git-behind-a-file */
+/* A .git file leads to a folder that git takes for its own: it is git's, also when its objects are elsewhere.
+   One that leads to a folder of the user's makes nothing of it: his files there are still looked at. */
+static void test_a_git_folder_behind_a_git_file_is_gits_own(void)
+{
+	char root[] = "/var/tmp/xwpe-gb-XXXXXX", p[PATH_MAX];
+	WpeGitScan s;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	snprintf(p, sizeof p, "%s/bare", root);                mk_dir(p);
+	snprintf(p, sizeof p, "%s/bare/HEAD", root);           mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/bare/objects", root);        mk_dir(p);
+	snprintf(p, sizeof p, "%s/bare/refs", root);           mk_dir(p);
+	snprintf(p, sizeof p, "%s/apart", root);               mk_dir(p);
+	snprintf(p, sizeof p, "%s/apart/HEAD", root);          mk_file(p, "ref: refs/heads/other\n");
+	snprintf(p, sizeof p, "%s/apart/commondir", root);     mk_file(p, "../bare\n");
+	snprintf(p, sizeof p, "%s/tree", root);                mk_dir(p);
+	snprintf(p, sizeof p, "%s/tree/.git", root);           mk_file(p, "gitdir: ../apart\n");
+	snprintf(p, sizeof p, "%s/src", root);                 mk_dir(p);
+	snprintf(p, sizeof p, "%s/src/main.c", root);          mk_file(p, "his\n");
+	snprintf(p, sizeof p, "%s/odd", root);                 mk_dir(p);
+	snprintf(p, sizeof p, "%s/odd/.git", root);            mk_file(p, "gitdir: ../src\n");
+	chk("the scan runs", wpe_git_scan(root, &s), 0);
+	chk("the folder of the bare shape is git's", is_known_as_gits(root, "bare"), 1);
+	chk("the one a .git file leads to is git's too", is_known_as_gits(root, "apart"), 1);
+	chk("a folder of his that a .git file names is not", is_known_as_gits(root, "src"), 0);
+	chk("nor is the work tree", is_known_as_gits(root, "tree"), 0);
+	wpe_git_scan_free(&s);
+	rm_tree(root);
+}
+
 /* @scenario SC-ai-contain-r5-scan */
 static void test_the_scan_has_no_depth_limit_sees_the_root_and_names_reftable(void)
 {
@@ -3578,6 +3622,64 @@ static void test_an_answer_is_kept_only_when_its_files_stood_still_under_the_que
 	         wpe_gitfacts_cache_put(root, &f, NULL, &before) == NULL && f.moved);
 	wpe_gitfacts_free(&f);
 	wpe_gitfacts_before_free(&before);
+	wpe_gitfacts_cache_clear();
+	rm_tree(root);
+}
+
+/** held_marks - Does the answer kept for @dir know @file, below the home folder @home, as one of git's? */
+static int held_marks(const WpeGitFacts *held, const char *home, const char *file)
+{
+	char p[PATH_MAX];
+
+	snprintf(p, sizeof p, "%s/%s", home, file);
+	return held && wpe_gitfacts_mark(held, p) != NULL;
+}
+
+/* @scenario SC-ai-contain-held-home */
+/* Git cannot read the config any more, and its last answer is held.  The user database then gives another home for a
+   name in it: a hook there is as much git's as one in the home before, whichever comes first, and both stay so in the
+   task after it. */
+static void test_a_held_answer_knows_a_home_that_moved(void)
+{
+	char root[] = "/var/tmp/xwpe-gh-XXXXXX", cfg[PATH_MAX], org[PATH_MAX + 8], was[PATH_MAX], now[PATH_MAX], big[2048];
+	const WpeGitFacts *held;
+	WpeGitFacts f;
+	size_t at;
+	int tries;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	snprintf(cfg, sizeof cfg, "%s/.git", root);          mk_dir(cfg);
+	snprintf(cfg, sizeof cfg, "%s/.git/config", root);   mk_file(cfg, "[core]\n");
+	snprintf(org, sizeof org, "file:%s", cfg);
+	snprintf(was, sizeof was, "%s/home-a", root);        mk_dir(was);
+	snprintf(now, sizeof now, "%s/home-b", root);        mk_dir(now);
+	wpe_gitfacts_cache_clear();
+	wpe_gitfacts_home_set("moves", was);
+	wpe_gitfacts_init(&f);
+	at = facts_add(big, 0, org, "core.hookspath", "~moves/hooks");
+	at = facts_add(big, at, org, "include.path", "~moves/more.cfg");
+	chk("the listing with the name", wpe_gitfacts_take_config(&f, big, at, root), 0);
+	held = put_still(root, &f);
+	chk("its hooks folder is in the first home", held_marks(held, was, "hooks/pre-commit"), 1);
+	chk("and not in the other", held_marks(held, now, "hooks/pre-commit"), 0);
+	mk_file(cfg, "[core\n");
+	wpe_gitfacts_homes_new_task();
+	wpe_gitfacts_home_set("moves", now);
+	for (tries = 0; tries < 2; tries++) {
+		wpe_gitfacts_init(&f);
+		wpe_gitfacts_refuse(&f);
+		held = put_still(root, &f);
+		chk("git refuses it: the last answer is held", held && held->held, 1);
+		chk("the hooks in the new home are git's", held_marks(held, now, "hooks/pre-commit"), 1);
+		chk("the config file there too", held_marks(held, now, "more.cfg"), 1);
+		chk("those in the old one still are", held_marks(held, was, "hooks/pre-commit"), 1);
+		chk("another file of the new home is not", held_marks(held, now, "notes.txt"), 0);
+		wpe_gitfacts_homes_new_task();
+		mk_file(cfg, "[core more\n");
+	}
 	wpe_gitfacts_cache_clear();
 	rm_tree(root);
 }
@@ -12730,6 +12832,8 @@ int main(int argc, char **argv)
 	test_a_place_is_bound_once_and_a_link_name_is_made_after_the_masks();
 	test_the_scan_finds_every_git_entry_a_workspace_holds();
 	test_the_scan_has_no_depth_limit_sees_the_root_and_names_reftable();
+	test_a_git_folder_behind_a_git_file_is_gits_own();
+	test_a_held_answer_knows_a_home_that_moved();
 	test_the_review_marks_what_your_tools_run();
 	test_the_facts_git_gave_name_what_it_reads_and_runs();
 	test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_files();
