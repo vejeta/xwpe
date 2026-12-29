@@ -25,6 +25,8 @@ Bugs fixed in 1.6.x:
   made the call, and Run takes the wait up again.  Before, the script stopped when
   the call was over, or at a second press.  Row:
   test_one_pause_stops_a_script_inside_the_call_it_waits_in.
+* Pause pressed several times in quick succession no longer ends a Python script
+  with "RuntimeError: reentrant call".
 * Python 3.9 and 3.12: Run after a Pause takes the script on when a breakpoint is
   set.  Before, it stopped once more in the same place.
 * Pause stops a Python script that has a Ctrl-C handler of its own, and the

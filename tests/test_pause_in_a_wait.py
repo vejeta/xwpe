@@ -338,6 +338,42 @@ def test_pause_while_pdb_is_between_the_command_and_the_script_stops_it(tmp_path
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
+# A second signal comes while pdb writes its words about the first, and Python's writer allows no second call.
+PRESSED_WHILE_IT_IS_TAKEN = """import os, pdb, signal
+real, writes = pdb.Pdb.message, []
+def message(self, text, *a, **k):
+    if 'interrupted' not in str(text):
+        return real(self, text, *a, **k)
+    if writes:
+        raise RuntimeError('reentrant call')
+    writes.append(1)
+    try:
+        os.kill(os.getpid(), signal.SIGURG)
+        return real(self, text, *a, **k)
+    finally:
+        writes.clear()
+pdb.Pdb.message = message
+"""
+
+
+# Pause pressed again at once is the same Pause: the script stops and stays alive.
+# @scenario SC-debug-172
+def test_a_second_press_while_the_first_is_taken_does_not_end_the_script(tmp_path):
+    require("python3")
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(PRESSED_WHILE_IT_IS_TAKEN)
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
+                          PAUSE_STOP_S, what="the stop"), _text(w)
+        stood = w.mark_line()
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() not in (None, stood), PAUSE_STOP_S, what="the step after it"), _text(w)
+
+
 HELD_ON_ITS_WAY_OUT = ("real = pdb.Pdb.user_line\n"
                        "def held(self, frame):\n"
                        "    real(self, frame)\n"

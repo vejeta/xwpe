@@ -31440,7 +31440,11 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      so the signal is repeated once the first has brought no stop (twice): the
      handler's own call is then a stop, inside the call the script waits in.
      Any stop ends that wait (seen).  A repeat that lands in a stop all the
-     same says nothing there (late).
+     same says nothing there, nor does the handler once it was itself the
+     stop (late).
+   - a second press that lands while the first is being taken is that one
+     (one): pdb's words were half written, writing them again raised
+     "RuntimeError: reentrant call" in the script, which ended by it.
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
@@ -31495,6 +31499,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "th=__import__('_thread')\\n" \
  "me=th.get_ident\\n" \
  "top=me()\\n" \
+ "one=th.allocate_lock()\\n" \
  "def seen():\\n" \
  " while wait: wait.pop().release()\\n" \
  "def twice(k,n):\\n" \
@@ -31502,17 +31507,19 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  late[:]=[1]\\n" \
  "  s.pthread_kill(top,n)\\n" \
  "def " E_D_PDB_HAND_HANDLER "_now(n,frame):\\n" \
- " getattr(d,'stop_trace',lambda: sys.settrace(None))()\\n" \
- " g=frame\\n" \
- " while g and sys.version_info<(3,10): g.f_trace=None; g=g.f_back\\n" \
- " seen()\\n" \
- " k=th.allocate_lock()\\n" \
- " k.acquire()\\n" \
+ " if not one.acquire(False): return\\n" \
  " try:\\n" \
- "  th.start_new_thread(twice,(k,n))\\n" \
+ "  getattr(d,'stop_trace',lambda: sys.settrace(None))()\\n" \
+ "  g=frame\\n" \
+ "  while g and sys.version_info<(3,10): g.f_trace=None; g=g.f_back\\n" \
+ "  seen()\\n" \
+ "  k=th.allocate_lock()\\n" \
+ "  k.acquire()\\n" \
  "  wait.append(k)\\n" \
- " except RuntimeError: pass\\n" \
- " d.sigint_handler(n,frame)\\n" \
+ "  try: th.start_new_thread(twice,(k,n))\\n" \
+ "  except RuntimeError: pass\\n" \
+ "  d.sigint_handler(n,frame)\\n" \
+ " finally: one.release()\\n" \
  "def " E_D_PDB_HAND_HANDLER "(n,frame):\\n" \
  " if late:\\n" \
  "  late.clear()\\n" \
@@ -31532,20 +31539,25 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " def first():\\n" \
  "  b()\\n" \
  "  tell()\\n" \
+ " def inside(v):\\n" \
+ "  def stop(*a):\\n" \
+ "   here[:]=[p,me()]\\n" \
+ "   try: return v(*a)\\n" \
+ "   finally:\\n" \
+ "    here.clear()\\n" \
+ "    if asked and not p.quitting:\\n" \
+ "     p.left=1\\n" \
+ "     " E_D_PDB_HAND_HANDLER "_now(asked.pop(),sys._getframe())\\n" \
+ "  return stop\\n" \
  " def line(frame):\\n" \
- "  here[:]=[p,me()]\\n" \
  "  seen()\\n" \
- "  try: return v(frame)\\n" \
- "  finally:\\n" \
- "   here.clear()\\n" \
- "   if asked and not p.quitting:\\n" \
- "    p.left=1\\n" \
- "    " E_D_PDB_HAND_HANDLER "_now(asked.pop(),sys._getframe())\\n" \
- " def up(*a,**k):\\n" \
+ "  return v(frame)\\n" \
+ " def up(f,*a,**k):\\n" \
  "  here[:]=[p,me()]\\n" \
  "  p.left=0\\n" \
+ "  if f and f.f_code is " E_D_PDB_HAND_HANDLER ".__code__: late[:]=[1]\\n" \
  "  seen()\\n" \
- "  return u(*a,**k)\\n" \
+ "  return u(f,*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \
  "  f=frame or sys._getframe().f_back\\n" \
  "  e=p.__dict__.get('left') and getattr(p,'enterframe',None)\\n" \
@@ -31568,8 +31580,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  if p.__dict__.pop('goes',0):\\n" \
  "   d.stdout.flush()\\n" \
  "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
- " p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line,p.preloop=after,last,up,again,line,first\\n" \
- " p.user_opcode=line\\n" \
+ " p.postcmd,p.postloop,p.setup,p.set_trace,p.preloop=after,last,up,again,first\\n" \
+ " p.user_line=p.user_opcode=inside(line)\\n" \
+ " p.user_call,p.user_return,p.user_exception=map(inside,(p.user_call,p.user_return,p.user_exception))\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
