@@ -6,7 +6,9 @@ started its own session does not outlive it.  That is safe only while
 Landlock's signal scope keeps the user's other programs out of its reach, and
 only for a helper that still has its editor.  A helper whose parent is gone is
 adopted by the first process, which is root's on a real machine: it must end
-its command's group only, and leave every other process alone.
+its command's group only, and leave every other process alone.  Only an editor
+that is the first process itself, in a container, is a parent numbered 1 that
+counts, and it says so.
 
 Every row that can reach that call runs inside a fresh user and process
 namespace (`unshare -Urp --fork --mount-proc`): there kill(-1) can reach only
@@ -54,6 +56,7 @@ CHANNEL_WAIT_S = 15                # the helper's word comes at once; no word me
 REFUSED_FLAG = 0x40000000          # we_contain_proto.h WPE_CONTAIN_REFUSED_FLAG
 STARTED_FLAG = 0x10000000          # we_contain_proto.h WPE_CONTAIN_STARTED_FLAG
 HOLD_SIGNAL = 1 << 4              # we_contain_proto.h WPE_HOLD_SIGNAL
+PARENT_FIRST = "--parent-first"   # we_contain_proto.h WPE_CONTAIN_OPT_PARENT_FIRST
 
 # What the sandboxed command does: wait for the inner program's go, leave a
 # daemon of its own session that has written its number, and end.
@@ -79,13 +82,32 @@ def helper_path():
     return built if os.access(built, os.X_OK) else None
 
 
-def inner_options(work):
-    """The helper's options: the system read-only, the work folder read-write, the floor of the step."""
+def inner_options(work, told_first=False):
+    """The helper's options: the system read-only, the work folder read-write, the floor of the step.
+
+    @told_first adds the word an editor that is process 1 gives its helper.
+    """
     options = ["--stage2", "--step", "no-bwrap", "--fs", "--net-off"]
+    if told_first:
+        options.append(PARENT_FIRST)
     for path in SYSTEM_VIEW:
         if os.path.exists(path):
             options += ["--ro", path]
     return options + ["--rw", work, "--", PYTHON, "-I", os.path.join(work, "cmd.py"), work]
+
+
+def fork_helper(helper, work, theirs, told_first=False):
+    """Start the helper as a child of this very process, its channel on descriptor 0; its pid."""
+    pid = os.fork()
+    if pid == 0:
+        os.dup2(theirs.fileno(), 0)
+        os.execv(helper, [helper] + inner_options(work, told_first))
+    return pid
+
+
+def start_sleeper():
+    """A program of the same user beside the helper, outside its tree: it must live."""
+    return subprocess.Popen(["sleep", "120"])
 
 
 def start_helper(helper, work, orphan):
@@ -101,10 +123,7 @@ def start_helper(helper, work, orphan):
     release_read, release = os.pipe()
     middle = os.fork()
     if middle == 0:
-        pid = os.fork()
-        if pid == 0:
-            os.dup2(theirs.fileno(), 0)
-            os.execv(helper, [helper] + inner_options(work))
+        pid = fork_helper(helper, work, theirs)
         os.write(writer, str(pid).encode())
         if orphan:
             os.read(release_read, 1)
@@ -134,7 +153,7 @@ def inner_without_witness(helper, work, site):
     is alive.  The command is never let go: a helper that cannot show the
     signal hold must refuse to run it."""
     os.environ[NO_WITNESS_ENV] = site
-    sleeper = subprocess.Popen(["sleep", "120"])
+    sleeper = start_sleeper()
     helper_pid, middle, channel, _release = start_helper(helper, work, False)
     channel.settimeout(CHANNEL_WAIT_S)
     try:
@@ -173,14 +192,35 @@ def inner_under_subreaper(helper, work):
     os.waitpid(subreaper, 0)
 
 
+def inner_as_first(helper, work, told):
+    """In the namespace: this program is process 1 and the helper's own parent, as an editor that is
+    the only program of a container is.  @told: it says so to the helper."""
+    assert os.getpid() == 1, "the inner program is not the namespace's first process"
+    channel, theirs = socket.socketpair()
+    sleeper = start_sleeper()
+    helper_pid = fork_helper(helper, work, theirs, told)
+    theirs.close()
+    wait_started(channel)
+    with open(os.path.join(work, "go"), "w") as go:
+        go.write("go")
+    os.waitpid(helper_pid, 0)
+    with open(os.path.join(work, "daemon.pid")) as f:
+        daemon = int(f.read())
+    print("sleeper=%s" % ("alive" if is_alive(sleeper.pid) else "dead"))
+    print("daemon=%s" % ("alive" if is_alive(daemon) else "dead"))
+    channel.close()                                # the end of process 1 ends the rest of the namespace
+
+
 def inner(helper, mode, work):
     """In the namespace: run one start and print what is still alive."""
+    if mode in ("first", "first-untold"):
+        return inner_as_first(helper, work, mode == "first")
     if mode == "subreaper":
         return inner_under_subreaper(helper, work)
     if mode.startswith("nowitness-"):
         return inner_without_witness(helper, work, mode.split("-", 1)[1])
     orphan = mode == "orphan"
-    sleeper = subprocess.Popen(["sleep", "120"])
+    sleeper = start_sleeper()
     helper_pid, middle, channel, release = start_helper(helper, work, orphan)
     if orphan:
         wait_started(channel)                      # the helper has seen the parent it starts with
@@ -270,6 +310,21 @@ def test_a_helper_with_its_parent_ends_what_its_command_left(tmp_path):
     answers = run_in_namespace(tmp_path, "parent")
     assert answers["sleeper"] == "alive", answers
     assert answers["daemon"] == "dead", answers
+
+
+# @scenario SC-ai-contain-end-all-first
+def test_an_editor_that_is_process_one_has_its_commands_leftovers_ended(tmp_path):
+    """The editor is the only program of a container: its helper is told so and ends what the command left."""
+    answers = run_in_namespace(tmp_path, "first")
+    assert answers["sleeper"] == "alive", answers
+    assert answers["daemon"] == "dead", answers
+
+
+def test_a_helper_under_process_one_that_was_not_told_ends_no_process_but_its_commands_group(tmp_path):
+    """Without the editor's word a parent numbered 1 may be the adopter of an orphan: no kill(-1)."""
+    answers = run_in_namespace(tmp_path, "first-untold")
+    assert answers["sleeper"] == "alive", answers
+    assert answers["daemon"] == "alive", answers
 
 
 @pytest.mark.parametrize("site", ["measure", "apply", "all"])

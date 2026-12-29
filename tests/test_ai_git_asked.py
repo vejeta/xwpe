@@ -10,6 +10,7 @@ The session's git is a front that becomes the real git, so a line can be seen be
 as git is where it would not run from another place.
 """
 import os
+import re
 import textwrap
 
 import pytest
@@ -273,6 +274,11 @@ def _box(run, s, count=1):
     return _screen(s)
 
 
+def _unfolded(box):
+    """The screen @box with each text the box went on with in its next row, behind a backslash, in one piece."""
+    return re.sub(r" x[^x\n]*\n *x \\", "", box)
+
+
 def _asking(tmp_path, home, plant, **kw):
     """A session of the stand-in command whose plant will ask; not yet started."""
     run = Session(tmp_path, home, before=REMOTE, plant=plant, **kw)
@@ -302,7 +308,7 @@ def test_yes_in_the_box_writes_the_settings_once(tmp_path, home):
         run.ask(s)
         box = _box(run, s)
         assert BOX_TITLE in box and "| " + ADD in box and "y once  n / Esc no" in box, box
-        assert str(run.ws) in box and '"up"' not in config.read_text(), box
+        assert str(run.ws) in _unfolded(box) and '"up"' not in config.read_text(), box
         s.key("y", delay=0.8)
         out = _done(run, s)
         run.end_engine(s)
