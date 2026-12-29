@@ -150,6 +150,72 @@ def test_a_left_click_behind_an_unused_middle_click_acts(tmp_path, term):
         assert MENU_ENTRY not in "\n".join(s.display())
 
 
+# @scenario SC-term-key-reader-50
+@terminals
+@pytest.mark.parametrize("button", [LEFT, MIDDLE, RIGHT], ids=["left", "middle", "right"])
+def test_a_click_after_a_release_that_never_came_is_a_click(tmp_path, term, button):
+    """`one` is copied, then a button goes down on `three` and is let go where the terminal does not say it (another
+    pane of tmux).  The left click on `four` sets the caret there: it is not eaten, and it marks nothing.  A middle
+    button pastes where it went down."""
+    three = "onethree" if button == MIDDLE else "three"
+    with session(tmp_path, term) as s:
+        drag(s, text_cell(0, 0), text_cell(0, 3))
+        click(s, RIGHT, text_cell(0, 1))
+        s.key(report(button, text_cell(1, 0)), delay=STEP_S)
+        click(s, LEFT, text_cell(2, 2))
+        click(s, RIGHT, text_cell(2, 2))        # copies what is marked: a mark up to here would be pasted below
+        s.key("Q", delay=STEP_S)
+        click(s, MIDDLE, text_cell(2, 5))
+        assert s.saved_text() == "one two\n%s\nfoQurone\n" % three
+
+
+def open_with(*keys):
+    def opened(s):
+        for key in keys:
+            s.key(key, delay=STEP_S)
+    return opened
+
+
+FILES, EDITOR_BOX = open_with("\033f", "\r"), open_with("\033o", "e")
+COLOURS, PICKER = open_with("\033o", "a"), open_with("\033o", "a", "e")
+ONE_COLOUR = open_with("\033o", "a", "e", "\r")
+CLOSED = None                   # what the left button leads to: the box is gone
+
+QUIET_PLACES = [                # a name, how to open the box, the words clicked on, the cell in them, what the left does
+    ("check-box", EDITOR_BOX, "[ ] Show Endmark", 1, "[X] Show Endmark"),
+    ("radio", EDITOR_BOX, "( ) Modern", 1, "(*) Modern"),
+    ("box-cancel", EDITOR_BOX, "Cancel", 1, CLOSED),
+    ("files-button", FILES, "MKdir", 1, "new.dir"),
+    ("files-cancel", FILES, "Esc:Cancel", 5, CLOSED),
+    ("colours-entry", COLOURS, "Desk Colors", 1, CLOSED),
+    ("picker-name", PICKER, "Scrollbar", 1, "Adjust Colors"),
+    ("picker-colour", PICKER, "Txt Mrk.1", -15, "Adjust Colors"),
+    ("one-colour", ONE_COLOUR, "Txt Mrk.1", -15, "Adjust Colors"),
+]
+
+
+# @scenario SC-term-key-reader-51
+@terminals
+@pytest.mark.parametrize("place", QUIET_PLACES, ids=lambda p: p[0])
+def test_on_these_places_only_the_left_button_acts(tmp_path, term, place):
+    """The middle button, the right one and the right one with Shift change no cell of the screen and close
+    nothing; the left button on the same cell acts."""
+    _name, opened, words, col, outcome = place
+    with session(tmp_path, term) as s:
+        opened(s)
+        assert wait_screen(s, words), "\n".join(s.display())
+        x, y = cell_of(s, words)
+        before = s.display()
+        for button in (MIDDLE, RIGHT, RIGHT + WITH_SHIFT):
+            click(s, button, (x + col, y))
+            assert s.display() == before, "button %d changed the screen:\n%s" % (button, "\n".join(s.display()))
+        click(s, LEFT, (x + col, y))
+        if outcome is not CLOSED:
+            assert wait_screen(s, outcome), "\n".join(s.display())
+        else:
+            assert wait_until(s, lambda: words not in "\n".join(s.display()), 6, what="the box to go")
+
+
 # @scenario SC-term-key-reader-46
 @terminals
 def test_in_a_box_the_middle_button_pastes_into_the_field_and_the_right_one_does_not(tmp_path, term):

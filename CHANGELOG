@@ -26,6 +26,12 @@ Bugs fixed in 1.6.x:
   a field of a box, also beside a question of the assistant.  They acted as the
   left button before.  Shift with the left button extends the mark there too, when
   your terminal hands that click on.  Row: tests/test_mouse_buttons.py.
+* The middle and the right mouse button no longer close the colour boxes of
+  Options, Adjust Colors, on any display; only Esc, Enter and the left button
+  do.  Row: tests/test_mouse_buttons.py.
+* A mouse button let go where your terminal does not say it, in another pane of
+  tmux for one, no longer spoils the click after it: that click was eaten, or it
+  marked the text up to where you clicked.  Row: tests/test_mouse_buttons.py.
 * With a question of the assistant open in the pane, Alt-1 to Alt-9, F6, Alt-N
   and the other keys that go to another window bring you to your file: the
   question waits, the bottom row names the key that opens it, and what you type
