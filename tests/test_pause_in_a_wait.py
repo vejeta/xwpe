@@ -392,12 +392,14 @@ JAVA_COUNTS = ("public class P {\n  public static void main(String[] a) {\n    l
                "      n++;\n  }\n}\n")
 # Its first statement is a call: dlv takes the loop itself for the start of a main that only counts.
 GO_COUNTS = "package main\n\nfunc main() {\n\tprintln(\"start\")\n\tn := 0\n\tfor {\n\t\tn++\n\t}\n}\n"
+A68_COUNTS = "INT n := 0;\nWHILE TRUE DO\n  n := n + 1;\n  IF n > 1000 THEN n := 0 FI\nOD\n"
 # A program that counts for ever: its file, its text, the lines its start stands on, the line of the count, its tools.
 COUNTS = {
     "pdb": ("p.py", PY_COUNTS, (1,), 3, ["python3"]),
     "gdb": ("p.c", C_COUNTS, (2, 3), 5, ["gcc", "gdb"]),
     "jdb": ("P.java", JAVA_COUNTS, (3,), 5, ["javac", "jdb"]),
     "dlv": ("p.go", GO_COUNTS, (3, 4), 7,["dlv", "go"]),
+    "a68g": ("p.a68", A68_COUNTS, (1,), 3, ["a68g"]),
 }
 
 
@@ -472,6 +474,149 @@ def test_a_pause_behind_a_run_that_does_not_compile_is_forgotten(tmp_path):
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the breakpoint"), _text(w)
         assert w.mark_line() == COUNTS["gdb"][3] and "Paused" not in w.display()[-1], _text(w)
+
+
+PAUSE_PROMISE = "as soon as it starts"            # what the row says while a Pause waits for the start
+
+
+def _runs_to_the_count(w, count):
+    """The Run just pressed ends at the breakpoint on the line of the count, and is nobody's Pause."""
+    assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the breakpoint"), _text(w)
+    assert w.mark_line() == count and "Paused" not in w.display()[-1], _text(w)
+
+
+# Run, Pause, Run in one write: the last key counts, so the Pause is taken back and the program runs on to
+# the breakpoint.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_a_run_pressed_behind_the_pause_takes_it_back(tmp_path, debugger):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "i" + CTRL_G + "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == count, PAUSE_START_S, what="the breakpoint"), _text(w)
+        assert "Paused" not in w.display()[-1], _text(w)
+
+
+# A tool that does not go on before the file `free` is there: the build or the debugger's start lasts until then.
+HELD_TOOL = '#!/bin/sh\n[ -e "%s" ] || read _ < "%s"\nexec "%s" "$@"\n'
+
+
+def _path_with(tmp_path, tool, script):
+    """The PATH of an editor for which @tool is @script."""
+    folder = tmp_path / "held"
+    folder.mkdir()
+    (folder / tool).write_text(script)
+    (folder / tool).chmod(0o755)
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"])}
+
+
+# Esc while the program is built (gcc) or the debugger starts ends the start and takes the Pause along: the row
+# promises no stop any more, and the next Run, pressed alone, goes to the breakpoint.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger,held", [("gdb", "gcc"), ("gdb", "gdb"), ("jdb", "jdb"), ("dlv", "dlv"),
+                                           ("a68g", "a68g")])
+def test_esc_in_the_start_forgets_the_pause(tmp_path, debugger, held):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    free, gate = tmp_path / "free", tmp_path / "gate"
+    os.mkfifo(str(gate))
+    env = _path_with(tmp_path, held, HELD_TOOL % (free, gate, shutil.which(held)))
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5, env_extra=env) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: PAUSE_PROMISE in w.display()[-1], PAUSE_STOP_S, what="the kept Pause"), _text(w)
+        w.key("\033", delay=0.5)
+        assert wait_until(w, lambda: PAUSE_PROMISE not in w.display()[-1], PAUSE_STOP_S,
+                          what="the row without the promise of a stop"), _text(w)
+        free.write_text("")
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+
+
+# A build the user asked for himself (F9) leads to no session: Pause says so and is not kept for the next Run.
+# @scenario SC-debug-172
+def test_pause_in_a_build_of_his_own_says_there_is_no_session(tmp_path):
+    filename, source, _, count = _counting_program(tmp_path, "gdb")
+    free, gate = tmp_path / "free", tmp_path / "gate"
+    os.mkfifo(str(gate))
+    env = _path_with(tmp_path, "gcc", HELD_TOOL % (free, gate, shutil.which("gcc")))
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5, env_extra=env) as w:
+        _breakpoint_on(w, count)
+        w.key("\033[20~", delay=0.5)
+        w.key(CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "No debug session" in w.display()[-1], PAUSE_STOP_S, what="the refusal"), _text(w)
+        w.key("\033", delay=0.5)
+        free.write_text("")
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+
+
+# Quit behind Run and Pause ends the start, and the Pause with it.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_quit_behind_the_pause_forgets_it(tmp_path, debugger):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "i" + CTRL_F2, delay=0.5)
+        assert wait_until(w, lambda: PAUSE_PROMISE not in w.display()[-1], PAUSE_STOP_S,
+                          what="the row without the promise of a stop"), _text(w)
+        assert w.mark_line() is None, _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+
+
+# A debugger that ends as it starts refuses the session: the Pause goes with it, and the next Run is not paused.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", ["gdb", "jdb", "dlv", "a68g"])
+def test_a_pause_behind_a_refused_start_is_forgotten(tmp_path, debugger):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    free = tmp_path / "free"
+    env = _path_with(tmp_path, debugger, '#!/bin/sh\n[ -e "%s" ] || exit 1\nexec "%s" "$@"\n'
+                     % (free, shutil.which(debugger)))
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5, env_extra=env) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        w._drain(QUIET_AFTER_THE_STOP_S)
+        assert PAUSE_PROMISE not in w.display()[-1] and w.mark_line() is None, _text(w)
+        w.key("\033", delay=0.5)                  # the box that names the refusal, where there is one
+        free.write_text("")
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+
+
+# A source with no main does not link: the Pause behind that Run is forgotten too.
+# @scenario SC-debug-172
+def test_a_pause_behind_a_run_with_no_main_is_forgotten(tmp_path):
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), "#define main other\n" + C_COUNTS, filename="p.c", wait=1.5) as w:
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "undefined" in _text(w), PAUSE_START_S, what="the linker's error"), _text(w)
+        assert wait_until(w, lambda: PAUSE_PROMISE not in w.display()[-1], PAUSE_STOP_S,
+                          what="the row without the promise of a stop"), _text(w)
+        w.key("\033" + "1", delay=0.6)            # from Messages to the source, its cursor on the first line
+        w.key(CTRL_Y, delay=0.6)
+        _breakpoint_on(w, COUNTS["gdb"][3])
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, COUNTS["gdb"][3])
+
+
+# The program ends at once: Pause pressed behind the Run still finds it at its start, and the end takes the
+# Pause along, so that the Run after it says nothing of one.
+# @scenario SC-debug-172
+def test_a_pause_of_a_program_that_ends_at_once_is_not_kept_for_the_next_run(tmp_path):
+    require("dlv", "go")
+    (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), "package main\n\nfunc main() {}\n", filename="p.go", wait=1.5) as w:
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == 3, PAUSE_START_S,
+                          what="the Pause's stop at the start"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the end"), _text(w)
+        w._drain(QUIET_AFTER_THE_STOP_S)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 3, PAUSE_START_S, what="the start of main"), _text(w)
+        assert "Paused" not in w.display()[-1], _text(w)
 
 
 # Run and Pause typed faster than pdb reads them stop the script all the same.  pdb is held still while
