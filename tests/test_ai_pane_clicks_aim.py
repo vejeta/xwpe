@@ -177,6 +177,52 @@ def test_in_a_narrow_messages_every_answer_is_read_and_clicked(tmp_path):
                           or (work / "u.c").read_text() != T_NEW, ANSWER_S, what="a file"), "\n".join(s.display())
 
 
+def answers_drawn(s, trace):
+    """What the open question's answers look like on the screen: their key, their words and their first cell."""
+    asked = trace[:trace.rindex(SETTLED)]
+    asked = asked[asked.rindex("question answer in text: ") if "question answer in text: " in asked else 0:]
+    opened = trace[:trace.rindex(asked) + len(asked)].splitlines()
+    out = {}
+    for line in reversed(opened):
+        found = re.match(r"question answer in text: (\S+) row=(\d+) col=(\d+)\+(\d+)", line)
+        if not found:
+            break
+        key, row, col, w = found[1], *(int(n) for n in found.groups()[1:])
+        words = "".join(s.screen.buffer[row][x].data for x in range(col, col + w))
+        out[key] = (words + out[key][0] if key in out else words, (col, row))
+    return out
+
+
+LONG_NAMES = {"long": "a_file_with_a_long_name_that_no_narrow_window_holds.c",
+              "wide": "\u6f22\u5b57" * 9 + ".c", "accents": "e\u0301\u00f1" * 14 + ".c"}
+
+
+# @scenario SC-ai-pane-aim-15
+@pytest.mark.parametrize("name", list(LONG_NAMES), ids=list(LONG_NAMES))
+@pytest.mark.parametrize("cols", [40, 41, 56, 80])
+def test_behind_a_long_name_both_answers_are_whole_and_clicked(tmp_path, cols, name):
+    name = LONG_NAMES[name]
+    work, session = review(tmp_path, cols, name)
+    with session as s:
+        open_review(s, work)
+        s.display()
+        shown = answers_drawn(s, _read(_trace_path(work)))
+        assert [shown[k][0] for k in ("a", "r", "f", "Esc")] == [
+            "a = keep all", "r = REVERT all", "f = file by file", "Esc = later"], str(shown) + "\n".join(s.display())
+        click(s, shown["f"][1])
+        assert screen_holds(s, lambda t: "y = keep" in t, ANSWER_S), "\n".join(s.display())
+        quiet(s)
+        if (work / name).read_text() == T_NEW and "u.c ?" in "\n".join(s.display()):
+            s.key("y")
+            quiet(s)
+        s.display()
+        shown = answers_drawn(s, _read(_trace_path(work)))
+        assert (shown["y"][0], shown["n"][0]) == ("y = keep", "n = revert"), str(shown) + "\n".join(s.display())
+        click(s, shown["n"][1])
+        assert wait_until(s, lambda: (work / name).read_text() == T_ORIG, ANSWER_S, what="the file"), \
+            "\n".join(s.display())
+
+
 # @scenario SC-ai-pane-aim-09
 @pytest.mark.parametrize("cols", [40, UNCUT_COLS])
 def test_r_and_the_way_back_are_clicked(tmp_path, cols):

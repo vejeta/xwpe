@@ -13676,7 +13676,49 @@ static void ai_wait_stand(const char *fmt, const char *short_fmt, int count, con
  e_status_stand_words(ai_wait_words);
 }
 
-/** ai_question_line_over - The question is answered: its line leaves the status row. */
+static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
+
+/* The line of a question that waits, while a newer question's line has the row; gen 0: there is none. */
+static struct {
+ unsigned long gen;                 /* as g_ai_waiting_gen */
+ const char *fmt, *short_fmt;
+ int count;
+ char label[AI_KEY_LABEL_MAX], age[AI_WAIT_AGE_MAX];
+} g_ai_wait_under;
+
+/** ai_wait_cover - A newer question's line is about to take the row: remember the line that stands there. */
+static void ai_wait_cover(void)
+{
+ if (g_ai_waiting_gen == 0 || g_ai_wait_fmt == NULL || g_ai_question_line[0])
+  return;
+ g_ai_wait_under.gen = g_ai_waiting_gen;
+ g_ai_wait_under.fmt = g_ai_wait_fmt;
+ g_ai_wait_under.short_fmt = g_ai_wait_short_fmt;
+ g_ai_wait_under.count = g_ai_wait_count;
+ WPE_FMT_SHOWN(g_ai_wait_under.label, "%s", g_ai_wait_label);
+ WPE_FMT_SHOWN(g_ai_wait_under.age, "%s", g_ai_wait_age);
+}
+
+/**
+ * ai_wait_uncover - The newer question is over: the line it covered stands on the row again.
+ *
+ * What the user gets: a review he left for later still waits after he has answered a question that came in the
+ * meantime, and the row still tells him the key that opens it.
+ */
+static void ai_wait_uncover(void)
+{
+ unsigned long gen = g_ai_wait_under.gen;
+ int waits = gen == g_ai_waiting_gen || (g_ai_waiting_gen == 0 && gen == AI_REVIEW_GEN && g_ai_review_owed);
+
+ g_ai_wait_under.gen = 0;
+ if (gen == 0 || !waits)
+  return;
+ g_ai_waiting_gen = gen;
+ ai_wait_stand(g_ai_wait_under.fmt, g_ai_wait_under.short_fmt, g_ai_wait_under.count, g_ai_wait_under.label,
+               g_ai_wait_under.age);
+}
+
+/** ai_question_line_over - The question is answered: its line leaves the status row, and an older one comes back. */
 static void ai_question_line_over(void)
 {
  if (!g_ai_question_line[0])
@@ -13684,6 +13726,7 @@ static void ai_question_line_over(void)
  e_status_stand_words_end(ai_wait_words);
  g_ai_wait_fmt = NULL;
  WPE_FMT_SHOWN(g_ai_question_line, "%s", "");
+ ai_wait_uncover();
 }
 
 static int g_ai_flash_keys;          /* the flash on the bottom row names the open question's keys */
@@ -13786,7 +13829,6 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 /* The room of a review's time, "14:05" or the words in its place. */
 #define AI_CLOCK_MAX 32
 
-static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
 static int g_ai_review_of_no_run = 0;  /* the engine never ran: what changed since the checkpoint is his, or another program's */
 
 static int g_ai_review_left = 0;       /* he left it for later with Esc: his next task puts it aside */
@@ -14149,6 +14191,7 @@ static void ai_review_changes(FENSTER *f)
  */
 static void ai_question_announce(const char *label)
 {
+ ai_wait_cover();
  WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
  ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");
 }
@@ -14218,6 +14261,7 @@ static void ai_question_opens_unasked(FENSTER *f)
   return;
  WPE_FMT_SHOWN(line, AI_UNASKED_FMT, label);
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_wait_cover();
  WPE_FMT_SHOWN(g_ai_question_line, AI_UNASKED_FMT, label);
  ai_wait_stand(fmt, fmt, 0, label, "");
 }
@@ -14997,6 +15041,7 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 
  if (g_ai_waiting_gen == gen)
   return;
+ ai_wait_cover();
  g_ai_waiting_gen = gen;
  ai_finished_line_ends();       /* the question's line takes the row */
  wpe_ai_trace("%s question waits for the user", kind);
@@ -15025,16 +15070,20 @@ static int ai_question_has_the_row(void)
 }
 
 /**
- * ai_question_unwait - No question waits for the user any more.
+ * ai_question_unwait - The question that waited for the user waits no more.
  *
- * The standing line on the status row goes with it.
+ * The standing line on the status row goes with it; a review that waited before it is named there again.
  */
 static void ai_question_unwait(void)
 {
- if (g_ai_waiting_gen == 0)
+ unsigned long gen = g_ai_waiting_gen;
+
+ if (gen == 0)
   return;
  g_ai_waiting_gen = 0;
  e_status_stand_end();
+ if (gen != AI_REVIEW_GEN)
+  ai_wait_uncover();
 }
 
 /* ---- the review that is owed ----------------------------------------------
