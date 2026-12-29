@@ -4464,6 +4464,12 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* With the sandbox off, a program that an assistant's command moved into a
+  session of its own no longer runs on unnoticed after the command's time
+  limit, Esc or Quit (Linux): it is ended like the rest of the command, and one
+  kept after its command ended is named on the status row.  A program started
+  with an emptied environment is still beyond reach.
+
 * What the hosted engine writes on its error stream ("Please run /login") now
   stands in the assistant's pane as the engine's own words, so a session that
   ends at its start says why.  A word with no line end ("Password:") is shown
