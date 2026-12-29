@@ -512,7 +512,19 @@ void wpe_box_hide(WpeBox *box)
 }
 
 /**
- * wpe_box_shown - The boxes the user sees now, the undermost first.
+ * wpe_box_shown_window - Note where an editor window stands on the screen.
+ * @out: receives it; the corners are the window's own; @number: which one it is.
+ */
+void wpe_box_shown_window(WpeBoxShown *out, int left, int top, int right,
+                          int bottom, unsigned long number)
+{
+ wpe_box_set(&out->at, left, top, right, bottom);
+ out->window = 1;
+ out->number = number;
+}
+
+/**
+ * wpe_box_shown - The windows and boxes the user sees now, the undermost first.
  * @out: receives them, WPE_BOX_SHOWN_MAX at most.
  *
  * What the click owner reads, to tell a click on this screen from one on an
@@ -524,6 +536,8 @@ int wpe_box_shown(WpeBoxShown *out)
 {
  int i, n = 0;
 
+ if (layout_desk_known && layout_desk.windows)
+  n = layout_desk.windows(out);
  for (i = 0; i < WPE_LAYOUT_STACK_MAX; i++)
  {
   const WpeBox *box = layout_stack[i];
@@ -531,6 +545,7 @@ int wpe_box_shown(WpeBoxShown *out)
   if (box == NULL || box->open != WPE_BOX_OPEN || box->place.anchor == WPE_BOX_BAR_ENTRY)
    continue;
   out[n].at = box->at;
+  out[n].window = 0;
   out[n++].number = box->number;
  }
  return n;

@@ -92,6 +92,9 @@ Bugs fixed in 1.6.x:
   The same holds after Esc, and in the terminal: a click made before a new box
   was on the screen does not answer it, and a click where a menu or a box was
   acts also when you make it while a slow Save is at work.
+* A second click made on the close mark of a window before the window was gone
+  closed the window under it.  It does nothing now, and neither does a click
+  on the text of a window that has closed or moved since.
 * A drag that began beside a box that had opened by itself marked nothing, and
   the second press of a double click there was lost.
 * A click made on X11 or Wayland while a slow Save is at work does not answer

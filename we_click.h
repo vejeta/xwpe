@@ -26,11 +26,11 @@
   what the first click did.
 
   And a click is aimed at what the screen showed when it was pressed.  The
-  owner keeps the last screens, each with the boxes on it, and finds the one a
-  press was made on.  The press acts when its cell belongs to the same box, or
-  to none, on that screen and now, and no box is there now that was not there
-  then.  Each time a display shows a screen on which boxes have come, gone or
-  moved, it says which was the last press made before that, in the order its
+  owner keeps the last screens, each with the editor's windows and the boxes on
+  it, and finds the one a press was made on.  The press acts when its cell
+  belongs to the same box or window, or to none, on that screen and now, and no
+  box is there now that was not there then.  Each time a display shows a screen
+  on which boxes or windows have come, gone or moved, it says which was the last press made before that, in the order its
   own presses have: the server's time of the press (X11, Wayland), or the
   press's place in the bytes the terminal sent.
 \*-------------------------------------------------------------------------*/

@@ -92,6 +92,31 @@ static void e_layout_say_no_memory(const char *what)
   e_error(e_msg[ERR_LOWMEM], 0, WpeEditor->f[WpeEditor->mxedt]->fb);
 }
 
+_Static_assert(WPE_WINDOW_SHOWN_MAX == MAXEDT, "the layout owner's room for windows is not MAXEDT");
+
+/**
+ * e_layout_windows - The editor's windows as they lie on the screen.
+ * @out: receives them, the undermost first.
+ *
+ * What the user gets: a click made on a window that has closed or moved since
+ * does not act on the window that was under it.
+ * Return: how many.
+ */
+static int e_layout_windows(WpeBoxShown *out)
+{
+ int i, n = 0;
+
+ if (WpeEditor == NULL)
+  return 0;
+ for (i = 1; i <= WpeEditor->mxedt; i++, n++)
+ {
+  const FENSTER *f = WpeEditor->f[i];
+
+  wpe_box_shown_window(&out[n], f->a.x, f->a.y, f->e.x, f->e.y, f->number);
+ }
+ return n;
+}
+
 /**
  * e_layout_desk_ready - Tell the layout owner how to see the editor's
  * desk.  Called once, before anything is drawn.
@@ -100,7 +125,8 @@ void e_layout_desk_ready(void)
 {
  static const WpeLayoutDesk desk = {
   e_layout_screen, e_layout_relayout_windows, e_layout_forget_box_view,
-  e_layout_repaint_desk, e_layout_drop_pic, e_layout_say_no_memory
+  e_layout_repaint_desk, e_layout_drop_pic, e_layout_say_no_memory,
+  e_layout_windows
  };
 
  wpe_layout_desk_set(&desk);

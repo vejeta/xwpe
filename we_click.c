@@ -116,10 +116,10 @@ static unsigned long e_click_box_events(void)
  return wpe_box_closed_count() + wpe_box_opened_count();
 }
 
-/** e_click_same_box - Is this the same box in the same place? */
+/** e_click_same_box - Is this the same box, or the same window, in the same place? */
 static int e_click_same_box(const WpeBoxShown *a, const WpeBoxShown *b)
 {
- return a->number == b->number &&
+ return a->window == b->window && a->number == b->number &&
         a->at.bx_left == b->at.bx_left && a->at.bx_top == b->at.bx_top &&
         a->at.bx_right == b->at.bx_right && a->at.bx_bottom == b->at.bx_bottom;
 }
@@ -162,15 +162,21 @@ void e_click_screen_shows(int dated, uint32_t upto)
  * e_click_screen_of - The screen the user saw when he made a press.
  * @when: when it was made; a press the display did not place is one on the
  * screen shown now.
+ * Return: the screen, or NULL when it is no longer kept.
  */
 static const EClickScreen *e_click_screen_of(const EClickWhen *when)
 {
- const EClickScreen *seen = &s_screen[s_screen_last];
  int i;
 
- for (i = 1; i < s_screens && seen->dated && e_click_made_by(when, seen->upto); i++)
-  seen = &s_screen[(s_screen_last + E_CLICK_SCREENS - i) % E_CLICK_SCREENS];
- return seen;
+ for (i = 0; i < s_screens; i++)
+ {
+  const EClickScreen *seen =
+   &s_screen[(s_screen_last + E_CLICK_SCREENS - i) % E_CLICK_SCREENS];
+
+  if (!seen->dated || !e_click_made_by(when, seen->upto))
+   return seen;
+ }
+ return NULL;
 }
 
 /** e_click_box_at - The uppermost of some boxes on the cell (@row, @col), or NULL. */
@@ -189,7 +195,7 @@ static int e_click_was_shown(const EClickScreen *seen, unsigned long number)
  int i;
 
  for (i = 0; i < seen->boxes; i++)
-  if (seen->box[i].number == number)
+  if (!seen->box[i].window && seen->box[i].number == number)
    return 1;
  return 0;
 }
@@ -199,10 +205,11 @@ static int e_click_was_shown(const EClickScreen *seen, unsigned long number)
  * @when: when it was made; @row, @col: its cell.
  *
  * What the user gets: a click does what it would have done on the screen he
- * saw, or nothing.  Its cell must belong to the box it belonged to then, or
- * to none as then, and every box now on the screen must have been there: a
- * box takes the clicks beside it too.  Boxes that came and went in between
- * change nothing.
+ * saw, or nothing.  Its cell must belong to the box or the window it belonged
+ * to then, or to none as then, and every box now on the screen must have been
+ * there: a box takes the clicks beside it too, a window does not.  Boxes that
+ * came and went in between change nothing.  A press on a screen too long ago
+ * to be kept does nothing.
  */
 static int e_click_aimed_elsewhere(const EClickWhen *when, int row, int col)
 {
@@ -211,8 +218,10 @@ static int e_click_aimed_elsewhere(const EClickWhen *when, int row, int col)
  const WpeBoxShown *was, *is;
  int i, boxes = wpe_box_shown(box);
 
+ if (seen == NULL)
+  return 1;
  for (i = 0; i < boxes; i++)
-  if (!e_click_was_shown(seen, box[i].number))
+  if (!box[i].window && !e_click_was_shown(seen, box[i].number))
    return 1;
  was = e_click_box_at(seen->box, seen->boxes, row, col);
  is = e_click_box_at(box, boxes, row, col);
