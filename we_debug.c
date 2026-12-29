@@ -20548,7 +20548,8 @@ static struct {
  int ended;               /* its line end has come */
  int held;                /* 1: the line after it says whose it is */
  int cut;                 /* a68g had no room for the whole source line */
- int after_banner;        /* the line before it was the breakpoint's */
+ int col;                 /* where the marker under it stands */
+ int after_banner;       /* the line before it was the breakpoint's */
  int banner;              /* the last line read was that one */
 } e_d_a68g_row;
 
@@ -20632,6 +20633,7 @@ static int e_d_a68g_take_line(const char *line, int len, int ended,
  if (e_d_a68g_row.held && kind == E_D_A68G_LINE_MARKER)
  {
   e_d_a68g_row.held = 0;
+  e_d_a68g_row.col = (int)strspn(line, " ");
   e_ds_take_cli_stop_line(&e_d_session, DEB_A68G, e_d_a68g_row.text);
   return(e_ds_a68g_parse_line(e_d_a68g_row.text));
  }
@@ -20918,6 +20920,7 @@ typedef struct {
  FENSTER *f;
  int line;               /* the last source line a handed-on part reported */
  int finished;           /* a handed-on part said the program finished */
+ int unseen;             /* the answer is a68g's alone: nothing is shown */
 } E_D_A68G_SPILL;
 
 /* What a68g prints when the program ends; its output closes right after. */
@@ -20936,7 +20939,7 @@ static void e_d_a68g_spill(void *ctx, char *text, int mid_line)
  E_D_A68G_SPILL *sp = ctx;
  int line;
 
- if (sp->f == NULL)
+ if (sp->f == NULL || sp->unseen)
   return;
  line = e_d_a68g_scan(text, mid_line);
  if (line > 0)
@@ -20960,9 +20963,31 @@ static void e_d_a68g_spill(void *ctx, char *text, int mid_line)
 #define E_D_A68G_KEEP         "no\n"
 #define E_D_A68G_NEXT "next\n"
 #define E_D_A68G_STEP "step\n"
-/* How many "next" Step Over sends for one press while a68g still reports
-   the same line (the first one is the press itself). */
-#define E_D_A68G_SAME_LINE_MAX 256
+#define E_D_A68G_FINISH "finish\n"
+/* How often one press of Step Over or Finish goes on from a stop that is not
+   its end, a second or two at most: a loop on one line that never ends then
+   shows the line, and the editor gives its keys back. */
+#define E_D_A68G_GOES_ON_MAX 20000
+/* Which call the program is in: a68g writes the row of the procedure's
+   declaration, the column marker under it, then "Stack frame N at ...",
+   where N grows with each call inside another.  In the main program it
+   writes nothing. */
+#define E_D_A68G_CALL         "calls 1\n"
+#define E_D_A68G_CALL_FRAME   "Stack frame "
+#define E_D_A68G_DEPTH_MAIN     0
+#define E_D_A68G_DEPTH_UNKNOWN  (-1)
+
+/* Where a68g stopped, kept while it is asked which call that is in. */
+typedef struct {
+ int line;                      /* the line it reported, or 0 */
+ int col;                       /* the column marked in the row */
+ int marked;                    /* a breakpoint of the user's */
+ char *row;                     /* the row, its number too */
+} E_D_A68G_PLACE;
+
+/* The call the program stands in at the stop the user sees, a number that
+   grows with each call inside another. */
+static int e_d_a68g_depth = E_D_A68G_DEPTH_UNKNOWN;
 /* How many reads one wake of the fd loop takes from a68g: a program that
    prints without end must not keep the editor from its keys. */
 #define E_D_A68G_FEED_READS_MAX 64
@@ -20979,8 +21004,14 @@ typedef struct {
  int step_over;                 /* Step Over: go on while the line stays */
  int from_line;                 /* the line Step Over started from */
  char from_path[WPE_PATH_SIZE]; /* and its file */
- int same_line_steps;           /* "next" sent again for the same line */
+ int from_depth;                /* and its call */
+ int went_on;                   /* stops passed since the key was pressed */
  int kept_running;              /* the terminate question was answered "no" */
+ int leaves;                    /* Step Over or Finish: a call it is not to
+                                   stop in is left (e_d_a68g_judge_stop) */
+ int goal;                      /* the deepest call it may stop in */
+ int asking;                    /* a68g was asked which call this stop is in */
+ E_D_A68G_PLACE stop;           /* the stop that is asked about */
 } E_D_A68G_RUN;
 
 static E_D_A68G_RUN e_d_a68g_run;
@@ -21026,20 +21057,45 @@ static int e_d_a68g_run_steps_over(void)
  return(!strcmp(e_d_last_cmd, E_D_A68G_NEXT));
 }
 
+/** e_d_a68g_run_finishes - Is the run just handed over a Finish? */
+static int e_d_a68g_run_finishes(void)
+{
+ return(!strcmp(e_d_last_cmd, E_D_A68G_FINISH));
+}
+
+/** e_d_a68g_place_forget - Nothing is kept of a stop any more. */
+static void e_d_a68g_place_forget(E_D_A68G_PLACE *at)
+{
+ FREE(at->row);
+ memset(at, 0, sizeof *at);
+}
+
 /**
  * e_d_a68g_begin - Forget everything of the run before when a run starts,
- * and note whether it is a Step Over from the line the program stands on.
+ * and note whether it is a Step Over or a Finish, and from where.
  *
  * F8 then moves the mark to the next line, however many units a68g has to
- * step through on this one (see e_d_a68g_steps_on).
+ * step through on this one and whatever they call, and Finish to the caller
+ * (see e_d_a68g_judge_stop).
  */
 static void e_d_a68g_begin(void)
 {
+ E_D_A68G_RUN *r = &e_d_a68g_run;
+ int finishes = e_d_a68g_run_finishes();
+
  e_d_a68g_answer_reset();
- e_d_a68g_run.step_over = e_d_a68g_run_steps_over();
- e_d_a68g_run.from_line = e_d_a68g_cur_line;
- memcpy(e_d_a68g_run.from_path, e_d_a68g_at.path, sizeof e_d_a68g_at.path);
- e_d_a68g_run.same_line_steps = 0;
+ e_d_a68g_place_forget(&r->stop);
+ r->asking = r->spill.unseen = r->went_on = 0;
+ r->step_over =e_d_a68g_run_steps_over();
+ r->from_line = e_d_a68g_cur_line;
+ memcpy(r->from_path, e_d_a68g_at.path, sizeof e_d_a68g_at.path);
+ r->from_depth = e_d_a68g_depth;
+ r->leaves = r->from_depth != E_D_A68G_DEPTH_UNKNOWN &&
+             (r->step_over || finishes);
+ r->goal = r->from_depth;
+ if (finishes)
+  r->goal--;
+ e_d_a68g_depth = E_D_A68G_DEPTH_UNKNOWN;
 }
 
 /**
@@ -21202,6 +21258,33 @@ static int e_d_a68g_said_finished(const E_D_A68G_RUN *r)
 }
 
 /**
+ * e_d_a68g_call_answered - Has a68g said which call the program is in?
+ *
+ * The program does not run meanwhile, so the answer ends with the prompt,
+ * alone in its row.
+ */
+static int e_d_a68g_call_answered(const E_D_A68G_RUN *r)
+{
+ const char *end = strrchr(r->reply.buf, '\n');
+
+ return(!strcmp(end ? end + 1 : r->reply.buf, E_D_A68G_PROMPT));
+}
+
+/**
+ * e_d_a68g_depth_of - The call a68g's answer to E_D_A68G_CALL names.
+ * @answer: the answer, NULL for none.
+ * Return: its number, E_D_A68G_DEPTH_MAIN when it names no call.
+ */
+static int e_d_a68g_depth_of(const char *answer)
+{
+ const char *frame = answer ? strstr(answer, E_D_A68G_CALL_FRAME) : NULL;
+
+ if (frame == NULL)
+  return(E_D_A68G_DEPTH_MAIN);
+ return(atoi(frame + sizeof E_D_A68G_CALL_FRAME - 1));
+}
+
+/**
  * e_d_a68g_feed - Read what a68g or the program has written so far.
  * @f: the window the run was started from.
  *
@@ -21236,6 +21319,11 @@ static int e_d_a68g_feed(FENSTER *f)
   }
   else if (e_d_a68g_asks_to_terminate(r))
    e_d_a68g_keep_running_after_interrupt(r);
+  else if (r->asking)
+  {
+   if (e_d_a68g_call_answered(r))
+    fed = E_D_FEED_STOPPED;
+  }
   else if (e_d_a68g_prompt_ends_answer(r))
    fed = E_D_FEED_STOPPED;
   else
@@ -21283,23 +21371,116 @@ static int e_d_a68g_steps_on(int line)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
 
- if (!r->step_over || e_d_swtch < 3 || line <= 0 || line != r->from_line ||
-     strcmp(r->from_path, e_d_a68g_at.path))
-  return(0);
- return(r->same_line_steps < E_D_A68G_SAME_LINE_MAX - 1);
+ return(r->step_over && line > 0 && line == r->from_line &&
+        !strcmp(r->from_path, e_d_a68g_at.path));
 }
 
 /**
- * e_d_a68g_step_again - Send "next" once more from a stop, and read its
- * answer on the fd loop, so the editor keeps its keys meanwhile.
+ * e_d_a68g_send_on - Send a68g one more command from a stop the user is not
+ * shown, and read its answer on the fd loop, so the editor keeps its keys
+ * meanwhile.
  */
-static void e_d_a68g_step_again(void)
+static void e_d_a68g_send_on(const char *cmd)
 {
- e_d_a68g_run.same_line_steps++;
  e_d_a68g_answer_reset();
  e_d_nstack = 0;
- e_d_send_cmd(E_D_A68G_NEXT);
+ e_d_send_cmd(cmd);
  e_d_run_resume();
+}
+
+/**
+ * e_d_a68g_asks_call - Is a68g asked which call this stop is in before the
+ * user is shown it?
+ *
+ * Step Over and Finish need it.  Pause shows the program where it is.
+ */
+static int e_d_a68g_asks_call(const E_D_A68G_RUN *r)
+{
+ return(r->leaves && e_d_swtch >= 3 && !r->kept_running &&
+        e_d_run.pause == E_D_PAUSE_NONE);
+}
+
+/** e_d_a68g_ask_call - Keep the stop and ask which call it is in. */
+static void e_d_a68g_ask_call(E_D_A68G_RUN *r, int line)
+{
+ e_d_a68g_place_forget(&r->stop);
+ r->stop.line = line;
+ r->stop.col = e_d_a68g_row.col;
+ r->stop.marked = e_d_a68g_row.after_banner &&
+                  (e_d_a68g_at.marked || !e_d_a68g_at.path[0]);
+ if (e_d_a68g_row.text)
+  r->stop.row = WpeStrdup(e_d_a68g_row.text);
+ r->asking = r->spill.unseen = 1;
+ e_d_a68g_send_on(E_D_A68G_CALL);
+}
+
+/**
+ * e_d_a68g_call_just_began - Does the stop stand on the first unit of the
+ * procedure it is in?
+ * @answer: what a68g said of the call.
+ */
+static int e_d_a68g_call_just_began(const E_D_A68G_PLACE *at, const char *answer)
+{
+ char *text;
+ int first;
+
+ if (at->row == NULL || answer == NULL || !e_d_a68g_at.path[0])
+  return(0);
+ text = wpe_a68_text(e_d_a68g_at.path);
+ first = text && wpe_a68_is_first_unit(text, answer, at->line, at->row, at->col);
+ free(text);
+ return(first);
+}
+
+/**
+ * e_d_a68g_judge_stop - What Step Over or Finish does at a stop.
+ * @r: the run; @depth: the call the stop is in; @answer: a68g's words on it.
+ *
+ * "next" passes a call only when the procedure is declared deeper than the
+ * line stepped from, so it stops inside a recursive call and in a neighbour;
+ * "finish" stops in the next call of the caller's line.  Such a call is left
+ * with "finish".  The user sees his own breakpoints inside, as under gdb.
+ * A first unit in a call as deep as the one stepped from is another call:
+ * the one stepped from has returned, and its caller is where to stop.
+ * Return: the command to send, or NULL when the user is shown the stop.
+ */
+static const char *e_d_a68g_judge_stop(E_D_A68G_RUN *r, int depth,
+                                       const char *answer)
+{
+ int same_call = depth == r->from_depth && r->goal == r->from_depth;
+
+ if (e_d_run.pause != E_D_PAUSE_NONE || r->went_on++ >= E_D_A68G_GOES_ON_MAX)
+  return(NULL);
+ if (same_call && e_d_a68g_steps_on(r->stop.line))
+  return(E_D_A68G_NEXT);
+ if (depth == E_D_A68G_DEPTH_MAIN || r->stop.marked)
+  return(NULL);
+ if (same_call && r->step_over && e_d_a68g_call_just_began(&r->stop, answer))
+  r->goal--;
+ return(depth > r->goal ? E_D_A68G_FINISH : NULL);
+}
+
+/**
+ * e_d_a68g_show_or_go_on - a68g said which call the stop is in: show the
+ * stop, or go on to the one Step Over or Finish is to end on.
+ * @f: the window on top.
+ */
+static void e_d_a68g_show_or_go_on(FENSTER *f)
+{
+ E_D_A68G_RUN *r = &e_d_a68g_run;
+ int depth = e_d_a68g_depth_of(r->reply.buf), line = r->stop.line;
+ const char *cmd = e_d_a68g_judge_stop(r, depth, r->reply.buf);
+
+ r->asking = r->spill.unseen = 0;
+ e_d_a68g_place_forget(&r->stop);
+ if (cmd)
+ {
+  e_d_a68g_send_on(cmd);
+  return;
+ }
+ e_d_a68g_depth = depth;
+ e_d_output_catch_up(1);
+ e_d_ga68_stop_ask(f->ed, line);
 }
 
 /**
@@ -21326,10 +21507,7 @@ static int e_d_a68g_runs_past(const E_D_A68G_RUN *r)
  */
 static void e_d_a68g_run_on(void)
 {
- e_d_a68g_answer_reset();
- e_d_nstack = 0;
- e_d_send_cmd(e_d_run_continue_command());
- e_d_run_resume();
+ e_d_a68g_send_on(e_d_run_continue_command());
 }
 
 /**
@@ -21346,15 +21524,21 @@ static void e_d_a68g_run_on(void)
 static void e_d_a68g_stopped(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
- int line, over = r->ended || e_d_a68g_said_finished(r), past;
+ int line, over = r->ended || e_d_a68g_said_finished(r), past, asks;
 
+ if (r->asking && !r->ended)
+ {
+  e_d_a68g_show_or_go_on(f);
+  return;
+ }
  line = e_d_a68g_scan(r->reply.buf, r->reply.mid_line);
  if (line <= 0)
   line = r->spill.line;
  e_d_a68g_row_is_output();
  e_d_a68g_note_place(line);
  past = !over && e_d_a68g_runs_past(r);
- e_d_output_catch_up(!past);   /* a stop the user never sees opens nothing */
+ asks = !over && !past && e_d_a68g_asks_call(r);
+ e_d_output_catch_up(!past && !asks);   /* a stop the user never sees opens nothing */
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
  if (over)
  {
@@ -21366,9 +21550,9 @@ static void e_d_a68g_stopped(FENSTER *f)
   e_d_a68g_run_on();
   return;
  }
- if (e_d_a68g_steps_on(line))
+ if (asks)
  {
-  e_d_a68g_step_again();
+  e_d_a68g_ask_call(r, line);
   return;
  }
  e_d_ga68_stop_ask(f->ed, line);
@@ -21506,7 +21690,6 @@ static int e_d_a68g_step_go(FENSTER *f, int sw)
                                            frame of pdb's own machinery  */
 #define E_D_JDB_FINISH       "step up\n"
 #define E_D_A68G_CALLS_FMT   "calls %d"  /* a68g's stack, innermost first    */
-#define E_D_A68G_FINISH      "finish\n"
 #define E_D_FINISH_OUTERMOST "Finish function: not meaningful in the outermost frame."
 
 typedef struct
@@ -34804,10 +34987,31 @@ static int e_d_ga68_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans,
 
 /* ---- a stop the user is shown ---- */
 
-/* The Stack window and the watches, then the breakpoints changed while the
-   program ran and Go to cursor's own. */
+/* step: the call the program stands in, for a Step Over or a Finish from
+   here; one that ended here has asked already */
+
+static int e_d_ga68_call_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (e_d_a68g_depth != E_D_A68G_DEPTH_UNKNOWN)
+  return(0);
+ snprintf(cmd, n, E_D_A68G_CALLS_FMT, 1);
+ return(1);
+}
+
+static int e_d_ga68_call_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ e_d_a68g_depth = e_d_a68g_depth_of(ans->text);
+ return(E_D_STEP_NEXT);
+}
+
+/* The call, the Stack window and the watches, then the breakpoints changed
+   while the program ran and Go to cursor's own. */
 static const E_D_STEP e_d_a68g_stop_steps[] =
 {
+ { e_d_ga68_call_cmd,       e_d_ga68_call_answered },
  { e_d_ga68_frames_cmd,     e_d_ga68_frames_answered },
  { e_d_gs_watch_cmd,        e_d_gs_watch_answered },
  { e_d_ga68_stop_reset_cmd, e_d_ga68_reset_answered },

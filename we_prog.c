@@ -6514,7 +6514,7 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
    ret = e_p_match_message(b, run, &i, &k, ret);
    e_err_set_units(b, k_before, k, &summary);
    e_p_attach_context(k_before, k, &ctx_y);
-   if (!ret)
+   if (!ret && k == k_before)
     ret = e_p_unmatched_row_verdict(wpe_row_text(b, i, 0));
   }
  }
