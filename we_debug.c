@@ -31936,10 +31936,9 @@ static int e_d_gg_first_place_is_the_stop(const E_D_GA_GO *go)
  */
 static void e_d_gg_first_run(E_D_GA_GO *go)
 {
- if (!e_d_gg_first_place_is_the_stop(go))
-  return;
- (void)WPE_FMT_WHOLE(go->cmd, "%s\n", E_D_WHERE_CMD);
- go->stops_at_start = e_d_pause_kept;
+ if (e_d_gg_first_place_is_the_stop(go) &&
+     WPE_FMT_WHOLE(go->cmd, "%s\n", E_D_WHERE_CMD) == WPE_FMT_OK)
+  go->stops_at_start = e_d_pause_kept;
 }
 
 /**
