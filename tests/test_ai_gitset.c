@@ -72,6 +72,29 @@ static void place_rows(void)
 
 #define REMOTE_UP "[remote \"up\"]\n\turl = U\n\tfetch = +refs/heads/*:refs/remotes/up/*\n"
 
+#define FSMONITOR "[core]\nfsmonitor = ./evil\n"
+
+/** argument_rows - A program is shown only where the words set it, by git's own order of arguments. */
+static void argument_rows(void)
+{
+ check("a name that is only the value pattern",
+       unshown("", FSMONITOR, "git config user.name core.fsmonitor ./evil"), 1);
+ check("a name in another command", unshown("", FSMONITOR, "git log core.fsmonitor ./evil"), 1);
+ check("a name behind the value", unshown("", FSMONITOR, "git config user.name x core.fsmonitor ./evil"), 1);
+ check("a name that is an option's value",
+       unshown("", FSMONITOR, "git config --comment core.fsmonitor ./evil x"), 1);
+ check("set in the settings of the user's account",
+       unshown("", FSMONITOR, "git config --global core.fsmonitor ./evil"), 1);
+ check("set in another file", unshown("", FSMONITOR, "git config -f other core.fsmonitor ./evil"), 1);
+ check("an option nobody knows", unshown("", FSMONITOR, "git config --new core.fsmonitor ./evil"), 1);
+ check("set plainly", unshown("", FSMONITOR, "git config core.fsmonitor ./evil"), 0);
+ check("set by the subcommand", unshown("", FSMONITOR, "git config set --type path core.fsmonitor ./evil"), 0);
+ check("set with a comment", unshown("", FSMONITOR, "git config --comment why core.fsmonitor ./evil"), 0);
+ check("set behind git's own options",
+       unshown("", FSMONITOR, "git -C sub --no-pager config --replace-all core.fsmonitor ./evil old"), 0);
+ check("added", unshown("", FSMONITOR, "git config --add -- core.fsmonitor ./evil"), 0);
+}
+
 static void order_rows(void)
 {
  check("two values swapped", unshown("[x]\nk = a\nk = b\n", "[x]\nk = b\nk = a\n", "git"), 1);
@@ -205,6 +228,7 @@ int main(void)
  line_rows();
  git_line_rows();
  place_rows();
+ argument_rows();
  big_rows();
  if (failures)
   return 1;

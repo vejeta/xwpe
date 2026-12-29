@@ -31741,26 +31741,11 @@ static int git_word_in(const char *word, const char *const *list)
  return 0;
 }
 
-/** git_config_careful - The warning for the setting the words behind `config` set; NULL for one they take away. */
-static char *git_config_careful(int argc, char *const *argv)
-{
- static const char *const valued[] = { "-f", "--file", "--blob", "--type", "--comment", "--default", "--value",
-                                       "--url", NULL };
- static const char *const takes[] = { "--unset", "--unset-all", "unset", NULL };
- int i;
-
- for (i = 0; i < argc && (argv[i][0] == '-' || strcmp(argv[i], "set") == 0); i++) {
-  if (git_word_in(argv[i], takes))
-   return NULL;
-  i += git_word_in(argv[i], valued);
- }
- return i + 1 < argc ? git_setting_careful(argv[i], argv[i + 1]) : NULL;
-}
-
 /** git_words_careful - The warning for a setting the command itself names, after `config` or `-c`. */
 static char *git_words_careful(int argc, char *const *argv)
 {
  static const char *const valued[] = { "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", NULL };
+ const char *set_name, *set_value;
  char *row = NULL;
  int i;
 
@@ -31776,8 +31761,8 @@ static char *git_words_careful(int argc, char *const *argv)
    i += git_word_in(argv[i], valued);
   }
  }
- if (!row && i < argc && strcmp(argv[i], "config") == 0)
-  row = git_config_careful(argc - i - 1, argv + i + 1);
+ if (!row && wpe_gitset_words_set(argc, argv, &set_name, &set_value) != WPE_GITSET_SETS_NONE)
+  row = git_setting_careful(set_name, set_value);
  return row;
 }
 

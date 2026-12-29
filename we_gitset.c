@@ -595,7 +595,115 @@ static int set_named(const SetJudge *j, const char *name)
  return 0;
 }
 
-/** set_section_removed - Did the words say to remove the whole section @name lies in? */
+/** set_word_in - Is @word one of @list, which ends with NULL? */
+static int set_word_in(const char *word, const char *const *list)
+{
+ for (; *list; list++)
+  if (strcmp(word, *list) == 0)
+   return 1;
+ return 0;
+}
+
+/** set_word_is_given - Is @word one of the options of @list with its value behind a "="? */
+static int set_word_is_given(const char *word, const char *const *list)
+{
+ const char *eq = strchr(word, '=');
+
+ for (; eq && *list; list++)
+  if (strlen(*list) == (size_t)(eq - word) && strncmp(word, *list, (size_t)(eq - word)) == 0)
+   return 1;
+ return 0;
+}
+
+/** set_config_at - Where the words of `config` begin in the git line @argv; 0 for another command, and for
+ *  an option of git's that is not known, since its value could be taken for the command. */
+static int set_config_at(int argc, char *const *argv)
+{
+ static const char *const valued[] = { "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
+                                       NULL };
+ static const char *const flags[] = { "-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects",
+                                      "--literal-pathspecs", "--no-optional-locks", NULL };
+ int i;
+
+ for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+  if (set_word_in(argv[i], valued))
+   i++;
+  else if (!set_word_in(argv[i], flags) && !set_word_is_given(argv[i], valued))
+   return 0;
+ }
+ return i < argc && strcmp(argv[i], "config") == 0 ? i + 1 : 0;
+}
+
+/** What one option of `config` says about the setting the line sets. */
+typedef enum { SET_OPTION_UNKNOWN, SET_OPTION_PLAIN, SET_OPTION_ADDS, SET_OPTION_ELSEWHERE } SetOption;
+
+/** set_config_option - Read the option at argv[*@i] of `config`; *@i moves past a value of its own.
+ *  An option that reads or takes away, an abbreviation and one that is not known are all _UNKNOWN. */
+static SetOption set_config_option(int argc, char *const *argv, int *i)
+{
+ static const char *const flags[] = { "--local", "--replace-all", "--append", "--all", "--fixed-value", "--bool",
+                                      "--int", "--bool-or-int", "--path", "--expiry-date", "--bool-or-str",
+                                      "--no-type", "-z", "--null", "--includes", "--no-includes", NULL };
+ static const char *const valued[] = { "--type", "--comment", "--value", NULL };
+ static const char *const away[] = { "--global", "--system", "--worktree", NULL };
+ static const char *const away_valued[] = { "-f", "--file", NULL };
+ const char *word = argv[*i];
+
+ if (strcmp(word, "--add") == 0)
+  return SET_OPTION_ADDS;
+ if (set_word_in(word, flags) || set_word_is_given(word, valued))
+  return SET_OPTION_PLAIN;
+ if (set_word_in(word, away) || set_word_is_given(word, away_valued))
+  return SET_OPTION_ELSEWHERE;
+ if (*i + 1 >= argc || (!set_word_in(word, valued) && !set_word_in(word, away_valued)))
+  return SET_OPTION_UNKNOWN;
+ ++*i;
+ return set_word_in(word, valued) ? SET_OPTION_PLAIN : SET_OPTION_ELSEWHERE;
+}
+
+WpeGitsetSets wpe_gitset_words_set(int argc, char *const *argv, const char **name, const char **value)
+{
+ WpeGitsetSets sets = WPE_GITSET_SETS_HERE;
+ int i = set_config_at(argc, argv), most = 3;    /* the name, the value and which value it replaces */
+
+ if (!i)
+  return WPE_GITSET_SETS_NONE;
+ if (i < argc && strcmp(argv[i], "set") == 0) {  /* the subcommand only right behind `config` */
+  i++;
+  most = 2;
+ }
+ for (; i < argc && argv[i][0] == '-'; i++) {
+  SetOption option;
+
+  if (strcmp(argv[i], "--") == 0) {
+   i++;
+   break;
+  }
+  option = set_config_option(argc, argv, &i);
+  if (option == SET_OPTION_UNKNOWN)
+   return WPE_GITSET_SETS_NONE;
+  if (option == SET_OPTION_ADDS)
+   most = 2;
+  else if (option == SET_OPTION_ELSEWHERE)
+   sets = WPE_GITSET_SETS_ELSEWHERE;
+ }
+ if (argc - i < 2 || argc - i > most || !strchr(argv[i], '.'))
+  return WPE_GITSET_SETS_NONE;                   /* behind the name git takes every word for what it is */
+ *name = argv[i];
+ *value = argv[i + 1];
+ return sets;
+}
+
+/** set_words_set - Do the words set @c in the repository's settings: its name, to its value? */
+static int set_words_set(const WpeGitsetChange *c, const SetJudge *j)
+{
+ const char *name, *value;
+
+ return !c->bare && wpe_gitset_words_set(j->argc, j->argv, &name, &value) == WPE_GITSET_SETS_HERE &&
+        set_same_name(name, c->name) && strcmp(value, c->value) == 0;
+}
+
+/** set_section_removed -Did the words say to remove the whole section @name lies in? */
 static int set_section_removed(const SetJudge *j, const char *name)
 {
  const char *last = strrchr(name, '.');
@@ -713,7 +821,7 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
          set_section_removed(j, c->name);
  value = !c->bare && set_word(j, c->value, strlen(c->value));
  if (!set_is_plain(c))
-  return !c->odd && named && value;
+  return !c->odd && set_words_set(c, j);         /* a program: only where git's own order puts it */
  return (value && (named || set_place_shown(c, j, sub, slen, key))) || set_follows(c, sub, slen, key) ||
         (set_had_value(j->old, c->value) && slen && set_word(j, sub, (size_t)slen));
 }

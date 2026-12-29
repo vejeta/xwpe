@@ -34,6 +34,16 @@ typedef void (*WpeGitsetSaid)(const char *name, const char *value, int gone, voi
  *  Return: 0, or -1 out of memory. */
 int wpe_gitset_changed_names(const char *from, const char *to, WpeGitsetSaid fn, void *data);
 
+/** Where the settings lie that a command's words write. */
+typedef enum { WPE_GITSET_SETS_NONE, WPE_GITSET_SETS_HERE, WPE_GITSET_SETS_ELSEWHERE } WpeGitsetSets;
+
+/** wpe_gitset_words_set - Which setting does the line @argv ("git", ..., "config", ...) set, by git's own
+ *  order of arguments?  What the user gets: the warning in the box and the judge of the text read the line
+ *  as git does, so a name that is only a value or a pattern is no setting he said yes to.
+ *  Return: _HERE with @name and @value, words of @argv, for the repository's settings; _ELSEWHERE with them
+ *  for another file (--global, -f); _NONE when it sets nothing or that cannot be told for certain. */
+WpeGitsetSets wpe_gitset_words_set(int argc, char *const *argv, const char **name, const char **value);
+
 /** wpe_gitset_name_careful -Does the setting @name, as typed ("remote.up.url"), with @value name a program
  *  git would run?  What the user gets: the box warns of exactly the settings the editor itself holds to be
  *  careful ones.  Return: 1 careful, or out of memory; 0 plain, or a word that is no setting. */
