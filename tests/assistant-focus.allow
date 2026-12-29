@@ -13,7 +13,9 @@ we_ai_ui.c wpe_ai_message e_d_p_message 1 a line for Messages, opened behind the
 we_ai_ui.c ai_chat_go_to_pane e_window_raise 1 the one place the pane comes forward for the chat
 we_ai_ui.c ai_review_opens_by_key e_window_pane_open_behind 1 the pane for the review his key (Alt-A O) asked for, only when he has closed every window
 we_ai_ui.c ai_question_raise e_window_raise 1 the pane or Messages with the question, by his key (Alt-A O) or his click in its text
-we_ai_ui.c ai_click_in_file e_window_raise 1 the file he clicked in beside a question
+we_ai_ui.c ai_question_to_file e_window_raise 1 the file he goes on in beside a question, by a click in it or by a window key
+we_ai_ui.c ai_click_in_file ai_question_to_file 1 his click in the file
+we_ai_ui.c ai_question_window_key ai_question_to_file 1 his key that names the file's window, or next and previous
 we_ai_ui.c ai_question_over e_switch_window 1 he answered: back to the window he left by that key; nothing when he left none
 we_ai_ui.c e_ai_chat_close e_switch_window 1 Esc in the pane goes back to the window he came from
 # ---- who uses them
@@ -22,7 +24,6 @@ we_ai_ui.c wpe_ai_cancel e_ai_chat_close 1 Esc while the server is asked gives t
 we_ai_ui.c wpe_ai_chat_pane_close e_ai_chat_close 1 Esc in the pane, from the owner of the key
 we_ai_ui.c ai_question_go_to_place ai_question_raise 1 his key (Alt-A O) opened the question
 we_ai_ui.c ai_click_in_place ai_question_raise 1 his click, or his selection by drag, in the question's own window
-we_ai_ui.c ai_click_through ai_click_in_file 1 his click in a file beside the question
 we_ai_ui.c ai_web_ask ai_question_over 1 the question about web access he answered
 we_ai_ui.c ai_reply_turn ai_question_over 1 the end of the step whose question he answered
 we_ai_ui.c host_held_turn ai_question_over 1 the end of the hosted request he answered
