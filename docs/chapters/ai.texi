@@ -374,25 +374,27 @@ reason the server gives that is too long to keep is cut the same way.
 @cindex AI settings, what is written and when
 What you pick or type in @samp{Options}, @samp{AI}, and in its
 @samp{Advanced} box, is written when you press @samp{Ok} in the main dialog.
-@samp{Ok} in @samp{Advanced} only closes that box.  @samp{Cancel} leaves the
-settings file and the key files as they were.  One button saves at once:
-@samp{Save current as...} in the provider list writes the profile (address,
-model, CA file) and then its key file, and the @samp{Provider} button says
-@samp{(saved)}.  Under the name that is already active it also moves the
-address, model and key of the running settings, and @samp{Cancel} keeps them.
-A key file is written only after the settings file was saved, so a settings
-file that cannot be written leaves no key behind.
+@samp{Ok} in @samp{Advanced} only closes that box.  @samp{Cancel} leaves
+everything as it was: the settings file, the key files and what the session
+uses.  @samp{Save current as...} in the provider list is a save: it writes the
+profile (address, model, CA file) and then its key file at once, and the
+@samp{Provider} button says @samp{(saved)}.  Under the name that is already
+active it also moves the address, model and key of the running settings, and
+@samp{Cancel} keeps them.  Under a name whose key belongs to another address it
+asks you to type the key first.  A key file is written only after the settings
+file was saved, so a settings file that cannot be written leaves no key behind.
 
 @cindex AI, which server gets an API key
-A key goes to the server it was typed for, and to no other.  With a named
-provider only that provider's own key file is used, and only while the address
-has the scheme, host and port of its profile.  Type a key while the
-@samp{Endpoint} field holds a new address and @samp{Ok} moves the profile to
-that address together with the key.  A change of address with no key typed
-sends none, and @samp{Save current as...} under a name whose key belongs to
-another address asks you to type the key first.  When a server then refuses
-the request, the pane says that no key is saved for the provider, or which
-address the saved one is for, and where to type it.
+A key goes to the server it was typed for, and its key file remembers that
+address.  A named provider uses only its own key file, and only for the server
+of its profile.  With no name, @env{OPENAI_API_KEY} goes to api.openai.com,
+@env{OPENAI_BASE_URL}, @env{XWPE_AI_ENDPOINT} and the @samp{Endpoint} you
+confirmed with @samp{Ok}; settings from an earlier version keep their
+@code{AIEndpoint}.  A Claude key from @env{ANTHROPIC_API_KEY} or a hand-made
+file goes to api.anthropic.com and @env{ANTHROPIC_BASE_URL} only, so a Claude
+proxy named only by @code{AIEndpoint} needs that variable or a typed key.  A
+key held back is named in the pane with what to do.  Type a key together with
+a new address and @samp{Ok} moves both.
 
 @cindex AI, window gauge
 @cindex AI, token counts

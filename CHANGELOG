@@ -298,18 +298,21 @@ Bugs fixed in 1.6.x:
   the dialog's Ok now, Advanced included.  "Save current as..." writes the
   profile when you choose it (it was lost if you then cancelled) and the
   Provider button says "(saved)".
-* A named AI provider with no key of its own is no longer sent the generic key
-  (openai-api-key or OPENAI_API_KEY): if you relied on that, type the key for
-  the provider in Options > AI and press Ok.  A key saved for a provider is
-  also no longer sent once the address is another server.  When the server
-  refuses, the pane says so and where to type the key.
+* Which server gets an API key: the one it was typed for, no longer that of the
+  provider you pick or type next.  A named provider is sent only its own key
+  file, never openai-api-key or OPENAI_API_KEY (if you relied on that, type its
+  key in Options > AI and press Ok).  With no name, OPENAI_API_KEY goes to
+  api.openai.com, OPENAI_BASE_URL, XWPE_AI_ENDPOINT and the Endpoint you
+  confirmed with Ok; settings from before keep their Endpoint.  A Claude key
+  from ANTHROPIC_API_KEY or a hand-made file goes only to api.anthropic.com and
+  ANTHROPIC_BASE_URL: a Claude proxy named only by AIEndpoint now needs that
+  variable or a typed key.  A key held back is named in the pane, with what to
+  do.
 * Ok with a settings file that cannot be written left the typed key in its
   file; key files are now written only after the settings.
 * "Save current as..." under the active name, then Cancel, left the new key
   with the old address.  It now saves address, model and key together.
 * A long provider name no longer cuts off "(saved)".
-* A key typed for one provider is no longer sent to the server of the provider
-  picked next.
 * A model name made of blanks only is no longer offered.
 * On a small screen the Model list's waiting line and key row stay inside
   their box, and the address keeps its port.

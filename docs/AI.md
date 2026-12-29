@@ -722,7 +722,7 @@ was opened from (and its marked block) as context, never its own transcript.
 |---------|------------|-------|
 | **Ollama** (default) | a local model server at `http://localhost:11434` | `ollama serve` + a pulled model |
 | **OpenAI-compatible** | llama.cpp / LM Studio / vLLM / OpenAI | an endpoint (and a key for OpenAI) |
-| **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `XWPE_AI_KEY` |
+| **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `ANTHROPIC_API_KEY` |
 | **Claude CLI** | the `claude` command as a subprocess | a Claude Code login (`claude`, no key/TLS) |
 
 ### llama.cpp (and LM Studio, vLLM)
@@ -749,8 +749,8 @@ names it and says why: it wants a key, or it has no model yet. An address you
 typed is never searched past: the editor says that nothing answered there.
 Choosing a row sets the Endpoint and the model. Nothing is asked before you
 press the key, nothing is set before you choose, Esc ends the look, and Cancel
-in the dialog takes the choice back. Your key goes to the server the Endpoint
-names, also one on this machine that wants a key; the look over the four ports
+in the dialog takes the choice back. A key typed for the chosen server goes to
+it, also one on this machine that wants a key; the look over the four ports
 sends none. The editor reads the model's window from the server's
 list of models (`meta.n_ctx`, for vLLM `max_model_len`, for LM Studio
 `loaded_context_length`, else llama-server's `/props`), so the gauge beside the
@@ -925,14 +925,23 @@ scrolls. The waiting box, the list and the reason box of one
 picker sit in that one place, so the box does not move when the server answers,
 and a resized terminal puts it back at the field. What you pick or type in
 Options > AI, in **Advanced** too, is written when you press the dialog's Ok;
-Cancel leaves the settings and the key files as they were. One thing saves at
-once: **Save current as...** in the provider list writes the profile and its
-key, and the button says `(saved)`; under the active name the running address,
-model and key move with it. A key goes only to the server it was typed for. A
-named provider uses only its own key file, never `openai-api-key` or
-`OPENAI_API_KEY`, and only while the address is that of its profile; type the
-key together with a new address and Ok moves both. Host names are looked up
-before the deadline starts: a
+Cancel leaves everything as it was: settings, key files and what the session
+uses. **Save current as...** in the provider list is a save: it writes the
+profile and its key at once, and the button says `(saved)`; under the active
+name the running address, model and key move with it.
+
+**Which server gets a key.** A key goes to the server it was typed for, and its
+key file remembers that address. A named provider uses only its own key file,
+and only for the server of its profile. With no name, `OPENAI_API_KEY` goes to
+api.openai.com, `OPENAI_BASE_URL`, `XWPE_AI_ENDPOINT` and the Endpoint you
+confirmed with Ok; settings from an earlier version keep their `AIEndpoint`. A
+Claude key from `ANTHROPIC_API_KEY` or a hand-made file goes to
+api.anthropic.com and `ANTHROPIC_BASE_URL` only, so a Claude proxy named only
+by `AIEndpoint` needs that variable or a typed key. A key held back is named in
+the pane with what to do. Type a key together with a new address and Ok moves
+both.
+
+Host names are looked up before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
 
@@ -2602,7 +2611,7 @@ fixed setup:
 | `XWPE_AI_BACKEND` | `ollama` / `openai` / `claude` / `claudecli` / `mock` |
 | `XWPE_AI_ENDPOINT` | backend URL (e.g. `http://localhost:11434`) |
 | `XWPE_AI_MODEL` | model name/alias |
-| `XWPE_AI_KEY` | API key for the OpenAI/Claude HTTP backends |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | API key for the Claude and the OpenAI-compatible backend (which server gets it: Options > AI above) |
 | `XWPE_AI_POLICY` | `ask` / `edits` / `auto` |
 | `XWPE_AI_WEB` | `1` / `0`: web access for one session (`AIWeb`, asked once at first need, off by default). Governs the chat's and the agent's web tools, and what the browsing backends are launched with (see "Web access" above) |
 | `XWPE_AI_TOOL_TIMEOUT` | seconds a tool command may run before it is ended (`AIToolTimeout`, default 600) |
