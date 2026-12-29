@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* F7 Pause F7 Pause typed quickly leaves the program standing, as the last Pause
+  asks.  Before, under gdb with a program in a long sleep or read, the second F7
+  started after the last Pause: the row said "Paused", no line was marked and the
+  program ran on.  A step or Run that still waited is not applied now, and the row
+  names it: "Paused; not applied: Trace into".  Rows:
+  test_the_last_pause_of_a_quick_key_pause_key_pause_stands.
 * One press of Pause stops a Python script that waits in a call: a sleep, input(),
   a read, or the join of a thread that works on.  The bar stands on your line that
   made the call, and Run takes the wait up again.  Before, the script stopped when
