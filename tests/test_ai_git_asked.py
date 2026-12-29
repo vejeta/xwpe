@@ -465,3 +465,28 @@ def test_the_box_fits_a_screen_of_forty_columns(tmp_path, home):
         out = _done(run, s)
         run.end_engine(s)
     assert "act=0" in out, out
+
+
+#: The seconds of silence after which the row's editor tells of a quiet engine, and longer than that.
+NOTICE_S, QUIET_S = 6, 9.0
+
+
+def test_a_question_that_waits_for_the_user_is_no_silence_of_the_engine(tmp_path, home):
+    run, config = _asking(tmp_path, home, HELD + ADD + "; echo act=$?",
+                          env_more={"XWPE_AI_STALL_NOTICE": str(NOTICE_S)})
+    go = _gate(run)
+    with run.editor() as s:
+        s.goes_to_questions = False
+        run.ask(s)
+        s.key("abc", delay=0.3)
+        go()
+        assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
+        s._drain(QUIET_S)
+        assert "host wait notice" not in run.trace(), _screen(s)
+        s.key(ALT.AI, delay=0.5)
+        s.key("o", delay=0.5)
+        _box(run, s)
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=0" in out and '[remote "up"]' in config.read_text(), out

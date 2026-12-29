@@ -28720,7 +28720,12 @@ static int       g_host_fd = -1;        /* child stdout on the fd-loop */
 static int       g_host_turn;           /* a turn is streaming */
 static int       g_host_in_prompt;      /* a permission y/n modal is up */
 static void      git_question_refuse_all(void);   /* with the question of the session's git, below */
-static int       g_host_interrupting;   /* Esc asked the engine to stop its turn */
+
+/* The question of the session's git that has not opened yet: its number (0 none), the box's text and the command
+   for the record.  While one waits the engine waits for the user. */
+static struct { int id; char *text; char *command; } g_git_q;
+
+static int       g_host_interrupting;  /* Esc asked the engine to stop its turn */
 static unsigned long g_host_ck;         /* the number of the session's own checkpoint */
 static struct wpe_ai_loop g_host_loop;  /* what the engine's tool calls this turn say about a run that goes round */
 static int       g_host_loop_said;     /* the pane said this turn that the engine asks the same thing again */
@@ -29072,14 +29077,15 @@ static void host_live_keep_waiting(void)
  * @data: unused.
  *
  * Not while a permission box is up (the engine waits for the user then, and
- * the pane is not the user's focus), and not for a window that is gone.
+ * the pane is not the user's focus), not while git's question waits for him,
+ * and not for a window that is gone.
  */
 static void host_live_tick(void *data)
 {
  wpe_ai_live_in in;
  (void)data;
- if (!g_host || !g_host_turn || g_host_in_prompt || wpe_host_holds(g_host) || !g_host_win)
-  return;                              /* a request that waits for him is no silence of the engine */
+ if (!g_host || !g_host_turn || g_host_in_prompt || g_git_q.id || wpe_host_holds(g_host) || !g_host_win)
+  return;                             /* a request that waits for him is no silence of the engine */
  if (!e_window_is_open(g_host_cn, g_host_win))
   return;
  host_live_read_session(&in);
@@ -31591,9 +31597,7 @@ static void host_let_go(int asks)
 #define AI_GIT_HEAD_BYTES 400
 #define AI_GIT_TAIL_BYTES 200
 
-/* The question that has not opened yet: its number (0 none), the box's text and the command for the record. */
-static struct { int id; char *text; char *command; } g_git_q;
-static int g_git_box_id;      /* the question whose box is up, or 0 */
+static int g_git_box_id;     /* the question whose box is up, or 0 */
 static int g_git_box_ended;   /* its git went away under the box */
 
 static void git_question_turn(void *data);
