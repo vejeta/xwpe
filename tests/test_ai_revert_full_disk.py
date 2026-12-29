@@ -26,7 +26,7 @@ from test_ai_contain_d185_commit import COMMIT_ENDS
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_revert_basket import GIT, _again, _killed_at, _r, _review, _ws
 from test_ai_review_kept import ALT_X
-from wpe_driver import pane_text_with_history, wait_screen, wait_until
+from wpe_driver import pane_text_with_history, wait_file_question, wait_screen, wait_until
 
 F3 = "\033OR"                                 # File -> File-Manager
 
@@ -396,7 +396,7 @@ def test_a_save_that_ends_the_cut_line_does_not_give_the_old_text_up(disk_of, tm
 
 def _keeps_it(ws, s, cut):
     ws.answer("f")
-    assert wait_screen(s, "big.txt ?  y = keep", 20), shown(s)
+    assert wait_file_question(s, "big.txt"), shown(s)
     s._drain(1.6)                     # past the quiet second of the question
     s.key("y", delay=0.8)
     s._drain(2.0)
@@ -470,10 +470,10 @@ def test_c_leaves_a_half_written_file_out_and_keeps_its_old_text(disk_of):
         _review(ws)
         disk.fill()
         ws.answer("f")
-        assert wait_screen(s, "big.txt ?  y = keep", 20), shown(s)
+        assert wait_file_question(s, "big.txt"), shown(s)
         s._drain(1.6)                     # past the quiet second of the question
         s.key("n", delay=0.8)
-        assert wait_screen(s, "other.txt ?  y = keep", 20), shown(s)
+        assert wait_file_question(s, "other.txt"), shown(s)
         _cut(ws.dir / "big.txt")
         disk.free()
         s._drain(1.6)
