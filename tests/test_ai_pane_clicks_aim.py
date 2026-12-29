@@ -14,7 +14,7 @@ from build_config import requires
 from test_ai_box_clicks import RACE_PACE_S, cell_of, click, press, quiet_since, release
 from test_ai_box_clicks_aim import LEFT, MOTION, REPORT, WHEEL_UP, report
 from test_ai_pane_clicks import (ANSWER_S, MENU, NOT_ENABLED, notice, open_notice, open_review, quiet, review,
-                                 wait_screen)
+                                 screen_holds)
 from test_ai_review_typed import T_NEW, T_ORIG, _read, _trace_path
 from test_ai_second_kinds import KINDS, QUIET, Run, SETTLED
 from wpe_driver import ALT, open_the_waiting_question, wait_trace, wait_until
@@ -94,7 +94,7 @@ def test_a_screen_that_changes_under_the_held_button_answers_nothing(tmp_path, c
         now = cell_of(s, "y = enable")
         assert now, shown
         click(s, now)                                     # its words are followed to where they stand now
-        assert wait_screen(s, lambda t: MENU in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: MENU in t, ANSWER_S), "\n".join(s.display())
 
 
 # @scenario SC-ai-pane-aim-04
@@ -107,22 +107,21 @@ def test_a_click_in_the_first_second_answers_nothing(tmp_path, monkeypatch):
         s.key_at_his_pace(REPORT % (LEFT, col + 1, row + 1, "M") + REPORT % (LEFT, col + 1, row + 1, "m"), pace=RACE_PACE_S)
         said = r.ai()[r.ai().rfind(SETTLED):]
         assert CLICKED in said, said
-        if QUIET in said[:said.index(CLICKED)]:
-            pytest.skip("the machine was slower than the question's second")
-        assert WEB_ON not in said, said
+        second_was_over = QUIET in said[:said.index(CLICKED)]          # a machine slower than the question's second
+        assert WEB_ON not in said or second_was_over, said
 
 
 # @scenario SC-ai-pane-aim-05
 def test_an_answer_over_two_rows_is_one_answer(tmp_path):
     with notice(tmp_path, SPLITS_THE_NO) as s:
         s.key(ALT.AI)
-        assert wait_screen(s, lambda t: "n / Esc" in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: "n / Esc" in t, ANSWER_S), "\n".join(s.display())
         quiet(s)
         rows = s.display()
         y = max(i for i, row in enumerate(rows) if "n / Esc" in row)
         assert "not now" not in rows[y] and "now" in rows[y + 1], "\n".join(rows)
         click(s, (rows[y + 1].index("now"), y + 1))
-        assert wait_screen(s, lambda t: NOT_ENABLED in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: NOT_ENABLED in t, ANSWER_S), "\n".join(s.display())
 
 
 # @scenario SC-ai-pane-aim-06
@@ -142,7 +141,7 @@ def test_the_wheel_and_a_drag_over_the_answers_say_nothing(tmp_path):
 def file_question(s):
     """The review stands: go to its files, and past the one that is not the test's."""
     click(s, cell_of(s, "f = file by file"))
-    assert wait_screen(s, lambda t: "y = keep" in t, ANSWER_S), "\n".join(s.display())
+    assert screen_holds(s, lambda t: "y = keep" in t, ANSWER_S), "\n".join(s.display())
     quiet(s)
 
 
@@ -188,7 +187,7 @@ def test_r_and_the_way_back_are_clicked(tmp_path, cols):
         assert wait_trace(s, _trace_path(work), "changeset revert all", ANSWER_S), _read(_trace_path(work))[-800:]
         assert wait_until(s, lambda: (work / "t.c").read_text() == T_ORIG, ANSWER_S, what="the old text")
         s.open_question_by_key()
-        assert wait_screen(s, lambda t: "r = bring" in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: "r = bring" in t, ANSWER_S), "\n".join(s.display())
         quiet(s)
         click(s, cell_of(s, "r = bring"))
         assert wait_until(s, lambda: (work / "t.c").read_text() == T_NEW, ANSWER_S, what="the run's text")
@@ -217,7 +216,7 @@ def test_the_next_of_a_file_that_stays_is_clicked(tmp_path):
         assert wait_trace(s, _trace_path(work), "question waits", 30), _read(_trace_path(work))[-800:]
         (work / "u.c").write_text("int his(void){return 1;}\n")
         open_the_waiting_question(s, 30)
-        assert wait_screen(s, lambda t: "f = file by file" in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: "f = file by file" in t, ANSWER_S), "\n".join(s.display())
         quiet(s)
         click(s, cell_of(s, "f = file by file"))
         for _ in range(2):
@@ -229,7 +228,7 @@ def test_the_next_of_a_file_that_stays_is_clicked(tmp_path):
         before = _read(_trace_path(work)).count(CLICKED)
         click(s, cell_of(s, "Enter = next"))
         assert wait_until(s, lambda: _read(_trace_path(work)).count(CLICKED) > before, ANSWER_S, what="the click")
-        assert wait_screen(s, lambda t: "review done" in t or "keep t.c" in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: "review done" in t or "keep t.c" in t, ANSWER_S), "\n".join(s.display())
 
 
 # @scenario SC-ai-pane-aim-13
@@ -238,7 +237,7 @@ def test_the_commit_of_a_review_is_clicked(tmp_path):
     with session as s:
         open_review(s, work)
         click(s, cell_of(s, "c = commit"))
-        assert wait_screen(s, lambda t: "ommit message" in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: "ommit message" in t, ANSWER_S), "\n".join(s.display())
 
 
 # @scenario SC-ai-pane-aim-10

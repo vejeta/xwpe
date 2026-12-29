@@ -24,9 +24,8 @@
 
 /* One line of the question: where it was written, and the answers it ends in. */
 typedef struct {
- const FENSTER *wf;
- const BUFFER *b;
- int head;                          /* the line's first row, or ASKTEXT_GONE */
+ const BUFFER *b;                   /* one window shows it; compared with an open window's text, never followed when that is gone */
+ int head;                         /* the line's first row, or ASKTEXT_GONE */
  char words[ASKTEXT_WORDS_MAX];
  int len;
  WpeNetPlace place[ASKTEXT_PLACES];
@@ -96,7 +95,6 @@ void wpe_asktext_line(FENSTER *wf, int row, const char *answers, const char *let
   return;
  while (row > 0 && !wpe_row_ends_line(b, row - 1))
   row--;
- l->wf = wf;
  l->b = b;
  l->head = row;
  memcpy(l->words, answers, len + 1);
@@ -140,7 +138,7 @@ static void asktext_runs_drop(const FENSTER *wf, int sy)
  int i, n = 0;
 
  for (i = 0; i < s_runs; i++)
-  if (s_line[s_cells[i].line].wf != wf || (sy >= 0 && s_cells[i].y != sy))
+  if (s_line[s_cells[i].line].b != e_window_text(wf) ||(sy >= 0 && s_cells[i].y != sy))
    s_cells[n++] = s_cells[i];
  s_runs = n;
 }
@@ -161,7 +159,7 @@ int wpe_asktext_row_begins(const FENSTER *f, int y, int sy)
  {
   const AskTextLine *l = &s_line[i];
 
-  if (l->wf != f || l->b != e_window_text(f) || l->head == ASKTEXT_GONE || y < l->head)
+  if (l->b != e_window_text(f) ||l->head == ASKTEXT_GONE || y < l->head)
    continue;
   for (r = l->head; r < y && !wpe_row_ends_line(l->b, r); r++)
    ;
@@ -205,8 +203,8 @@ void wpe_asktext_cell(int at, int x, int sy)
  run->w = 1;
 }
 
-/** asktext_in_front - Is @wf the window in front of all that lie on the cell? */
-static int asktext_in_front(const FENSTER *wf, int x, int y)
+/** asktext_in_front - Is the window of the text @b in front of all that lie on the cell? */
+static int asktext_in_front(const BUFFER *b, int x, int y)
 {
  int i;
 
@@ -215,7 +213,7 @@ static int asktext_in_front(const FENSTER *wf, int x, int y)
   const FENSTER *f = WpeEditor->f[i];
 
   if (x >= f->a.x && x <= f->e.x && y >= f->a.y && y <= f->e.y)
-   return f == wf;
+   return e_window_text(f) == b;
  }
  return 0;
 }
@@ -235,7 +233,7 @@ static const AskTextCells *asktext_run_at(int x, int y)
   for (k = 0; k < run->w; k++)
    if (e_gt_char(run->x + k, y) != (unsigned char)l->words[run->at + k])
     return NULL;
-  return asktext_in_front(l->wf, x, y) ? run : NULL;
+  return asktext_in_front(l->b, x, y) ? run : NULL;
  }
  return NULL;
 }
@@ -282,7 +280,7 @@ int wpe_asktext_shown(const FENSTER *f, WpeBoxShown *out)
  {
   const AskTextCells *run = &s_cells[i];
 
-  if (s_line[run->line].wf != f)
+  if (s_line[run->line].b != e_window_text(f))
    continue;
   wpe_box_shown_window(&out[n], run->x, run->y, run->x + run->w - 1, run->y, 0, asktext_number(run));
   n++;

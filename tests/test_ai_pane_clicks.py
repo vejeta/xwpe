@@ -27,7 +27,7 @@ QUIET_S = 0.8
 WIDE_NAME = "\u6f22\u5b57.c"
 
 
-def wait_screen(s, holds, limit):
+def screen_holds(s, holds, limit):
     return wait_until(s, lambda: holds("\n".join(s.display())), limit, what="the screen")
 
 
@@ -43,7 +43,7 @@ def notice(tmp_path, cols):
 
 def open_notice(s):
     s.key(ALT.AI)
-    assert wait_screen(s, lambda t: "= not now" in t or "not now" in t, ANSWER_S), "\n".join(s.display())
+    assert screen_holds(s, lambda t: "= not now" in t or "not now" in t, ANSWER_S), "\n".join(s.display())
     quiet(s)
 
 
@@ -57,7 +57,7 @@ def test_the_first_use_notice_is_answered_by_a_click(tmp_path, cols, words, said
         at = cell_of(s, words)
         assert at, "\n".join(s.display())
         click(s, at)
-        assert wait_screen(s, lambda t: said in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: said in t, ANSWER_S), "\n".join(s.display())
 
 
 # @scenario SC-ai-pane-click-02
@@ -74,7 +74,7 @@ def test_a_drag_and_a_click_beside_the_words_answer_nothing(tmp_path):
         shown = "\n".join(s.display())
         assert MENU not in shown and NOT_ENABLED not in shown, shown
         click(s, no)
-        assert wait_screen(s, lambda t: NOT_ENABLED in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: NOT_ENABLED in t, ANSWER_S), "\n".join(s.display())
 
 
 def review(tmp_path, cols, name="t.c", with_git=False):
@@ -123,11 +123,11 @@ def test_each_file_is_answered_by_a_click_behind_its_name(tmp_path, name):
         open_review(s, work)
         old = cell_of(s, "r = REVERT all")
         click(s, cell_of(s, "f = file by file"))
-        assert wait_screen(s, lambda t: "y = keep" in t, ANSWER_S), "\n".join(s.display())
+        assert screen_holds(s, lambda t: "y = keep" in t, ANSWER_S), "\n".join(s.display())
         quiet(s)
         if "keep u.c" in "\n".join(s.display()):          # the other file is asked about first
             s.key("y")
-            assert wait_screen(s, lambda t: "keep " + name in t, ANSWER_S), "\n".join(s.display())
+            assert screen_holds(s, lambda t: "keep " + name in t, ANSWER_S), "\n".join(s.display())
             quiet(s)
         rows = s.display()
         y = max(i for i, row in enumerate(rows) if "y = keep" in row)
@@ -141,5 +141,5 @@ def test_each_file_is_answered_by_a_click_behind_its_name(tmp_path, name):
         assert (work / name).read_text() == T_NEW, "a name or an old row answered"
         before = rows[y][:rows[y].rindex("n = revert")]
         click(s, (sum(max(wcwidth(ch), 0) for ch in before), y))
-        assert wait_screen(s, lambda t: t.count("?  y = keep") >= 2 or "review done" in t, ANSWER_S)
+        assert screen_holds(s, lambda t: t.count("?  y = keep") >= 2 or "review done" in t, ANSWER_S)
         assert (work / name).read_text() == T_ORIG, "\n".join(s.display())
