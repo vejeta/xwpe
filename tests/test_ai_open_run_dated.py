@@ -18,7 +18,7 @@ from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run_after import _another
 from test_ai_review_kept import Ws
-from wpe_driver import wait_screen, wait_until
+from wpe_driver import wait_answering_asks, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -79,7 +79,7 @@ def _kill(s):
 def _killed_while_the_last_holds(ws):
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, (ws.dir / "began").exists, 90, what="the run at work"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
         _wait_said(ws, ws.dir / "began")
         _kill(s)
 
@@ -114,11 +114,11 @@ def test_what_he_wrote_between_two_commands_is_his(tmp_path, git, after):
     ws = _ws(tmp_path, git, _written("a.txt", "b.txt"), second, **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 4000))
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, lambda: _lines(ws, "e"), 60, what="the end of the first command"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, lambda: _lines(ws, "e"), 60, what="the end of the first command")
         (ws.dir / "a.txt").write_text("his between\n")
         _a_tick_after(s, ws.dir / "a.txt")
         assert len(_lines(ws, "b")) == 1, "the second command had begun: the row shows nothing"
-        assert wait_until(s, (ws.dir / "began").exists, 60, what="the second command"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 60, what="the second command")
         _wait_said(ws, ws.dir / "began")
         _kill(s)
     screen = _r_at_the_next_start(ws)
@@ -179,7 +179,7 @@ def test_a_kill_between_his_save_and_its_line_leaves_the_file_a_doubt(tmp_path, 
     mine = ws.dir / "t.c"
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
         _wait_said(ws, ws.dir / "began")
         in_his_file(s)
         s.key("// mine\r", delay=0.4)
@@ -374,7 +374,7 @@ def test_a_file_the_run_changed_and_he_saved_is_listed_as_saved_by_him(tmp_path,
     mine = ws.dir / "t.c"
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
         in_his_file(s)
         s.key("// mine\r", delay=0.4)
         if by == "a-command":                 # the window holds the text of before: he says to write his
@@ -405,7 +405,7 @@ def test_his_save_of_a_file_the_run_left_alone_is_not_listed(tmp_path, git):
     mine = ws.dir / "t.c"
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
         in_his_file(s)
         s.key("// mine\r", delay=0.4)
         s.key("\033OQ", delay=0.8)            # F2
@@ -429,7 +429,7 @@ def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, g
     mine = ws.dir / "t.c"
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, (ws.dir / "began").exists, 90, what="the command"), ws.trace()[-1500:]
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
         in_his_file(s)
         s.key("// mine\r", delay=0.4)
         text = s.saved_text("\033OQ", path=str(mine))

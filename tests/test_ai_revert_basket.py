@@ -21,13 +21,14 @@ import host_git
 from build_config import requires
 from seen_premise import reports_birth_time
 from test_ai_host_review_turn import in_his_file, shown
-from test_ai_review_kept import ALT_X, Ws
-from wpe_driver import pane_text_with_history, wait_screen, wait_trace, wait_until
+from test_ai_review_kept import ALT_X, OWED_S, Ws
+from wpe_driver import pane_text_with_history, wait_answering_asks, wait_screen, wait_trace, wait_until
 
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai")]
 
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 ALL = "ALL changes reverted"
+RUN_DONE = "agent done"                     # the trace's line at the end of a run
 HIS = "his only copy\n"
 MB = 1024 * 1024
 FM_USUAL = 0x20 | 0x100 | 0x1000           # the File Manager's options as shipped, but for Remove; see options.h
@@ -75,7 +76,10 @@ def _line_of_the_revert(s):
 
 
 def _review(ws):
+    done = ws.trace().count(RUN_DONE)
     ws.ask()
+    # A system with no sandbox asks before the command runs: the run ends only once he has answered.
+    wait_answering_asks(ws.s, ws.ai, lambda: ws.trace().count(RUN_DONE) > done, OWED_S, what="the run's end")
     ws.owed()
     ws.open_it()
     return shown(ws.s)
