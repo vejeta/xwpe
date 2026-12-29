@@ -110,6 +110,8 @@ we_debug.c:e_deb_options:* 19 dialog field editing
 we_debug.c:e_d_show_source:* 1 dialog field editing
 we_debug.c:e_lsp_cursor_popup:* 1 dialog field editing
 we_debug.c:e_d_pty_type:* 1 dialog field editing
+we_debug.c:e_d_typed_ahead_erase:* 1 dialog field editing
+we_debug.c:e_d_typed_ahead_key:* 1 dialog field editing
 we_debug.c:e_lsp_after_bulk_edit:* 1 dialog field editing
 we_debug.c:e_lsp_on_edit:* 1 dialog field editing
 we_debug.c:e_d_dap_panic_entry_in_his_function:STR 1 not yet generated from the table, K-d1

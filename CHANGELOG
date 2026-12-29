@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* What you type in Messages between Run under the debugger and the program's
+  start (the build, the debugger's load) is the program's, as in a terminal:
+  it is kept, the status row counts it ("Kept for the program: 5 letters"),
+  and the program reads it when it asks.  It was refused as "Read-only window".
+  When the build fails, or you give the start up with Esc or Quit, the row says
+  how many letters never reached the program; none lands in your source or in
+  the next session.
+  Rows: tests/test_typed_before_the_program.py.
 * A debugged program that stops in a source which is not on this disk opens no
   box "Can't find file" any more.  F7 into a library built elsewhere (Rust's
   own, a Go or Python file that is not here) comes back to your line.  A stop

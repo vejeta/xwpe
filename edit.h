@@ -1240,6 +1240,7 @@ void e_told_program_end(void);
 int e_told_program_stays(FENSTER *f);
 void e_told_program_say_ended(FENSTER *f);
 int e_d_pty_type(int key);
+int e_d_typed_ahead_key(int key);
 void e_d_output_messages_opened(void);
 void e_free_all_pics(ECNT *cn);
 void e_repaint_desk_nopic(FENSTER *f);
