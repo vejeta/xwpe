@@ -240,7 +240,11 @@ interrupted; the bar is then on the line that called it, and the row says
 @samp{Paused in a call of the line marked: Go's own interrupt hides where}.
 An adapter that answers a Pause and does not stop the
 program is asked again twice a second; when it has not stopped after two seconds
-the row says so, and @kbd{^F2} ends the session.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
+the row says so, and @kbd{^F2} ends the session.  lldb-dap has no time for a
+Pause while it looks again and again at a breakpoint whose condition does not
+hold.  xwpe sets such conditions only for Finish, and takes them off at your
+Pause; one in your own @file{.lldbinit}, on a line the program passes all the
+time, is yours to take away.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
 bar goes to the goroutine you were stepping when a line of yours is on its
 stack, and where another one is shown the row says @samp{Paused: shows
 another goroutine than the one you stepped}.
@@ -1674,8 +1678,8 @@ recursive.  A breakpoint of yours inside the call is a stop.  @kbd{F7}
 goes into the call, one a68g unit at a time, so a line can take several
 presses.  On the last line of a procedure @kbd{F8} leads back to its
 caller, and on the last line of the program it ends it.  One @kbd{F8}
-passes a loop that stands on one line; in one of many thousand turns it
-stops on that line again after a second or two.
+passes a loop that stands on one line; when the loop never ends, Pause
+stops the program on that line.
 
 @item
 @strong{Break at start}: a68g automatically breaks at the first line,
