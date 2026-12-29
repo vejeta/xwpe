@@ -7732,6 +7732,8 @@ static const WpeJavaSource *e_d_java_source(const char *file);
 static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size);
 static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
+static const char *e_d_brk_short_name(E_D_SYNTAX syntax, const char *file);
+static int e_d_user_brk_on(const char *file, int line);
 static const char *e_d_brk_pdb_name(const char *file);
 static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n);
 static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n);
@@ -8313,7 +8315,13 @@ static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
  if (syntax == E_D_SYNTAX_PDB)
   file = e_d_brk_pdb_name(file);
  else if (syntax != E_D_SYNTAX_PDB_CLEAR && syntax != E_D_SYNTAX_JDB)
-  file = e_d_brk_name(syntax, file);
+ {
+  /* a folder's name may hold what gdb cannot be told, and the file's not */
+  if (e_d_cmd_place(syntax, e_d_brk_name(syntax, file), line, place, n,
+                    e_d_place_why, sizeof e_d_place_why))
+   return(1);
+  file = e_d_brk_short_name(syntax, file);
+ }
  return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
                       sizeof e_d_place_why));
 }
@@ -8411,17 +8419,108 @@ static const char *e_d_brk_pdb_name(const char *file)
  return(below);
 }
 
+/* What this session's gdb made of whole paths: the files it did not know by
+   theirs (the program was built in another place), and whether it has taken
+   one.  Forgotten with the session. */
+static struct {
+ char **file;
+ int n;
+ int took_whole;
+} e_d_gdb_names;
+
+/**
+ * e_d_gdb_names_forget - A new session's gdb is asked by whole paths again.
+ */
+static void e_d_gdb_names_forget(void)
+{
+ while (e_d_gdb_names.n > 0)
+  FREE(e_d_gdb_names.file[--e_d_gdb_names.n]);
+ if (e_d_gdb_names.file)
+  FREE(e_d_gdb_names.file);
+ e_d_gdb_names.file = NULL;
+ e_d_gdb_names.took_whole = 0;
+}
+
+/**
+ * e_d_gdb_by_name - Did this session's gdb not know @file by its whole path?
+ * Return: 1 when it did not, so it is told the shorter name.
+ */
+static int e_d_gdb_by_name(const char *file)
+{
+ int i;
+
+ for (i = 0; i < e_d_gdb_names.n; i++)
+  if (!strcmp(e_d_gdb_names.file[i], file))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_gdb_note_by_name - Tell gdb @file by its shorter name from here on.
+ * Return: 1, or 0 when memory ran out.
+ */
+static int e_d_gdb_note_by_name(const char *file)
+{
+ char **grown;
+
+ if (e_d_gdb_names.file)
+  grown = REALLOC(e_d_gdb_names.file, sizeof(char *) * (e_d_gdb_names.n + 1));
+ else
+  grown = MALLOC(sizeof(char *));
+ if (!grown)
+  return(0);
+ e_d_gdb_names.file = grown;
+ grown[e_d_gdb_names.n] = WpeStrdup(file);
+ if (!grown[e_d_gdb_names.n])
+  return(0);
+ e_d_gdb_names.n++;
+ return(1);
+}
+
+/**
+ * e_d_brk_is_namesake - Would the shorter name of @file, a file outside the
+ * program's folder, mean another file, one that lies in that folder?
+ * Return: 1 when it would.
+ */
+static int e_d_brk_is_namesake(const char *file)
+{
+ char main_path[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], other[WPE_PATH_SIZE];
+
+ if (e_d_path_below_program(file) ||
+     !e_d_window_path_of(WpeEditor, e_d_file, main_path, sizeof main_path) ||
+     wpe_path_folder(folder, sizeof folder, main_path) ||
+     wpe_path_join(other, sizeof other, folder, e_ds_file_last_name(file)))
+  return(0);
+ return(e_d_real_of(other) != NULL);
+}
+
 /**
  * e_d_brk_name - What gdb, sdb, dbx and xdb are told the file @file is
- * called, so the breakpoint is set, and cleared, in the one the user marked:
- * its name alone, as a program's debug data has it; its whole path when the
- * project or the list knows a file of that name in another folder; and for
- * gdb, which matches the end of a path, the path from the debugged program's
- * folder for a file in a subfolder of it.
+ * called, so the breakpoint is set, and cleared, in the one the user marked.
  * @syntax: how the debugger reads a place; @file: the list's name for it.
+ *
+ * gdb is told the whole path: it takes a shorter name for every file whose
+ * path ends in it, and would stop in a namesake too.
  * Return: a part of @file.
  */
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file)
+{
+ if ((syntax == E_D_SYNTAX_GDB || syntax == E_D_SYNTAX_GDB_MI) &&
+     file[0] == DIRC && !e_d_gdb_by_name(file))
+  return(file);
+ return(e_d_brk_short_name(syntax, file));
+}
+
+/**
+ * e_d_brk_short_name - The name of @file for a debugger that does not know
+ * it by its whole path: its name alone, as a program's debug data has it;
+ * its whole path when the project or the list knows a file of that name in
+ * another folder; and for gdb, which matches the end of a path, the path
+ * from the debugged program's folder for a file in a subfolder of it.
+ * @syntax: how the debugger reads a place; @file: the list's name for it.
+ * Return: a part of @file.
+ */
+static const char *e_d_brk_short_name(E_D_SYNTAX syntax, const char *file)
 {
  const char *name = e_ds_file_last_name(file);
  const char *below;
@@ -18023,19 +18122,11 @@ static void e_d_pdb_start_line(const char *line)
  */
 static int e_d_pdb_first_place_is_the_stop(int by_step)
 {
- const char *base;
- int i;
-
  if (e_d_pdb_first.line <= 0)
   return(0);
  if (by_step)
   return(1);
- base = e_ds_file_last_name(e_d_pdb_first.file);
- for (i = 0; i < e_d_nbrpts; i++)
-  if (e_d_lbrpts[i] == e_d_pdb_first.line &&
-      !strcmp(e_ds_file_last_name(e_d_sbrpts[i]), base))
-   return(1);
- return(0);
+ return(e_d_user_brk_on(e_d_pdb_first.file, e_d_pdb_first.line));
 }
 
 /**
@@ -18050,6 +18141,7 @@ static void e_d_session_forget(void)
  e_d_session_serial++;
  e_ds_reset(&e_d_session);
  e_ds_set_file_probe(&e_d_session, e_d_pdb_is_file, NULL);
+ e_d_gdb_names_forget();
 }
 
 /**
@@ -23486,10 +23578,15 @@ static int e_d_gdb_run_command(FENSTER *f, const char *cmd)
 static int e_d_gdb_run_to_line(FENSTER *f, int line)
 {
  char str[E_D_LINE_MAX + WPE_PATH_SIZE];
+ const char *file = e_d_goto_path();
 
+ /* A refused "advance" is not told again, so the whole path is given once
+    gdb has shown with a breakpoint that it knows files by theirs. */
+ if (!e_d_gdb_names.took_whole)
+  file = e_d_brk_short_name(E_D_SYNTAX_GDB, file);
  if (e_d_goto_target.file[0])
  {
-  if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, e_d_goto_path(),
+  if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, file,
                       line, str, sizeof(str)))
   {
    e_d_ga_notice(e_d_place_why, NULL);     /* the program is not resumed */
@@ -28447,6 +28544,8 @@ static void e_d_gb_on_late_error(const E_D_ANSWER *err, void *ctx)
   return;
  if (!e_d_ga_refused_words(err, words, sizeof words))
   return;                         /* a warning is not a refusal */
+ if (e_d_gdb_by_name(e_d_sbrpts[i]) && strstr(words, e_d_sbrpts[i]))
+  return;                         /* the whole path's: told again by name */
  e_d_gb_take_verdict(i, 0, E_D_READ_ERROR, words);
  e_d_brk_say_refusal(e_d_ga_window(), i);
  e_d_run_repaint_margin(e_d_ga.cn);
@@ -28761,13 +28860,48 @@ static void e_d_gdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
   e_d_gb_take_verdict(i, 0, E_D_READ_PROMPT, "");
 }
 
+/* gdb's words for a line the file it found does not have. */
+#define E_D_GDB_NO_LINE "No line "
+
+/**
+ * e_d_gdb_again_by_name - Did gdb not know the file of the breakpoint just
+ * set by its whole path, and may it know it by a shorter name?  A program
+ * built in another place, or moved since, names its files so.
+ * @file: the list's name for it; @id: the number gdb gave; @ans: its answer.
+ *
+ * A name that would mean another file of the program's folder is not tried:
+ * the user's mark then stays hollow with gdb's words.
+ * Return: 1 when the breakpoint is to be told again, by the shorter name.
+ */
+static int e_d_gdb_again_by_name(const char *file, int id,
+                                 const E_D_ANSWER *ans)
+{
+ char words[E_D_BRK_ANSWER_MAX];
+
+ if (e_deb_type != DEB_GDB || file[0] != DIRC || e_d_gdb_by_name(file))
+  return(0);
+ if (id != 0)
+ {
+  e_d_gdb_names.took_whole = 1;
+  return(0);
+ }
+ if (e_d_ga_refused_words(ans, words, sizeof words) &&
+     strstr(words, E_D_GDB_NO_LINE))
+  return(0);
+ if (!strcmp(e_d_brk_short_name(E_D_SYNTAX_GDB, file), file) ||
+     e_d_brk_is_namesake(file))
+  return(0);
+ return(e_d_gdb_note_by_name(file));
+}
+
 /**
  * e_d_gb_add_take - Keep what the debugger answered to the breakpoint just
  * set: the number it gave, or its words when it refused, and listen for a
  * refusal gdb writes just after its prompt.
  * @ans: the answer.
  * Return: the list entry it was for, or -1 when the user took it off
- * meanwhile (the debugger is then told to remove it at the next chance).
+ * meanwhile (the debugger is then told to remove it at the next chance) or
+ * when gdb is told it again by a shorter name.
  */
 static int e_d_gb_add_take(const E_D_ANSWER *ans)
 {
@@ -28777,7 +28911,7 @@ static int e_d_gb_add_take(const E_D_ANSWER *ans)
  e_d_gb_late.asked = 0;
  if (i < 0 && id > 0)
   e_d_gb_gone_keep(e_d_gb_late.file, e_d_gb_late.line, id);
- if (i < 0)
+ if (i < 0 || e_d_gdb_again_by_name(e_d_gb_late.file, id, ans))
   return(-1);
  e_d_ga.be->brk_verdict(i, id, ans);
  if (e_d_ga.be->reads_errors)
