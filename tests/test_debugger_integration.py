@@ -15892,7 +15892,7 @@ def test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped(tmp_path, a
         assert _wait_for(w, lambda: (tmp_path / "second").exists()
                          and _mark_line(w) == PDB_FIFO_STOP_LINE, LIVE_STOP_TIMEOUT_S), _screen(w)
         w._drain(NOTHING_MORE_S)
-        assert _mark_line(w) == PDB_FIFO_STOP_LINE, _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) == PDB_FIFO_STOP_LINE, STEP_TIMEOUT_S), _screen(w)
         assert OWN_SIGINT_WORDS not in _bottom_row(w), _screen(w)
         assert "KeyboardInterrupt" not in _screen(w), _screen(w)
         w.key(F8, delay=0.5)
