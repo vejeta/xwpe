@@ -61,6 +61,13 @@ Bugs fixed in 1.6.x:
 * A question before a start that is read in pages says on its first page
   where Run it comes: "Page 1 of 3: Run it comes on the last page", in a
   narrow box "1/3: Run it on page 3".  Rows: tests/test_start_whole.py.
+* A program that is debugged gets the same Arguments as with Ctrl-F9, in every
+  language.  Python, Java, Algol 68, Go, Rust and Scala programs were debugged
+  without them.  Arguments a folder's xwperc sets are shown and asked about
+  first, and Use mine starts the program with your own.  Under gdb a folder's
+  Arguments are now plain words too, never shell text.  An Algol 68 program
+  run by a68g with Arguments did not start at all, also not with Ctrl-F9.
+  Rows: tests/test_debug_arguments.py.
 * Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
   ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
   was stopping, and the step went on.  One F8 is no longer cut off after some

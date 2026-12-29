@@ -613,7 +613,7 @@ def test_startplan_folder_arguments_reach_gdb_only_after_the_box(tmp_path):
         s.key(ESC, delay=0.8)
         ran = _wait(s, folder.ran.exists, 4)
     lines = _plan_lines(folder)
-    assert "Then runs: r x ; %s" % folder.touch_line() in lines, lines
+    assert "Then runs: r x ';' %s" % folder.touch_line() in lines, lines
     assert "From ./xwperc: Arguments = x ; %s" % folder.touch_line() in lines, lines
     assert not ran, "the folder's Arguments ran a command after Esc"
 

@@ -302,6 +302,7 @@ struct e_dap_session {
  int           own_end;        /* the thread whose step or way out, his last, ended in this stop */
  int           held_for_hit;   /* his command showed a kept hit: the program has not gone on */
  char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
+ struct json_object *program_args; /* the launch's "args", or NULL for none */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
  char          out_at[E_DAP_ADDRESS_MAX]; /* where a way out ends, "" for none */
@@ -3867,6 +3868,22 @@ void e_dap_set_program_terminal(e_dap_session *s, const char *tty)
  s->program_tty = strdup(tty);
 }
 
+void e_dap_set_arguments(e_dap_session *s, char *const words[])
+{
+ int i;
+
+ if (!s)
+  return;
+ if (s->program_args)
+  json_object_put(s->program_args);
+ s->program_args = NULL;
+ if (!words || !words[0])
+  return;
+ s->program_args = json_object_new_array();
+ for (i = 0; words[i]; i++)
+  json_object_array_add(s->program_args, json_object_new_string(words[i]));
+}
+
 void e_dap_set_lldb(e_dap_session *s)
 {
  if (s)
@@ -4542,6 +4559,8 @@ static void dap_send_launch(e_dap_session *s)
    json_object_object_add(args, "mode", json_object_new_string("debug"));
   json_object_object_add(args, "program", json_object_new_string(s->program));
   json_object_object_add(args, "stopOnEntry", json_object_new_boolean(0));
+  if (s->program_args)
+   json_object_object_add(args, "args", json_object_get(s->program_args));
  }
  if (s->lldb)
   dap_add_lldb_settings(s, args);
@@ -5851,6 +5870,7 @@ static void dap_free_now(e_dap_session *s)
  free(s->program);
  free(s->entry_func);
  free(s->program_tty);
+ e_dap_set_arguments(s, NULL);
  free(s->panic_func);
  free(s->exit_query);
  dap_hits_drop(s->at_brk, &s->n_at_brk);

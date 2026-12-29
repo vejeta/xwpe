@@ -2390,6 +2390,30 @@ static char *e_run_line_words(int k)
  return(wpe_fmt_end_heap(&words, NULL));
 }
 
+/* The interpreter that takes the words behind its file for its own. */
+#define E_ARGS_OWN_READER "a68g"
+
+/**
+ * e_args_need_end_mark - Must a "--" stand before the program's Arguments?
+ * @runner: the interpreter, as Compiler names it; @args: the Arguments.
+ *
+ * a68g takes a word behind the source file for a second file or for an
+ * option of its own, so a program run with Arguments did not start at all.
+ * Return: 1 when the editor writes the mark; 0 for other runners and when the
+ * user wrote it.
+ */
+int e_args_need_end_mark(const char *runner, const char *args)
+{
+ size_t mark = strlen(E_ARGS_END_MARK), len = runner ? strcspn(runner, " ") : 0;
+ size_t name = strlen(E_ARGS_OWN_READER);
+
+ if (len < name || strncmp(runner + len - name, E_ARGS_OWN_READER, name) ||
+     (len > name && runner[len - name - 1] != DIRC))
+  return(0);
+ args += strspn(args, " ");
+ return(strncmp(args, E_ARGS_END_MARK, mark) || (args[mark] && args[mark] != ' '));
+}
+
 /**
  * e_run_line - The shell line of a Run.
  * @v: the values; @args_as_text: 1 when the user's own Arguments follow as
@@ -2402,7 +2426,7 @@ static char *e_run_line_words(int k)
 static char *e_run_line(const e_run_values *v, int args_as_text)
 {
  char *words = NULL, *line;
- const char *first = E_RUN_LINE_ALL;
+ const char *first = E_RUN_LINE_ALL, *before;
  size_t size;
 
  if (args_as_text)
@@ -2415,7 +2439,7 @@ static char *e_run_line(const e_run_values *v, int args_as_text)
  if (v->kind == E_RUN_INTERPRETER && v->runner)
   size += strlen(v->runner) + 1;
  if (args_as_text)
-  size += strlen(v->args) + 1;
+  size += strlen(v->args) + strlen(E_ARGS_END_MARK) + 2;
  if (!(line = MALLOC(size)))
  {
   FREE(words);
@@ -2430,7 +2454,10 @@ static char *e_run_line(const e_run_values *v, int args_as_text)
  strcat(line, first);
  if (args_as_text)
  {
-  strcat(line, " ");
+  before = " ";
+  if (v->kind == E_RUN_INTERPRETER && e_args_need_end_mark(v->runner, v->args))
+   before = " " E_ARGS_END_MARK " ";
+  strcat(line, before);
   strcat(line, v->args);
  }
  FREE(words);
@@ -2857,6 +2884,153 @@ static void e_args_plan_words(WpeStartPlan *plan, const char *args, int role)
  wpe_startplan_value(plan, E_STARTCMD_XWPERC, E_ARGS_KEY, args, NULL);
 }
 
+/* The words of the user's Arguments, asked of the shell Run hands them to: it
+   prints each word between two marks and an end mark, past any redirection or
+   pipe of his text.  An existing file such a text names is left as it is. */
+#define E_ARGS_WORD_BEGIN '\001'
+#define E_ARGS_WORD_END   '\002'
+#define E_ARGS_ALL_SAID   '\003'
+#define E_ARGS_LINE_FMT \
+ "set -C; exec 3>&1 >/dev/null\n" \
+ "w() { if [ $# -gt 0 ]; then printf '\\001%%s\\002' \"$@\" >&3; fi; printf '\\003' >&3; }\n" \
+ "w %s\n"
+#define E_ARGS_SAID_MAX    (1024 * 1024)
+#define E_ARGS_DEADLINE_MS 5000L
+#define E_ARGS_NAME        "Arguments"
+#define E_ARGS_NO_MEMORY   "out of memory"
+#define E_ARGS_NO_ANSWER   "the shell gave no words"
+
+/**
+ * e_args_words_free - Release the words of e_args_words_make.
+ */
+void e_args_words_free(e_args_words *words)
+{
+ int i;
+
+ for (i = 0; i < words->n; i++)
+  free(words->word[i]);
+ free(words->word);
+ words->word = NULL;
+ words->n = 0;
+}
+
+/**
+ * e_args_words_add - Add one word of @len bytes.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_args_words_add(e_args_words *words, const char *text, size_t len)
+{
+ char **grown = realloc(words->word, ((size_t)words->n + 2) * sizeof *grown);
+
+ if (!grown)
+  return(-1);
+ words->word = grown;
+ if (!(grown[words->n] = malloc(len + 1)))
+  return(-1);
+ memcpy(grown[words->n], text, len);
+ grown[words->n][len] = '\0';
+ grown[++words->n] = NULL;
+ return(0);
+}
+
+/**
+ * e_args_words_of_folder - A folder's Arguments as Run's plan cuts them.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_args_words_of_folder(const char *args, e_args_words *words)
+{
+ WpeStartPlan *cut = wpe_startplan_new(WPE_START_RUN, E_ARGS_NAME);
+ int i, rc;
+
+ if (!cut)
+  return(-1);
+ rc = wpe_startplan_words(cut, args, WPE_WORD_TEXT, WPE_FROM_FOLDER, E_ARGS_SOURCE);
+ for (i = 0; rc == 0 && i < cut->nword; i++)
+  rc = e_args_words_add(words, cut->word[i].text, strlen(cut->word[i].text));
+ wpe_startplan_free(cut);
+ return(rc);
+}
+
+/**
+ * e_args_words_read - The words out of what the shell printed.
+ * @said: its output; @why, @n: receive its first line of complaint.
+ * Return: 0, or -1 when the end mark is missing or out of memory.
+ */
+static int e_args_words_read(const char *said, e_args_words *words, char *why, size_t n)
+{
+ const char *end, *p = said;
+
+ while (*p == E_ARGS_WORD_BEGIN && (end = strchr(p, E_ARGS_WORD_END)))
+ {
+  if (e_args_words_add(words, p + 1, (size_t)(end - p - 1)))
+  {
+   (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_MEMORY);
+   return(-1);
+  }
+  p = end + 1;
+ }
+ if (strchr(p, E_ARGS_ALL_SAID))
+  return(0);
+ (void)wpe_fmt_shown(why, n, "%.*s", (int)strcspn(p, "\n"), *p ? p : E_ARGS_NO_ANSWER);
+ return(-1);
+}
+
+/**
+ * e_args_words_of_user - The user's own Arguments, cut by the shell.
+ * Return: 0, or -1 with @why said.
+ */
+static int e_args_words_of_user(const char *args, const char *cwd, e_args_words *words,
+                                char *why, size_t n)
+{
+ WpeStartPlan *plan = wpe_startplan_new(WPE_START_RUN, E_ARGS_NAME);
+ size_t size = strlen(E_ARGS_LINE_FMT) + strlen(args) + 1;
+ char *line = malloc(size), *said = malloc(E_ARGS_SAID_MAX);
+ int status = 0, rc = -1;
+
+ (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_ANSWER);
+ if (plan && line && said && wpe_fmt_whole(line, size, E_ARGS_LINE_FMT, args) == WPE_FMT_OK)
+ {
+  wpe_startplan_set_cwd(plan, cwd ? cwd : E_RUN_HERE);
+  wpe_startplan_shell(plan, line, WPE_FROM_USER, NULL);
+  plan->honest = 1;
+  wpe_startplan_judge(plan);
+  if (wpe_startplan_capture(plan, said, E_ARGS_SAID_MAX, E_ARGS_DEADLINE_MS, &status,
+                            E_ARGS_NAME) == WPE_CAPTURE_ENDED)
+   rc = e_args_words_read(said, words, why, n);
+ }
+ wpe_startplan_free(plan);
+ free(line);
+ free(said);
+ return(rc);
+}
+
+/**
+ * e_args_words_make - The program's Arguments as the words Run gives it.
+ * @args: the text; @from: WPE_FROM_FOLDER or WPE_FROM_USER; @cwd: the folder
+ * the program runs in, or NULL; @words: receives them (e_args_words_free);
+ * @why, @n: receive the reason of a failure.
+ *
+ * What the user gets: a program that is debugged sees the same words as with
+ * Ctrl-F9.  His own text is the shell's (quotes, a * and $HOME count); a
+ * folder's text is only cut at its blanks and never reaches a shell.
+ * Return: 0, or -1.
+ */
+int e_args_words_make(const char *args, int from, const char *cwd, e_args_words *words,
+                      char *why, size_t n)
+{
+ int rc;
+
+ words->word = NULL;
+ words->n = 0;
+ if (from != WPE_FROM_FOLDER)
+  rc = e_args_words_of_user(args, cwd, words, why, n);
+ else if ((rc = e_args_words_of_folder(args, words)) != 0)
+  (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_MEMORY);
+ if (rc)
+  e_args_words_free(words);
+ return(rc);
+}
+
 /**
  * e_run_plan_make - The plan of a Run (Ctrl-F9).
  * @f: the source window; @v: the values, the folder's or the user's own.
@@ -2897,6 +3071,9 @@ static WpeStartPlan *e_run_plan_make(FENSTER *f, const e_run_values *v)
   wpe_startplan_free(plan);
   return(NULL);
  }
+ if (!args_as_text && v->args && v->args[0] && v->kind == E_RUN_INTERPRETER &&
+     e_args_need_end_mark(v->runner, v->args))
+  wpe_startplan_word(plan, E_ARGS_END_MARK, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
  if (!args_as_text && v->args && v->args[0])
   e_args_plan_words(plan, v->args, WPE_WORD_TEXT);
  plan->honest = 1;

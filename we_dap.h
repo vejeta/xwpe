@@ -342,6 +342,9 @@ int  e_dap_resume(e_dap_session *s, const char *verb);
  * the command (e_dap_resume, e_dap_run_out_to) showed it and the program has
  * not gone on.  The host says so, or a step would seem to do nothing. */
 int  e_dap_held_for_hit(const e_dap_session *s);
+/* The words the program is launched with, @words NULL-ended (copied), or NULL
+ * for none.  Call it before the start goes on. */
+void e_dap_set_arguments(e_dap_session *s, char *const words[]);
 /* The adapter is lldb-dap, whose stepOut may run past the caller (see
  * e_dap_run_out_to).  Call it before the start goes on. */
 void e_dap_set_lldb(e_dap_session *s);
