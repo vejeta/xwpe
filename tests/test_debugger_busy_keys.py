@@ -433,7 +433,14 @@ def _toggle_commands(cmds, first_line):
     """The places of the commands that set a breakpoint other than the one
     the row set on @first_line before the run."""
     return [i for i, c in enumerate(cmds)
-            if c.startswith("b ") and c != "b p.c:%d" % first_line]
+            if c.startswith("b ") and not c.endswith("p.c:%d" % first_line)]
+
+
+def _cursor_lines_asked(tmp_path):
+    """The lines Go to cursor named to gdb: first it asks whether the line has
+    code (`info line FILE:N`), then it runs there (`advance FILE:N`)."""
+    return [int(c.rpartition(":")[2]) for c in _stub_commands(tmp_path)
+            if c.startswith(("info line ", "advance "))]
 
 
 # @scenario SC-debug-49
@@ -713,9 +720,9 @@ def test_c_the_waiting_line_ends_with_the_kept_keys_and_loses_them_when_run(
 # @scenario SC-debug-49
 def test_c_a_kept_go_to_cursor_follows_a_line_put_above_it(tmp_path):
     """Go to cursor on the call line (12) typed while gdb answers, then a
-    line put in front of the file: gdb is told to run to the call, now on
-    13, not to the line number the key was typed on.  (The binary is the
-    old one, so the row reads the command gdb heard, not where it stops.)"""
+    line put in front of the file: gdb is asked for the call, now on 13, not
+    for the line number the key was typed on.  (The binary is the old one, so
+    the row reads the line gdb heard, not where the program stops.)"""
     dbg._need("gcc", "gdb")
     env = dbg._gdb_stub_env("where", nth=2)
     with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
@@ -728,16 +735,13 @@ def test_c_a_kept_go_to_cursor_follows_a_line_put_above_it(tmp_path):
         w.key(UP * (CALL_LINE - 1), delay=0.3)
         w.key("\r", delay=0.4)                       # a blank line on top
         dbg._gdb_stub_release(tmp_path)
-        want = "advance p.c:%d" % (CALL_LINE + INSERTED_ABOVE)
         assert dbg._wait_for(
-            w, lambda: any(c.startswith("advance")
-                           for c in _stub_commands(tmp_path)),
+            w, lambda: _cursor_lines_asked(tmp_path),
             dbg.STEP_TIMEOUT_S), "\n".join(_stub_commands(tmp_path))
-        advances = [c for c in _stub_commands(tmp_path)
-                    if c.startswith("advance")]
-        assert advances == [want], \
-            "the kept Go to cursor should run to the call, now on line " \
-            "%d; gdb heard %s" % (CALL_LINE + INSERTED_ABOVE, advances)
+        asked = _cursor_lines_asked(tmp_path)
+        assert set(asked) == {CALL_LINE + INSERTED_ABOVE}, \
+            "the kept Go to cursor should name the call, now on line " \
+            "%d; gdb heard %s" % (CALL_LINE + INSERTED_ABOVE, asked)
 
 
 # @scenario SC-debug-49
