@@ -37,6 +37,7 @@ tests/test_procwitness.py T1 2 the witness the rows start, and the recorder, whi
 tests/test_startplan_gdb_apart.py T1 1 runs gdb (a baseline tool) directly in the row's folder with the machine's PATH and the row's HOME, to see whether its markers fire
 tests/test_startplan_gdb_dap.py T1 1 builds, with the machine's rustc, the Rust program the canary then runs directly under gdb in the row's folder to see whether the library's script fires
 tests/wayland/conftest.py T1 1 wl-copy and wl-paste of the compositor under test, for every row that needs another client (clipboard_tool): wl-copy stays behind to keep the selection, and the owner's tools end what they leave behind
+tests/x11/test_ai_compose_paste.py T1 1 xclip of the display under test: the other program, which stays behind to keep the selection
 tests/x11/test_clip_handover.py T1 1 xclip of the display under test: the other program, which stays behind to keep the selection
 tests/x11/test_clipboard_final_break.py T1 1 xclip of the display under test: the other program, which stays behind to keep the selection
 tests/x11/test_clipboard_incr.py T1 1 xclip of the display under test, started to keep a big selection (it stays behind on purpose)

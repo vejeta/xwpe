@@ -771,7 +771,7 @@
    "id": "SC-edit-model-86",
    "requirement": "Change All looks on the rows as its replacements leave them",
    "layer": "ncurses",
-   "test": "tests/test_find_regex_owner.py::test_change_all_reads_the_text_it_has_made",
+   "test": "tests/test_find_regex_owner.py::test_change_all_reads_the_text_as_it_stood",
    "status": "new"
   },
   {

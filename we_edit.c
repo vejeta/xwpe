@@ -2719,6 +2719,8 @@ static void e_paste_ended(void)
  e_paste_step_close();
  e_paste_join_off();
  e_paste_settle();
+ if (e_paste_token_buffer != NULL)
+  e_paste_owed_buffer = e_paste_token_buffer;   /* its last keys may be painted, the filled rows are not */
  e_paste_token_buffer = NULL;
 }
 
