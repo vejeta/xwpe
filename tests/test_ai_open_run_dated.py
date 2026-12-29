@@ -564,11 +564,11 @@ NOT_NOW = "this review cannot be shown now"
 STAYS = "changeset review stays"
 
 
-def _cannot_be_shown(ws, s, why, count=1):
+def _cannot_be_shown(ws, s, why, count=1, then="when git works again"):
     """He opened it: it stays, one line says why and what to do, and nothing was called empty."""
     assert wait_until(s, lambda: ws.trace().count(STAYS) == count, 60, what="the review to stay"), \
         ws.trace()[-1500:] + shown(s)
-    for words in (NOT_NOW, why, "when git works again"):
+    for words in (NOT_NOW, why, then):
         assert wait_pane_words(s, words, 20), words + "\n" + shown(s)
     assert "changeset empty" not in ws.trace()
 
@@ -663,6 +663,59 @@ def test_a_mount_the_sandbox_refuses_costs_no_review(tmp_path, mounts, monkeypat
         ws.opens()
         ws.answer("r")
         assert wait_until(s, lambda: _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, 60, what="his text"), shown(s)
+
+
+class SmallRooms:
+    """A small disk over the folder where a running editor lets its git work, in the mounts of the row."""
+
+    SIZE = 4 * 2 ** 20
+    BLOCK = 4096
+
+    def __init__(self, ws, tmp_path, mounts):
+        self.mounts, self.away = mounts, tmp_path / "small-away"
+        self.away.mkdir()
+        self.rooms = pathlib.Path(gui_owner.editor_run_folder(ws.ui, 30)) / "rooms"
+        mounts.do("mkdir -p -m 700 %s && %s -t tmpfs -o size=%d,mode=700 tmpfs %s" %
+                  (shlex.quote(str(self.rooms)), shlex.quote(mount_program()), self.SIZE, shlex.quote(str(self.rooms))))
+
+    def leave(self, blocks):
+        """Write until only @blocks are free."""
+        seen = pathlib.Path(procinfo.path_as_seen_by(self.mounts.holder.pid, self.rooms))
+        with open(seen / "filler", "wb", buffering=0) as fh:
+            while os.statvfs(seen).f_bavail > blocks:
+                fh.write(b"x" * self.BLOCK)
+
+    def gone(self):
+        """The folder is on the large disk again."""
+        self.mounts.do("%s --move %s %s" % (shlex.quote(mount_program()), shlex.quote(str(self.rooms)),
+                                            shlex.quote(str(self.away))))
+
+
+# @scenario SC-ai-open-run-41
+@needs("nsenter", "fact:namespaces", "fact:bind-mount")
+@pytest.mark.parametrize("blocks", [0, 150], ids=["the-pack-does-not-fit", "its-texts-do-not-fit"])
+def test_a_full_disk_while_git_unpacks_costs_no_review(tmp_path, mounts, monkeypatch, blocks):
+    """The pack is whole and there is no room for the many texts in it: that is no loss.  The review waits, the pane
+    says that room is missing, and with room it opens in the same session."""
+    many = ["many/%03d.txt" % i for i in range(300)]
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD, names=("a.txt", *many))
+    for name in many:
+        (ws.dir / name).write_text("not committed " + name + "\n")
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    with ws.start() as s:
+        _offered(ws, s)
+        disk = SmallRooms(ws, tmp_path, mounts)
+        disk.leave(blocks)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, "there was no room to unpack what git needs", then="make room there")
+        disk.gone()
+        s.open_question_by_key()
+        ws.opens()
+        assert "a.txt" in shown(s) and "many/" not in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, 60, what="his text"), shown(s)
+    assert all((ws.dir / name).read_text() == "not committed " + name + "\n" for name in many)
 
 
 # @scenario SC-ai-open-run-40
