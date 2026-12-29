@@ -636,6 +636,28 @@ static void test_the_temporary_file_of_a_cut_write_is_removed_only_when_its_edit
 	chk_true("and the removal is said", strstr(said, "temporary journal") != NULL);
 }
 
+static void make_side(const char *record, const char *leaf, const char *text);
+
+/* A writer that ended and that nobody waited for keeps its number in the table and writes no more. */
+static void test_what_a_writer_left_that_ended_unwaited_is_removed(void)
+{
+	char half[64], record[64], side[64], path[WPE_PATH_SIZE];
+	pid_t ended = unreaped_child();
+
+	chk_true("a child has ended and nobody has waited for it", ended > 0);
+	snprintf(half, sizeof half, "t-%ld-1.tmp", (long)ended);
+	snprintf(record, sizeof record, "t-%ld-2", (long)ended);
+	snprintf(side, sizeof side, "%s.d", record);
+	put(half, "half");
+	make_side(record, "0", "x");
+	run_replay();
+	snprintf(path, sizeof path, "%s", side);
+	chk_true("the temporary file of a writer that ended unwaited is removed", !exists(half));
+	chk_true("and its side folder with no record", !exists(path));
+	chk_true("the record itself never was there", !exists(record));
+	chk_true("the writer is reaped", ended > 0 && test_wait_child(ended, CHILD_END_MS) != -1);
+}
+
 /* @scenario SC-ai-contain-d185-journal-namespace-name */
 static void test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner(void)
 {
@@ -1000,6 +1022,7 @@ int main(void)
 	test_a_word_survives_what_a_line_cannot_hold();
 	test_a_folder_is_replayed_by_kind_and_liveness();
 	test_the_temporary_file_of_a_cut_write_is_removed_only_when_its_editor_is_gone();
+	test_what_a_writer_left_that_ended_unwaited_is_removed();
 	test_a_name_with_a_pid_namespace_is_written_and_read_by_one_owner();
 	test_a_side_folder_of_an_editor_of_the_first_table_is_left_by_an_editor_of_another();
 	test_the_head_the_watch_wrote_before_the_records_shared_one_is_still_read();
