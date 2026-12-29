@@ -33624,31 +33624,6 @@ static int e_lsp_sem_fg(SCHIRM *s, const char *t)
  return(-1);                             /* operator / event / decorator / ... */
 }
 
-/* The bytes of one letter of a row, with every accent on it: from @from up to
-   and without @to. */
-typedef struct { int from, to; } e_lsp_letter;
-
-/**
- * e_lsp_letter_at - The letter byte @x of row @y belongs to.
- *
- * The question is asked for every cell of a painted row, so a letter that no
- * mark can follow (the next byte is ASCII, or the row ends) is answered
- * without a walk.
- */
-static e_lsp_letter e_lsp_letter_at(const BUFFER *b, int y, int x)
-{
- int len;
- const unsigned char *row = wpe_row_bytes(b, y, &len);
- e_lsp_letter l = { x, x + 1 };
-
- if (row == NULL || x >= len ||
-     (row[x] < 0x80 && (x + 1 >= len || row[x + 1] < 0x80)))
-  return(l);
- l.from = e_utf8_place_floor(row, len, x);
- l.to = e_utf8_place_end(row, l.from, len);
- return(l);
-}
-
 /**
  * e_lsp_span_covers - Does the span of bytes [@c0, @c1) take any part of @l?
  *
@@ -33656,7 +33631,7 @@ static e_lsp_letter e_lsp_letter_at(const BUFFER *b, int y, int x)
  * character of its own, so its span may begin or end between the two; the
  * letter is then coloured whole, never left out.
  */
-static int e_lsp_span_covers(int c0, int c1, e_lsp_letter l)
+static int e_lsp_span_covers(int c0, int c1, WpeRowPlace l)
 {
  return(c0 < c1 && c0 < l.to && c1 > l.from);
 }
@@ -33666,7 +33641,7 @@ static int e_lsp_span_covers(int c0, int c1, e_lsp_letter l)
    in the token category's foreground; otherwise return `base` unchanged.
    Called per cell from e_lsp_decor_attr_at, AFTER diagnostics/highlight (which
    win). */
-static int e_lsp_sem_color_at(SCHIRM *s, int y, e_lsp_letter l, int base)
+static int e_lsp_sem_color_at(SCHIRM *s, int y, WpeRowPlace l, int base)
 {
  int i, fg, slot;
  const char *legend;
@@ -33836,7 +33811,7 @@ int e_lsp_decor_active_for(FENSTER *f)
    colour. */
 int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
 {
- e_lsp_letter l = e_lsp_letter_at(b, y, x);
+ WpeRowPlace l = wpe_row_place_at(b, y, x);
  int i, warn = -1;
 
  for (i = 0; i < g_diag_nactive; i++)

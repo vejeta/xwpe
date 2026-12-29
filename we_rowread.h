@@ -132,6 +132,31 @@ static inline const unsigned char *wpe_row_bytes(const BUFFER *b, int y, int *le
  return (const unsigned char *) wpe_row_text(b, y, 0);
 }
 
+/* The bytes of one place of a row, a letter with every accent on it or an
+   emoji sequence: from @from up to and without @to. */
+typedef struct WpeRowPlace { int from, to; } WpeRowPlace;
+
+/**
+ * wpe_row_place_at - The place byte @x of row @y belongs to.
+ *
+ * For a painter that colours a letter whole when something names a part of
+ * it.  It is asked for every cell of a painted row, so a letter no mark can
+ * follow (the next byte is ASCII, or the row ends) is answered without a walk.
+ */
+static inline WpeRowPlace wpe_row_place_at(const BUFFER *b, int y, int x)
+{
+ int len;
+ const unsigned char *row = wpe_row_bytes(b, y, &len);
+ WpeRowPlace p = { x, x + 1 };
+
+ if (x < 0 || x >= len ||
+     (row[x] < 0x80 && (x + 1 >= len || row[x + 1] < 0x80)))
+  return p;
+ p.from = e_utf8_place_floor(row, len, x);
+ p.to = e_utf8_place_end(row, p.from, len);
+ return p;
+}
+
 /**
  * wpe_row_from - A row's bytes from column @x on, for a function that takes
  * them with their count (what follows a cut, the tail of a line).
