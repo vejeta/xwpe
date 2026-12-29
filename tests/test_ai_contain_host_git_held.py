@@ -439,12 +439,14 @@ def test_a_project_file_the_users_git_runs_changed_after_the_turn_is_named(tmp_p
 
 
 def test_an_equal_text_written_anew_makes_no_line(tmp_path, home):
-    plant = _later("cp -p .husky/pre-commit copy && rm .husky/pre-commit && cp -p copy .husky/pre-commit")
+    plant = _later("cp -p .husky/pre-commit copy && mv copy .husky/pre-commit")
     run = Session(tmp_path, home, plant=plant, before=_late_repository("git config core.hooksPath .husky"))
     os.mkfifo(run.ws / "go")
+    old = (run.ws / ".husky/pre-commit").stat().st_ino
     with run.editor() as s:
         _turn_over(run, s)
         _go(run, s)
+        assert (run.ws / ".husky/pre-commit").stat().st_ino != old, "the file was not written anew"
         sh("echo '# c' >> " + WITNESS, run.ws)
         assert wait_until(s, lambda: WITNESS in run.said(), SEEN_S, what="the witness"), run.said()
         s._drain(1.0)
@@ -529,7 +531,7 @@ def test_a_revert_of_his_is_not_named(tmp_path, home):
 #: What the command does to a hook later, after the turn; the file it changes has to be named.
 LATER_CHANGES = {
     "a file made new": ("true", "echo '# b' > .husky/post-commit", ".husky/post-commit"),
-    "taken away and made again": ("true", "rm .husky/pre-commit; echo '# b' > .husky/pre-commit", ".husky/pre-commit"),
+    "taken away and made again": ("true", "mv .husky/pre-commit gone; echo '# b' > .husky/pre-commit", ".husky/pre-commit"),
     "made one to run": ("true", "chmod +x .husky/pre-commit", ".husky/pre-commit"),
     "the folder a link": ("mkdir other && echo '# b' > other/pre-commit",
                           "mv .husky old; ln -s other .husky", ".husky/pre-commit"),
@@ -602,24 +604,6 @@ def test_a_tool_reported_after_the_turn_does_not_end_the_watch(tmp_path, home):
         assert wait_until(s, lambda: "host tool=Read" in run.trace(), SEEN_S, what="the late report"), run.trace()[-900:]
         _go(run, s)
         assert wait_until(s, lambda: ".husky/pre-commit" in run.said(), SEEN_S, what="the naming"), run.said()
-
-
-def test_a_change_beside_a_program_an_earlier_session_left_is_named_once(tmp_path, home):
-    """The first session's program goes on, so both sessions are watched: the user still reads one line."""
-    hook = ".husky/pre-commit"
-    run = Session(tmp_path, home, plant="sleep 60 >/dev/null 2>&1 &",
-                  before=_late_repository("git config core.hooksPath .husky"))
-    with run.editor(rows=60) as s:
-        _turn_over(run, s)
-        run.end_engine(s)
-        (run.ws / "plant.sh").write_text("")
-        s.key("a", delay=2.0)
-        run.start(s)
-        s._drain(1.5)                                 # the turn is over: the engine's last word came before its mark
-        sh("echo '# c' >> " + hook, run.ws)
-        assert wait_until(s, lambda: hook in run.said(), SEEN_S, what="the naming"), run.said()
-        s._drain(1.5)
-        assert run.said().count(hook) == 1, run.said()
 
 
 def test_what_a_pull_changes_beyond_the_lines_is_counted(tmp_path, home):

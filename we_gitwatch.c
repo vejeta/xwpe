@@ -3402,22 +3402,17 @@ static GwRunFile *gw_run_file(WpeGitWatch *w, const char *path)
  return more[w->nrun].path ? &more[w->nrun++] : NULL;
 }
 
-/**
- * gw_run_is_named - Was this very text of the file of @f named already: under another name that leads to it, or
- * by the watch of another session, one whose program still goes on?
- */
-static int gw_run_is_named(const GwRunFile *f)
+/** gw_run_is_named - Was this very text of the file of @f named already, under another name that leads to it? */
+static int gw_run_is_named(const WpeGitWatch *w, const GwRunFile *f)
 {
- const WpeGitWatch *w;
  size_t i;
 
- for (w = gw_hosted; f->end && w; w = w->next_hosted)
-  for (i = 0; i < w->nrun; i++) {
-   const GwRunFile *o = &w->run[i];
+ for (i = 0; f->end && i < w->nrun; i++) {
+  const GwRunFile *o = &w->run[i];
 
-   if (o != f && o->end && o->named == gw_run_turn && strcmp(o->end, f->end) == 0 && strcmp(o->was, f->was) == 0)
-    return 1;
-  }
+  if (o != f && o->end && o->named == gw_run_turn && strcmp(o->end, f->end) == 0 && strcmp(o->was, f->was) == 0)
+   return 1;
+ }
  return 0;
 }
 
@@ -3426,7 +3421,7 @@ static void gw_run_name(WpeGitWatch *w, GwRunFile *f)
 {
  int last;
 
- if (gw_run_is_named(f))
+ if (gw_run_is_named(w, f))
   return;
  f->named = gw_run_turn;
  if (!gw_host_may_tell(w, f->path, &last)) {
