@@ -16,6 +16,9 @@ test_the_thumb_moves_by_pixels_when_the_view_scrolls
 test_a_dragged_thumb_follows_the_pointer_by_pixels
     A held drag puts the thumb's top where the pointer is, less the place
     the thumb was taken at, to within the line the view moves in.
+test_the_bars_look_the_same_after_a_menu_was_open
+    The picture after a menu was opened and left is the one before it, to the
+    last shade: the bars' end arrows keep to the cells the bar repaints.
 """
 import pytest
 
@@ -36,6 +39,7 @@ THUMB_TAKEN_AT = (THUMB_X, 70)    # the first press, 19 px below the thumb's top
 THUMB_MOVED_TO = (THUMB_X, 200)
 DRAG_SLACK_PX = 4                 # the view moves a line (about 3 px of thumb) at a time
 WHEEL_AT = (300, 300)
+MENUS_OPENED = 3                  # each one paints the bars again
 VIEW_MOVED_PIXELS = 3000          # a scrolled screen differs by this many pixels
 
 
@@ -98,6 +102,25 @@ def test_the_thumb_moves_by_pixels_when_the_view_scrolls(xwpe):
     assert first > TRACK_TOP, "the thumb did not move (top row %d)" % first
     assert (first - TRACK_TOP) % CELL_PX != 0, \
         "the thumb moved by whole cells (top row %d)" % first
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_the_bars_look_the_same_after_a_menu_was_open(xwpe):
+    """A menu opened and left with Esc leaves no pixel of the window changed,
+    also not by one shade."""
+    from PIL import ImageChops
+    before = xwpe.screenshot()
+    for _ in range(MENUS_OPENED):
+        xwpe.key("alt+s", delay=0.5)
+        opened = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.5)
+    after = xwpe.screenshot()
+    assert ImageChops.difference(before, opened).getbbox(), "no menu was opened"
+    changed = ImageChops.difference(before, after)
+    box = changed.getbbox()
+    assert box is None, "pixels changed in %s: %s" % (
+        box, [(x, y) for x in range(box[0], box[2]) for y in range(box[1], box[3])
+              if any(changed.getpixel((x, y)))][:MENUS_OPENED * CELL_PX])
 
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)

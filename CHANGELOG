@@ -1162,6 +1162,10 @@ Bugs fixed in 1.6.x:
   with, what it did on 15 small tasks (all 45 runs right) and how far that
   number goes.  An agent reply that ends its tool line with a stray closing tag
   is read as the call it meant.
+* In the graphical window a character its font draws wider than its cell (a
+  circled letter, a warning sign) is made smaller and shown whole.  It was cut
+  by the letter after it, and drawn over that letter once the cursor had been
+  on it.
 * The question before a folder's command starts showed long Arguments cut, with
   Run it beside them: a folder could hide the end of what it runs behind a long
   start, a run of blanks or wide letters.  Every line is shown whole now, over

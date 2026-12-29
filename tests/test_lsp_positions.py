@@ -762,6 +762,34 @@ def test_16b_a_lone_cr_before_the_symbol_keeps_the_highlight(tmp_path):
                        range(FRAME + 1, start))
 
 
+# ---- a problem that covers part of a letter --------------------------------
+ACCENTED_LINE = "int e\u0301\u0323x = 1;"     # the letter, its two accents: units 4, 5 and 6
+ACCENTED_CELL = FRAME + 4                     # the one cell they are drawn in
+
+
+# @scenario SC-lsp-positions-18
+@pytest.mark.parametrize("start,end,cells", [
+    (4, 5, [0]), (5, 6, [0]), (6, 7, [0]), (5, 8, [0, 1]), (3, 5, [-1, 0]), (7, 8, [1])])
+def test_18_a_problem_on_part_of_a_letter_colours_the_whole_letter(
+        tmp_path, start, end, cells):
+    """A problem that begins or ends between a letter and its accents colours
+    the cell of the letter, and none beside it that it does not name."""
+    config = fake_config("F0", "utf-16")
+    config["diag"] = {"line": 0, "start": start, "end": end}
+    with WpeSession(str(tmp_path), ACCENTED_LINE + "\nint y;\n", filename="demo.c",
+                    wait=1.5, env_extra=_env(tmp_path, config)) as w:
+        w.key(ALT_Q, delay=0.4)
+        w.key("e", delay=0.1)
+        row = w.screen.buffer[TEXT_ROW]
+        around = range(ACCENTED_CELL - 2, ACCENTED_CELL + 4)
+        want = [ACCENTED_CELL + c for c in cells]
+
+        def marked():
+            return [c for c in around if row[c].bg == "red"]
+        assert _wait_for(w, lambda: marked() == want, STARTED_S), \
+            "cells %s should be marked, got %s:\n%s" % (want, marked(), _screen(w))
+
+
 # ---- a byte order mark at the start of another file ------------------------
 BOM_FILE_LINE = "int total;"
 # clangd 21 counts the mark as one unit of line 0 of a file it reads from
