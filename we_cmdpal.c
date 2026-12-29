@@ -1371,6 +1371,7 @@ static int keycodes_note_event(KeyCodes *k, int c)
  if (c >= 0 || button == NULL)
   return(0);
  WPE_FMT_SHOWN(k->line[KEYCODES_CLICK_LINE], "Click:    %s, no key", button);
+ wpe_ui_trace("key codes: click of %s", button);
  return(1);
 }
 
