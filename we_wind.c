@@ -26,6 +26,7 @@
 #include "we_render.h"
 #include <stdarg.h>
 #include <wchar.h>
+#include "we_asktext.h"
 #ifdef WPE_AI
 #include "we_ai.h"
 #endif
@@ -4490,6 +4491,7 @@ static void e_render_window_content(FENSTER *f)
     f->fb->frft.fb);
   return;
  }
+ wpe_asktext_paint_begins(f);
  if (NUM_LINES_OFF_SCREEN_TOP < 0)
   NUM_LINES_OFF_SCREEN_TOP = 0;
 #ifdef PROG
@@ -4554,6 +4556,7 @@ int e_schirm(FENSTER *f, int sw)
 #ifdef WPE_AI
  wpe_ai_pane_before_paint(f);   /* the AI pane's rows at its present width */
 #endif
+ wpe_asktext_paint_begins(f);
  if (NUM_LINES_OFF_SCREEN_TOP < 0)
   NUM_LINES_OFF_SCREEN_TOP = 0;
 
@@ -6406,6 +6409,7 @@ void e_pr_line(int y, FENSTER *f)
  int cut = 0;
  int hidden, painted;
  WpeRowUnit u;
+ int answers = wpe_asktext_row_begins(f, y, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1);
  /* The colour this line's plain text paints in: the editor text entry, or
     in the AI pane the entry of the role that wrote the line. */
  int text_frb = s->fb->et.fb;
@@ -6501,6 +6505,8 @@ void e_pr_line(int y, FENSTER *f)
   painted = e_pr_row_unit(f, y, j, &u, hidden, frb);
   if (painted == E_PR_ROW_ENDS)
    return;
+  if (answers && u.bytes == 1 && painted == 1)
+   wpe_asktext_cell(i, f->a.x - NUM_COLS_OFF_SCREEN_LEFT + j + 1, y - NUM_LINES_OFF_SCREEN_TOP + f->a.y + 1);
   i += u.bytes - 1;   /* the loop's own step takes the unit's first byte */
   j += painted - 1;   /* and its first cell */
  }

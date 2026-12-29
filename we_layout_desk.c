@@ -9,6 +9,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_layout.h"
+#include "we_asktext.h"
 
 /**
  * e_layout_screen - The screen as it is now.
@@ -120,12 +121,13 @@ static int e_layout_windows(WpeBoxShown *out)
 
  if (WpeEditor == NULL)
   return 0;
- for (i = 1; i <= WpeEditor->mxedt; i++, n++)
+ for (i = 1; i <= WpeEditor->mxedt; i++)
  {
   const FENSTER *f = WpeEditor->f[i];
 
-  wpe_box_shown_window(&out[n], f->a.x, f->a.y, f->e.x, f->e.y,
+  wpe_box_shown_window(&out[n++], f->a.x, f->a.y, f->e.x, f->e.y,
                        e_layout_text_from_top(f), f->number);
+  n += wpe_asktext_shown(f, out + n);   /* an answer is a place of its own to aim at */
  }
  return n;
 }

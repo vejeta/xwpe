@@ -117,7 +117,7 @@ typedef struct {
 } WpeNetRest;
 
 /* A click at @x/@y on the place of @key: does it count?  @quiet: a full second without a key was over.
- * A click where he clicked before, on a key that has come there since, counts only when he was told and waited. */
+ * A click where he clicked before, on a key that has come there since, counts only after that second. */
 int wpe_net_click_counts(WpeNetRest *rest, int x, int y, int key, int quiet);
 
 #endif

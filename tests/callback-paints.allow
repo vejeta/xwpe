@@ -192,6 +192,45 @@ site|we_wind.c|e_schr_nchar_wsv|e_pr_char|3|M?|reached from e_prj_ob_svas
 site|we_wind.c|e_std_kst|e_open_view|1|M?|reached from e_opt_sec_draw
 site|we_wind.c|e_std_kst|e_std_rahmen|1|M?|reached from e_opt_sec_draw
 
+# ---- the user's own key in his file, under a question of the assistant that waits ------
+# A question may open from an answer of the assistant, and its wait reads his keys.
+# e_text_keys_write gives those that write or move in a text to the file in front, and
+# only then: the question is a row of the pane (a question in a box keeps the letters),
+# that window is on top, and no key is taken while something holds the keys, so no box
+# or menu lies over what is drawn.  Each function below draws that one window.
+site|we_block.c|e_blck_to_right|e_schirm|1|keep|his Tab over a selection, under a question in the pane: draws the file in front
+site|we_edit.c|e_cursor_file_end|e_schirm|1|keep|his move in the file in front, under a question in the pane
+site|we_edit.c|e_cursor_file_start|e_schirm|1|keep|his move in the file in front, under a question in the pane
+site|we_edit.c|e_cursor_move_key|e_schirm|1|keep|his move with Shift held in the file in front, under a question in the pane
+site|we_edit.c|e_cursor_page|e_schirm|1|keep|his page key in the file in front, under a question in the pane
+site|we_edit.c|e_key_backspace|e_schirm|1|keep|his Backspace in the file in front, under a question in the pane
+site|we_edit.c|e_key_cursor|e_schirm|1|keep|the cursor after his key in the file in front, under a question in the pane
+site|we_edit.c|e_key_paint|e_schirm|1|keep|his letter in the file in front, under a question in the pane
+site|we_edit.c|e_key_row_paint|e_zlsplt|1|keep|the rule after his key in the file in front, under a question in the pane
+site|we_edit.c|e_key_write|e_schirm|1|keep|his Delete in the file in front, under a question in the pane
+site|we_edit.c|e_paste_paint_owed|e_repaint_desk|1|keep|his paste, shown as it comes, under a question in the pane: the desk with nothing over it
+site|we_edit.c|e_paste_paint_owed|e_schirm|1|keep|his paste in the file in front, shown as it comes, under a question in the pane
+site|we_edit.c|e_paste_put_control|e_schirm|1|keep|a control byte of his paste in the file in front, under a question in the pane
+site|we_edit.c|e_text_keys_write|e_refresh|1|keep|what his keys drew goes to the screen, under a question in the pane
+site|we_hfkt.c|e_status_cursor_moved|e_pr_uul|2|keep|the bottom row after his key in the file in front; e_pr_uul gives way to a held line
+site|we_hfkt.c|e_status_cursor_moved|e_refresh|2|keep|the bottom row after his key in the file in front, under a question in the pane
+# The same for his click beside the answers: ai_click_through takes it only for a question
+# in the pane, only in the text or on a scroll bar, and in a window it has brought to the front.
+site|we_block.c|e_copy_block_as_rows|e_schirm|1|keep|his paste into the file in front, under a question in the pane
+site|we_block.c|e_edt_copy_block|e_schirm|1|keep|his copy from the window in front, under a question in the pane
+site|we_block.c|e_paste_last_line|e_schirm|1|keep|his paste into the file in front, under a question in the pane
+site|we_block.c|e_paste_over_selection|e_schirm|1|keep|his paste into the file in front, under a question in the pane
+site|we_edit.c|e_text_command_done|e_refresh|1|keep|what his click or paste drew goes to the screen, under a question in the pane
+site|we_mouse.c|e_arrow_step_char|e_refresh|1|keep|his click on an arrow of the scroll bar of the window in front
+site|we_mouse.c|e_arrow_step_line|e_refresh|1|keep|his click on an arrow of the scroll bar of the window in front
+site|we_mouse.c|e_cur_mouse|e_schirm|1|keep|his click in the text of the window in front, under a question in the pane
+site|we_mouse.c|e_lst_thumb_drag|e_refresh|1|keep|his click on the track of the scroll bar of the window in front
+site|we_mouse.c|e_lst_thumb_mark|e_pr_char|2|keep|the thumb that follows his pointer on the scroll bar of the window in front
+site|we_mouse.c|e_scroll_bar_h_mouse|e_refresh|1|keep|his click on the track of the scroll bar of the window in front
+site|we_mouse.c|e_scroll_bar_v_mouse|e_refresh|1|keep|his click on the track of the scroll bar of the window in front
+site|we_mouse.c|e_scroll_drag_end_cursor|e_refresh|1|keep|the thumb he let go on the scroll bar of the window in front
+site|we_mouse.c|e_scroll_drag_end_cursor|e_schirm|1|keep|the thumb he let go on the scroll bar of the window in front
+
 # ---- K1: a function a callback reaches calls a key reader -------------------------------
 # reader|file|function|reader|count|roots|pass|reason
 # roots is the number of distinct callback roots that reach the function (a

@@ -79,6 +79,8 @@ we_ai_ui.c:g_ai_flash_ask.f
 we_ai_ui.c:g_ai_flash_clear_ask.f
 we_ai_ui.c:g_ai_paste_owed
 we_ai_ui.c:g_ai_queue.f
+we_ai_ui.c:g_ai_write_window
+we_edit.c:e_text_untold
 we_ai_ui.c:g_host_win
 we_ai_ui.c:ai_pick_box.f
 we_ai_ui.c:ai_ask_box.f
@@ -243,8 +245,10 @@ holder_class() {
       printf 'synchronous dialog lifetime\n' ;;
     we_menue.c:WpeMainmenuBox.f|we_menue.c:WpeSubmenuBox.f)
       printf 'synchronous menu lifetime\n' ;;
-    we_write.c:WriteSource.f|we_write.c:WriteEndWatch.f)
+    we_write.c:WriteSource.f|we_write.c:WriteEndWatch.f|we_ai_ui.c:g_ai_write_window)
       printf 'one synchronous write operation\n' ;;
+    we_edit.c:e_text_untold)
+      printf 'asked of the open windows before use\n' ;;
     we_mouse.c:EScrollDrag.f|we_mouse.c:EWinDrag.f|we_mouse.c:ESelectFollow.f|we_prog.c:ERunView.mf)
       printf 'synchronous loop lifetime\n' ;;
     *) return 1 ;;

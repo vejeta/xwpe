@@ -262,16 +262,17 @@ static void the_click_at_rest(void)
 
  check("the first click counts", wpe_net_click_counts(&rest, 5, 9, PGDN, 0));
  check("the same again counts", wpe_net_click_counts(&rest, 5, 9, PGDN, 0));
- check("another key under it does not, however long he waited", !wpe_net_click_counts(&rest, 6, 9, 'Y', 1));
+ check("another key under it does not at once", !wpe_net_click_counts(&rest, 6, 9, 'Y', 0));
  check("nor one more click at once", !wpe_net_click_counts(&rest, 6, 9, 'Y', 0));
  check("nor the next", !wpe_net_click_counts(&rest, 6, 9, 'Y', 0));
- check("after a second it does", wpe_net_click_counts(&rest, 6, 9, 'Y', 1));
+ check("told, and after a second it does", wpe_net_click_counts(&rest, 6, 9, 'Y', 1));
+ check("changed, and after a second it does", wpe_net_click_counts(&rest, 6, 9, 'N', 1));
  check("another place counts at once", wpe_net_click_counts(&rest, 20, 9, 'N', 0));
  check("another row too", wpe_net_click_counts(&rest, 20, 8, 'Y', 0));
  check("a click beside the words", wpe_net_click_counts(&rest, 30, 9, 0, 1));
  check("then one on them counts", wpe_net_click_counts(&rest, 31, 9, 'Y', 1));
  check("a click on no answer", wpe_net_click_counts(&rest, 40, 9, 0, 1));
- check("and an answer that came to that very cell does not count", !wpe_net_click_counts(&rest, 40, 9, 'Y', 1));
+ check("and an answer that came to that very cell does not count at once", !wpe_net_click_counts(&rest, 40, 9, 'Y', 0));
 }
 
 int main(void)

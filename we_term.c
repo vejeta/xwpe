@@ -322,7 +322,7 @@ static void e_t_paste_set(int on)
   s_t_paste_since_ms = s_t_paste_last_ms;
   s_t_paste_progress_due_ms = s_t_paste_since_ms + E_T_PASTE_PROGRESS_MS;
  }
- if (wpe_paint_keys_kept() == 0)
+ if (!wpe_paint_keys_give_back())
   g_bracketed_paste = on;
 }
 

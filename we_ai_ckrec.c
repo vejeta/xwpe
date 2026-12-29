@@ -3933,7 +3933,7 @@ int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const ch
  memset(&v, 0, sizeof v);
  v.kind = kind;
  row = wpe_ckrec_row_text(&v);
- return ck_say(out, n,"%s: %s; r leaves it. Enter = next", shown, row ? row + 5 : "kept");
+ return ck_say(out, n,"%s: %s; r leaves it. " WPE_CKREC_KEPT_ANSWER, shown, row ? row + 5 : "kept");
 }
 
 /**

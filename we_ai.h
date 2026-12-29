@@ -1096,6 +1096,7 @@ typedef enum {
  WPE_AI_WINDOW_FILE_REPLACED,
  WPE_AI_WINDOW_FILE_CHANGED
 } WpeAiWindowFile;
+struct FNST *wpe_ai_window_of_file(struct FNST *f, const char *real, const WpeWriteExpect *x);
 WpeAiWindowFile wpe_ai_window_file_state(struct FNST *f, const char *real, const WpeWriteExpect *x);
 /* The assistant's whole text for the file at @real with the file's byte
  * order mark first: @made gets a malloc'd copy, or NULL when @text goes as it
@@ -1243,6 +1244,11 @@ void  wpe_ai_mock_hold(const char *point);
 /* One line of the assistant's for Messages.  Every such line goes through here:
  * Messages opened for it stays behind the window the user types in. */
 void  wpe_ai_message(char *line, struct FNST *f);
+/* The same for a row that ends in @answers (the end of @line itself), the
+ * answers of the question about to open; @letters: we_asktext.h.  In a Messages
+ * too narrow for the row each answer has a row of its own, so all can be read
+ * and clicked.  wpe_asktext_begin comes before the first. */
+void  wpe_ai_message_answers(char *line, const char *answers, const char *letters, struct FNST *f);
 /* The review asks for a key: as wpe_ai_question_opens, for a question whose
  * rows are in Messages. */
 int   wpe_ai_question_opens_in_messages(struct FNST *f);

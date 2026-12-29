@@ -104,6 +104,7 @@ we_SOURCES = \
   we_keymap.c \
   we_keydec.c \
   we_askkey.c \
+  we_asktext.c \
   we_bindings.c \
   we_bars.c \
   we_mouse.c \
@@ -449,6 +450,7 @@ noinst_HEADERS = \
   we_ai_pace.h \
   we_ai_openrun.h \
   we_askkey.h \
+  we_asktext.h \
   we_ai_opgen.h \
   we_ai_ownnames.h \
   we_ai_instr.h \
@@ -2547,6 +2549,11 @@ check_PROGRAMS += test_askkey
 TESTS += test_askkey
 test_askkey_SOURCES = tests/test_askkey.c tests/linebuf.h we_askkey.c
 test_askkey_CFLAGS = $(TEST_CFLAGS)
+# Where the answers of a question written as text can be clicked (we_asktext.c).
+check_PROGRAMS += test_asktext
+TESTS += test_asktext
+test_asktext_SOURCES = tests/test_asktext.c tests/linebuf.h we_asktext.c we_askkey.c
+test_asktext_CFLAGS = $(AM_CFLAGS)
 # The owner's name battery: every spelling at two depths, with and without a
 # repository, and the exact paths the editor registered as its own.
 test_ai_ownnames_SOURCES = tests/test_ai_ownnames.c tests/testdir.h tests/dot_name_cases.h we_ai_ownnames.c we_path.c we_fmt.c
@@ -2896,6 +2903,8 @@ EXTRA_DIST = \
   tests/test_ai_open_run_after.py \
   tests/test_ai_open_run_dated.py \
   tests/test_askkey.c \
+  tests/test_asktext.c \
+  tests/test_ai_question_beside.py \
   tests/test_ai_review_kept.py \
   tests/test_ai_quit_at_work.py \
   tests/test_ai_review_unread.py \
@@ -3971,6 +3980,13 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_second_kinds.py \
   tests/test_ai_box_clicks.py \
   tests/test_ai_box_clicks_aim.py \
+  tests/test_ai_pane_clicks.py \
+  tests/test_ai_pane_clicks_aim.py \
+  tests/test_ai_pane_clicks_held.py \
+  tests/test_ai_question_in_view.py \
+  tests/test_ai_question_line_back.py \
+  tests/test_ai_question_mouse.py \
+  tests/test_ai_question_typed_text.py \
   tests/test_ai_persist.py \
   tests/test_ai_plan_approval.py \
   tests/test_ai_plan_checklist.py \
@@ -4037,6 +4053,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_missing_line.py \
   tests/test_buffer_owner.py \
   tests/test_build_long_path.py \
+  tests/test_build_own_rows.py \
   tests/test_child_end_letgo.py \
   tests/test_child_ends.py \
   tests/test_child_exec.py \
@@ -4347,6 +4364,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_question_focus.py \
   tests/wayland/test_ai_second_kinds.py \
   tests/wayland/test_ai_box_clicks.py \
+  tests/wayland/test_ai_pane_clicks.py \
   tests/wayland/test_ai_tool_line_asked.py \
   tests/wayland/test_bounded_end.py \
   tests/wayland/test_box_reflow_queued_keys.py \
@@ -4517,6 +4535,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_question_focus.py \
   tests/x11/test_ai_second_kinds.py \
   tests/x11/test_ai_box_clicks.py \
+  tests/x11/test_ai_pane_clicks.py \
   tests/x11/test_ai_tool_line_asked.py \
   tests/x11/test_bounded_end.py \
   tests/x11/test_box_reflow_queued_keys.py \

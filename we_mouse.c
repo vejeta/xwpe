@@ -1432,6 +1432,10 @@ static void e_arrow_step_char(FENSTER *f, int delta)
  */
 static void e_arrow_step(FENSTER *f, int by_line, int delta)
 {
+#ifdef WPE_AI
+ if (by_line && wpe_ai_pane_bar_moves(f, delta))  /* the pane's caret is in its prompt: the view moves, as with the wheel */
+  return;
+#endif
  if (by_line)
   e_arrow_step_line(f, delta);
  else
@@ -1465,6 +1469,99 @@ static void e_arrow_hold_repeat(FENSTER *f, int by_line, int delta)
    e_arrow_step(f, by_line, delta);
  }
  e_hold_end(&hold);
+}
+
+/**
+ * e_window_mouse_part - The part of window @f the pointer is on, as far as a click there only moves in the text.
+ * @f: the window.
+ *
+ * What the user gets: a click in the text, or on a scroll bar, may do its
+ * work also while a question waits beside the window; the frame's buttons,
+ * which close, resize or open something, are not among them.
+ * Return: E_MOUSE_PART_*.
+ */
+EMousePart e_window_mouse_part(const FENSTER *f)
+{
+ extern struct mouse e_mouse;
+ int x = e_mouse.x, y = e_mouse.y;
+
+ if (x > f->a.x && x < f->e.x && y > f->a.y && y < f->e.y)
+  return(E_MOUSE_PART_TEXT);
+ if (x == f->e.x && y > f->a.y && y < f->e.y)
+  return(E_MOUSE_PART_BAR_V);
+ if (y == f->e.y && x >= f->a.x + E_HBAR_FIRST_COL && x <= f->e.x - 2)
+  return(E_MOUSE_PART_BAR_H);
+ return(E_MOUSE_PART_OTHER);
+}
+
+/** e_scroll_bar_v_mouse - A click on the vertical scroll bar: an arrow, the thumb, or the track beside it. */
+static void e_scroll_bar_v_mouse(FENSTER *f)
+{
+ extern struct mouse e_mouse;
+ BUFFER *b = e_window_text(f);
+
+ if (e_mouse.y == f->a.y + 1)
+  e_arrow_hold_repeat(f, 1, -1);
+ else if (e_mouse.y == f->e.y - 1)
+  e_arrow_hold_repeat(f, 1, 1);
+ else if (wpe_chrome_hit_vthumb_of(f, e_mouse.x, e_mouse.y) || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
+  e_scroll_drag_v(f);
+ else
+ {
+  int line = e_lst_mouse(f->e.x, f->a.y+1, f->e.y-f->a.y-1, 0, b->mxlines, b->b.y);
+
+#ifdef WPE_AI
+  if (line < b->b.y && wpe_ai_pane_bar_moves(f, f->a.y + 2 - f->e.y))      /* a page of the talk */
+   return;
+  if (line > b->b.y && wpe_ai_pane_bar_moves(f, f->e.y - f->a.y - 2))
+   return;
+#endif
+  e_buffer_cursor_set_col(b, line, b->clsv);
+  e_cursor(f, 1);
+  e_refresh();
+ }
+}
+
+/** e_scroll_bar_h_mouse - The same on the horizontal scroll bar. */
+static void e_scroll_bar_h_mouse(FENSTER *f)
+{
+ extern struct mouse e_mouse;
+ BUFFER *b = e_window_text(f);
+ int first = f->a.x + E_HBAR_FIRST_COL;
+
+ if (e_mouse.x == first)
+  e_arrow_hold_repeat(f, 0, -1);
+ else if (e_mouse.x == f->e.x - 2)
+  e_arrow_hold_repeat(f, 0, 1);
+ else if (wpe_chrome_hit_hthumb_of(f, e_mouse.x, e_mouse.y) || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
+  e_scroll_drag_h(f);
+ else
+ {
+  e_buffer_cursor_set_col(b, b->b.y,
+    e_lst_mouse(first, f->e.y, f->e.x-first-1, 1, b->mx.x, NUM_COLS_OFF_SCREEN_LEFT));
+  e_cursor(f, 1);
+  e_refresh();
+ }
+}
+
+/**
+ * e_scroll_bar_mouse - A click on one of the scroll bars of window @f; anywhere else it does nothing.
+ *
+ * What the user gets: the view goes where he put it, and the assistant's pane
+ * stays there while new lines come, as after the wheel.
+ */
+void e_scroll_bar_mouse(FENSTER *f)
+{
+ EMousePart part = e_window_mouse_part(f);
+
+ if (part == E_MOUSE_PART_BAR_V)
+  e_scroll_bar_v_mouse(f);
+ else if (part == E_MOUSE_PART_BAR_H)
+  e_scroll_bar_h_mouse(f);
+#ifdef WPE_AI
+ if (part == E_MOUSE_PART_BAR_V)
+  wpe_ai_pane_scrolled(f);
+#endif
 }
 
 /*       Mouse edit window control   */
@@ -1535,42 +1632,8 @@ int e_edt_mouse(int c, FENSTER *f)
     e_cur_mouse(f);
 #endif
   }
-  else if (e_mouse.x == f->e.x && e_mouse.y == f->a.y+1)
-   e_arrow_hold_repeat(f, 1, -1);
-  else if (e_mouse.x == f->e.x && e_mouse.y == f->e.y-1)
-   e_arrow_hold_repeat(f, 1, 1);
-  else if (e_mouse.x == f->e.x &&
-    e_mouse.y > f->a.y+1 && e_mouse.y < f->e.y-1)
-  {
-   if (wpe_chrome_hit_vthumb_of(f, e_mouse.x, e_mouse.y)
-       || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
-    e_scroll_drag_v(f);
-   else
-   {
-    e_buffer_cursor_set_col(e_window_text(f), e_lst_mouse(f->e.x, f->a.y+1,
-      f->e.y-f->a.y-1, 0, e_window_text(f)->mxlines, e_window_text(f)->b.y), e_window_text(f)->clsv);
-    e_cursor(f, 1);
-    e_refresh();
-   }
-  }
-  else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x+19)
-   e_arrow_hold_repeat(f, 0, -1);
-  else if (e_mouse.y == f->e.y && e_mouse.x == f->e.x-2)
-   e_arrow_hold_repeat(f, 0, 1);
-  else if (e_mouse.y == f->e.y &&
-    e_mouse.x > f->a.x+19 && e_mouse.x < f->e.x-2)
-  {
-   if (wpe_chrome_hit_hthumb_of(f, e_mouse.x, e_mouse.y)
-       || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
-    e_scroll_drag_h(f);
-   else
-   {
-    e_buffer_cursor_set_col(e_window_text(f), e_window_text(f)->b.y, e_lst_mouse(f->a.x+19, f->e.y,
-      f->e.x-f->a.x-20, 1, e_window_text(f)->mx.x, NUM_COLS_OFF_SCREEN_LEFT));
-    e_cursor(f, 1);
-    e_refresh();
-   }
-  }
+  else
+   e_scroll_bar_mouse(f);
  }
  else
  {

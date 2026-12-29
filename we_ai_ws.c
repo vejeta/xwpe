@@ -22,6 +22,7 @@
 #include "we_ai_loop.h"
 #include "we_ai_path.h"
 #include "we_ai_box.h"
+#include "we_asktext.h"
 #include "we_ai_ckrec.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_bits.h"
@@ -3708,6 +3709,12 @@ static FENSTER *ws_window_of_file(FENSTER *f, const char *real, const WpeWriteEx
   if (ws_is_real_file_window(c) && wpe_write_identity_may_be(&c->file_id, &x->seen)) return c;
  }
  return NULL;
+}
+
+/** wpe_ai_window_of_file - The open window on the file a write goes to, or NULL.  @f: any window; @real, @x: as the look saw it. */
+FENSTER *wpe_ai_window_of_file(FENSTER *f, const char *real, const WpeWriteExpect *x)
+{
+ return ws_window_of_file(f, real, x);
 }
 
 /**
@@ -11729,7 +11736,7 @@ static WsGitReply ws_commit_where(WsCommitWhere *w)
  return reply;
 }
 
-static int ws_review_key(FENSTER *f, WpeAsk *ask);
+static int ws_review_key(WpeAsk *ask);
 static void ws_ask_settle(FENSTER *f, WpeAsk *ask);
 static void ws_say_whole(FENSTER *f, const char *text);
 static char *ws_stage_bytes(WsStage *s, const char *rel, size_t *len, int *exec);
@@ -16745,23 +16752,56 @@ static int ws_commit_decide(FENSTER *f, WsHookRun *r, ws_change *c, int n, const
  return rc;
 }
 
+/** ws_say_answers - A row of Messages that is all answers.  @letters: the letters among them, upper case. */
+static void ws_say_answers(FENSTER *f, char *row, const char *letters)
+{
+ wpe_ai_message_answers(row, row + strspn(row, " "), letters, f);
+}
+
+/**
+ * ws_say_file_question - The row that asks about one file.
+ * @f: any window of the editor; @line: the row, whose last question mark is the editor's.
+ *
+ * What the user gets: the answers behind the name can be clicked.  The name is not the editor's: one that reads
+ * like an answer is only a name.
+ */
+static void ws_say_file_question(FENSTER *f, char *line)
+{
+ const char *mark = strrchr(line, '?'), *answers = mark ? mark + 1 : line + strlen(line);
+
+ answers += strspn(answers, " ");
+ wpe_asktext_begin();
+ wpe_ai_message_answers(line, answers, "YN", f);
+}
+
+/** ws_say_kept_file - The row about a file that r leaves alone, @line, which ends in WPE_CKREC_KEPT_ANSWER. */
+static void ws_say_kept_file(FENSTER *f, char *line)
+{
+ size_t len = strlen(line), answer = strlen(WPE_CKREC_KEPT_ANSWER);
+
+ wpe_asktext_begin();
+ wpe_ai_message_answers(line, line + (len > answer ? len - answer : 0), "", f);
+}
+
 /**
  * ws_show_review_keys - Print the keys the changeset review answers to.
  * @f: any window of the editor.
  *
  * A first row says the review is waiting for its answer, then two Messages
  * rows, so each is whole in the 38-column Messages window the docked pane
- * leaves at 80 columns; one row of them was cut before the commit key.  The
+ * leaves at 80 columns; one row of them was cut before the commit key.  In a
+ * narrower one each answer has a row (wpe_ai_message_answers).  The
  * commit key is printed only in a git workspace, where it does something: a
  * key that does nothing is not offered.
  */
 static void ws_show_review_keys(FENSTER *f)
 {
  wpe_ai_message(WS_REVIEW_KEYS_FIRST_ROW, f);
- wpe_ai_message("   a = keep all   r = REVERT all", f);
- if (ck_mode == WS_CK_GIT) wpe_ai_message("   f = file by file   c = commit", f);
- else                      wpe_ai_message("   f = file by file", f);
- wpe_ai_message("   Esc = later", f);
+ wpe_asktext_begin();
+ ws_say_answers(f, "   a = keep all   r = REVERT all", "AR");
+ if (ck_mode == WS_CK_GIT) ws_say_answers(f, "   f = file by file   c = commit", "FC");
+ else                      ws_say_answers(f, "   f = file by file", "F");
+ ws_say_answers(f, "   Esc = later", "");
 }
 
 /* What `c` came to: a commit, or no commit (the review is then shown again). */
@@ -19743,19 +19783,18 @@ static void ws_ask_settle(FENSTER *f, WpeAsk *ask)
 
 /**
  * ws_review_key - The next key of the review that is the review's own.
- * @f: any window of the editor; @ask: the question being answered.
+ * @ask: the question being answered.
  *
- * PgUp, PgDn and the arrows browse the pane, so the user can read every
- * sentence at the moment of the decision; the answer keys come back upper case.
+ * PgUp, PgDn and the arrows scroll the rows and never come here
+ * (wpe_ai_question_key); the answer keys come back upper case.
  * Only a key pressed after the question was shown is read, and a letter comes
  * back only when it answers now (wpe_ai_question_key).
  */
-static int ws_review_key(FENSTER *f, WpeAsk *ask)
+static int ws_review_key(WpeAsk *ask)
 {
- for (;;) {  int raw = wpe_ai_question_key(ask);
-  if (raw == WPE_AI_KEY_ELSEWHERE) return raw;
-  if (!wpe_ai_question_browse_key(f, raw)) return e_toupper(raw);
- }
+ int raw = wpe_ai_question_key(ask);
+
+ return raw == WPE_AI_KEY_ELSEWHERE ? raw : e_toupper(raw);
 }
 
 static int ws_review_first_row;      /* the row of Messages the review shown last begins with */
@@ -19995,7 +20034,7 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
 static int ws_read_kept_file_key(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("review-kept-file");
- WpeAiQuestion is = { .any_key = 1, .part = 1 };
+ WpeAiQuestion is = { .any_key = 1, .part = 1, .in_text = 1 };
 
  ws_ask_settle(f, &ask);
  wpe_ai_question_opens_in_messages(f);
@@ -20003,7 +20042,7 @@ static int ws_read_kept_file_key(FENSTER *f)
  wpe_ai_question_rows_from(ws_review_first_row);
  wpe_ai_question_can_wait();          /* as the questions about the other files */
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(&ask);
 
   if (k == WPE_ESC || k == WPE_AI_KEY_ELSEWHERE || k == 13 || k == '\r' || k == '\n' || (k >= ' ' && k < WPE_KEY_BASE))
    return k;                           /* a click, Tab or a new size of the screen is not his word to go on */
@@ -20022,13 +20061,13 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  ws_remains_forget();                        /* what an earlier answer could not put back is a row again */
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
-  WpeAiQuestion is = { .yes = "YN", .part = 1, .say_keys = ws_file_say_keys, .self = f };      /* n takes the change away: it waits like y */
+  WpeAiQuestion is = { .yes = "YN", .part = 1, .say_keys = ws_file_say_keys, .self = f, .in_text = 1 };    /* n takes the change away: it waits like y */
   bits = c[i].kind == WPE_CK_BITS || c[i].kind == WPE_CK_BITS_DOUBT;
   if (bits ? ws_bits_are_back(c[i].path) : ws_list_has(seen, ns, c[i].path)) continue;      /* his n for the text may have brought them */
   ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (wpe_ckrec_kind_is_kept(c[i].kind) && !wpe_ckrec_kind_asks(c[i].kind)) {
    wpe_ckrec_kept_question(line, sizeof line, c[i].kind, ws_path_under_root(c[i].path, ck_dir));
-   wpe_ai_message(line, f);
+   ws_say_kept_file(f, line);
    if (c[i].kind == WPE_CK_SAVED_BY_YOU) saved++;
    else nk++;
    named = ws_read_kept_file_key(f);
@@ -20045,14 +20084,14 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   else
    WPE_FMT_SHOWN(line, "keep %s ?  y = keep  n = revert",
                  ws_path_under_root(c[i].path, ck_dir));
-  wpe_ai_message(line, f);
+  ws_say_file_question(f, line);
   ws_ask_settle(f, &ask);
   wpe_ai_question_opens_in_messages(f);
   wpe_ai_question_is(&is);
   wpe_ai_question_rows_from(ws_review_first_row);
   wpe_ai_question_can_wait();
   for (;;) {
-   int kk = ws_review_key(f, &ask);
+   int kk = ws_review_key(&ask);
 
    if (kk == 'Y') { kept++; ws_answered_add(c[i].path); break; }
    if (kk == 'N') {
@@ -20206,8 +20245,9 @@ static void ws_back_show(FENSTER *f)
   WPE_FMT_SHOWN(line, "   %s%s", ws_path_under_root(ck_kept.file[i].path, ck_dir), how);
   wpe_ai_message(line, f);
  }
- wpe_ai_message(reverted ? "   r = bring them back" : "   r = REVERT them again", f);
- wpe_ai_message("   Esc = leave them so", f);
+ wpe_asktext_begin();
+ ws_say_answers(f, reverted ? "   r = bring them back" : "   r = REVERT them again", "R");
+ ws_say_answers(f, "   Esc = leave them so", "");
 }
 
 /**
@@ -20241,7 +20281,7 @@ static void ws_hook_touched_turn(const ws_change *c, int n, int brings_back)
 static void ws_back_review(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("review");
- WpeAiQuestion is = { .yes = "R" };
+ WpeAiQuestion is = { .yes = "R", .in_text = 1 };
  ws_change *c = NULL;
  int n = 0, not_done = 0, brings_back;
 
@@ -20254,7 +20294,7 @@ static void ws_back_review(FENSTER *f)
  wpe_ai_question_is(&is);
  wpe_ai_question_can_wait();
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(&ask);
 
   if (k == WPE_AI_KEY_ELSEWHERE || k == WPE_ESC) break;
   if (k != 'R') continue;
@@ -20320,7 +20360,7 @@ static int ws_review_leaves_unsettled(FENSTER *f, const ws_change *c, int n)
 static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *kept)
 {
  WpeAsk ask = WPE_ASK("review");
- WpeAiQuestion is = { .yes = ck_mode == WS_CK_GIT ? "ARFC" : "ARF", .say_keys = ws_review_say_keys, .self = f };
+ WpeAiQuestion is = { .yes = ck_mode == WS_CK_GIT ? "ARFC" : "ARF", .say_keys = ws_review_say_keys, .self = f, .in_text = 1 };
  *kept = 0;
  ask.series = wpe_ai_question_unasked();     /* what he typed before it was drawn is his task's: none is dropped */
  ws_ask_settle(f, &ask);
@@ -20331,7 +20371,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  wpe_ai_question_rows_from(ws_review_first_row);
  wpe_ai_question_show_rows();
  for (;;) {
-  int k = ws_review_key(f, &ask);
+  int k = ws_review_key(&ask);
 
   if (k == WPE_AI_KEY_ELSEWHERE) return WS_REVIEW_LATER;
   if (k == WPE_ESC) return ws_review_leaves(f);

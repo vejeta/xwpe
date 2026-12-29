@@ -87,6 +87,30 @@ Bugs fixed in 1.6.x:
   at a breakpoint with pdb commands that go on by themselves.  With Python 3.9 the
   bar stands on the line the script is at, where it stood on line 1 after a Pause
   in a long call.  Rows: tests/test_pause_in_a_wait.py.
+*While a question of the assistant is open in the pane the mouse works beside
+  its answers: the pane's scroll bar scrolls what you are asked about, a drag
+  selects text there and Ctrl-C copies it, and in your file a click, a drag,
+  the scroll bar, Ctrl-V and, on a graphical display, the middle button do what
+  they do at any other time.  All of it did nothing before.  None of it answers
+  the question.  The arrows and the track of the pane's scroll bar move the talk
+  at the first click, also with no question open.  Rows:
+  tests/test_ai_question_mouse.py, tests/test_ai_question_beside.py,
+  tests/x11/test_ai_pane_clicks.py.
+* A question of the assistant that waited while you worked in a file is on the
+  screen when you go to it (Alt-A O or a click), also under a long talk: the
+  pane showed the first rows of the talk, and your next y answered a question
+  you could not see.  While a question is open in the pane the wheel, the
+  arrows and PgUp/PgDn scroll it, and a yes pressed while the question is out
+  of view brings it back and answers nothing.  Rows:
+  tests/test_ai_question_in_view.py, tests/x11/test_ai_pane_clicks.py.
+* A click on an answer of one of the assistant's questions counts once a full
+  second has passed, also where you clicked before and another answer has come
+  to lie: it is no longer refused with "again in a second".  Rows:
+  tests/test_askkey.c, tests/test_ai_pane_clicks.py.
+* The errors and warnings counted at the end of a build are the build's own.
+  The lines a review of the assistant's changes left in Messages are no longer
+  counted, so a build that succeeds says "0 errors, 0 warnings", and a failed
+  one goes to its own first error.  Rows: tests/test_build_own_rows.py.
 * An Algol 68 program that ran to its end is no longer called "a68g ended
   unexpectedly (exit status 0)" when a process it left behind still holds its
   output: Messages says "Program exited.".  Rows:
@@ -158,6 +182,23 @@ Bugs fixed in 1.6.x:
   the same as the key.  It says yes only when the key would, and a pointer left
   on a word that the row then replaces answers nothing until you click again.
   Rows: tests/test_ai_box_clicks.py.
+* What you type in your file while a question of the assistant opens is no
+  longer lost.  Your letters, and a text you paste, answer nothing, and you see
+  them in your file as you type.  When a box lies over the file, they stand there
+  after your answer, and the box says how many are kept.  Rows: tests/test_ai_question_typed_text.py.
+* The questions the assistant writes in its pane or in Messages (the first-use
+  notice, web access, a command, the review and each of its files) can be
+  answered by a click on the words of an answer, as in the boxes.  The words of
+  an older question, or the same words in a reply or a file's name, are only
+  text.  In a Messages too narrow for them each answer has a row of its own, so
+  at 40 columns "r = REVERT all" can be read.  Rows: tests/test_ai_pane_clicks.py
+  and tests/test_ai_pane_clicks_aim.py.
+* A review you left for later keeps its line on the bottom row.  When a newer
+  question of the assistant took the row, the line was gone after your answer,
+  though the review still waited.  Esc from your file at the chat's question
+  about web access no longer leaves "The assistant asks" on that row, and when
+  you went to it with Alt-A O you are back in your file after your answer.
+  Rows: tests/test_ai_question_line_back.py.
 * A marker set on a line after Duplicate Line or Duplicate Line Up keeps its
   place when Undo takes the copy away: it is on the line that remains, at the
   same column, not at the start of some line.  Duplicate Line Up now leaves

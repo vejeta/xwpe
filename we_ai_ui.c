@@ -24,6 +24,7 @@
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
 #include "we_askkey.h"
+#include "we_asktext.h"
 #include "we_fit.h"
 #include "we_read.h"
 #include "we_ai_host.h"
@@ -1314,6 +1315,26 @@ static void ai_pane_attn(FENSTER *f, const char *text)
  char buf[AI_PANE_ATTN_MAX];
  snprintf(buf, sizeof buf, "%s%s", AI_ATTN_MARK, text);
  ai_pane(f, buf, AI_ROLE_ATTENTION, 1);
+}
+
+static void ai_text_answers_name(FENSTER *wf, int row, const char *answers, const char *letters);
+
+/**
+ * ai_pane_attn_answers - The attention line that names the answers of the question about to open.
+ * @f: the window the pane belongs to; @text: the answers; @letters: we_asktext.h.
+ *
+ * What the user gets: a click on the words of an answer is its key.
+ */
+static void ai_pane_attn_answers(FENSTER *f, const char *text, const char *letters)
+{
+ FENSTER *wf;
+
+ wpe_asktext_begin();
+ ai_pane_attn(f, text);
+ wf = ai_pane_win(f);
+ if (!wf) return;
+ ai_text_answers_name(wf, ai_pane_last_transcript_row(wf), text, letters);
+ ai_pane_show(wf);
 }
 
 /**
@@ -2659,6 +2680,8 @@ static void ai_pane_draw(FENSTER *wf)
  ai_pane_reflow(wf);                 /* the rows at the pane's present width */
  ai_pane_place_view(wf, pane_focused);
  e_window_show_written(wf);          /* never over a zoomed window in front */
+ if (pane_focused)
+  e_window_thumbs_show(wf);          /* where the view is now: he takes the thumb there */
  e_cursor(caret, 0);
  e_refresh();
 }
@@ -2726,6 +2749,37 @@ static void ai_pane_scroll(FENSTER *wf, int delta)
  e_buffer_cursor_set(b, s->c.y, 0);
  ai_pane_paint(wf);
  ai_pane_trace_view(s->c.y, bottom);
+}
+
+/**
+ * wpe_ai_pane_scrolled - The scroll bar of @f, or a selection that ran over its edge, moved its view.
+ * @f: any window; only the assistant's pane does something here.
+ *
+ * What the user gets: the pane stays where he put it while new lines come, and follows them again when he put
+ * it at its end, as after the wheel.
+ */
+void wpe_ai_pane_scrolled(FENSTER *f)
+{
+ if (f != ai_pane_existing(f->ed))
+  return;
+ g_ai_scroll_lock = e_window_screen(f)->c.y < ai_pane_bottom_offset(f);
+ ai_pane_trace_view(e_window_screen(f)->c.y, ai_pane_bottom_offset(f));
+}
+
+/**
+ * wpe_ai_pane_bar_moves - A click on an arrow or on the track of the pane's scroll bar moves its view.
+ * @f: the window; @lines: how far, up when below 0.
+ *
+ * What the user gets: the first click already moves the talk.  The pane's cursor stands in the prompt, so a bar
+ * that moved the cursor, as in a file, would show nothing until it had left the view.
+ * Return: 1 when @f is the assistant's pane, 0 to let the bar move the window's cursor.
+ */
+int wpe_ai_pane_bar_moves(FENSTER *f, int lines)
+{
+ if (f != ai_pane_existing(f->ed))
+  return 0;
+ ai_pane_scroll(f, lines);
+ return 1;
 }
 
 /**
@@ -10019,8 +10073,10 @@ int wpe_ai_box_wrap_width(void)
  * @out/@n: where it goes.
  *
  * What the user gets: the row names the key that arms the box, so no letter
- * typed for the text is its answer, and says Esc refuses.
+ * typed for the text is its answer, and says Esc refuses.  The box lies over
+ * his file, so it says how many of his letters wait for that file.
  */
+#define AI_BOX_KEPT_COLS 76         /* a narrower screen gets the short form */
 static const char *ai_live_key_label(int action, char *buf, size_t n);
 
 static void ai_box_unarmed_row(char *out, size_t n)
@@ -10028,7 +10084,14 @@ static void ai_box_unarmed_row(char *out, size_t n)
  char key[AI_BOX_KEY_ROW_MAX];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
 
- wpe_fmt_shown(out, n, " %s to answer   Esc refuse ", label ? label : "the arming key");
+ char tail[AI_BOX_KEY_ROW_MAX] = "";
+ int kept = wpe_paint_question_letters();
+
+ if (kept > 0 && MAXSCOL >= AI_BOX_KEPT_COLS)
+  WPE_FMT_SHOWN(tail, "  Letters kept for your file: %d ", kept);
+ else if (kept > 0)
+  WPE_FMT_SHOWN(tail, "  %d kept ", kept);
+ wpe_fmt_shown(out, n, " %s to answer   Esc refuse %s", label ? label : "the arming key", tail);
 }
 
 /**
@@ -13656,7 +13719,49 @@ static void ai_wait_stand(const char *fmt, const char *short_fmt, int count, con
  e_status_stand_words(ai_wait_words);
 }
 
-/** ai_question_line_over - The question is answered: its line leaves the status row. */
+static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
+
+/* The line of a question that waits, while a newer question's line has the row; gen 0: there is none. */
+static struct {
+ unsigned long gen;                 /* as g_ai_waiting_gen */
+ const char *fmt, *short_fmt;
+ int count;
+ char label[AI_KEY_LABEL_MAX], age[AI_WAIT_AGE_MAX];
+} g_ai_wait_under;
+
+/** ai_wait_cover - A newer question's line is about to take the row: remember the line that stands there. */
+static void ai_wait_cover(void)
+{
+ if (g_ai_waiting_gen == 0 || g_ai_wait_fmt == NULL || g_ai_question_line[0])
+  return;
+ g_ai_wait_under.gen = g_ai_waiting_gen;
+ g_ai_wait_under.fmt = g_ai_wait_fmt;
+ g_ai_wait_under.short_fmt = g_ai_wait_short_fmt;
+ g_ai_wait_under.count = g_ai_wait_count;
+ WPE_FMT_SHOWN(g_ai_wait_under.label, "%s", g_ai_wait_label);
+ WPE_FMT_SHOWN(g_ai_wait_under.age, "%s", g_ai_wait_age);
+}
+
+/**
+ * ai_wait_uncover - The newer question is over: the line it covered stands on the row again.
+ *
+ * What the user gets: a review he left for later still waits after he has answered a question that came in the
+ * meantime, and the row still tells him the key that opens it.
+ */
+static void ai_wait_uncover(void)
+{
+ unsigned long gen = g_ai_wait_under.gen;
+ int waits = gen == g_ai_waiting_gen || (g_ai_waiting_gen == 0 && gen == AI_REVIEW_GEN && g_ai_review_owed);
+
+ g_ai_wait_under.gen = 0;
+ if (gen == 0 || !waits)
+  return;
+ g_ai_waiting_gen = gen;
+ ai_wait_stand(g_ai_wait_under.fmt, g_ai_wait_under.short_fmt, g_ai_wait_under.count, g_ai_wait_under.label,
+               g_ai_wait_under.age);
+}
+
+/** ai_question_line_over - The question is answered: its line leaves the status row, and an older one comes back. */
 static void ai_question_line_over(void)
 {
  if (!g_ai_question_line[0])
@@ -13664,6 +13769,7 @@ static void ai_question_line_over(void)
  e_status_stand_words_end(ai_wait_words);
  g_ai_wait_fmt = NULL;
  WPE_FMT_SHOWN(g_ai_question_line, "%s", "");
+ ai_wait_uncover();
 }
 
 static int g_ai_flash_keys;          /* the flash on the bottom row names the open question's keys */
@@ -13707,6 +13813,7 @@ static void ai_net_end(void)
  g_ai_net_unasked = 0;
  g_ai_net_can_wait = 0;
  g_ai_net_elsewhere = 0;
+ wpe_asktext_end();
  ai_question_keys_off_row();
  ai_question_line_over();
 }
@@ -13725,22 +13832,53 @@ static FENSTER *ai_question_place_window(void)
  return e_window_find(WpeEditor, &ask);
 }
 
+/** ai_question_back_in_view - The pane @pane shows its last rows again, and those are the question's. */
+static void ai_question_back_in_view(FENSTER *pane)
+{
+ ai_pane_release_browsed_view();
+ ai_pane_show(pane);
+}
+
+/**
+ * ai_question_scrolled_away - Did he scroll the pane away from the question that is open in it?
+ *
+ * What the user gets: a yes pressed while he reads an older part of the talk allows nothing he does not see.
+ * It brings the question back, and he presses again.
+ */
+static int ai_question_scrolled_away(void)
+{
+ return g_ai_net_in_pane && g_ai_net_place == WPE_PANE_ASSISTANT && ai_pane_keeps_browsed_view();
+}
+
+static int g_ai_net_selects = 0;       /* he selected text in the question's window: what he selected stays in view */
+
+/** ai_question_raise - The question's window @place comes in front; the one he leaves for it is kept for the way back. */
+static void ai_question_raise(FENSTER *place)
+{
+ if (place == e_window_top(WpeEditor))
+  return;
+ if (g_ai_question_from < 0)
+  g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
+ e_window_raise(WpeEditor, place);
+}
+
 /**
  * ai_question_go_to_place - His key opened the question: he goes to it.
  *
  * What the user gets: Alt-A O brings the pane, or the Messages window with
  * the review, in front, so the keys he types are the question's, and
- * ai_question_over brings him back to where he was.
+ * ai_question_over brings him back to where he was.  The pane shows the
+ * question then, however long the talk above it is.
  */
 static void ai_question_go_to_place(void)
 {
- FENSTER *place = ai_question_place_window(), *front = e_window_top(WpeEditor);
+ FENSTER *place = ai_question_place_window();
 
- if (!place || place == front)
+ if (!place)
   return;
- if (g_ai_question_from < 0)
-  g_ai_question_from = WpeEditor->edt[WpeEditor->mxedt];
- e_window_raise(WpeEditor, place);
+ ai_question_raise(place);
+ if (g_ai_net_place == WPE_PANE_ASSISTANT && !g_ai_net_selects)
+  ai_question_back_in_view(place);
 }
 
 /**
@@ -13765,7 +13903,6 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 /* The room of a review's time, "14:05" or the words in its place. */
 #define AI_CLOCK_MAX 32
 
-static int g_ai_review_owed = 0;       /* a run's changes were not shown to him whole */
 static int g_ai_review_of_no_run = 0;  /* the engine never ran: what changed since the checkpoint is his, or another program's */
 
 static int g_ai_review_left = 0;       /* he left it for later with Esc: his next task puts it aside */
@@ -14128,6 +14265,7 @@ static void ai_review_changes(FENSTER *f)
  */
 static void ai_question_announce(const char *label)
 {
+ ai_wait_cover();
  WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
  ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");
 }
@@ -14197,6 +14335,7 @@ static void ai_question_opens_unasked(FENSTER *f)
   return;
  WPE_FMT_SHOWN(line, AI_UNASKED_FMT, label);
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ ai_wait_cover();
  WPE_FMT_SHOWN(g_ai_question_line, AI_UNASKED_FMT, label);
  ai_wait_stand(fmt, fmt, 0, label, "");
 }
@@ -14359,11 +14498,52 @@ static int ai_key_is_text(int c)
  return c >= ' ' && c != 0x7f && c < WPE_KEY_BASE;
 }
 
+/**
+ * ai_text_answer_place - The answer of a question in the pane or in Messages that the pointer is on, or 0.
+ *
+ * What the user gets: "Enter / y = enable" is one answer, and a click on its "Enter" is the y.  The key Enter does
+ * nothing at a question that came by itself, for it may be held; a click is not.
+ */
+static int ai_text_answer_place(void *self)
+{
+ (void)self;
+#if MOUSE
+ {
+  extern struct mouse e_mouse;
+  int key = wpe_ai_question_armed() ? wpe_asktext_key_at(e_mouse.x, e_mouse.y) : 0;
+
+  return key == AI_BOX_ENTER && g_ai_net_is.enter_answers ? g_ai_net_is.yes[0] : key;
+ }
+#endif
+ return 0;                   /* one that sleeps is woken by the click, not answered */
+}
+
+/** ai_text_answers_name - Row @row of @wf ends in the answers of the question about to open.  @letters: we_asktext.h. */
+static void ai_text_answers_name(FENSTER *wf, int row, const char *answers, const char *letters)
+{
+ wpe_asktext_line(wf, row, answers, letters, ai_box_words);
+}
+
+/** ai_text_answers_open - The question whose rows are written opens: a click on its answers counts from here on. */
+static void ai_text_answers_open(void)
+{
+ int i, key, x, y, w;
+
+ wpe_asktext_open();
+ g_ai_net_is.place = ai_text_answer_place;
+ for (i = 0; wpe_asktext_nth(i, &key, &x, &y, &w); i++)
+  wpe_ai_trace("question answer in text: %s row=%d col=%d+%d", ai_key_word(key), y, x, w);
+}
+
 /** wpe_ai_question_is - See we_ai_box.h. */
 void wpe_ai_question_is(const WpeAiQuestion *q)
 {
  ai_question_keys_off_row();
  g_ai_net_is = *q;
+ if (q->in_text)
+  ai_text_answers_open();
+ else
+  wpe_asktext_begin();       /* rows that were written for a question that never opened are only text */
  if (q->part)
   g_ai_net_his = 1;                    /* its second is its own, though: the state stays as it opened */
 }
@@ -14565,6 +14745,111 @@ static void ai_question_names_keys(WpeNetKey key)
  g_ai_flash_keys = g_ai_net_is.say_keys != NULL;
 }
 
+/**
+ * ai_question_text_window - The window that what he types belongs to while the question waits for him, or NULL.
+ *
+ * What the user gets: he writes in his file as a question of the assistant opens beside it or over it.  The
+ * question takes none of his letters, so they are that file's.  The pane and Messages take no text, and the
+ * words of a task have a place of their own (ai_task_type).
+ */
+static FENSTER *ai_question_text_window(void)
+{
+ FENSTER *front = WpeEditor ? e_window_top(WpeEditor) : NULL;
+ WpePane pane;
+
+ if (g_ai_net_state != WPE_NET_ASLEEP || g_ai_net_unasked || !front || !e_window_is_text(front))
+  return NULL;
+ pane = e_window_pane(front);
+ return pane == WPE_PANE_FILE || pane == WPE_PANE_COMPOSER ? front : NULL;
+}
+
+/** ai_key_writes - Is this a key that writes in a text, or moves in it? */
+static int ai_key_writes(int c)
+{
+ if (c == WPE_SCROLL_UP || c == WPE_SCROLL_DOWN)
+  return 0;
+ return ai_key_is_text(c) || ai_key_is_enter(c) || ai_key_moves(c) || c == WPE_DC || c == ENTF;
+}
+
+/**
+ * ai_question_keeps_text - A key that the waiting question does not take is his text's: keep it for his file.
+ * @c: the key.
+ *
+ * What the user gets: every letter he typed while the question opened stands in his file when it is over.  A
+ * command (Ctrl-S, Alt-X) does nothing here and is not kept: it would act long after he pressed it.
+ */
+static void ai_question_keeps_text(int c)
+{
+ FENSTER *his = ai_question_text_window();
+
+ if (!his || !(ai_key_writes(c) || wpe_paint_question_pasted()))
+  return;
+ wpe_paint_question_window(his);
+ (void)wpe_paint_question_keep(c);
+ wpe_paint_question_window(NULL);
+}
+
+/* The line of a waiting question while letters are kept for his file, and its form for a narrow screen. */
+#define AI_KEPT_FMT        "Letters kept for your file: %d.  The assistant asks: %s to answer"
+#define AI_KEPT_NARROW_FMT "%d kept for your file; %s answers"
+#define AI_KEPT_COLS       72
+
+/** ai_question_say_kept - The bottom row says how many of his letters wait until the question is over. */
+static void ai_question_say_kept(void)
+{
+ static int said;
+ char key[AI_KEY_LABEL_MAX];
+ const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
+ int n = wpe_paint_question_letters();
+
+ if (n == 0)
+  said = 0;
+ if (n == said || !label || !g_ai_question_line[0])
+  return;
+ said = n;
+ ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? AI_KEPT_FMT : AI_KEPT_NARROW_FMT, AI_ASKS_SHORT_FMT, n, label, "");
+}
+
+/** ai_question_writes_in - May @his take text now?  A box over it, or an answer that gives it another text, says no. */
+static int ai_question_writes_in(FENSTER *his)
+{
+ return g_ai_net_in_pane && e_window_pane(his) == WPE_PANE_FILE && g_ai_net_is.spares && g_ai_net_is.spares(his);
+}
+
+/**
+ * ai_question_text_goes_in - What he types under a question that waits goes into his file, and he sees it.
+ *
+ * What the user gets: a question beside his file takes nothing from him: each letter stands in the file as he
+ * types it.  Where an answer may give that file another text (the review of his own file), or the question's
+ * box lies over it, the letters wait for the end of the question and the row says how many.
+ */
+static void ai_question_text_goes_in(void)
+{
+ FENSTER *his = ai_question_text_window();
+
+ if (!his)
+  return;
+ if (ai_question_writes_in(his))
+  e_text_keys_write(his, ai_key_writes);
+ ai_question_say_kept();
+}
+
+/** ai_question_spares_all - No answer of this question touches a file. */
+static int ai_question_spares_all(FENSTER *his)
+{
+ (void)his;
+ return 1;
+}
+
+/* The window on the file the assistant asks to write now, or NULL: a yes gives it another text. */
+static FENSTER *g_ai_write_window;
+
+/** ai_question_spares_unwritten - Every file but the one the question asks to write is spared. */
+static int ai_question_spares_unwritten(FENSTER *his)
+{
+ return his != g_ai_write_window;
+}
+
 /** ai_net_apply - Do what the key came to, all but its answer.  @ask: the question; @prefix: the first half before it. */
 static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int prefix)
 {
@@ -14575,12 +14860,13 @@ static void ai_net_apply(WpeAsk *ask, WpeNetAct act, WpeNetKey key, int c, int p
  case WPE_NET_MOVES:       g_ai_net_moved = 1; break;        /* he is looking at it */
  case WPE_NET_WAITS:       ai_question_say_repeat(c); break;
  case WPE_NET_NAMES_KEYS:  ai_question_names_keys(key); break;
- case WPE_NET_SLEEPS:      ai_question_sleeps(); break;
+ case WPE_NET_SLEEPS:      ai_question_sleeps(); ai_question_keeps_text(c); break;
  case WPE_NET_ELSEWHERE:   ai_question_goes_elsewhere(prefix, c); break;
  case WPE_NET_SAYS_UNREAD: ai_question_say_unread(); break;
  case WPE_NET_HIS_TEXT:    ai_task_type(c); break;
  case WPE_NET_NOTHING:
   if (g_ai_net_unasked) ai_task_type(c);                     /* a Backspace in his task */
+  else ai_question_keeps_text(c);
   break;
  default: break;
  }
@@ -14612,9 +14898,159 @@ static int ai_net_take(WpeAsk *ask, int c)
  if (awake && !q.prefix && step.act != WPE_NET_PREFIX_ON && step.act != WPE_NET_SLEEPS)
   ai_question_acted();                                       /* his key at a question that is awake is his act */
  ai_net_apply(ask, step.act, key, c, prefix);
+ if (step.act == WPE_NET_ANSWERS && key != WPE_NET_KEY_CLOSE && key != WPE_NET_KEY_NO && ai_question_scrolled_away()) {
+  wpe_ai_trace("question back in view for a yes");
+  ai_question_back_in_view(ai_question_place_window());
+  wpe_paint_quiet_restart();
+  return 0;
+ }
  if (step.act == WPE_NET_ANSWERS)
   return key == WPE_NET_KEY_CLOSE ? WPE_ESC : c;
  return step.act == WPE_NET_MOVES || (awake && step.act == WPE_NET_NOTHING) ? c : 0;
+}
+
+#if MOUSE
+static FENSTER *ai_window_under_pointer(void);      /* with the rows of a question, below */
+
+/**
+ * ai_click_on_bar - A click on a scroll bar beside a question scrolls that window, and the question stays as it is.
+ * @wf: the window in front; no other shows its bars.
+ */
+static void ai_click_on_bar(FENSTER *wf)
+{
+ e_scroll_bar_mouse(wf);
+ if (e_window_is_open(WpeEditor, wf) && e_window_pane(wf) == WPE_PANE_FILE)
+  e_text_command_done(wf, 0);
+}
+
+/**
+ * ai_click_in_place - A click, or a selection by drag, in the text of the question's own window @place.
+ *
+ * What the user gets: he selects what the question is about and copies it.  A question that slept is awake after
+ * it, as after any click in its window, and its view does not jump away from what he selected.
+ * Return: AI_CLICK_OPENS when the question slept, else 0.
+ */
+static int ai_click_in_place(FENSTER *place)
+{
+ int slept = g_ai_net_state == WPE_NET_ASLEEP;
+ int top = e_window_screen(place)->c.y;
+
+ ai_question_raise(place);
+ e_window_screen(place)->c.y = top;    /* the row under the pointer is the one he pressed on */
+ e_cur_mouse(place);
+ if (!e_window_is_open(WpeEditor, place))
+  return 0;
+ wpe_ai_pane_scrolled(place);
+ g_ai_net_selects = !e_block_marks_nothing(e_window_text(place), e_window_screen(place));
+ if (!slept)
+  ai_question_acted();
+ return slept ? AI_CLICK_OPENS : 0;
+}
+
+/**
+ * ai_click_in_file - A click, or a selection by drag, in the text of a file beside the question.
+ * @wf: the file's window; @part: where in it.
+ *
+ * What the user gets: he goes on in his file at the place he clicked.  A question he had open sleeps then, its
+ * keys are letters of his file again, and the bottom row names the key that opens it.  A click on the edge of a
+ * file that is not in front, where its scroll bar will be, only brings it there.
+ */
+static void ai_click_in_file(FENSTER *wf, EMousePart part)
+{
+ if (g_ai_net_state != WPE_NET_ASLEEP) {
+  g_ai_net_state = WPE_NET_ASLEEP;
+  g_ai_net_his = 0;
+  g_ai_question_from = -1;             /* he went back himself */
+  ai_question_sleeps();
+ }
+ e_window_raise(WpeEditor, wf);
+ if (part == E_MOUSE_PART_TEXT)
+  e_cur_mouse(wf);
+ if (e_window_is_open(WpeEditor, wf))
+  e_text_command_done(wf, 0);
+}
+
+/**
+ * ai_click_through - A click beside the answers of a question in the pane does what it does there at any other time.
+ * @key: receives AI_CLICK_OPENS when the click wakes the question, else 0.
+ *
+ * What the user gets: the scroll bars, a selection and the cursor work in the question's window and in his files.
+ * Nothing here answers the question or opens a box: the frame's buttons, the bars of the screen and the other
+ * windows wait until it is over.  While letters are kept for his file its cursor stays where they go in.
+ * Return: 1 when the click was one of these.
+ */
+static int ai_click_through(int *key)
+{
+ FENSTER *wf = g_ai_net_in_pane ? ai_window_under_pointer() : NULL;
+ EMousePart part = wf && e_window_is_text(wf) ? e_window_mouse_part(wf) : E_MOUSE_PART_OTHER;
+ int in_file, on_bar;
+
+ *key = 0;
+ if (part == E_MOUSE_PART_OTHER)
+  return 0;
+ in_file = wf != ai_question_place_window();
+ on_bar = part != E_MOUSE_PART_TEXT && wf == e_window_top(WpeEditor);
+ if (in_file && (e_window_pane(wf) != WPE_PANE_FILE || wpe_paint_keys_kept() > 0))
+  return 0;
+ if (in_file && !on_bar && g_ai_net_unasked)
+  return 0;                            /* his keys are the words of a task */
+ if (!in_file && !on_bar && part != E_MOUSE_PART_TEXT)
+  return 0;                            /* the edge of a pane behind his file: a click in it, as before */
+ g_ai_net_prefix = 0;                  /* a click ends Alt-A */
+ wpe_ai_trace("question lets a click through");
+ if (on_bar)
+  ai_click_on_bar(wf);
+ else if (in_file)
+  ai_click_in_file(wf, part);
+ else
+  *key = ai_click_in_place(wf);
+ return 1;
+}
+#endif
+
+/**
+ * ai_question_edit_key - Copy and Paste work beside a question that waits.
+ * @c: the key, or the key a click of another button stands for.
+ *
+ * What the user gets: he copies what he selected, in the question's window or in his file, and pastes into his
+ * file.  A paste into a file that an answer may give another text does nothing here.
+ * Return: 1 when it was used.
+ */
+static int ai_question_edit_key(int c)
+{
+ FENSTER *front = e_window_top(WpeEditor);
+ WpeAction action = wpe_binding_action(c, ai_menu_style(), WPE_CTX_EDIT);
+
+ if (!g_ai_net_in_pane || g_ai_net_prefix || !front || !e_window_is_text(front))
+  return 0;
+ if (action == WPE_ACT_EDIT_COPY)
+  return e_edt_copy_block(front) == E_COPY_DONE;
+ if (action != WPE_ACT_EDIT_PASTE || front != ai_question_text_window() || !ai_question_writes_in(front) ||
+     wpe_paint_keys_kept() > 0)
+  return 0;
+ e_edt_einf(front);
+ e_text_command_done(front, 1);
+ return 1;
+}
+
+/**
+ * ai_question_other_button - The middle button pastes into his file beside a question that waits, the right one copies.
+ * @c: what the reader returned.
+ * Return: 1 when it was used.
+ */
+static int ai_question_other_button(int c)
+{
+#if MOUSE
+ FENSTER *his = ai_question_text_window();
+
+ if (c >= -1 || !g_ai_net_in_pane || !his || his != ai_window_under_pointer() ||
+     e_window_mouse_part(his) != E_MOUSE_PART_TEXT || !ai_question_writes_in(his) || wpe_paint_keys_kept() > 0)
+  return 0;
+ return ai_question_edit_key(e_ccp_mouse(c, his));
+#else
+ (void)c;
+ return 0;
+#endif
 }
 
 /**
@@ -14624,17 +15060,22 @@ static int ai_net_take(WpeAsk *ask, int c)
  * What the user gets: the click lasts until he lets the button go, so a drag that began beside an answer and
  * ends on it is not a click on that answer, nor on the close mark.
  * Return: WPE_ESC for the close mark; AI_CLICK_OPENS when it wakes a question that sleeps; 0 when it was cut
- * short; else @c.
+ * short or did its work in a window; else @c.
  */
 static int ai_net_click_beside(int c)
 {
 #if MOUSE
  extern struct mouse e_mouse;
- int wakes = g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c), over;
+ int wakes = g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c), over, key;
 
  if (g_ai_net_is.closes && g_ai_net_is.closes(g_ai_net_is.self)) {
   g_ai_net_prefix = 0;                 /* a click ends Alt-A */
   return WPE_ESC;
+ }
+ if (ai_click_through(&key)) {
+  (void)e_hold_until_release("a click in a window beside the assistant's question");
+  e_mouse.b = 0;
+  return key;
  }
  over = e_hold_until_release("a click beside the answers of the assistant's box");
  e_mouse.b = 0;                        /* where it was let go is no click */
@@ -14663,6 +15104,8 @@ static int ai_net_click(int c)
  if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
   return c;                            /* a notice, nothing of his */
  if (c > 0) g_ai_net_rest.known = 0;
+ if (ai_question_other_button(c))
+  return 0;
  if (c > 0 || !g_ai_net_is.place || !(e_mouse.b & AI_MOUSE_LEFT))
   return c;
  key = g_ai_net_is.place(g_ai_net_is.self);
@@ -14684,6 +15127,8 @@ static int ai_net_click(int c)
 #endif
 }
 
+static int ai_question_browse_key(FENSTER *f, int c);      /* with the rows of a question, below */
+
 /**
  * wpe_ai_question_key - Read the key of a question of the assistant.
  * @ask: the question, as wpe_paint_ask_key takes it.
@@ -14691,7 +15136,9 @@ static int ai_net_click(int c)
  * What the user gets: every question judges his keys alike (we_askkey.h).  The
  * owner of the question gets only a key that answers it now, a key that moves
  * in it, Esc or a new size; a letter typed for something else, a held key and
- * a key inside the question's second never reach it.
+ * a key inside the question's second never reach it.  Beside a question in the
+ * pane or in Messages the wheel, the arrows and the page keys scroll its rows,
+ * so he reads what stands above it before he answers.
  * Return: the key, WPE_ESC also for a click on the close mark, WPE_RESIZE,
  * WPE_AI_KEY_ELSEWHERE, or to a box WPE_AI_QUESTION_NOTE.
  */
@@ -14702,11 +15149,22 @@ int wpe_ai_question_key(WpeAsk *ask)
  wpe_paint_ask_settle(ask);
  wpe_ai_question_settled(ask);
  for (;;) {
+  ai_question_text_goes_in();
+  ask->keeps_letters = ai_question_text_window() != NULL;
   c = wpe_paint_ask_key(ask);
   if (c == WPE_RESIZE)
    return c;
+  if (ask->keeps_letters && wpe_paint_question_pasted()) {
+   ai_question_keeps_text(c);          /* pasted into his file: no letter of it is a key of the question */
+   continue;
+  }
+  if (ai_question_edit_key(c))
+   continue;
   c = ai_net_click(c);
   if (c != 0) c = ai_net_take(ask, c);
+  g_ai_net_selects = 0;
+  if (c != 0 && g_ai_net_in_pane && ai_question_browse_key(e_window_top(WpeEditor), c))
+   continue;
   if (c != 0)
    return c;
   if (g_ai_net_elsewhere) {
@@ -14825,8 +15283,15 @@ static int ai_browse_top(const FENSTER *wf, int first, int c, int *top)
  }
 }
 
-/** wpe_ai_question_browse_key - See we_ai_box.h. */
-int wpe_ai_question_browse_key(FENSTER *f, int c)
+/**
+ * ai_question_browse_key - A key that moves, at a question in the pane or in Messages.
+ * @f: any window of the editor; @c: the key.
+ *
+ * What the user gets: the keys scroll the question's rows in Messages, or the assistant's pane when all of them
+ * are in view; the wheel scrolls the window under the pointer.
+ * Return: 1 when it was used.
+ */
+static int ai_question_browse_key(FENSTER *f, int c)
 {
  FENSTER *wf;
  int top;
@@ -14934,6 +15399,7 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
 
  if (g_ai_waiting_gen == gen)
   return;
+ ai_wait_cover();
  g_ai_waiting_gen = gen;
  ai_finished_line_ends();       /* the question's line takes the row */
  wpe_ai_trace("%s question waits for the user", kind);
@@ -14962,16 +15428,20 @@ static int ai_question_has_the_row(void)
 }
 
 /**
- * ai_question_unwait - No question waits for the user any more.
+ * ai_question_unwait - The question that waited for the user waits no more.
  *
- * The standing line on the status row goes with it.
+ * The standing line on the status row goes with it; a review that waited before it is named there again.
  */
 static void ai_question_unwait(void)
 {
- if (g_ai_waiting_gen == 0)
+ unsigned long gen = g_ai_waiting_gen;
+
+ if (gen == 0)
   return;
  g_ai_waiting_gen = 0;
  e_status_stand_end();
+ if (gen != AI_REVIEW_GEN)
+  ai_wait_uncover();
 }
 
 /* ---- the review that is owed ----------------------------------------------
@@ -22099,12 +22569,12 @@ static void ai_consent_say(FENSTER *f)
  */
 static int ai_consent_gate(FENSTER *f, int *pass_key)
 {
- WpeAiQuestion is = { .yes = "Y", .yes_too = ai_menu_has_key, .no = "N", .enter_answers = 1 };
+ WpeAiQuestion is = { .yes = "Y", .yes_too = ai_menu_has_key, .no = "N", .enter_answers = 1, .in_text = 1 };
  WpeAsk ask = WPE_ASK("consent");
  if (pass_key) *pass_key = 0;
  if (wpe_ai_enabled() && ai_consent_given()) return 1;
  ai_consent_say(f);
- ai_pane_attn(f, "Enter / y = enable and continue      n / Esc = not now");
+ ai_pane_attn_answers(f, "Enter / y = enable and continue      n / Esc = not now", "YN");
  wpe_ai_question_opens_by_key(f);     /* he pressed Alt-A: he waits for it */
  wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
@@ -23081,7 +23551,8 @@ static int ai_approval_after_resize(FENSTER *f)
  */
 static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
- WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1 };
+ WpeAiQuestion is = { .yes = g_ai_offer_all ? "YA" : "Y", .no = "N", .enter_answers = 1, .in_text = 1,
+                      .spares = ai_question_spares_unwritten };
 
  wpe_ai_question_opens(f);
  wpe_ai_question_is(&is);
@@ -23175,7 +23646,7 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
   if (!end) break;
   rest = end + 1;
  }
- ai_pane_attn(f, ai_approval_keys());
+ ai_pane_attn_answers(f, ai_approval_keys(), g_ai_offer_all ? "YAN" : "YN");
  return 1;
 }
 
@@ -24341,6 +24812,66 @@ void wpe_ai_message(char *line, FENSTER *f)
  e_d_p_message(line, f, E_MESSAGES_BEHIND);
 }
 
+/** ai_messages_paint_replay - Draw Messages, now or when the box that owns the screen has closed (wpe_paint_show). */
+static void ai_messages_paint_replay(void *data)
+{
+ FENSTER *top = WpeEditor ? e_window_top(WpeEditor) : NULL, *wf = top ? ai_messages_window(top) : NULL;
+
+ (void)data;
+ if (wf) e_window_show_written(wf);
+}
+
+/** ai_message_row_answers - Write one row of Messages that ends in @answers, and note where they stand. */
+static void ai_message_row_answers(char *line, const char *answers, const char *letters, FENSTER *f)
+{
+ FENSTER *wf;
+ BUFFER *b;
+ int row;
+
+ wpe_ai_message(line, f);
+ wf = ai_messages_window(f);
+ if (!wf) return;
+ b = e_window_text(wf);
+ row = b->mxlines - 1 - wpe_wait_foot_rows(b);
+ while (row > 0 && wpe_row_len(b, row) == 0) row--;
+ ai_text_answers_name(wf, row, answers, letters);
+ wpe_paint_show(ai_messages_paint_replay, NULL, "the answers in Messages");
+}
+
+#define AI_ANSWER_INDENT " "        /* "f = file by file" is whole in the 18 columns of a 40-column screen */
+
+/** ai_message_answers_apart - Write what stands before @answers in @line, and each answer in a row of its own. */
+static void ai_message_answers_apart(const char *line, const char *answers, const char *letters, FENSTER *f)
+{
+ char row[AI_CHAT_NOTE_MAX];
+ int before = (int)(answers - line);
+
+ while (before > 0 && line[before - 1] == ' ') before--;
+ if (before > 0) {
+  WPE_FMT_SHOWN(row, "%.*s", before, line);
+  wpe_ai_message(row, f);
+ }
+ while (*(answers += strspn(answers, " "))) {
+  const char *gap = strstr(answers, WPE_NET_ROW_GAP);
+  int len = gap ? (int)(gap - answers) : (int)strlen(answers);
+
+  WPE_FMT_SHOWN(row, AI_ANSWER_INDENT "%.*s", len, answers);
+  ai_message_row_answers(row, row + strlen(AI_ANSWER_INDENT), letters, f);
+  answers += len;
+ }
+}
+
+/** wpe_ai_message_answers - See we_ai.h. */
+void wpe_ai_message_answers(char *line, const char *answers, const char *letters, FENSTER *f)
+{
+ FENSTER *wf = ai_messages_window(f);
+
+ if (wf && wpe_fit_cells(line) > wf->e.x - wf->a.x - 1)
+  ai_message_answers_apart(line, answers, letters, f);
+ else
+  ai_message_row_answers(line, answers, letters, f);
+}
+
 /* A run has started and has not yet written to Messages: its first row empties
    the window first.  Set by ai_messages_start_run, spent by
    wpe_ai_messages_run_output_begins. */
@@ -25476,7 +26007,7 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  char real[WPE_PATH_RESOLVED_MAX], sentence[WPE_WRITE_SENTENCE_MAX], *result;
  WpeWriteExpect look;
  WpeWriteOutcome o;
- int where, allow, looked, look_err, put, replaced, refused, boxed;
+ int where, allow, looked, look_err, put = AI_WRITE_REFUSED, replaced, refused, boxed;
  WpeAiWindowFile window = WPE_AI_WINDOW_FILE_UNCHANGED;
  *waits = 0;
  if (!content) return strdup("(no content)");
@@ -25496,12 +26027,15 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  if (refused) window = WPE_AI_WINDOW_FILE_UNCHANGED;   /* a refused replacement is never asked about */
  replaced = replaced && !refused;
  boxed = replaced && e_ai_policy == WPE_AI_POLICY_ASK;     /* the diff box asked it */
+ if (looked == 0) g_ai_write_window = wpe_ai_window_of_file(f, real, &look);
  if (refused && e_ai_policy == WPE_AI_POLICY_ASK) allow = 1;   /* no box: the owner's sentence follows */
  else allow = ai_agent_decide_write(op, where, path, content, &look, window);
+ if (allow && looked == 0)
+  put = ai_agent_write_asking(f, path, real, content, &look, boxed,
+                              refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
+ g_ai_write_window = NULL;
  if (!allow) return ai_agent_deny(f, tool, path);
  if (looked != 0) return ai_agent_report_write_unlooked(f, path, look_err);
- put = ai_agent_write_asking(f, path, real, content, &look, boxed,
-                             refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
  if (put == AI_WRITE_DECLINED) return ai_agent_deny(f, tool, path);
  if (put == AI_WRITE_CHANGED) return ai_agent_report_write_changed(f, path);
  if (put == AI_WRITE_STOPPED) return ai_agent_step_stopped(op, AI_TOOL_DOOR_STOPPED_RESULT);
@@ -27486,7 +28020,7 @@ static void ai_web_notice_commands(FENSTER *f)
 static int ai_web_notice(FENSTER *f)
 {
  char host[AI_URL_HOST_MAX], line[AI_CHAT_NOTE_MAX];
- WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1 };
+ WpeAiQuestion is = { .yes = "Y", .no = "N", .enter_answers = 1, .in_text = 1, .spares = ai_question_spares_all };
  WpeAsk ask = WPE_ASK("web-notice");
  ai_url_host(ai_search_url_template(), host, sizeof host);
  ai_pane(f, "Web access -- first use.  To answer this the assistant wants to search the",
@@ -27500,7 +28034,7 @@ static int ai_web_notice(FENSTER *f)
          AI_ROLE_MACHINERY, 1);
  ai_pane(f, "turns this off again.", AI_ROLE_MACHINERY, 1);
  ai_web_notice_commands(f);
- ai_pane_attn(f, AI_WEB_NOTICE_KEYS);
+ ai_pane_attn_answers(f, AI_WEB_NOTICE_KEYS, "YN");
  wpe_ai_question_opens(f);
  wpe_ai_question_is(&is);
  ai_pane_ask_settle(f, &ask);
@@ -27525,6 +28059,22 @@ static int ai_web_notice(FENSTER *f)
 }
 
 /**
+ * ai_web_ask - Ask whether the chat may reach the web, and leave the question when it is answered.
+ * @f: the window the pane belongs to.
+ *
+ * What the user gets: Esc from his file refuses, and the bottom row does not ask on for a question that is over; the
+ * line of an older one that waits is there again.  When he went to the question with Alt-A O he is in his file again.
+ * Return: 1 when the web is now on, 0 for not now.
+ */
+static int ai_web_ask(FENSTER *f)
+{
+ int on = ai_web_notice(f);
+
+ ai_question_over();
+ return on;
+}
+
+/**
  * ai_chat_web_answer - May this turn reach the web?
  * @s: the chat asking.
  *
@@ -27539,7 +28089,7 @@ static enum ai_web_answer ai_chat_web_answer(ai_chat_session *s)
  if (state == WPE_AI_WEB_ON) return AI_WEB_ALLOWED;
  if (state == WPE_AI_WEB_OFF) return AI_WEB_OFF;
  if (s->web_declined) return AI_WEB_NOT_NOW;   /* asked once per question */
- if (ai_web_notice(s->ref)) return AI_WEB_ALLOWED;
+ if (ai_web_ask(s->ref)) return AI_WEB_ALLOWED;
  s->web_declined = 1;
  return AI_WEB_NOT_NOW;
 }

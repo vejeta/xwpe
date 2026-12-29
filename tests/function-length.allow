@@ -20,7 +20,7 @@ we_ai_ui.c e_ai_options 152
 we_ai_ui.c wpe_ai_box_ask 68
 we_block.c e_replace 70
 we_block.c e_show_clipboard 81
-we_buffer.c buffer_splice_commit 92
+we_buffer.c buffer_splice_commit 86
 we_buffer.c buffer_txn_view_from 73
 we_child.c wpe_child_start 90
 we_contain.c contain_note_words 64
@@ -41,7 +41,7 @@ we_edit.c e_ctrl_o 61
 we_edit.c e_del_nchar 72
 we_edit.c e_edit_open 287
 we_edit.c e_edit_place_window 63
-we_edit.c e_eingabe 225
+we_edit.c e_eingabe 172
 we_edit.c e_tab_a_ind_plan 63
 we_edit.c e_tst_dfkt 89
 we_edit.c e_tst_fkt 128
@@ -70,7 +70,7 @@ we_menue.c WpeHandleMainmenu 106
 we_menue.c WpeHandleSubmenu_run 180
 we_mouse.c WpeMngMouseInFileManager 74
 we_mouse.c WpeMouseInFileDirList 71
-we_mouse.c e_edt_mouse 122
+we_mouse.c e_edt_mouse 88
 we_opt.c WpeReadColor 146
 we_opt.c WpeReadLanguage 82
 we_opt.c WpeReadProgramming 95

@@ -886,7 +886,9 @@ question that opened by itself a letter that means nothing to it makes it unarme
 and Enter answers nothing until a key that moves in it was pressed (arrows, Tab,
 PgUp, PgDn, Home, End), because a held Enter cannot be told from a new one; y, n, a,
 Esc and a click answer as before, and a question opened with `Alt-A O` stays armed
-and takes Enter as before. A user who pressed nothing and, with a box over his
+and takes Enter as before. A click on the words of an answer is its key, in a box and
+also where the question is rows of the assistant's pane or of Messages; the same words
+of an older question, or in a reply, are only text. A user who pressed nothing and, with a box over his
 file, types a text that begins with the letter of an answer more than a second after
 it appeared is not told apart. A question
 takes a plain key (y, n, Enter) as its answer only after it has been on the screen
@@ -1288,7 +1290,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   The review is answered only by a key you press after it
   is shown: what you typed while the run was ending (the first words of your
   next request, say, whose `r` would have reverted the run) answers nothing. What
-  was typed under a waiting box goes to your window when the review closes, and
+  was typed in your file while a question opened, or while it waits there for `Alt-A O`, goes to your
+  file as you type; under a box that lies over the file it is kept until the question closes, and the box says how many letters (letters, a paste, the keys that move and delete; a command such as Ctrl-S is not kept), and
   Messages says the question ignored it (`[AI] keys typed before this question were ignored`; for
   pasted text, `[AI] pasted text ignored: answer the question first`). The same
   holds for the file-by-file questions, for the approval of a command or a
