@@ -115,6 +115,7 @@ we_SOURCES = \
   we_headers.c \
   we_startcmd.c \
   we_startplan.c \
+  we_gdbtrust.c \
   we_path.c \
   we_places.c \
   we_endwork.c \
@@ -366,6 +367,7 @@ noinst_HEADERS = \
   we_headers.h \
   we_startcmd.h \
   we_startplan.h \
+  we_gdbtrust.h \
   we_path.h \
   we_places.h \
   we_endwork.h \
@@ -567,7 +569,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_symbols test_crash_say test_work
+check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_gdbtrust test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_symbols test_crash_say test_work
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -766,6 +768,11 @@ test_manpat_CFLAGS = $(TEST_CFLAGS)
 # record per plan, the cover check of a step, and mutants of the rules.
 test_startplan_SOURCES = tests/test_startplan.c we_testseam.c tests/test_pathlimit.h tests/macho_real.h we_places.c we_path.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_procid.c we_fdloop.c we_debreq.c we_fmt.c
 test_startplan_CFLAGS = $(TEST_CFLAGS)
+# The judge of the user's own gdb safe-path (we_gdbtrust.c), with the plan's
+# owner it answers to: what reaches the project, what others can write.
+test_gdbtrust_SOURCES = tests/test_gdbtrust.c we_testseam.c we_gdbtrust.c we_places.c we_path.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_procid.c we_fdloop.c we_debreq.c we_fmt.c
+test_gdbtrust_CFLAGS = $(TEST_CFLAGS)
+test_gdbtrust_LDADD = $(UTIL_LIBS)
 # The rows that make an allocation fail take over malloc and realloc, which
 # needs a linker with --wrap.  Without one (Apple's ld) the test is built
 # without them and reports those rows as SKIP.
@@ -1374,7 +1381,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_syntax_counts test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_crash_say test_work
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_gdbtrust test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_crash_say test_work
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)

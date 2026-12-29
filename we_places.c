@@ -499,6 +499,33 @@ static const char *places_chain_refusal(const char *real)
  return why;
 }
 
+/** places_others_write - Can others, or a group that is not the user's private one, write what this mode is of? */
+static int places_others_write(const struct stat *st)
+{
+ if ((st->st_mode & S_IWOTH) != 0)
+  return 1;
+ return (st->st_mode & S_IWGRP) != 0 && !places_group_is_private(st->st_gid);
+}
+
+/** wpe_places_planting_refusal - See we_places.h. */
+const char *wpe_places_planting_refusal(const char *real)
+{
+ char folder[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (stat(real, &st) != 0 || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)))
+  return "it is neither a folder nor a file";
+ if (st.st_uid != geteuid() && st.st_uid != 0 && !places_owner_is_the_system_at(st.st_uid, real))
+  return "its owner is neither you nor root";
+ if (places_others_write(&st))
+  return "others can write it";
+ if (S_ISDIR(st.st_mode))
+  return places_chain_refusal(real) ? "others can write a folder above it" : NULL;
+ if (wpe_path_folder(folder, sizeof folder, real) != 0 || places_chain_refusal(folder))
+  return "others can write a folder above it";
+ return NULL;
+}
+
 /**
  * places_user_cannot_write - Can the user of the editor change what is at @path, or make something there?
  * @path: an existing path with no link in it.  Return: 1 when it is not theirs and they have no right to write it.

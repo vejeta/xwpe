@@ -250,6 +250,12 @@ void wpe_startplan_free(WpeStartPlan *p)
 
  if (!p)
   return;
+ for (i = 0; i < p->ntrust; i++)
+  free(p->trust[i]);
+ free(p->trust);
+ for (i = 0; i < p->nleft; i++)
+  free(p->left[i].entry);
+ free(p->left);
  for (i = 0; i < p->nword; i++)
  {
   free(p->word[i].text);
@@ -4536,7 +4542,7 @@ int wpe_startplan_tool_reads_known(const char *tool)
 #define STARTPLAN_LK_WORD   1   /* a word of the debugger's command line                */
 #define STARTPLAN_LK_INIT   2   /* an adapter's launch init command                     */
 #define STARTPLAN_LK_CWD    3   /* the folder an adapter's launch request names         */
-#define STARTPLAN_LINES_MAX 24
+#define STARTPLAN_LINES_MAX 40      /* the 16 entries of the user's safe-path among them */
 
 /* A line the editor writes must hold a path of the longest form its encoder
    writes it in, and a start-up file's line must fit a command whole.  Each
@@ -4965,12 +4971,13 @@ int wpe_startplan_gdb_arg(char *out, size_t n, const char *path, int form)
  * a path holding one would admit its first part whole, or a variable's
  * value: refused.  gdb also matches each entry as a wildcard pattern, so a
  * folder named with '*', '?' or '[' would admit the same file in other
- * folders: refused too.  Otherwise as the rest of the line.
- * Return: 0, or -1 as wpe_startplan_gdb_arg, or for ':', '$' and a wildcard.
+ * folders: refused too.  So is a name that ends in a blank: gdb drops it and
+ * would admit the folder named without it.  Otherwise as the rest of the line.
+ * Return: 0, or -1 as wpe_startplan_gdb_arg, or for ':', '$', a wildcard and a last blank.
  */
 int wpe_startplan_gdb_safe_path_arg(char *out, size_t n, const char *path)
 {
- if (!path || strpbrk(path, STARTPLAN_SAFE_PATH_REFUSED))
+ if (!path || !*path || strpbrk(path, STARTPLAN_SAFE_PATH_REFUSED) || path[strlen(path) - 1] == ' ')
   return -1;
  return wpe_startplan_gdb_arg(out, n, path, WPE_GDB_ARG_RAW);
 }
@@ -5308,20 +5315,105 @@ static int startplan_lines_move(const startplan_row *row, const char *folder, st
  }
 }
 
+static int startplan_gdb_admit(const startplan_row *row, const char *path, startplan_lines *l);
+
 /**
- * startplan_lines_of - The containment lines of a row: the pin, then the move.
- * @row: the row; @folder: the program's folder; @l: started lines, which
- * receive them (any line they held is freed first).
+ * startplan_lines_trust - After the pin, the entries of the user's own
+ * safe-path the plan gives gdb, one line each.
+ * @p: the plan; @row: its row; @l: the lines.
+ *
+ * What the user trusts at the shell then loads in the editor too.  An entry gdb
+ * refuses does not stop the start: the scripts there just do not load.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_lines_trust(const WpeStartPlan *p, const startplan_row *row, startplan_lines *l)
+{
+ int i;
+
+ if (row->load != STARTPLAN_LOAD_GDB && row->load != STARTPLAN_LOAD_MI)
+  return 0;
+ for (i = 0; i < p->ntrust; i++)
+ {
+  if (startplan_gdb_admit(row, p->trust[i], l) == 0)
+   l->outcome[l->n - 1] = WPE_REFUSAL_QUIET;
+  else if (l->nomem)
+   return -1;
+ }
+ return 0;
+}
+
+/**
+ * startplan_lines_of - The containment lines of a row: the pin, what the user
+ * trusts, then the move.
+ * @p: the plan, its trusted entries made; @row: the row; @folder: the program's
+ * folder; @l: started lines, which receive them (any line they held is freed first).
  * Return: 0, or -1 when a path cannot be given safely.
  */
-static int startplan_lines_of(const startplan_row *row, const char *folder, startplan_lines *l)
+static int startplan_lines_of(const WpeStartPlan *p, const startplan_row *row, const char *folder,
+                              startplan_lines *l)
 {
  startplan_lines_reset(l);
  if (startplan_lines_pin(row, l) < 0)
   return -1;
  if (startplan_lines_style(row, l) < 0)
   return -1;
+ if (startplan_lines_trust(p, row, l) < 0)
+  return -1;
  return startplan_lines_move(row, folder, l);
+}
+
+static void (*startplan_trust_hook)(WpeStartPlan *p, const char *program);
+
+/** wpe_startplan_set_trust_hook - Who asks for and judges the user's own gdb trust. */
+void wpe_startplan_set_trust_hook(void (*hook)(WpeStartPlan *p, const char *program))
+{
+ startplan_trust_hook = hook;
+}
+
+/**
+ * startplan_trust_make - Have the user's own gdb trust judged for this plan, once.
+ * @p: the plan, its folders set; @program: the program, or NULL.
+ *
+ * Once, so the start is checked against the very entries that were planned.
+ */
+static void startplan_trust_make(WpeStartPlan *p, const char *program)
+{
+ if (p->trust_asked || !startplan_trust_hook)
+  return;
+ p->trust_asked = 1;
+ startplan_trust_hook(p, program);
+}
+
+/** wpe_startplan_trust - The plan gives gdb this resolved place.  Return: 0, or -1 out of memory. */
+int wpe_startplan_trust(WpeStartPlan *p, const char *real)
+{
+ char **grown = realloc(p->trust, (size_t)(p->ntrust + 1) * sizeof *grown);
+
+ if (!grown)
+  return -1;
+ p->trust = grown;
+ if (!(p->trust[p->ntrust] = startplan_dup(real)))
+  return -1;
+ p->ntrust++;
+ return 0;
+}
+
+/**
+ * wpe_startplan_trust_left - The plan does not give gdb this entry of the user's.
+ * @entry: as the user wrote it, or "" when gdb gave no answer; @why: fixed text.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_startplan_trust_left(WpeStartPlan *p, const char *entry, const char *why)
+{
+ WpeStartLeft *grown = realloc(p->left, (size_t)(p->nleft + 1) * sizeof *grown);
+
+ if (!grown)
+  return -1;
+ p->left = grown;
+ if (!(p->left[p->nleft].entry = startplan_dup(entry)))
+  return -1;
+ p->left[p->nleft++].why = why;
+ return 0;
 }
 
 /**
@@ -5502,7 +5594,9 @@ static int startplan_contain_apart_lines(WpeStartPlan *p, const startplan_row *r
  char absolute[WPE_STARTPLAN_PATH_MAX];
  const char *refusal;
 
- if (startplan_lines_of(row, p->program_dir, lines) < 0)
+ if (row->load == STARTPLAN_LOAD_GDB || row->load == STARTPLAN_LOAD_MI)
+  startplan_trust_make(p, program);
+ if (startplan_lines_of(p, row, p->program_dir, lines) < 0)
  {
   p->contain_refused = startplan_lines_refusal(lines);
   return -1;
@@ -5814,6 +5908,35 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
 #define STARTPLAN_GDB_LOCAL_INIT_OFF  "set auto-load local-gdbinit off"
 #define STARTPLAN_GDB_ADAPTER_OWN     "gdb with none of the folder's files"
 
+#define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
+
+static int startplan_guard_word(WpeStartPlan *p, const char *text);
+
+/**
+ * startplan_adapter_trust - After the pin, what the user trusts in their own
+ * set-up, for gdb over DAP.
+ * @p: the adapter's plan, its program among its paths.
+ *
+ * A start-up command gdb refuses does not stop it, as over the console.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_adapter_trust(WpeStartPlan *p)
+{
+ char arg[E_D_REQ_CMD_MAX], cmd[E_D_REQ_CMD_MAX];
+ int i;
+
+ startplan_trust_make(p, wpe_startplan_program_path(p));
+ for (i = 0; i < p->ntrust; i++)
+ {
+  if (wpe_startplan_gdb_safe_path_arg(arg, sizeof arg, p->trust[i]) < 0 ||
+      WPE_FMT_WHOLE(cmd, STARTPLAN_ADMIT_FMT, arg) != WPE_FMT_OK)
+   continue;
+  if (startplan_guard_word(p, STARTPLAN_IEX) < 0 || startplan_guard_word(p, cmd) < 0)
+   return -1;
+ }
+ return 0;
+}
+
 /**
  * wpe_startplan_adapter_own - Make a debug adapter's plan the start "Use
  * mine" runs, and name it for the box.
@@ -5825,7 +5948,7 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
  * word turns that file off and the second pins gdb's auto-load trust to its
  * own default, which keeps out the scripts beside the program, the ones
  * inside it and the ones its language names, as the console's start does.
- * The user's own safe-path therefore does not apply to this start.  The
+ * What the user trusts outside the project is given back after the pin.  The
  * words are the owner's, with every other gdb switch.
  * Return: what the box says the start does, or NULL when this adapter has
  * no such start (@own is left as it was).
@@ -5843,10 +5966,10 @@ const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool)
   return NULL;
  if (wpe_startplan_word(own, STARTPLAN_GDB_PIN, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
   return NULL;
+ if (startplan_adapter_trust(own) < 0)
+  return NULL;
  return STARTPLAN_GDB_ADAPTER_OWN;
 }
-
-#define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
 
 /**
  * startplan_guard_word - Add one of the editor's own words that keeps the
@@ -6014,6 +6137,8 @@ int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool)
  if (!p || !tool || strcmp(tool, STARTPLAN_GDB_TOOL) != 0)
   return 0;
  if (startplan_guard_word(p, STARTPLAN_IEX) < 0 || startplan_guard_word(p, STARTPLAN_GDB_PIN) < 0)
+  return -1;
+ if (startplan_adapter_trust(p) < 0)
   return -1;
  for (i = 0; i < p->npath; i++)
  {
@@ -6190,7 +6315,7 @@ static int startplan_lines_present(const WpeStartPlan *p, const startplan_lines 
 static const char *startplan_apart_lines_breach(const WpeStartPlan *p, const startplan_row *row,
                                                 startplan_lines *lines)
 {
- if (startplan_lines_of(row, startplan_base(p), lines) < 0)
+ if (startplan_lines_of(p, row, startplan_base(p), lines) < 0)
   return lines->nomem ? WPE_STARTPLAN_REFUSE_DEBUG_MEMORY : WPE_STARTPLAN_REFUSE_DEBUG_PIN;
  if (!startplan_lines_present(p, lines))
   return WPE_STARTPLAN_REFUSE_DEBUG_PIN;

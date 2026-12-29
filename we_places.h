@@ -113,6 +113,10 @@ int wpe_tmp_base(char *buf, size_t n);
 #define WPE_TMP_WHY_GROUP_WRITE  "a group can write"
 #define WPE_TMP_WHY_NOT_WRITABLE "not writable"
 int wpe_tmp_base_why(char *buf, size_t n, const char **why);
+/* Why can somebody else put a file of their own at or in @real, a path with its links resolved?  NULL when
+   nobody but the user and root can, else a text that begins "others can" or the like, fit to follow "because ".
+   Stricter than the folder for temporary files: a folder others can write counts also with the sticky bit. */
+const char *wpe_places_planting_refusal(const char *real);
 /* Does @map, the text of /proc/self/uid_map, name every account there is, in one line or in several?  1 or 0.
    Where it does, an owner shown as nobody is that account; where not, it may be any account outside. */
 int wpe_places_map_names_everybody(const char *map);
