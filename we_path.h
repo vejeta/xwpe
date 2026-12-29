@@ -105,6 +105,8 @@ int wpe_path_join(char *out, size_t n, const char *dir, const char *name) WPE_PA
 /* @out already holds a path; @tail (".o", "/xwperc") is added to it.  On a
    refusal @out is left empty. */
 int wpe_path_cat(char *out, size_t n, const char *tail) WPE_PATH_RESULT;
+/* The folder @file lies in as its name says it: "." with none in the name. */
+int wpe_path_folder(char *out, size_t n, const char *file) WPE_PATH_RESULT;
 
 /* The one place a program is looked up on a PATH.  Each entry of the ':' list
    (an empty one is the current folder, as the shell reads it) is joined with

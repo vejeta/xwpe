@@ -7725,25 +7725,6 @@ static int e_d_brk_start_entry(void)
 
 static const char *e_d_path_below_program(const char *file);
 
-/**
- * e_d_file_folder - The folder @file lies in, "." for a bare name, so it can
- * be asked whether it answers before the file is touched.
- * Return: 0, or -1 when the name does not fit.
- */
-static int e_d_file_folder(const char *file, char *dir, size_t size)
-{
- char *slash;
-
- if (wpe_path_copy(dir, size, file) != 0)
-  return(-1);
- slash = strrchr(dir, DIRC);
- if (slash)
-  slash[slash == dir ? 1 : 0] = '\0';
- else
-  return(wpe_path_copy(dir, size, "."));
- return(0);
-}
-
 /* The folders, and the links to a file, that did not answer.  Nothing there is
    touched again before the next session asks: a stat there never comes back. */
 static char **e_d_silent;
@@ -7818,7 +7799,7 @@ static int e_d_file_is_silent(const char *file)
 {
  char dir[WPE_PATH_SIZE];
 
- if (!e_d_nsilent || e_d_file_folder(file, dir, sizeof dir))
+ if (!e_d_nsilent || wpe_path_folder(dir, sizeof dir, file))
   return(0);
  return(e_d_silent_has(file) || e_d_silent_has(dir));
 }
@@ -7876,7 +7857,7 @@ static int e_d_file_answers(const char *file)
  char dir[WPE_PATH_SIZE];
  const char *ask = dir;
 
- if (e_d_file_is_silent(file) || e_d_file_folder(file, dir, sizeof dir))
+ if (e_d_file_is_silent(file) || wpe_path_folder(dir, sizeof dir, file))
   return(0);
  if (!e_d_silent_ask_each(&ask, 1) || e_d_silent_has(dir))
   return(0);
@@ -8005,7 +7986,7 @@ static int e_d_places_ask(char (*dir)[WPE_PATH_SIZE], const char **ask)
 
  for (i = 0; i < e_d_nbrpts; i++)
   if (e_d_brk_may_answer(i) &&
-      !e_d_file_folder(e_d_sbrpts[i], dir[i], sizeof *dir))
+      !wpe_path_folder(dir[i], sizeof *dir, e_d_sbrpts[i]))
    n = e_d_ask_once(ask, n, dir[i]);
  if (!e_d_silent_ask_each(ask, n))
   return(0);
@@ -17635,12 +17616,8 @@ static int e_d_window_path_of(ECNT *cn, const char *name, char *out, size_t n)
  */
 static void e_d_jdb_class_file(const char *cls, char *out, size_t n)
 {
- const char *simple = strrchr(cls, '.');
+ const char *simple = wpe_javasrc_simple_name(cls);
 
- if (simple)
-  simple++;
- else
-  simple = cls;
  snprintf(out, n, "%s%s", simple, E_D_JDB_SOURCE_EXT);
 }
 
@@ -17722,15 +17699,8 @@ static int e_d_jdb_file_declares(const char *file, const char *cls,
                                  char *out, size_t n)
 {
  const WpeJavaSource *src = e_d_java_source(file);
- const char *dot = strrchr(cls, '.');
- size_t len = dot ? (size_t)(dot - cls) : 0;
- const char *pkg;
 
- if (!src)
-  return(0);
- pkg = wpe_javasrc_package(src);
- if (strlen(pkg) != len || strncmp(pkg, cls, len) ||
-     !wpe_javasrc_declares(src, dot ? dot + 1 : cls))
+ if (!src || !wpe_javasrc_declares_qualified(src, cls))
   return(0);
  return(wpe_fmt_whole(out, n, "%s", file) == WPE_FMT_OK);
 }
@@ -17777,7 +17747,7 @@ static int e_d_jdb_find_source(ECNT *cn, const char *cls, char *out, size_t n)
  if (strchr(cls, DIRC) || strstr(cls, ".."))
   return(0);
  e_d_jdb_class_file(cls, name, sizeof name);
- packaged = strchr(cls, '.') != NULL &&
+ packaged = wpe_javasrc_simple_name(cls) != cls &&
             e_d_jdb_package_file(cls, rel, sizeof rel) == WPE_FMT_OK;
  e_d_jdb_session_dir(cn, dir, sizeof dir);
  if (packaged && dir[0] && e_d_jdb_try_source(dir, rel, out, n))
@@ -22527,7 +22497,7 @@ static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size
  wpe_progname_stem(stem, sizeof stem, file);
  if (!cls)
   cls = stem;
- if (!pkg[0] || wpe_fmt_whole(out, size, "%s.%s", pkg, cls) != WPE_FMT_OK)
+ if (wpe_javasrc_qualified(pkg, cls, out, size) != 0)
   (void)wpe_fmt_shown(out, size, "%s", cls);
 }
 

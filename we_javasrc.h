@@ -40,6 +40,23 @@ const char *wpe_javasrc_class_at(const WpeJavaSource *s, int line);
  */
 int wpe_javasrc_declares(const WpeJavaSource *s, const char *name);
 
+/** wpe_javasrc_declares_qualified - The same of a name with its package, as
+ * jdb and java write a class: "com.x.Main$Inner".  The package must be the
+ * file's own.
+ */
+int wpe_javasrc_declares_qualified(const WpeJavaSource *s, const char *qualified);
+
+/** wpe_javasrc_simple_name - The class of @qualified without its package: the
+ * part after the last dot, or all of it.  What a source file is named by.
+ */
+const char *wpe_javasrc_simple_name(const char *qualified);
+
+/** wpe_javasrc_qualified - The name java and jdb know the class @cls of the
+ * package @package by; @cls alone when the package is "".
+ * Return: 0, or -1 with @out "" when it does not fit.
+ */
+int wpe_javasrc_qualified(const char *package, const char *cls, char *out, size_t n);
+
 /** wpe_javasrc_root - The folder the packages lie in.
  * @dir: the folder of the file; @package: its package; @out, @n: receive it.
  *

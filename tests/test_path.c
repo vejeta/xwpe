@@ -86,6 +86,22 @@ static void test_copy(void)
 	free(over);
 }
 
+static void test_folder(void)
+{
+	char out[WPE_PATH_SIZE];
+	char small[4];
+
+	chk_int("folder of /a/b.c", wpe_path_folder(out, sizeof out, "/a/b.c"), 0);
+	chk_str("the folder before the name", out, "/a");
+	chk_int("folder of a bare name", wpe_path_folder(out, sizeof out, "b.c"), 0);
+	chk_str("a bare name lies here", out, ".");
+	chk_int("folder of /b.c", wpe_path_folder(out, sizeof out, "/b.c"), 0);
+	chk_str("a file of the root", out, "/");
+	chk_int("a name too long is refused",
+	        wpe_path_folder(small, sizeof small, "/a/b.c"), -1);
+	chk_str("and leaves nothing", small, "");
+}
+
 static void test_join(void)
 {
 	char out[WPE_PATH_SIZE];
@@ -271,6 +287,7 @@ int main(void)
 {
 	test_limits();
 	test_copy();
+	test_folder();
 	test_join();
 	test_join_of_two_that_fit();
 	test_cat();

@@ -2050,12 +2050,8 @@ int e_java_place(WpeJavaPlace *place, const char *source, const char *name,
  given = e_java_option(options, e_java_out_options, place->folder,
                        sizeof place->folder);
  e_java_package_of(source, dir, sizeof dir, pkg, sizeof pkg);
- if (!pkg[0] || named)
- {
-  if (wpe_path_copy(place->cls, sizeof place->cls, name) != 0)
-   return(-1);
- }
- else if (WPE_FMT_WHOLE(place->cls, "%s.%s", pkg, name) != WPE_FMT_OK)
+ if (wpe_javasrc_qualified(named ? "" : pkg, name, place->cls,
+                           sizeof place->cls) != 0)
   return(-1);
  if (!pkg[0])
   return(0);

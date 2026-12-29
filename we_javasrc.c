@@ -538,6 +538,33 @@ int wpe_javasrc_declares(const WpeJavaSource *s, const char *name)
 	return 0;
 }
 
+const char *wpe_javasrc_simple_name(const char *qualified)
+{
+	const char *sep = strrchr(qualified, JAVA_PACKAGE_SEP);
+
+	return sep ? sep + 1 : qualified;
+}
+
+int wpe_javasrc_declares_qualified(const WpeJavaSource *s, const char *qualified)
+{
+	const char *cls = wpe_javasrc_simple_name(qualified);
+	size_t len = cls == qualified ? 0 : (size_t)(cls - qualified) - 1;
+
+	return strlen(s->package) == len && !strncmp(s->package, qualified, len) &&
+	       wpe_javasrc_declares(s, cls);
+}
+
+int wpe_javasrc_qualified(const char *package, const char *cls, char *out, size_t n)
+{
+	int made;
+
+	if (package[0])
+		made = wpe_fmt_whole(out, n, "%s%c%s", package, JAVA_PACKAGE_SEP, cls);
+	else
+		made = wpe_fmt_whole(out, n, "%s", cls);
+	return made == WPE_FMT_OK ? 0 : -1;
+}
+
 int wpe_javasrc_root(const char *dir, const char *package, char *out, size_t n)
 {
 	size_t d = strlen(dir), p = strlen(package);
