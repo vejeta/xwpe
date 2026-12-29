@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Java: Pause pressed together with F7 or F8 marks the line the program stands on.
+  Before, when the step ended just as the Pause came, the row could say "Paused"
+  with no line marked, or stay at "Pausing the program".  When no thread is in code
+  of your own, the row says so.  Unit: test_debsess.
 * F7 Pause F7 Pause typed quickly leaves the program standing, as the last Pause
   asks.  Before, under gdb with a program in a long sleep or read, the second F7
   started after the last Pause: the row said "Paused", no line was marked and the

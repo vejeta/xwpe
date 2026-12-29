@@ -568,17 +568,132 @@ int e_ds_jdb_says_end(const char *text);
  */
 int e_ds_jdb_asks_command(const char *text);
 
-/**
- * e_ds_jdb_reply_is_stop - Does jdb's answer so far say the program
- * stopped: a stop line, its "line=" after it, the prompt last?
- */
-int e_ds_jdb_reply_is_stop(const char *text);
+/* ---- what jdb's two threads write ----
+
+   jdb answers commands in one thread and reports events in another, and
+   both write on one output.  An event is four writes, any answer of jdb's
+   may stand between two of them, and so may a prompt:
+
+     "\nStep completed: "
+     "\"thread=main\", P.main(), line=6 bci=18\n"     its place
+     "6            int q = 1;\n"                      only with a source file
+     "\n"
+     "main[1] "
+
+   So neither the next prompt nor the next line says that an event is
+   whole: each of its lines is told by its own words. */
 
 /**
- * e_ds_jdb_says_suspended_text - Does jdb's answer say "suspend" took hold:
- * its words for it and the bare prompt last?
+ * e_ds_jdb_prompt_len - The length of the jdb prompt that starts at @p.
+ *
+ * The bare "> " while jdb has no current thread, "main[1] " at a stop.  The
+ * thread's name may hold blanks ("Signal Dispatcher[1] ") but never starts
+ * with one, unlike a row of "where" ("  [1] P.sq (P.java:3)").
+ * Return: its bytes, or 0 when no prompt starts there.
  */
-int e_ds_jdb_says_suspended_text(const char *text);
+size_t e_ds_jdb_prompt_len(const char *p);
+
+/**
+ * e_ds_jdb_skip_prompts - Where a line of jdb's starts once the prompts jdb
+ * wrote in front of it, with no line end, are stepped over.
+ */
+const char *e_ds_jdb_skip_prompts(const char *line);
+
+/**
+ * e_ds_jdb_prompts_only - How many prompts make up the whole of @len bytes
+ * at @line, or 0 when the bytes hold anything else.
+ */
+int e_ds_jdb_prompts_only(const char *line, size_t len);
+
+/* The start of a line kept to tell a prompt or an event's name in it: a
+   longer line is neither. */
+#define E_DS_JDB_HEAD_MAX 320
+
+/* The start of the line being read; all zero at the start of a line. */
+typedef struct
+{
+ char text[E_DS_JDB_HEAD_MAX];
+ size_t len;
+ int is_long;                   /* the line is longer than @text */
+} E_DS_JDB_HEAD;
+
+/**
+ * e_ds_jdb_split - Give each prompt and each event's name jdb wrote in
+ * front of more text a line of its own, so that what one thread of jdb's
+ * wrote is never read as a part of what the other did.
+ * @head: the line being read, kept from read to read.
+ * @c: the next byte jdb wrote; @out: receives it, with a line end before or
+ * behind it where one belongs.
+ * Return: the bytes in @out, at most E_DS_JDB_SPLIT_MAX.
+ */
+#define E_DS_JDB_SPLIT_MAX 2
+size_t e_ds_jdb_split(E_DS_JDB_HEAD *head, char c, char *out);
+
+/* What an event jdb is writing still lacks. */
+typedef enum
+{
+ E_DS_JDB_EVENT_NONE = 0,       /* no event, or a whole one */
+ E_DS_JDB_EVENT_PLACE,          /* its place */
+ E_DS_JDB_EVENT_REST            /* its source line and the empty line */
+} E_DS_JDB_EVENT;
+
+/* What a line of jdb's is. */
+typedef enum
+{
+ E_DS_JDB_LINE_OTHER = 0,       /* no part of an event */
+ E_DS_JDB_LINE_MARK,            /* an event's name, its place perhaps behind it */
+ E_DS_JDB_LINE_PLACE,
+ E_DS_JDB_LINE_REST
+} E_DS_JDB_LINE;
+
+/**
+ * e_ds_jdb_event_line - Which part of an event a line of jdb's is.
+ * @ev: what the event lacks, brought up to date.
+ * @line: the line, without its end and past its prompts.
+ */
+E_DS_JDB_LINE e_ds_jdb_event_line(E_DS_JDB_EVENT *ev, const char *line);
+
+#define E_DS_JDB_RUN_LINE_MAX (WPE_PATH_SIZE + 1024)
+
+/* What jdb wrote since the program was last let run.  All zero at the
+   start of a run. */
+typedef struct
+{
+ E_DS_JDB_HEAD head;
+ E_DS_JDB_EVENT event;
+ int named;                     /* an event was named */
+ int suspended;                 /* "suspend" was answered */
+ int announced;                 /* the empty line jdb writes before an event's
+                                   name came last: the name is on its way */
+ int prompts;                   /* the prompts ended by more text */
+ char line[E_DS_JDB_RUN_LINE_MAX];     /* the line that has no end yet */
+ size_t line_len;
+ char stop[2 * E_DS_JDB_RUN_LINE_MAX]; /* the event's name and its place, in
+                                   one line as jdb writes them undisturbed */
+} E_DS_JDB_RUN;
+
+/**
+ * e_ds_jdb_run_feed - Read @n more bytes of jdb's.
+ */
+void e_ds_jdb_run_feed(E_DS_JDB_RUN *r, const char *bytes, size_t n);
+
+/* How a run stands. */
+typedef enum
+{
+ E_DS_JDB_RUN_GOES = 0,         /* on, or jdb is in the middle of saying */
+ E_DS_JDB_RUN_STOPPED,          /* an event stopped it, and jdb has said all */
+ E_DS_JDB_RUN_SUSPENDED         /* "suspend" stopped it */
+} E_DS_JDB_RUN_STATE;
+
+/**
+ * e_ds_jdb_run_state - Has the program stopped, and has jdb said all it says
+ * about it?
+ * @commands: the commands jdb was sent in this run, with the one that let
+ * the program go.  Each is answered with one prompt and an event ends with
+ * one more, so a stop is reported when all of them are read and none is
+ * left to be taken for the end of a later answer.
+ */
+E_DS_JDB_RUN_STATE e_ds_jdb_run_state(const E_DS_JDB_RUN *r, int commands);
 
 /**
  * e_ds_jdb_live_word - jdb's word on a breakpoint command, if this line is
