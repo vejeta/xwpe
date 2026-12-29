@@ -382,7 +382,7 @@ static void test_an_unknown_start_leaves_the_pid_to_decide(void)
 	arm(NULL);
 }
 
-enum { PID_GONE, PID_THIS, PID_LIVE_OTHER, PID_KINDS };
+enum { PID_GONE, PID_THIS, PID_LIVE_OTHER, PID_UNREAPED, PID_KINDS };
 enum { START_ZERO, START_SAME, START_OTHER, START_OTHER_SHAPE, START_KINDS };
 enum { BOOT_EMPTY, BOOT_NONE, BOOT_SAME, BOOT_OTHER, BOOT_KINDS };
 
@@ -399,14 +399,17 @@ static char shape_apart_from(char shape)
 }
 
 /** table_alive - What the rule of liveness answers for these facts, written from the rule and not from the product:
-    another boot (two real ids that differ) is not alive; a pid that is gone is not; two starts of one shape that
-    differ are not; everything unknown leaves the others to decide. */
+    another boot (two real ids that differ) is not alive; a pid that is gone is not; one that ended and that nobody
+    waited for is not, where the system says so; two starts of one shape that differ are not; everything unknown leaves
+    the others to decide. */
 static int table_alive(int pid_kind, const WpeProcidStart *recorded, int start_known_now, const WpeProcidStart *real,
                        const char *rec_boot, const char *now_boot)
 {
 	if (is_id(rec_boot) && is_id(now_boot) && strcmp(rec_boot, now_boot) != 0)
 		return 0;
 	if (pid_kind == PID_GONE)
+		return 0;
+	if (pid_kind == PID_UNREAPED && start_known_now)
 		return 0;
 	if (recorded->value != 0 && start_known_now && real->value != 0 && recorded->shape == real->shape &&
 	    recorded->value != real->value)
@@ -461,19 +464,32 @@ static pid_t live_other(int fd[2])
 	return pid;
 }
 
-/** pid_of_kind - The pid of kind @kind: none that exists, this process, or @other. */
-static unsigned long long pid_of_kind(int kind, pid_t other)
+/** unreaped_child - A process that has ended and that nobody has waited for; its pid, or -1. */
+static pid_t unreaped_child(void)
+{
+	siginfo_t si;
+	pid_t pid = fork();
+
+	if (pid == 0)
+		_exit(0);
+	if (pid > 0 && waitid(P_PID, (id_t)pid, &si, WEXITED | WNOWAIT) != 0)
+		return -1;
+	return pid;
+}
+
+/** pid_of_kind - The pid of kind @kind: none that exists, this process, or @others' own of that kind. */
+static unsigned long long pid_of_kind(int kind, const pid_t *others)
 {
 	if (kind == PID_GONE)
 		return NO_SUCH_PID;
 	if (kind == PID_THIS)
 		return (unsigned long long)getpid();
-	return (unsigned long long)other;
+	return (unsigned long long)others[kind];
 }
 
 /** one_combination - Ask the product and the table about one set of facts; say when they differ. */
 static void one_combination(int pid_kind, int start_kind, int start_unknown, int boot_kind, int boot_unknown,
-                            const WpeProcidStart *real, const char *real_boot, pid_t other)
+                            const WpeProcidStart *real, const char *real_boot, const pid_t *others)
 {
 	char what[160];
 	WpeProcidStart rec = recorded_start(start_kind, real);
@@ -490,7 +506,7 @@ static void one_combination(int pid_kind, int start_kind, int start_unknown, int
 		arm(PROCID_SEAM_BOOT);
 	else
 		arm(NULL);
-	got = wpe_journal_owner_alive(pid_of_kind(pid_kind, other), &rec, rec_boot);
+	got = wpe_journal_owner_alive(pid_of_kind(pid_kind, others), &rec, rec_boot);
 	snprintf(what, sizeof what, "liveness: pid %d, recorded start %d, start now %s, recorded boot '%s', boot now %s",
 	         pid_kind, start_kind, start_unknown ? "unknown" : "known", rec_boot, boot_unknown ? "unknown" : "known");
 	chk(what, got, want);
@@ -499,27 +515,34 @@ static void one_combination(int pid_kind, int start_kind, int start_unknown, int
 /* @scenario SC-procid-journal-combinations */
 static void test_liveness_is_the_table_for_every_combination(void)
 {
-	WpeProcidStart real_this, real_other;
+	WpeProcidStart real[PID_KINDS];
 	WpeProcid p;
 	char real_boot[WPE_JOURNAL_BOOT_MAX];
 	int fd[2], pk, sk, su, bk, bu;
-	pid_t other = live_other(fd);
+	pid_t other = live_other(fd), ended = unreaped_child();
+	const pid_t others[PID_KINDS] = { [PID_LIVE_OTHER] = other, [PID_UNREAPED] = ended };
 
 	chk_true("a second process is running", other > 0);
-	if (other <= 0)
+	chk_true("a third has ended and nobody has waited for it", ended > 0);
+	if (other <= 0 || ended <= 0)
 		return;
-	wpe_procid_own_start(&real_this);
+	wpe_procid_own_start(&real[PID_THIS]);
+	real[PID_GONE] = real[PID_THIS];
 	wpe_procid_read((long)other, &p);
-	real_other = p.start;
+	real[PID_LIVE_OTHER] = p.start;
+	wpe_procid_read((long)ended, &p);
+	real[PID_UNREAPED] = p.start;
+	chk("the system says that the third has ended", p.state, PROCID_EXPECT_START ? WPE_PROCID_ENDED : WPE_PROCID_UNKNOWN);
 	wpe_procid_boot(real_boot, sizeof real_boot);
 	for (pk = 0; pk < PID_KINDS; pk++)
 		for (sk = 0; sk < START_KINDS; sk++)
 			for (su = 0; su < 2; su++)
 				for (bk = 0; bk < BOOT_KINDS; bk++)
 					for (bu = 0; bu < 2; bu++)
-						one_combination(pk, sk, su, bk, bu, pk == PID_LIVE_OTHER ? &real_other : &real_this, real_boot, other);
+						one_combination(pk, sk, su, bk, bu, &real[pk], real_boot, others);
 	arm(NULL);
 	close(fd[1]);
+	chk_true("the third was still there to be waited for", waitpid(ended, NULL, 0) == ended);
 	chk_true("the second process ended when its pipe closed", test_wait_child(other, CHILD_END_MS) != -1);
 }
 

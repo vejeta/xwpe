@@ -89,8 +89,9 @@ static int procid_parse_stat(const char *text, WpeProcidState *state, unsigned l
 {
  const char *letter = procid_stat_field(text, PROCID_STAT_FIRST_FIELD);
  const char *p = procid_stat_field(text, PROCID_STAT_START_FIELD);
+ const char *threads = procid_stat_field(text, PROCID_STAT_THREADS_FIELD);
 
- if (!letter || !p)
+ if (!letter || !p || !threads)
   return 0;
  while (*letter == ' ')
   letter++;
@@ -98,6 +99,8 @@ static int procid_parse_stat(const char *text, WpeProcidState *state, unsigned l
   return 0;
  *start = strtoull(p, NULL, 10);
  *state = procid_state_of(*letter);
+ if (strtol(threads, NULL, 10) > PROCID_ONE_THREAD)
+  *state = WPE_PROCID_RUNNING;      /* the letter is the main thread's alone: others run on */
  return 1;
 }
 

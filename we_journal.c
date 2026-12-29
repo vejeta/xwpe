@@ -142,6 +142,8 @@ int wpe_journal_owner_alive(unsigned long long pid, const WpeProcidStart *start,
  if (pid > 0x7fffffffULL || !wpe_child_process_exists((long long)pid))
   return 0;
  wpe_procid_read((long)pid, &running);
+ if (running.state == WPE_PROCID_ENDED)
+  return 0;                    /* it ended and nobody waited for it: it cannot write any more */
  return wpe_procid_same_start(start, &running.start) != 0;
 }
 
