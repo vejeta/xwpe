@@ -32,12 +32,25 @@ def test_a_click_or_a_wheel_step_does_not_replace_the_last_keys_lines(tmp_path, 
         assert after == before, _screen(w)
 
 
+@pytest.mark.parametrize("button, words", [(0, "the left button"), (1, "the middle button"),
+                                           (2, "the right button")], ids=["left", "middle", "right"])
+def test_a_click_is_named_as_a_click(tmp_path, button, words):
+    """The view says what arrived when it was a click, first thing and after a key."""
+    click = f"\x1b[<{button};5;3M\x1b[<{button};5;3m"
+    with _session(tmp_path) as w:
+        _open_view(w)
+        w.key(click, delay=0.6)
+        assert _view_line(w, "Click:") == f"Click: {words}, no key", _screen(w)
+        assert "Code:" not in _screen(w), _screen(w)
+
+
 def test_the_key_after_a_click_shows_its_own_bytes_alone(tmp_path):
     with _session(tmp_path) as w:
         _open_view(w)
         w.key(CLICK, delay=0.6)
         w.key("x", delay=0.6)
         assert _view_line(w, "Sent:") == "Sent: 78", _screen(w)
+        assert "Click:" not in _screen(w), _screen(w)
 
 
 def test_the_key_after_the_end_of_a_paste_shows_its_own_bytes_alone(tmp_path):

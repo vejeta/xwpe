@@ -1151,6 +1151,7 @@ int e_palette_symbols(FENSTER *f)
 
 #define KEYCODES_WIDTH 64
 #define KEYCODES_LINES 6
+#define KEYCODES_CLICK_LINE (KEYCODES_LINES - 1)
 #define KEYCODES_LINE_MAX 160
 #define KEYCODES_HINT_FORMAT " q or %s closes "
 #define KEYCODES_HINT_MAX 48
@@ -1332,7 +1333,49 @@ static int keycodes_is_key(int c)
 }
 
 /**
- * keycodes_loop - Show each key that arrives until q or Esc.
+ * keycodes_button_name - The words for the mouse button of the click just read.
+ * Return: the words, or NULL when no button is down (it was let go).
+ */
+static const char *keycodes_button_name(void)
+{
+ extern struct mouse e_mouse;
+
+ if (e_mouse.b & E_MOUSE_BTN_LEFT)
+  return("the left button");
+ if (e_mouse.b & E_MOUSE_BTN_MIDDLE)
+  return("the middle button");
+ if (e_mouse.b & E_MOUSE_BTN_RIGHT)
+  return("the right button");
+ return(NULL);
+}
+
+/**
+ * keycodes_note_event - Write what arrived into the view's lines.
+ * @k: the view; @c: what wpe_paint_modal_getch returned.
+ *
+ * What the user gets: a key takes the lines; a click is named as a click on
+ * a line of its own under them, so the last key's lines stay to be read.
+ * Return: 1 when a line changed.
+ */
+static int keycodes_note_event(KeyCodes *k, int c)
+{
+ const char *button;
+
+ if (keycodes_is_key(c))
+ {
+  keycodes_note(k, c);
+  k->line[KEYCODES_CLICK_LINE][0] = '\0';
+  return(1);
+ }
+ button = keycodes_button_name();
+ if (c >= 0 || button == NULL)
+  return(0);
+ WPE_FMT_SHOWN(k->line[KEYCODES_CLICK_LINE], "Click:    %s, no key", button);
+ return(1);
+}
+
+/**
+ * keycodes_loop - Show each key and click that arrives until q or Esc.
  * @k: the view, its box open.
  */
 static void keycodes_loop(KeyCodes *k)
@@ -1344,11 +1387,10 @@ static void keycodes_loop(KeyCodes *k)
   e_key_fold_hold(1);
   c = wpe_paint_modal_getch();
   e_key_fold_hold(0);
-  if (!keycodes_is_key(c))
-   continue;
-  if (keycodes_closes(k, c))
+  if (keycodes_is_key(c) && keycodes_closes(k, c))
    break;
-  keycodes_note(k, c);
+  if (!keycodes_note_event(k, c))
+   continue;
   if (k->box.pic != NULL)
    e_close_view((PIC *)k->box.pic, 1);
   k->box.pic = NULL;
