@@ -23,7 +23,7 @@ we_ai_ws.c|e:ws_heap_say|1|keep|the owner looks for empty folders in the review'
 we_ai_ws.c|a:ws_back_forget|1|keep|lets go of the review's folder in the wastebasket; one with nothing in it goes
 we_ai_ws.c|b:ws_back_forget|2|keep|the same, by the owner of the names
 we_ai_ws.c|e:ws_back_forget|1|keep|the owner looks for empty folders in the review's own folder of the wastebasket, never in the workspace
-we_ai_ws.c|a:ws_restore_link|1|keep|puts a tracked link back by an unlink and a symlink in the folder the revert opened and judged without following a link, so a folder swapped for a link after the judgement is not followed
+we_ai_ws.c|a:ws_restore_link|1|keep|puts a tracked link back by the write owner's new link, which takes the name by a rename, in the folder the revert opened and judged without following a link, so a folder swapped for a link after the judgement is not followed
 we_ai_ws.c|a:ws_take_link_away|1|keep|takes away the link the run put in a tracked file's place, in the folder the revert opened and judged without following a link, once the text that comes back is in hand
 we_ai_ws.c|a:ws_revert_outside_open|1|keep|the revert's test seam: renames a folder only when a test names the hook, after the folder of a file beyond the workspace was opened
 we_ai_ws.c|a:ws_revert_folder_open|1|keep|the revert's test seam: renames a folder only when a test names the hook, after the way to the file was judged
