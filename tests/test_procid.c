@@ -898,7 +898,6 @@ static int found_among(const long *pids, int n, pid_t pid)
 }
 
 /* A program is known by the whole word it was started with, and by no other. */
-/* @scenario SC-child-end-5 */
 static void test_only_the_exact_word_a_program_was_started_with_names_it(void)
 {
 	char tag[64];
