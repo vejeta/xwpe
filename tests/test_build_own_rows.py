@@ -5,6 +5,8 @@ new file"), and those rows have the shape of a compiler's.  A build that only
 links keeps them above its own lines: its count and its first error must come
 from its own lines alone.
 """
+import re
+
 from test_ai_changeset import ORIG, _git_repo, _review_missing, _wait_review
 from wpe_driver import ALT, WpeSession, wait_screen
 
@@ -57,7 +59,8 @@ def test_a_failed_link_after_a_review_does_not_go_to_the_review_row(tmp_path):
         s.key(F9, delay=3.0)                 # the object is current: F9 links only
         _count_row(s, "warnings")
         shown = "\n".join(s.display())
-    assert " n.txt " not in shown, "the build went to the review's row:\n" + shown
+    # a window's title stands in its frame; the pane may well name the file in its text
+    assert not re.search("[q─═] n[.]txt [q─═]", shown), "the build went to the review's row:\n" + shown
 
 
 def test_a_real_error_after_a_review_is_counted_once(tmp_path):

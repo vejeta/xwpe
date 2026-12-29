@@ -95,7 +95,8 @@ we_paint.c:wpe_paint_key_answers_at_once:WPE_RESIZE 1 the screen owner reads for
 we_paint.c:wpe_paint_keys_next:WPE_RESIZE 1 the screen owner reads for a loop
 we_ai_ui.c:wpe_ai_pane_browse_key:* 4 AI pane text keys
 we_ai_ui.c:ai_browse_top:* 6 AI pane text keys
-we_ai_ui.c:wpe_ai_question_browse_key:* 3 AI pane text keys
+we_ai_ui.c:ai_question_browse_key:* 3 AI pane text keys
+we_ai_ui.c:ai_key_writes:* 4 dialog field editing
 we_ai_ckrec.c:wpe_ckrec_header:* 2 AI pane text keys
 we_block.c:e_blck_read:* 1 dialog field editing
 we_block.c:e_changecase_dialog:* 9 dialog field editing
@@ -279,14 +280,14 @@ we_winkind.c:e_window_close_top:* 1 dialog field editing
 we_edit.c:e_text_byte_is_control:WPE_CR 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_text_byte_is_control:WPE_TAB 1 not yet in the table, context editing (K-d1)
 we_fl_fkt.c:e_fl_paste_passes:WPE_RESIZE 1 not yet in the table, context filemanager (K-d1)
-we_edit.c:e_eingabe:ENTF 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_eingabe:WPE_CR 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_eingabe:WPE_DC 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_write:ENTF 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_write:WPE_CR 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_write:WPE_DC 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_write:WPE_TAB 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_ESC 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_RESIZE 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_SCROLL_DOWN 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_SCROLL_UP 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_eingabe:WPE_TAB 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_other_job:ENTF 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_other_job:WPE_CR 2 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_other_job:WPE_DC 1 not yet in the table, context editing (K-d1)

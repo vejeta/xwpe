@@ -5,5 +5,7 @@
 #
 # A line that matches nothing is stale and fails the check.
 
+tests/test_asktext.c|static WpeGrid s_grid = |the unit's stand-in for the grid owner: a small screen of fixed size, read only by the code under test
+tests/test_asktext.c|const WpeGrid *const wpe_grid_now = &s_grid|the same stand-in, under the name the code reads
 we_mouse.c|d->file = MALLOC(d->mlen * sizeof(SCREENCELL))|the cells of one dragged file name, mlen long
 we_mouse.c|d->bgrd = MALLOC(d->mlen * sizeof(SCREENCELL))|the cells behind one dragged file name, mlen long

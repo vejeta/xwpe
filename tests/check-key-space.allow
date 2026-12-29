@@ -12,6 +12,8 @@ edit.h | r4 | return (c >= 0 && c <= 0xff) ? toupper(c) : c; | e_toupper, the bo
 edit.h | r6 | return (c >= 0 && c <= 0xff) ? toupper(c) : c; | e_toupper, the bounded form of toupper: its argument is range-checked
 WeSyntax.c | r6 | while (c != EOF && !isspace(c)) | a byte of the syntax file, from getc
 WeSyntax.c | r6 | while (c != EOF && isspace(c)); | a byte of the syntax file, from getc
+we_a68src.c | r4 | if (c < 0x80 && isgraph(c)) | a byte of a source line, not a key
+we_a68src.c | r6 | if (c < 0x80 && isgraph(c)) | a byte of a source line, not a key; it is an unsigned char below 0x80
 we_ai_path.c | r6 | kept[n++] = (char)tolower(c); | a byte of a path, not a key
 we_ai_ui.c | r4 | if (!list || c <= 0 || c > 0xff) return 0; | a letter of a list: a byte compared with the byte range
 we_commands.c | r6 | c = (unsigned char)tolower(c); | a byte of a command name, not a key
