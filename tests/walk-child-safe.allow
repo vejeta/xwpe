@@ -1,0 +1,30 @@
+# What the child that reads the folders for Quick Open (we_walk.c) may reach
+# between the fork and its _exit.  Checked by tests/check-child-exec.sh, with
+# the format and the marks of tests/child-exec-safe.allow.
+#
+#   symbol|mark|reason[|fact]
+_exit|SAFE|ends the child without running any handler or flush
+clock_gettime|SAFE|in the list: the child times what it says
+close|SAFE|in the list
+dup2|SAFE|in the list
+memcpy|SAFE|in the list since POSIX.1-2008 TC2: bytes copied within memory made before the fork
+memmove|SAFE|in the list since POSIX.1-2008 TC2: the rest of a link's way, moved within that memory
+open|SAFE|in the list
+openat|SAFE|in the list
+readlinkat|SAFE|in the list
+signal|SAFE|in the list
+sigemptyset|SAFE|in the list (a macro on OpenBSD and an inline on NetBSD: no object imports it there)|optional
+sigprocmask|SAFE|in the list (the child is single threaded)
+statx|SYSCALL|one system call into the caller's structure, takes no lock and allocates nothing|defined(__linux__)
+strcmp|SAFE|in the list since POSIX.1-2008 TC2
+strcspn|SAFE|in the list since POSIX.1-2008 TC2
+strlen|SAFE|in the list since POSIX.1-2008 TC2
+strspn|SAFE|in the list since POSIX.1-2008 TC2
+syscall|SYSCALL|getdents64 and nothing else: the libc's own folder reader allocates|defined(__linux__)
+wpe_child_close_from|SAFE|the owner of child starts closing descriptors: its one step, close_range, closefrom or close, which the we_child.c pass reads
+write|SAFE|in the list
+fstatat|SAFE|in the list: the look where the system cannot tell a mount point|!defined(__linux__)
+fdopendir|SYSCALL|where there is no getdents64: it allocates, and the libc of these systems makes its allocator ready for a fork|!defined(__linux__)
+readdir|SYSCALL|the same reader, one entry at a time|!defined(__linux__)
+closedir|SYSCALL|the same reader, closed|!defined(__linux__)
+__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|optional

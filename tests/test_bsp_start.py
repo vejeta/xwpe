@@ -68,6 +68,9 @@ with open(count_path, "w") as fh:
     fh.write(str(count))
 note("START " + str(count))
 if count <= %(ends)d:
+    if %(gives_up_after)d:     # it waits for a server somebody else starts
+        import time
+        time.sleep(%(gives_up_after)d)
     sys.stderr.write(%(words)r + "\n")
     sys.stderr.flush()
     if %(late_exit)d:          # its streams close now, its end is reported later
@@ -289,7 +292,8 @@ def _stub_pid(tmp_path):
 
 def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
              launch_s=0, chatter=0, dap=0, compile_mode=0, noise=0,
-             instant=False, on_stderr=False, closes=False, late_exit=0):
+             instant=False, on_stderr=False, closes=False, late_exit=0,
+             gives_up_after=0):
     """The stand-ins and the project's `.bsp` file; the editor's PATH.  The
     build server ends at once, saying @words on its error stream, its first
     @ends starts.  With @answers it answers every request, the debug launch
@@ -299,7 +303,9 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
     answered after eight seconds of log lines.  @noise: kilobytes the launcher
     writes on its error stream before anything else.  @on_stderr: its words
     are download lines on its error stream, not log lines.  @closes: it
-    closes its error stream and keeps running."""
+    closes its error stream and keeps running.  @gives_up_after: the starts
+    that end do so after that many seconds without a word, as scala-cli does
+    while the shared build server is being started for another session."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     server = str(bindir / "fake-bsp")
@@ -315,7 +321,8 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
                                           "noise": noise,
                                           "on_stderr": int(on_stderr),
                                           "closes": int(closes),
-                                          "late_exit": late_exit})
+                                          "late_exit": late_exit,
+                                          "gives_up_after": gives_up_after})
     _write_executable(str(bindir / "scala-cli"), FAKE_SCALA_CLI)
     if instant:
         # The launcher is gone before the editor has written its first
@@ -465,6 +472,55 @@ def test_a_launcher_that_ends_twice_fails_with_its_own_words(tmp_path):
         assert _wait_for(w, lambda: LAUNCHER_WORDS in _screen(w), ASKED_S), \
             "the box should give the launcher's words:\n%s" % _screen(w)
         assert _starts(tmp_path) == 2, _stub_log(tmp_path)
+        assert w.alive(), "the editor ended"
+
+
+SHARED_LAUNCH_S = 9               # two seconds alive are a wait, 18 the most in all
+GIVES_UP_S = 3
+WAITS_FOR_ANOTHER = "The build server is not up yet; another start may hold it."
+
+
+# @scenario SC-debug-93
+def test_a_start_that_waits_for_another_editors_server_goes_on_until_it_is_up(
+        tmp_path):
+    """Two editors start a Scala debug session at once and share one build
+    server.  The launcher of the second waits for it and gives up, twice: the
+    editor says what it waits for and asks again, and the third one starts."""
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=_project(tmp_path, ends=2, words=LAUNCHER_WORDS,
+                                           gives_up_after=GIVES_UP_S,
+                                           launch_s=SHARED_LAUNCH_S)) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "REQ build/initialize"
+                             in _stub_log(tmp_path), ASKED_S + 2 * GIVES_UP_S), \
+                "the third start should be asked its first request " \
+                "(log %r):\n%s" % (_stub_log(tmp_path), _screen(w))
+            assert _starts(tmp_path) == 3, _stub_log(tmp_path)
+            assert _wait_for(w, lambda: WAITS_FOR_ANOTHER in _screen(w), SAID_S), \
+                "Messages should say what is waited for:\n%s" % _screen(w)
+            assert LAUNCHER_WORDS not in _screen(w), \
+                "no failure should be said:\n%s" % _screen(w)
+    finally:
+        _release_the_stub(tmp_path)
+        _end_the_stub(tmp_path)
+
+
+# @scenario SC-debug-93
+def test_a_server_that_never_comes_up_ends_the_start_with_the_launchers_words(
+        tmp_path):
+    """Every launcher waits and gives up: the editor does not ask for ever,
+    and the box says the launcher's own words."""
+    with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                    env_extra=_project(tmp_path, ends=99, words=LAUNCHER_WORDS,
+                                       gives_up_after=GIVES_UP_S,
+                                       launch_s=SHARED_LAUNCH_S)) as w:
+        w.key(CTRL_G, "r", delay=0.8)
+        assert _wait_for(w, lambda: "Error" in _screen(w)
+                         and LAUNCHER_WORDS in _screen(w),
+                         2 * SHARED_LAUNCH_S + ASKED_S), \
+            "the start should end in a box:\n%s" % _screen(w)
+        assert _starts(tmp_path) > 2, _stub_log(tmp_path)
         assert w.alive(), "the editor ended"
 
 

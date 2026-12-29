@@ -169,9 +169,8 @@ def test_x5_no_process_of_the_hooks_outlives_the_stop(tmp_path, how):
         if how == "esc":
             s.key(ESC, delay=1.0)
         else:
+            # These hooks print nothing, so no box opens after the limit and no key is owed.
             assert wait_until(s, lambda: "changeset hooks timed out" in _trace_text(trace), 60, what="the limit")
-            s._drain(0.8)
-            s.key(ESC, delay=0.8)
         _end_of_commit(s, trace)
         seen["gone"] = wait_until(s, lambda: not _spinners(), 10, what="the hook processes to end")
         seen["left"] = _spinners()

@@ -3938,17 +3938,23 @@ static void e_d_run_on_answer(int fd, void *data)
  * reads them, and that the program exited.  Once the debugger has said the
  * program's end, nothing more of it is read: a run that then goes on waits
  * for the program's process alone (e_d_run_wait_for_process).
+ *
+ * The backend is asked once more when nothing is left: its last words may
+ * have been read before its end was known, and a process it left behind may
+ * hold its output open, so no end of file would tell the backend that these
+ * were the last (e_d_step_reply_read does).
  */
 static void e_d_run_read_rest(void)
 {
- int reads, fd;
+ int reads, fd, more = 1;
 
- for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
+ for (reads = 0; more && reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
       !e_d_dbg.end_expected; reads++)
  {
   fd = e_d_run.ops->answer_fd();
-  if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
+  if (fd < 0)
    return;
+  more = (wpe_fd_readable_now(fd) == WPE_FD_READABLE);
   e_d_run_on_answer(fd, NULL);
  }
 }
@@ -18164,6 +18170,11 @@ static void e_d_step_reply_make_room(E_D_STEP_REPLY *r, E_D_STEP_SPILL spill,
  * e_d_step_reply_make_room.
  * Return: what read() returned: the bytes added, 0 at the end of the stream
  * (and only then), -1 when nothing could be read.
+ *
+ * All a debugger that has ended wrote is in the pipe before its end is known,
+ * so an empty pipe is then the end of the stream, also while a process that
+ * outlives it still holds the pipe open: how the program ended is told from
+ * what the debugger said, not from who holds its output.
  */
 static int e_d_step_reply_read(int fd, E_D_STEP_REPLY *r, E_D_STEP_SPILL spill,
                                void *ctx)
@@ -18173,6 +18184,8 @@ static int e_d_step_reply_read(int fd, E_D_STEP_REPLY *r, E_D_STEP_SPILL spill,
  if (r->len >= (int)sizeof(r->buf) - 1)
   e_d_step_reply_make_room(r, spill, ctx);
  n = read(fd, r->buf + r->len, sizeof(r->buf) - r->len - 1);
+ if (n < 0 && e_d_dbg.ended && (errno == EAGAIN || errno == EWOULDBLOCK))
+  n = 0;
  if (n > 0)
   r->len += n;
  r->buf[r->len] = '\0';
@@ -38563,11 +38576,25 @@ static int e_lsp_sem_fg(SCHIRM *s, const char *t)
  return(-1);                             /* operator / event / decorator / ... */
 }
 
+/**
+ * e_lsp_colour_covers - Whether a server's range colours the cell of the
+ * letter whose @len bytes start at byte @at.
+ *
+ * A letter and its accents share a cell, so a range over any of them
+ * colours it: the user sees the mark also when the server counts from, or
+ * only up to, the accent.  An empty range covers nothing.
+ */
+static int e_lsp_colour_covers(int at, int len, int c0, int c1)
+{
+ return(c0 < c1 && c0 < at + len && at < c1);
+}
+
 /* The attribute to paint at cell (y,x) when the semantic overlay is on: if a
    token covers it, keep the cell's background (16*(base/16)) and swap in the
    token category's foreground; otherwise return `base` unchanged.  Called per
    cell from e_lsp_decor_attr_at, AFTER diagnostics/highlight (which win). */
-static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int base)
+static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int len,
+                              int base)
 {
  int i, fg, slot;
  const char *legend;
@@ -38575,8 +38602,9 @@ static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int base)
  if (!g_sem_on)
   return(base);
  for (i = 0; i < g_sem_nactive; i++)
-  if (g_sem_active[i].line == at->line && at->byte >= g_sem_active[i].x0 &&
-      at->byte < g_sem_active[i].x1)
+  if (g_sem_active[i].line == at->line &&
+      e_lsp_colour_covers(at->byte, len, g_sem_active[i].x0,
+                         g_sem_active[i].x1))
   {
    legend = e_lsp_semantic_legend(g_lsp, g_sem_active[i].type);
    fg = e_lsp_sem_fg(s, legend);
@@ -38731,17 +38759,38 @@ int e_lsp_decor_active_for(FENSTER *f)
  return(strcmp(path, g_lsp_file) == 0);
 }
 
+/**
+ * e_lsp_letter_bytes - The bytes of the letter that starts at (@y, @x), its
+ * accents included.
+ *
+ * Asked for every cell of every paint, so a page down stays quick: two plain
+ * ASCII bytes in a row are answered without reading a cluster, as no accent
+ * is one.
+ */
+static int e_lsp_letter_bytes(const BUFFER *b, int y, int x)
+{
+ int avail = wpe_row_len(b, y) - x;
+ EUtf8Cluster letter;
+
+ if (avail > 1 && wpe_row_byte(b, y, x) < E_UTF8_MIN_2_BYTES &&
+     wpe_row_byte(b, y, x + 1) < E_UTF8_MIN_2_BYTES)
+  return(1);
+ return(e_utf8_cluster_at(wpe_row_from(b, y, x), avail, &letter));
+}
+
 /* Per-character: the colour for cell (y,x).  A diagnostic range wins (error over
    warning); else a document-highlight span paints the found-word colour; else
    the caller's base colour. */
 int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
 {
  WpeLinePlace at = e_lsp_paint_place(b, y, x);
- int i, warn = -1;
+ int i, warn = -1, len;
 
+ len = e_lsp_letter_bytes(b, y, x);
  for (i = 0; i < g_diag_nactive; i++)
   if (g_diag_active[i].line == at.line &&
-      at.byte >= g_diag_active[i].c0 && at.byte < g_diag_active[i].c1)
+      e_lsp_colour_covers(at.byte, len, g_diag_active[i].c0,
+                         g_diag_active[i].c1))
   {
    if (g_diag_active[i].sev == 1)        /* error: take it immediately */
     return(e_lsp_diag_color(s, 1));
@@ -38752,9 +38801,10 @@ int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
   return(e_lsp_diag_color(s, g_diag_active[warn].sev));
  for (i = 0; i < g_hl_nactive; i++)
   if (g_hl_active[i].line == at.line &&
-      at.byte >= g_hl_active[i].c0 && at.byte < g_hl_active[i].c1)
+      e_lsp_colour_covers(at.byte, len, g_hl_active[i].c0, g_hl_active[i].c1))
    return(s->fb->ek.fb);                 /* found-word colour */
- return(e_lsp_sem_color_at(s, &at, base)); /* else the semantic overlay, or base */
+ /* else the semantic overlay, or base */
+ return(e_lsp_sem_color_at(s, &at, len, base));
 }
 
 /* Drop all decorations (server closing, or switching the open file). */
@@ -39203,6 +39253,7 @@ static int e_lsp_diag_end_col(int line, int c0, int end_line, e_lsp_units end_ch
 {
  int len = 0, c1;
  const char *row;
+ EUtf8Cluster letter;
 
  if (end_line != line)
   return(E_LSP_DIAG_TO_ROW_END);
@@ -39212,7 +39263,8 @@ static int e_lsp_diag_end_col(int line, int c0, int end_line, e_lsp_units end_ch
  row = e_lsp_text_index_row(e_lsp_synced_rows(), line, &len);
  if (!row || c0 >= len)
   return(c0 + 1);                                  /* zero-width: one cell */
- return(c0 + e_utf8_seq_len((const unsigned char *)row + c0, len - c0));
+ return(c0 + e_utf8_cluster_at((const unsigned char *)row + c0, len - c0,
+                               &letter));
 }
 
 /* on_diagnostic: record the problem's range for inline marking, and (unless a
@@ -41636,6 +41688,29 @@ static int e_lsp_tip_width(void)
  return(w);
 }
 
+/**
+ * e_lsp_tip_word_head - The bytes of a long word that fit on one line of a tip.
+ * @word, @len: the word; @wrap: the cells of a line.
+ *
+ * What the user gets: a word too wide for the box goes on on the next line
+ * at a whole letter, its accents with it.
+ * Return: the bytes, at least one letter's.
+ */
+static int e_lsp_tip_word_head(const char *word, int len, int wrap)
+{
+ const unsigned char *s = (const unsigned char *)word;
+ int at = e_utf8_place_end(s, 0, len), next;
+
+ while (at < len)
+ {
+  next = e_utf8_place_end(s, at, len);
+  if (next <= at || wpe_fit_span_cells(word, next) > wrap)
+   break;
+  at = next;
+ }
+ return(at);
+}
+
 /* e_lsp_tip_split - lay TEXT out as display lines: split on '\n', then WORD-WRAP
    each source line to `wrap` columns (breaking at spaces; one over-long word is
    hard-split).  Up to `max` lines, copied into the reused static buffer (so the
@@ -41656,7 +41731,7 @@ static int e_lsp_tip_split(const char *text, char **tln, int max, int wrap, int 
   while (*p && *p != '\n')
   {
    const char *ws = p, *we;
-   int wlen, sep;
+   int wlen, sep, cells;
    while (*ws == ' ' || *ws == '\t')           /* collapse runs of whitespace    */
     ws++;
    if (*ws == '\0' || *ws == '\n')
@@ -41665,18 +41740,23 @@ static int e_lsp_tip_split(const char *text, char **tln, int max, int wrap, int 
    while (*we && *we != ' ' && *we != '\t' && *we != '\n')
     we++;
    wlen = (int)(we - ws);
+   cells = wpe_fit_span_cells(ws, wlen);
    sep = (col > 0) ? 1 : 0;
-   if (col > 0 && col + sep + wlen > wrap)      /* word won't fit -> next line    */
+   if (col > 0 && col + sep + cells > wrap)     /* word won't fit -> next line    */
     break;
-   if (col == 0 && wlen > wrap)                 /* a lone word wider than the box */
-   {  wlen = wrap;  we = ws + wrap;  }
+   if (col == 0 && cells > wrap)                /* a lone word wider than the box */
+   {
+    wlen = e_lsp_tip_word_head(ws, wlen, wrap);
+    we = ws + wlen;
+    cells = wpe_fit_span_cells(ws, wlen);
+   }
    if (wp + sep + wlen >= (int)sizeof(wbuf) - 2)
     break;
    if (sep)
     wbuf[wp++] = ' ';
    memcpy(wbuf + wp, ws, (size_t)wlen);
    wp += wlen;
-   col += sep + wlen;
+   col += sep + cells;
    p = we;
   }
   wbuf[wp++] = '\0';

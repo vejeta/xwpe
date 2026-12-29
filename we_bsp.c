@@ -37,6 +37,15 @@
 #define BSP_ENDED_BARE "The build server ended before it answered."
 #define BSP_RESTART_LINE \
  "The build server ended before it answered; starting it once more."
+/* One build server serves every session of the user.  When two start at the
+   same moment one of them brings it up, and the launcher of the other waits
+   for it and gives up after half a minute, long before a loaded machine has
+   it ready.  So a launcher that lived for the silence hint before it ended
+   was waiting, not failing: it is started again, until the start as a whole
+   has taken BSP_SHARED_ACTS times the act figure. */
+#define BSP_SHARED_ACTS 2
+#define BSP_WAIT_ON_LINE \
+ "The build server is not up yet; another start may hold it. Asking again."
 /* The debug launch is quick when the build server is free: another session
    using the same server can hold it for minutes, and a loaded machine makes
    honest work slow.  So two moments, counted from the server's last word and
@@ -90,7 +99,10 @@ struct e_bsp_session {
  int          closing;        /* e_bsp_close gives the start up            */
  e_bsp_started_fn done;
  void        *done_ctx;
- /* A launcher that ends before its first answer is started once more. */
+ /* A launcher that ends before its first answer is started once more, and
+    again while it ends after a wait (bsp_may_start_again). */
+ long         first_ms;       /* when the first launcher was asked         */
+ long         launcher_ms;    /* when the one now running was asked        */
  WpeStartPlan *plan;          /* what started it, kept for the second start */
  int          answered;       /* the server has answered a request         */
  int          retried;        /* the launcher was started a second time    */
@@ -1213,6 +1225,50 @@ static int bsp_ended_early(const e_bsp_session *b)
 }
 
 /**
+ * bsp_launcher_waited - Did the launcher that ended live long enough to have
+ * waited for a build server somebody else is starting?
+ * @b: the session.
+ * Return: 1 when it did, 0 for one that ended soon, which failed by itself.
+ */
+static int bsp_launcher_waited(const e_bsp_session *b)
+{
+ return bsp_now(b) - b->launcher_ms >= e_bsp_silence_hint_ms();
+}
+
+/**
+ * bsp_may_start_again - Is a launcher that ended before its first answer
+ * worth another start?
+ * @b: the session.
+ *
+ * What the user gets: with two editors open, the second debug start waits for
+ * the build server the first one brings up, as long as that takes within
+ * reason.  A launcher that fails by itself is started once more and no
+ * oftener.
+ * Return: 1 or 0.
+ */
+static int bsp_may_start_again(const e_bsp_session *b)
+{
+ long taken = bsp_now(b) - b->first_ms;
+
+ if (!b->retried)
+  return 1;
+ return bsp_launcher_waited(b) && taken < BSP_SHARED_ACTS * e_bsp_silence_act_ms();
+}
+
+/**
+ * bsp_restart_line - What Messages says as the launcher is started again.
+ * @b: the session, its last launcher's times still in it.
+ */
+static const char *bsp_restart_line(const e_bsp_session *b)
+{
+ if (b->stalled)
+  return BSP_ASK_AGAIN_LINE;
+ if (bsp_launcher_waited(b))
+  return BSP_WAIT_ON_LINE;
+ return BSP_RESTART_LINE;
+}
+
+/**
  * bsp_say_ended - Make the start's failure the launcher's end, with its own
  * last words when it said any.
  * @b: the session.
@@ -1232,7 +1288,8 @@ static void bsp_say_ended(e_bsp_session *b)
 /**
  * bsp_start_finished - The chain ended: tell the owner, unless the start
  * was given up by e_bsp_close (then nobody waits for it any more).  A
- * launcher that ended before its first answer is started once more first.
+ * launcher that ended before its first answer is started again first, when
+ * that is worth it (bsp_may_start_again).
  */
 static void bsp_start_finished(const E_D_CHAIN_END *end, void *ctx)
 {
@@ -1243,7 +1300,7 @@ static void bsp_start_finished(const E_D_CHAIN_END *end, void *ctx)
   return;                       /* asked once more on a fresh launcher */
  if (!good && bsp_ended_early(b))
  {
-  if (!b->retried && bsp_restart(b))
+  if (bsp_may_start_again(b) && bsp_restart(b))
    return;                      /* the chain runs again on a new launcher */
   bsp_say_ended(b);
  }
@@ -1265,6 +1322,9 @@ static int bsp_run_chain(e_bsp_session *b)
  E_D_REQUESTER via;
 
  b->starting = 1;
+ b->launcher_ms = bsp_now(b);
+ if (!b->retried)
+  b->first_ms = b->launcher_ms;
  memset(&via, 0, sizeof via);   /* no notice: the server says its own b->err */
  via.request = bsp_req_request;
  via.name = BSP_LAUNCHER_WHAT;
@@ -1274,18 +1334,20 @@ static int bsp_run_chain(e_bsp_session *b)
 }
 
 /**
- * bsp_restart - The launcher ended before its first answer: start it once
- * more, and say so in Messages.
+ * bsp_restart - The launcher ended before its first answer: start it again,
+ * and say so in Messages.
  * @b: the session.
  *
  * What the user gets: a launcher that lost a race (a lock another editor held
- * for a moment, a cache being filled) does not cost them the debug start;
- * only a second end is the failure.  The fresh launcher is started from the
+ * for a moment, a cache being filled) does not cost them the debug start.
+ * Whether another start is worth it is bsp_start_finished's word.  The fresh launcher is started from the
  * plan the user already approved, so nothing is asked again.
  * Return: 1 when the start runs again, 0 when it cannot.
  */
 static int bsp_restart(e_bsp_session *b)
 {
+ const char *line = bsp_restart_line(b);
+
  b->retried = 1;
  if (!b->plan)
   return 0;
@@ -1312,8 +1374,7 @@ static int bsp_restart(e_bsp_session *b)
   return 0;
  }
  if (b->rio && b->rio->message)
-  b->rio->message(b->stalled ? BSP_ASK_AGAIN_LINE : BSP_RESTART_LINE,
-                  b->rio->io);
+  b->rio->message(line, b->rio->io);
  b->stalled = 0;
  bsp_run_chain(b);    /* a chain that ends at once has told its owner */
  return 1;
