@@ -2984,12 +2984,14 @@ static int start_holder(Run *r)
 	return wpe_child_start(&spec, &r->c, on_ended, r);
 }
 
-/** pipe_is_open - Does somebody still hold the other end of output @fd? */
+/** pipe_is_open - Does somebody still hold the other end of the silent output
+    @fd?  The editor's end does not block: a held pipe has nothing to read yet,
+    one that everybody closed is at its end. */
 static int pipe_is_open(int fd)
 {
-	struct pollfd p = { .fd = fd, .events = POLLIN };
+	char byte;
 
-	return poll(&p, 1, 0) == 0;
+	return read(fd, &byte, 1) < 0 && errno == EAGAIN;
 }
 
 /** the_end_ends_the_wait - Wait on the loop for the end of reap_run's child;
