@@ -24,6 +24,7 @@ QUIET_LINE = "a second of silence is over"      # the editor's line when a box h
 
 CTRL_G = "\x07"
 CTRL_W = "\x17"
+CTRL_F2 = "\033[1;5Q"      # Quit the debugger, asked with y
 DOWN = "\x1b[B"
 PAUSE_START_S = 90         # a build, an adapter and the program's first words
 PAUSE_STOP_S = 15          # the stop after Pause
@@ -66,9 +67,15 @@ def _run_by_this_python(source):
     return source.replace("#!/usr/bin/env python3\n", "#!%s -I\n" % sys.executable, 1)
 
 
-PY_SLEEP = ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(%d)\nprint('after')\n"
-            % _asleep_s(8))
-PY_SLEEP_LINE = 3
+# A script's calls that wait, by name: the source and the line of the call.
+PY_WAITS = {
+    "sleep": ("import time\nprint('R' + 'DY', flush=True)\ntime.sleep(3600)\nprint('after')\n", 3),
+    "read": ("import os\nr, w = os.pipe()\nprint('R' + 'DY', flush=True)\nos.read(r, 1)\n", 4),
+    "input": ("print('R' + 'DY', flush=True)\ns = input('name? ')\nprint('got', s)\n", 2),
+    # the main thread waits for one that works
+    "join": ("import threading\n\ndef work():\n    while True:\n        pass\n\n"
+             "t = threading.Thread(target=work, daemon=True)\nt.start()\nprint('R' + 'DY', flush=True)\nt.join()\n", 10),
+}
 PYTHON_ASKED = "Pause asked: Python stops when it reaches its next line"
 RUST_SLEEP = (
     "fn main() {\n    println!(\"R{}\", \"DY\");\n"
@@ -172,45 +179,208 @@ def test_pause_and_a_new_breakpoint_reach_a_program_whose_gdb_loses_interrupts(t
 
 
 # @scenario SC-debug-172
-def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
-    """Python's pdb stops a script when its handler runs, which in time.sleep is
-    a moment after the key: the status row says at once that Python stops when
-    it reaches its next line, never a KeyboardInterrupt into the script, and the
-    stop marks where pdb says the script is.  The handler runs when the sleep has
-    ended: Python 3.14 says the line of the sleep then, Python 3.12 the one after
-    it, and that line has not run."""
+@pytest.mark.parametrize("breakpoint_set", [False, True], ids=["free", "traced"])
+@pytest.mark.parametrize("name", list(PY_WAITS))
+def test_one_pause_stops_a_script_inside_the_call_it_waits_in(tmp_path, name, breakpoint_set):
+    """The script waits in a call and reaches no next line: one Pause stands on
+    the line that made the call, which is not over, and no KeyboardInterrupt
+    goes into the script.  With a breakpoint set Python traces the script."""
     require("python3")
-    with WpeSession(str(tmp_path), PY_SLEEP, filename="p.py", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=1.0)                     # the session opens
-        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S,
-                          what="the script's own words before its sleep"), _text(w)
-        w._drain(RUN_TO_THE_WAIT_S)                       # the script is in its sleep
+    source, line = PY_WAITS[name]
+    with WpeSession(str(tmp_path), source, filename="p.py", wait=2.0) as w:
+        if breakpoint_set:
+            w.key(CTRL_G, "b", delay=0.5)                 # line 1
+            w.key(CTRL_G, "r", delay=1.0)
+            assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the breakpoint"), _text(w)
+        _script_waits(w)
         w.key(CTRL_G, "i", delay=0.5)
-        assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] or w.mark_line() is not None,
-                          PAUSE_STOP_S, what="the words that say Python stops at its next line"), _text(w)
-        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the stop"), _text(w)
-        assert w.mark_line() in (PY_SLEEP_LINE, PY_SLEEP_LINE + 1), _text(w)
-        assert not [row for row in w.display() if row.strip("x\u2502 ") == "after"], _text(w)     # Messages: it has not run
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == line,
+                          PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
-# A script in a call that does not return: os.read of a pipe nobody writes to.
-PY_BLOCKED = "import os\nr, w = os.pipe()\nprint('R' + 'DY', flush=True)\nos.read(r, 1)\n"
+# One call into C that goes back to its wait after the first signal, and is over at the second.  A call of Python's
+# own does so when the signal comes after Python has looked for one and before the call sleeps again.
+WAITS_ON_AFTER_A_SIGNAL = """import ctypes
+c = ctypes.CDLL(None)
+c.bsearch.restype = None
+print('R' + 'DY', flush=True)
+c.bsearch(b'', b'xxx', ctypes.c_size_t(3), ctypes.c_size_t(1), c.pause)
+print('over')
+print('after')
+"""
+
+
+# @scenario SC-debug-172
+def test_one_pause_is_enough_when_the_wait_slept_through_its_signal(tmp_path):
+    """The first signal wakes nothing.  He presses Pause once, and the editor
+    asks again until the script stands on a line of his."""
+    require("python3")
+    with WpeSession(str(tmp_path), WAITS_ON_AFTER_A_SIGNAL, filename="p.py", wait=2.0) as w:
+        _script_waits(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in (5, 6),
+                          PAUSE_STOP_S, what="the stop at the call or behind it"), _text(w)
+
+
+# The keys after a Pause in a call that waits.  The call goes on with each, and the script is in it again.
+WAITS_ON_KEYS = {"into": ("\033[18~",), "over": ("\033[19~",), "into-twice": ("\033[18~", "\033[18~")}
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name", list(WAITS_ON_KEYS))
+def test_each_pause_of_a_script_stepped_in_the_call_it_waits_in_stops_it(tmp_path, name):
+    """F7 or F8 at a Pause in a call that waits takes the wait up again, and
+    the next Pause stops it there with one press, as the first did."""
+    require("python3")
+    source, line = PY_WAITS["sleep"]
+    with WpeSession(str(tmp_path), source, filename="p.py", wait=2.0) as w:
+        _script_waits(w)
+        for step in (None,) + WAITS_ON_KEYS[name]:
+            if step:
+                w.key(step, delay=0.5)
+                assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the wait again"), _text(w)
+                w._drain(1.0)
+            w.key(CTRL_G, "i", delay=0.5)
+            assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == line,
+                              PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+
+
+# @scenario SC-debug-172
+def test_pause_stops_a_script_that_f7_took_into_a_call_that_waits(tmp_path):
+    """F7 on the line of a sleep goes into nothing of his: the script sleeps,
+    and one Pause stops it there, not an hour later."""
+    require("python3")
+    source, line = PY_WAITS["sleep"]
+    with WpeSession(str(tmp_path), source, filename="p.py", wait=2.0) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        _step_to(w, F8, (line,))
+        w.key(F7, delay=1.0)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == line,
+                          PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+
+
+# pdb says that it goes on, and shows its next stop, in one write with the prompt: a signal the editor sends when it
+# reads the first always finds pdb at that prompt, whatever file the stop is in.
+SAYS_BOTH_AT_THE_PROMPT = """import os, pdb
+write, loop, held = os.write, pdb.Pdb.cmdloop, []
+def late(fd, data):
+    if data.startswith(b'(pdb goes on)') and os.path.exists('armed'):
+        held.append(data.decode())
+        return len(data)
+    return write(fd, data)
+def cmdloop(self, *a, **k):
+    plain = self.prompt
+    if held:
+        self.prompt = held.pop() + plain
+    real = self.precmd
+    def precmd(line):
+        if not line.startswith('_pdbcmd'):       # Python 3.13's own, which prints the place before the prompt
+            self.prompt = plain
+        return real(line)
+    self.precmd = precmd
+    try:
+        return loop(self, *a, **k)
+    finally:
+        self.precmd, self.prompt = real, plain
+os.write, pdb.Pdb.cmdloop = late, cmdloop
+"""
+PY_WAITS_IN_A_LIBRARY = "import threading\ne = threading.Event()\ne.wait()\nprint('after')\n"
+
+
+# @scenario SC-debug-172
+def test_a_pause_that_meets_pdb_at_a_prompt_in_a_library_stops_on_his_line(tmp_path):
+    """F7 went into the library's file, and the signal of his Pause reaches
+    pdb at that prompt: he is stopped at once on his own line, and the next
+    Run and Pause work as ever."""
+    require("python3")
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(SAYS_BOTH_AT_THE_PROMPT)
+    with WpeSession(str(tmp_path), PY_WAITS_IN_A_LIBRARY, filename="p.py", wait=2.0,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        _step_to(w, F8, (3,))
+        (tmp_path / "armed").write_text("")
+        for keys in (F7 + CTRL_G + "i", CTRL_G + "r" + CTRL_G + "i"):
+            w.key(keys, delay=0.5)
+            assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == 3,
+                              PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+            (tmp_path / "armed").unlink(missing_ok=True)      # a Run into the wait shows no prompt to say it at
+
+
+PY_BLOCKS_THE_SIGNAL = (
+    "import signal\n"                                                # 1
+    "U = {signal.SIGURG}\n"                                          # 2
+    "signal.pthread_sigmask(signal.SIG_BLOCK, U)\n"                  # 3
+    "open('go').read()\n"                                            # 4 a FIFO: waits for the row
+    "n = 1\n"                                                       # 5
+    "signal.pthread_sigmask(signal.SIG_UNBLOCK, U)\n"                # 6
+    "print('R' + 'DY', flush=True)\n"
+    "input()\n"
+)
+
+
+# @scenario SC-debug-172
+def test_a_pause_a_script_blocked_does_not_stop_it_again_after_run(tmp_path):
+    """The script blocks the signal of Pause while F8 is on its way to the next
+    line: that stop is the Pause's, and Run goes on past the unblocking."""
+    require("python3")
+    os.mkfifo(str(tmp_path / "go"))
+    with WpeSession(str(tmp_path), PY_BLOCKS_THE_SIGNAL, filename="p.py", wait=2.0) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        _step_to(w, F8, (4,))
+        w.key(F8, delay=0.3)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1], PAUSE_STOP_S, what="the Pause asked"), _text(w)
+        (tmp_path / "go").write_text("on")
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == 5,
+                          PAUSE_STOP_S, what="the stop of F8"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_STOP_S, what="the script's words after Run"), _text(w)
+        assert w.mark_line() is None, _text(w)
+
+
+def _script_waits(w):
+    """Run the script on until it has said its first words and is in the call it waits in."""
+    w.key(CTRL_G, "r", delay=1.0)
+    assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S, what="the script's words"), _text(w)
+    w._drain(RUN_TO_THE_WAIT_S)
+
+
+# @scenario SC-debug-172
+def test_a_script_paused_in_input_takes_the_answer_after_run(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_WAITS["input"][0], filename="p.py", wait=2.0) as w:
+        _script_waits(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S, what="the Pause"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        w.key(CTRL_G, "p", delay=0.8)                     # Messages, where the script asks
+        w.key("bob\r", delay=0.5)
+        assert wait_until(w, lambda: "got bob" in _text(w), PAUSE_STOP_S, what="the script's answer"), _text(w)
+
+
+# A script in a call of Python's own that takes no signal and does not return.
+PY_BLOCKED = "import itertools\nprint('R' + 'DY', flush=True)\nmax(itertools.repeat(1))\n"
 
 
 # @scenario SC-debug-172
 def test_pause_in_a_python_call_that_does_not_return_names_the_way_out(tmp_path):
-    """Python stops a script at its next line, and a call that never returns
-    has none: the row that says so also names ^F2 Quit, which ends it."""
+    """Python takes a signal between two steps of its own, and a built-in
+    function that computes for ever has none: the row that says what Python
+    waits for also names ^F2 Quit, which ends it."""
     require("python3")
     with WpeSession(str(tmp_path), PY_BLOCKED, filename="p.py", wait=2.0) as w:
-        w.key(CTRL_G, "r", delay=1.0)
-        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S,
-                          what="the script's own words before its read"), _text(w)
-        w._drain(RUN_TO_THE_WAIT_S)
+        _script_waits(w)
         w.key(CTRL_G, "i", delay=0.5)
         assert wait_until(w, lambda: PYTHON_ASKED in w.display()[-1] and "^F2 Quit" in w.display()[-1],
                           PAUSE_STOP_S, what="the words that name the way out"), _text(w)
+        w.key(CTRL_F2, "y", delay=1.0)
+        assert wait_until(w, lambda: not w.running("python3"), PAUSE_STOP_S, what="the end of the script"), _text(w)
 
 
 PY_COUNTS = "n = 0\nwhile True:\n    n += 1\n"
@@ -313,6 +483,42 @@ def test_pause_while_pdb_is_between_the_command_and_the_script_stops_it(tmp_path
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
+# A second signal comes while pdb writes its words about the first, and Python's writer allows no second call.
+PRESSED_WHILE_IT_IS_TAKEN = """import os, pdb, signal
+real, writes = pdb.Pdb.message, []
+def message(self, text, *a, **k):
+    if 'interrupted' not in str(text):
+        return real(self, text, *a, **k)
+    if writes:
+        raise RuntimeError('reentrant call')
+    writes.append(1)
+    try:
+        os.kill(os.getpid(), signal.SIGURG)
+        return real(self, text, *a, **k)
+    finally:
+        writes.clear()
+pdb.Pdb.message = message
+"""
+
+
+# Pause pressed again at once is the same Pause: the script stops and stays alive.
+# @scenario SC-debug-172
+def test_a_second_press_while_the_first_is_taken_does_not_end_the_script(tmp_path):
+    require("python3")
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(PRESSED_WHILE_IT_IS_TAKEN)
+    with WpeSession(str(tmp_path), PY_COUNTS, filename="p.py", wait=2.0,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
+                          PAUSE_STOP_S, what="the stop"), _text(w)
+        stood = w.mark_line()
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() not in (None, stood), PAUSE_STOP_S, what="the step after it"), _text(w)
+
+
 HELD_ON_ITS_WAY_OUT = ("real = pdb.Pdb.user_line\n"
                        "def held(self, frame):\n"
                        "    real(self, frame)\n"
@@ -370,6 +576,120 @@ def test_pause_as_pdb_leaves_its_loop_never_shows_a_running_script_as_stopped(tm
             w.key(CTRL_G, "i", delay=1.0)
         assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in PY_COUNTS_LINES,
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
+
+
+# The signal of a Pause, or of a breakpoint set while the script runs, reaches pdb when it has begun a stop
+# of the script's own and has not shown its prompt.  That stop is the user's: his script gets no
+# KeyboardInterrupt, the row does not say that his script handles the signal, the breakpoint holds.
+HELD_BEFORE_ITS_PROMPT = ("real = pdb.Pdb.setup\n"
+                          "def held(self, *a):\n"
+                          "    if os.path.exists('armed'):\n"
+                          "        %s\n"
+                          "    real(self, *a)\n"
+                          "pdb.Pdb.setup = held\n")
+PY_FOUR_LINES = "a = 1\nb = 2\nc = 3\nd = 4\n"
+FOUR_STOP_LINE = 2
+FOUR_LATER_LINE = 3
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("why", ["pause", "breakpoint"])
+def test_an_interrupt_before_pdbs_prompt_leaves_the_scripts_own_stop(tmp_path, why):
+    require("python3")
+    env, gate = _python_held(tmp_path, HELD_BEFORE_ITS_PROMPT)
+    with WpeSession(str(tmp_path), PY_FOUR_LINES, filename="p.py", wait=2.0, env_extra=env) as w:
+        w.key(DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.3)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        (tmp_path / "armed").write_text("")
+        w.key(CTRL_G, "r", delay=0.5)
+        _pdb_waits_there(w, gate)
+        w.key("\033[1;5H", *[DOWN] * (FOUR_LATER_LINE - 1), delay=0.3)
+        w.key(CTRL_G, "i" if why == "pause" else "b", delay=1.0)     # the signal reaches pdb there
+        (tmp_path / "armed").unlink()
+        gate.open(1)
+        assert wait_until(w, lambda: w.mark_line() == FOUR_STOP_LINE, PAUSE_STOP_S,
+                          what="the script's own stop"), _text(w)
+        w._drain(1.0)
+        assert "KeyboardInterrupt" not in _text(w) and "itself" not in w.display()[-1], _text(w)
+        w.key(F8 if why == "pause" else CTRL_G + "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == FOUR_LATER_LINE, PAUSE_STOP_S,
+                          what="the next line, by the new breakpoint or a step"), _text(w)
+
+
+# A breakpoint of his with commands of its own (pdb's "commands", set in a .pdbrc) that go on by themselves: pdb
+# shows no prompt there, and a Pause that lands while they run must not be lost with that stop.
+PY_COMMANDS_FMT = ("import os, sys, time\ndef hold():\n    %s\n"
+                   "p = sys._getframe()\nwhile not hasattr(p.f_locals.get('self'), 'cmdqueue'): p = p.f_back\n"
+                   "p = p.f_locals['self']\np.set_break(__file__, 15, cond='%s')\n"
+                   "k = len(__import__('bdb').Breakpoint.bpbynumber) - 1\np.commands[k] = ['!hold()', 'continue']\n"
+                   "if hasattr(p, 'commands_silent'): p.commands_silent[k], p.commands_doprompt[k] = True, False\n"
+                   "print('R' + 'DY', flush=True)\n"
+                   "n = 0\nwhile True:\n    n += 1\n    m = n\n")
+COMMANDS_LOOP_LINES = (13, 14, 15)
+MET_ONCE = 'os.path.exists("go") and not os.remove("go")'
+
+
+# @scenario SC-debug-172
+def test_pause_while_a_breakpoints_own_commands_run_stops_the_script(tmp_path):
+    """The breakpoint is met after a first Pause: pdb follows the script from there, also where he has no
+    breakpoint of the editor's, and Python 3.13 and later look at each instruction and not each line."""
+    require("python3")
+    gate = program_gate.ProgramGate(tmp_path)
+    text = PY_COMMANDS_FMT % (gate.line("py", fixed_pass=1).strip(), MET_ONCE)
+    with WpeSession(str(tmp_path), text, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_START_S, what="the script's words"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        _paused_on_a_line_of(w, COMMANDS_LOOP_LINES)
+        (tmp_path / "go").write_text("")
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: gate.has_arrived(1), PAUSE_START_S, what="the commands"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        w._drain(RUN_TO_THE_WAIT_S)                  # the signal reaches pdb while they run
+        gate.open(1)
+        _paused_on_a_line_of(w, COMMANDS_LOOP_LINES)
+        assert "KeyboardInterrupt" not in _text(w), _text(w)
+
+
+def _paused_on_a_line_of(w, lines):
+    assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() in lines, PAUSE_STOP_S,
+                      what="the Pause's stop on a line of his"), _text(w)
+
+
+# pdb's prompt stands in a thread of the script's when the signal of a Pause comes: Python runs the handler in the main
+# thread, which must not get a KeyboardInterrupt.
+HELD_AT_ITS_PROMPT = ("real = pdb.Pdb.preloop\n"
+                      "def held(self):\n"
+                      "    if os.path.exists('armed'):\n"
+                      "        %s\n"
+                      "    real(self)\n"
+                      "pdb.Pdb.preloop = held\n")
+PY_STOPS_IN_A_THREAD = ("import threading\n\ndef f():\n    open('armed', 'w').close()\n    breakpoint()\n"
+                        "    print('thread ' + 'on')\n\nt = threading.Thread(target=f)\nt.start()\n"
+                        "try:\n    while t.is_alive(): t.join(0.05)\n    print('main ' + 'well')\n"
+                        "except KeyboardInterrupt:\n    print('main ' + 'hit')\n")
+THREAD_STOP_LINES = (5, 6)
+
+
+# @scenario SC-debug-172
+def test_a_pause_at_a_stop_in_a_thread_leaves_the_main_thread_alone(tmp_path):
+    require("python3")
+    env, gate = _python_held(tmp_path, HELD_AT_ITS_PROMPT)
+    with WpeSession(str(tmp_path), PY_STOPS_IN_A_THREAD, filename="p.py", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        _pdb_waits_there(w, gate)
+        w.key(CTRL_G, "i", delay=0.5)
+        w._drain(RUN_TO_THE_WAIT_S)
+        (tmp_path / "armed").unlink()
+        gate.open(1)
+        assert wait_until(w, lambda: w.mark_line() in THREAD_STOP_LINES, PAUSE_STOP_S,
+                          what="the thread's own stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "main well" in _text(w) or "main hit" in _text(w), PAUSE_STOP_S,
+                          what="the script's last words"), _text(w)
+        assert "main hit" not in _text(w), _text(w)
 
 
 # A library (below a site-packages folder) that calls his function once and then waits for ever.
@@ -656,6 +976,21 @@ def test_an_uncaught_exception_stops_on_his_line_and_ends_with_code_1(tmp_path, 
                           what="the exception named"), _text(w)
         assert "exited with code 0" not in _text(w), _text(w)
         w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_STOP_S,
+                          what="the end with the code of a crash"), _text(w)
+
+
+# An exception whose text is longer than a pipe or a terminal holds is a stop like any other.
+# @scenario SC-debug-45
+@pytest.mark.parametrize("size", [20000, 200000])
+def test_an_uncaught_exception_with_a_very_long_text_stops_on_his_line(tmp_path, size):
+    require("python3")
+    script = "def f():\n    raise ValueError('z' * %d)\nf()\n" % size
+    with WpeSession(str(tmp_path), script, filename="p.py", wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 2, PAUSE_START_S,
+                          what="his line"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: PY_EXIT_WORDS % 1 in _text(w), PAUSE_STOP_S,
                           what="the end with the code of a crash"), _text(w)
 
@@ -954,6 +1289,32 @@ RECORDS_STOPS = ("import os, pdb\n"
                  "pdb.Pdb.user_return = recording(pdb.Pdb.user_return)\n")
 # pdb.py's main and what the editor gave pdb to say the end with.
 END_CODE_NAMES = {"main", "say", "crash"}
+# A Pause inside a function of a library marks his line that called it, and Finish leaves his function, not
+# the library's.
+LIBRARY_TURNS = "import os\ndef turns():\n    while not os.access('go', 0):\n        pass\n    return True\n"
+PY_CALLS_LIBRARY = "import spinlib\ndef mine():\n    n = 1\n    spinlib.turns()\n    n = 2\n    return n\nx = mine()\ny = 1\n"
+LIBRARY_CALL_LINE, HIS_CALLER_LINE = 4, 7
+
+
+# @scenario SC-debug-45
+def test_finish_after_a_pause_in_a_library_function_leaves_his_own_function(tmp_path):
+    require("python3")
+    library = tmp_path / "lib" / "python3" / "site-packages"
+    library.mkdir(parents=True)
+    (library / "spinlib.py").write_text(LIBRARY_TURNS)
+    with WpeSession(str(tmp_path), PY_CALLS_LIBRARY, filename="p.py", wait=1.5,
+                    env_extra={"PYTHONPATH": str(library)}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        w._drain(RUN_TO_THE_WAIT_S)
+        w.key(CTRL_G, "i", delay=0.5)
+        _paused_on_a_line_of(w, (LIBRARY_CALL_LINE,))
+        (tmp_path / "go").write_text("")
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() not in (None, LIBRARY_CALL_LINE), PAUSE_STOP_S,
+                          what="the stop after Finish"), _text(w)
+        assert w.mark_line() == HIS_CALLER_LINE, _text(w)
+
+
 PY_PAUSED_AT_EXIT = ("import atexit, os\n"
                      "def last():\n"
                      "    open('arrived', 'w').close()\n"
@@ -1029,17 +1390,69 @@ def test_a_pdb_without_a_name_the_editor_reads_still_ends_the_session(tmp_path, 
         assert "AttributeError" not in _text(w), _text(w)
 
 
-# A breakpoint in an exit function is not reached, as the manual says.
+# A breakpoint in an exit function stops there however the script ends; Finish goes on into the
+# exit function that runs next, twice, and the script ends with its own code.  A child the script
+# forked runs its copies of them free.
+PY_STOPPED_AT_EXIT = ("import atexit, os\n"
+                      "def last():\n"
+                      "    n = 1\n"
+                      "    open('last%%d' %% os.getpid(), 'w').close()\n"
+                      "def first():\n"
+                      "    n = 2\n"
+                      "    open('first%%d' %% os.getpid(), 'w').close()\n"
+                      "atexit.register(last)\n"
+                      "atexit.register(first)\n"
+                      "%s\n")
+STOPPED_ENDS = {"normal": ("print('LAST')", 0), "crash": ("1 / 0", 1), "exit": ("raise SystemExit(3)", 3),
+                "fork": ("if os.fork(): os.wait()", 0)}
+
+
 # @scenario SC-debug-45
-def test_a_breakpoint_in_an_exit_function_is_not_reached_under_pdb(tmp_path):
+@pytest.mark.parametrize("name", sorted(STOPPED_ENDS))
+def test_a_breakpoint_in_an_exit_function_is_reached_under_pdb(tmp_path, name):
     require("python3")
-    seed = "import atexit\ndef last():\n    print('AT' + 'EXIT-ONE')\natexit.register(last)\n"
-    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+    last_line, code = STOPPED_ENDS[name]
+    with WpeSession(str(tmp_path), PY_STOPPED_AT_EXIT % last_line, filename="p.py", wait=1.5) as w:
         w.key(DOWN, DOWN, delay=0.3)
         w.key(CTRL_G, "b", delay=0.5)
+        w.key(DOWN, DOWN, DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
         w.key(CTRL_G, "r", delay=1.0)
-        assert wait_until(w, lambda: _shown_before_the_end(w, ["ATEXIT-ONE"]), PAUSE_START_S,
-                          what="the run past the exit function to its end"), _text(w)
+        if name == "crash":
+            assert wait_until(w, lambda: "Uncaught" in _text(w), PAUSE_START_S,
+                              what="the exception's stop"), _text(w)
+            w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_START_S,
+                          what="the breakpoint in the exit function that runs first"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 3, PAUSE_STOP_S,
+                          what="the breakpoint in the next exit function"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
+        processes = 2 if name == "fork" else 1
+        for done in ("first*", "last*"):
+            assert len(list(tmp_path.glob(done))) == processes, _text(w)
+
+
+# F8 off the end of an exit function goes into the next one, line by line.
+# @scenario SC-debug-45
+def test_f8_goes_from_one_exit_function_into_the_next_under_pdb(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_STOPPED_AT_EXIT % "print('LAST')", filename="p.py",
+                    wait=1.5) as w:
+        w.key(DOWN, DOWN, DOWN, DOWN, DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_START_S,
+                          what="the breakpoint in the exit function"), _text(w)
+        for line in (7, 7, 2, 3, 4):          # 7 twice: its line, then its return
+            w.key(F8, delay=1.0)
+            assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
+                              what="line %d" % line), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
 
 
 # An exit function that never ends does not hold Debug > Quit, and pdb goes.
@@ -2464,6 +2877,47 @@ def test_four_presses_of_pause_stop_once(tmp_path, interface):
             assert wait_until(w, lambda: _paused_on_the_read(w), PAUSE_STOP_S, what="the next Pause"), _text(w)
 
 
+# The second key waits for gdb's answers to the first; the Pause typed behind it must not go past it.
+C_SLEEPS_ON = ("#include <stdio.h>\n#include <unistd.h>\n\nint main(void)\n{\n    int m = 0;\n"
+               "    printf(\"R%s\\n\", \"DY\");\n    fflush(stdout);\n    while (1) {\n        m++;\n"
+               "        pause();\n        m++;\n    }\n    return 0;\n}\n")
+SLEEPS_ON_LINE = 11
+# A second Run is refused at once, for the program runs; a step still asks gdb first, and the next one waits.
+KEYS_THEN_PAUSE = {"into": ("\033[18~", "Paused; not applied: Trace into"), "over": (F8, "Paused; not applied: Step over"),
+                   "run": (CTRL_G + "r", "Paused")}
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("key", list(KEYS_THEN_PAUSE))
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_the_last_pause_of_a_quick_key_pause_key_pause_stands(tmp_path, interface, key):
+    """F7 Pause F7 Pause typed at once at a program in a long sleep: it stands
+    at the end, his line is marked, and the row names the key not applied."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_SLEEPS_ON, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_STOP_S, what="the program's word"), _text(w)
+        w._drain(1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: w.mark_line() == SLEEPS_ON_LINE, PAUSE_STOP_S, what="the first Pause"), _text(w)
+        w._drain(1.0)
+        keys, words = KEYS_THEN_PAUSE[key]
+        w.key((keys + CTRL_G + "i") * 2)
+        assert wait_until(w, lambda: w.mark_line() == SLEEPS_ON_LINE and words in w.display()[-1],
+                          PAUSE_STOP_S, what="the stop of the last Pause"), _text(w)
+        w._drain(1.5)
+        assert w.mark_line() == SLEEPS_ON_LINE, "it ran on:\n" + _text(w)
+        w.key(CTRL_G, "r")
+        assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the run"), _text(w)
+        w._drain(1.0)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: w.mark_line() == SLEEPS_ON_LINE and "Paused" in w.display()[-1],
+                          PAUSE_STOP_S, what="the next Pause"), _text(w)
+
+
 # He presses Pause during a short step and the step's own stop comes first: he is stopped, and the row
 # says "Paused" (not that the interrupt missed); no second stop is owed, the next F8 is one line.
 C_SHORT_STEPS = ("#include <stdio.h>\n\nint main(void)\n{\n  long n = 0;\n  n++;\n  n++;\n  n++;\n"
@@ -3852,3 +4306,102 @@ def test_every_step_moves_after_an_interrupt_that_reached_pdb_in_its_tracer(tmp_
             w.key(F8, delay=0.5)
             assert wait_until(w, lambda: w.mark_line() in SPIN_LOOP_LINES and w.mark_line() != was,
                               PAUSE_STOP_S, what="the next step in the loop"), _text(w)
+
+
+# The real jdb behind a stand-in that puts the first step's end and the answer to the "suspend" that met it
+# in one given order.  jdb reports the end in one thread and answers in another: both orders were read from it.
+JDB_IN_ORDER = '''#!%(python)s
+import os, re, select, subprocess, sys
+real = subprocess.Popen(["%(jdb)s"] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+OUT, ORDER, WHOLE = real.stdout.fileno(), "%(order)s", re.compile(rb"\\n\\n[^\\n]*\\[1\\] $")
+ENDED = re.compile(rb"Step completed: (.*\\n.*\\n)\\n.*\\[1\\] $", re.S)
+
+def say(data):
+    os.write(1, data)
+
+def answer(whole=re.compile(rb"(> |\\[\\d+\\] )$")):
+    got = b""
+    while not whole.search(got):
+        more = os.read(OUT, 65536)
+        if not more:
+            sys.exit(0)
+        got += more
+    return got
+
+def ask(line):
+    real.stdin.write(line)
+    return answer()
+
+def line():
+    got = b""
+    while not got.endswith(b"\\n"):
+        more = os.read(0, 1)
+        if not more:
+            real.stdin.close()
+            sys.exit(0)
+        got += more
+    return got
+
+def mixed():
+    """The step is over: hold its words back, and say them in the order asked for."""
+    place = ENDED.search(answer(ENDED)).group(1)
+    assert line() == b"suspend\\n"
+    ask(b"suspend\\n")
+    if ORDER == "answer inside the end":
+        say(b"All threads suspended.\\n\\nStep completed: > ")
+        select.select([], [], [], 0.5)     # the editor reads this much and no more
+        say(place + b"\\nmain[1] ")
+        return
+    say(b"All threads suspended.\\n> ")
+    say(ask(line()) + b"\\nStep completed: ")
+    say(ask(line()))                       # the end waits for no more: jdb writes it by itself
+    say(b"No frames on the current call stack\\n\\nmain[1] ")
+
+while True:
+    ready = select.select([0, OUT], [], [])[0]
+    if OUT in ready:
+        got = os.read(OUT, 65536)
+        if not got:
+            sys.exit(real.wait())
+        say(got)
+        continue
+    asked = line()
+    real.stdin.write(asked)
+    if asked == b"next\\n" and ORDER:
+        say(b"> ")
+        mixed()
+        ORDER = ""
+'''
+
+JAVA_STEPS = """public class p {
+    static volatile long n;
+    public static void main(String[] a) {
+        n = 1;
+        n = 2;
+        n = 3;
+        n = 4;
+    }
+}
+"""
+
+
+@pytest.mark.parametrize("order", ["answer inside the end", "end among the answers"])
+def test_a_pause_that_meets_the_end_of_a_java_step_marks_the_line(tmp_path, order):
+    """F8 and Pause in one write under jdb: whatever way jdb mixes the step's end with its answers, the row
+    says "Paused", the line the step ended on is marked, and the next F8 steps on from there."""
+    require("jdb")
+    tools = tmp_path / "jdk"
+    tools.mkdir()
+    jdb = tools / "jdb"
+    jdb.write_text(JDB_IN_ORDER % {"python": sys.executable, "jdb": shutil.which("jdb"), "order": order})
+    jdb.chmod(0o755)
+    (tools / "java").symlink_to(shutil.which("java"))
+    env = {"PATH": "%s:%s" % (tools, os.environ["PATH"])}
+    with WpeSession(str(tmp_path), JAVA_STEPS, filename="p.java", wait=1.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 4, PAUSE_START_S, what="the stop at the start"), _text(w)
+        w.key(F8 + CTRL_G + "i", delay=0.1)
+        assert wait_until(w, lambda: w.mark_line() == 5 and "Paused" in w.display()[-1], PAUSE_STOP_S,
+                          what="the step's line, paused"), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_STOP_S, what="the next step"), _text(w)

@@ -1493,6 +1493,7 @@ typedef struct
 {
 	E_D_REQUESTER via;
 	const E_D_STEP *steps;
+	const E_D_STEP *own_steps;      /* the chain's own table, while the requester's first one runs */
 	void *ctx;
 	e_d_chain_done_fn finished;
 	int idx;
@@ -1770,6 +1771,12 @@ static int chain_send_step(E_D_CHAIN *ch)
 		const E_D_STEP *s = &ch->steps[ch->idx];
 		int built, sent, verdict;
 
+		if (chain_step_is_end(s) && ch->own_steps) {
+			ch->steps = ch->own_steps;      /* the requester's own steps are done: the chain's */
+			ch->own_steps = NULL;
+			ch->idx = 0;
+			continue;
+		}
 		if (chain_step_is_end(s))
 			return chain_end(ch, 1, NULL, 0);
 		built = s->command ? s->command(cmd, sizeof cmd, ch->ctx)
@@ -1868,7 +1875,8 @@ int e_d_chain_run(const E_D_REQUESTER *via, const E_D_STEP *steps, void *ctx,
 		return 0;
 	}
 	ch->via = *via;
-	ch->steps = steps;
+	ch->steps = via->first ? via->first : steps;
+	ch->own_steps = via->first ? steps : NULL;
 	ch->ctx = ctx;
 	ch->finished = finished;
 	return chain_send_step(ch) != CHAIN_FAILED;

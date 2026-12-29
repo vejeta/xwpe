@@ -577,6 +577,9 @@ typedef struct
  void (*notice)(const char *msg, void *engine);
  const char *name;
  void *engine;              /* must outlive every chain run through it */
+ const E_D_STEP *first;     /* a table every chain runs before its own (what
+                               the debugger still owes is taken back there,
+                               so no table can forget it), or NULL */
 } E_D_REQUESTER;
 
 /**

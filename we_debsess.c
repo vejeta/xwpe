@@ -932,25 +932,229 @@ int e_ds_jdb_asks_command(const char *text)
  return(len >= tail && strcmp(text + len - tail, E_D_JDB_PROMPT_TAIL) == 0);
 }
 
-int e_ds_jdb_reply_is_stop(const char *text)
-{
- const char *stop;
+/* ---- what jdb's two threads write ---- */
 
- if (!e_ds_jdb_asks_command(text))
-  return(0);
- stop = e_ds_jdb_stop_line_in(text);
- if (!stop)
-  return(0);
- return(strstr(stop, E_D_JDB_LINE_MARK) != NULL);
+/* jdb's prompt at a stop, "main[1] ": a thread's name, a frame's number. */
+#define E_DS_JDB_PROMPT_OPEN  '['
+/* What stands behind an event's name: its place, or why jdb has none. */
+#define E_DS_JDB_PLACE_LEAD   "\"thread="
+#define E_DS_JDB_NO_FRAMES    "No frames on the current call stack"
+#define E_DS_JDB_NO_PLACE     "<location unavailable>"
+/* The end of an uncaught exception's name. */
+#define E_DS_JDB_UNCAUGHT     "(uncaught)"
+
+static int e_ds_starts_with(const char *text, const char *lead)
+{
+ return(strncmp(text, lead, strlen(lead)) == 0);
 }
 
-int e_ds_jdb_says_suspended_text(const char *text)
+size_t e_ds_jdb_prompt_len(const char *p)
 {
- size_t len = strlen(text), tail = strlen(E_D_JDB_BARE_PROMPT);
+ const char *bracket, *q;
 
- if (len < tail || strcmp(text + len - tail, E_D_JDB_BARE_PROMPT) != 0)
+ if (e_ds_starts_with(p, E_D_JDB_BARE_PROMPT))
+  return(strlen(E_D_JDB_BARE_PROMPT));
+ if (!*p || isspace((unsigned char)*p))
   return(0);
- return(e_ds_jdb_says(text, E_D_JDB_SUSPENDED));
+ bracket = p + strcspn(p, "[\n");
+ if (*bracket != E_DS_JDB_PROMPT_OPEN)
+  return(0);
+ for (q = bracket + 1; isdigit((unsigned char)*q); q++)
+  ;
+ if (q == bracket + 1 || !e_ds_starts_with(q, E_D_JDB_PROMPT_TAIL))
+  return(0);
+ return((size_t)(q - p) + strlen(E_D_JDB_PROMPT_TAIL));
+}
+
+const char *e_ds_jdb_skip_prompts(const char *line)
+{
+ size_t len;
+
+ while ((len = e_ds_jdb_prompt_len(line)) > 0)
+  line += len;
+ return(line);
+}
+
+int e_ds_jdb_prompts_only(const char *line, size_t len)
+{
+ size_t at = 0, one;
+ int k = 0;
+
+ while (at < len && (one = e_ds_jdb_prompt_len(line + at)) > 0 &&
+        at + one <= len)
+ {
+  at += one;
+  k++;
+ }
+ return(at == len ? k : 0);
+}
+
+/**
+ * e_ds_jdb_head_is_name - Is the line so far an event's name and nothing
+ * behind it?  jdb writes the name, a blank behind it, in one go.
+ */
+static int e_ds_jdb_head_is_name(const E_DS_JDB_HEAD *head)
+{
+ const char *text = e_ds_jdb_skip_prompts(head->text), *mark;
+ size_t len = strlen(text), tail = strlen(E_DS_JDB_UNCAUGHT);
+
+ if (head->is_long || !(mark = e_ds_jdb_line_names_stop(text)))
+  return(0);
+ if (e_ds_starts_with(mark, E_D_JDB_EXCEPTION_MARK))
+  return(len > tail && strcmp(text + len - tail, E_DS_JDB_UNCAUGHT) == 0);
+ if (text[len - 1] != ' ')
+  return(0);
+ len--;
+ return(len == strlen(E_D_JDB_STOP_MARK) || len == strlen(E_D_JDB_STEP_MARK));
+}
+
+static void e_ds_jdb_head_clear(E_DS_JDB_HEAD *head)
+{
+ head->len = 0;
+ head->is_long = 0;
+ head->text[0] = '\0';
+}
+
+static void e_ds_jdb_head_add(E_DS_JDB_HEAD *head, char c)
+{
+ if (head->len + 1 >= sizeof head->text)
+ {
+  head->is_long = 1;
+  return;
+ }
+ head->text[head->len++] = c;
+ head->text[head->len] = '\0';
+}
+
+size_t e_ds_jdb_split(E_DS_JDB_HEAD *head, char c, char *out)
+{
+ size_t k = 0;
+
+ if (c == '\n')
+ {
+  e_ds_jdb_head_clear(head);
+  out[k++] = c;
+  return(k);
+ }
+ if (!head->is_long && e_ds_jdb_prompts_only(head->text, head->len) > 0)
+ {
+  out[k++] = '\n';
+  e_ds_jdb_head_clear(head);
+ }
+ out[k++] = c;
+ e_ds_jdb_head_add(head, c);
+ if (e_ds_jdb_head_is_name(head))
+ {
+  out[k++] = '\n';
+  e_ds_jdb_head_clear(head);
+ }
+ return(k);
+}
+
+/**
+ * e_ds_jdb_names_place - Where in the line jdb says where an event stopped
+ * the program, or that it cannot tell; NULL for a line that says neither.
+ */
+static const char *e_ds_jdb_names_place(const char *line)
+{
+ const char *at = strstr(line, E_DS_JDB_PLACE_LEAD);
+
+ if (at && strstr(at, E_D_JDB_LINE_MARK))
+  return(at);
+ if (!strcmp(line, E_DS_JDB_NO_FRAMES) || !strcmp(line, E_DS_JDB_NO_PLACE))
+  return(line);
+ return(NULL);
+}
+
+E_DS_JDB_LINE e_ds_jdb_event_line(E_DS_JDB_EVENT *ev, const char *line)
+{
+ if (e_ds_jdb_line_names_stop(line))
+ {
+  *ev = e_ds_jdb_names_place(line) ? E_DS_JDB_EVENT_REST
+                                   : E_DS_JDB_EVENT_PLACE;
+  return(E_DS_JDB_LINE_MARK);
+ }
+ if (*ev == E_DS_JDB_EVENT_PLACE && e_ds_jdb_names_place(line) == line)
+ {
+  *ev = E_DS_JDB_EVENT_REST;
+  return(E_DS_JDB_LINE_PLACE);
+ }
+ if (*ev != E_DS_JDB_EVENT_REST)
+  return(E_DS_JDB_LINE_OTHER);
+ if (!line[0])
+ {
+  *ev = E_DS_JDB_EVENT_NONE;           /* the empty line closes the event */
+  return(E_DS_JDB_LINE_REST);
+ }
+ return(isdigit((unsigned char)line[0]) ? E_DS_JDB_LINE_REST
+                                        : E_DS_JDB_LINE_OTHER);
+}
+
+/**
+ * e_ds_jdb_run_line - Take a whole line of a run.
+ * @own_end: jdb ended the line, and not only e_ds_jdb_split.
+ */
+static void e_ds_jdb_run_line(E_DS_JDB_RUN *r, int own_end)
+{
+ const char *text = e_ds_jdb_skip_prompts(r->line);
+ size_t have = strlen(r->stop);
+
+ r->prompts += e_ds_jdb_prompts_only(r->line, r->line_len);
+ if (r->line_len > 0 && !*text && !own_end)
+  return;                       /* a prompt, and more text behind it */
+ r->announced = !*text && r->event == E_DS_JDB_EVENT_NONE;
+ if (e_ds_starts_with(text, E_D_JDB_SUSPENDED))
+  r->suspended = 1;
+ switch (e_ds_jdb_event_line(&r->event, text))
+ {
+  case E_DS_JDB_LINE_MARK:
+   r->named = 1;
+   memcpy(r->stop, text, strlen(text) + 1);
+   break;
+  case E_DS_JDB_LINE_PLACE:
+   if (have < sizeof r->line)           /* always: a name is one line */
+    memcpy(r->stop + have, text, strlen(text) + 1);
+   break;
+  default:
+   break;
+ }
+}
+
+void e_ds_jdb_run_feed(E_DS_JDB_RUN *r, const char *bytes, size_t n)
+{
+ char out[E_DS_JDB_SPLIT_MAX];
+ size_t i, j, k;
+
+ for (i = 0; i < n; i++)
+ {
+  k = e_ds_jdb_split(&r->head, bytes[i], out);
+  for (j = 0; j < k; j++)
+  {
+   if (out[j] != '\n')
+   {
+    if (r->line_len + 1 < sizeof r->line)
+     r->line[r->line_len++] = out[j];
+    continue;
+   }
+   r->line[r->line_len] = '\0';
+   e_ds_jdb_run_line(r, bytes[i] == '\n');
+   r->line_len = 0;
+  }
+  r->line[r->line_len] = '\0';
+ }
+}
+
+E_DS_JDB_RUN_STATE e_ds_jdb_run_state(const E_DS_JDB_RUN *r, int commands)
+{
+ int last = e_ds_jdb_prompts_only(r->line, r->line_len);
+
+ if (last == 0)
+  return(E_DS_JDB_RUN_GOES);
+ if (!r->named)
+  return(r->suspended && !r->announced ?E_DS_JDB_RUN_SUSPENDED : E_DS_JDB_RUN_GOES);
+ if (r->event != E_DS_JDB_EVENT_NONE || r->prompts + last < commands + 1)
+  return(E_DS_JDB_RUN_GOES);
+ return(E_DS_JDB_RUN_STOPPED);
 }
 
 /**
