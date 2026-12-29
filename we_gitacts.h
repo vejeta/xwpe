@@ -1,10 +1,10 @@
 /* we_gitacts.h -- what a git command line does to the repository's settings.
  *
  * A session's repository is held read-only where git keeps what it runs.  A
- * git that has to write there is known from its words, before it runs, so the
- * user can be asked for that one run.  This table only decides whether to
- * ask: the hold is the wall, so a missing line costs git's own refusal and a
- * line too many costs one question.
+ * git that has to write there is known from its words, so it is run on a copy
+ * of the settings, and the user is asked about the text it left.  This table
+ * only decides whether to make the copy: the hold is the wall, so a missing
+ * line costs git's own refusal and a line too many costs one copy.
  *
  * Plain C: no editor and no process.  What only git can tell is asked through
  * the caller's WpeGitAsk; without one the answer is the careful one. */
