@@ -34995,8 +34995,7 @@ static int e_d_ga68_call_cmd(char *cmd, size_t n, void *ctx)
  (void)ctx;
  if (e_d_a68g_depth != E_D_A68G_DEPTH_UNKNOWN)
   return(0);
- snprintf(cmd, n, E_D_A68G_CALLS_FMT, 1);
- return(1);
+ return(wpe_fmt_whole(cmd, n, E_D_A68G_CALLS_FMT, 1) == WPE_FMT_OK);
 }
 
 static int e_d_ga68_call_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
