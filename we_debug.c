@@ -31405,8 +31405,14 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      next line without sending Ctrl-C into it (e_d_pdb_interrupt); a forked
      child gets the default back.  From the moment pdb begins a stop to the
      command that ends it (here) nothing is left to interrupt: at the prompt
-     the signal is Ctrl-C's there, and before the prompt is out urg writes the
-     same words, so the editor counts it as answered by that stop.
+     the signal is Ctrl-C's there.  Before that it is noted (asked): the
+     prompt that follows says the same words (tell), so the editor counts it
+     as answered by that stop.  A breakpoint whose own commands go on shows
+     no prompt: the Pause then stops the script on its next line (line).
+     Python 3.13 and later print the place of a stop as a command of their
+     own (cmdqueue): the prompt counts as there when that is done.
+     Python 3.13 and later stop between two lines through user_opcode.  A
+     prompt that stands in another thread leaves the main one alone (me).
    - Python 3.14 ignores set_trace while pdb is still inside a stop, and
      the script has been told to go on there before it has left: the signal
      that lands then would be lost with one press.  From the command that
@@ -31461,19 +31467,37 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
- "ed,here=[],[]\\n" \
+ "ed,here,asked=[],[],[]\\n" \
+ "me=__import__('_thread').get_ident\\n" \
+ "def halt(n,frame):\\n" \
+ " d.sigint_handler(n,frame)\\n" \
  "def urg(n,frame):\\n" \
- " if not here: d.sigint_handler(n,frame)\\n" \
- " elif here[0].allow_kbdint: raise KeyboardInterrupt\\n" \
- " else: os.write(d.stdout.fileno(),b'" E_D_PDB_INT_AT_PROMPT "'+bytes([10]))\\n" \
+ " if not here: halt(n,frame)\\n" \
+ " elif len(here)>2 and here[0].allow_kbdint and here[1]==me(): raise KeyboardInterrupt\\n" \
+ " else: asked[:]=[n]\\n" \
  "def own(p):\\n" \
- " c,l,u,t,v=p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line\\n" \
+ " c,l,u,t,v,b=p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line,p.preloop\\n" \
+ " def tell():\\n" \
+ "  if p.cmdqueue: return\\n" \
+ "  here[:]=[p,me(),1]\\n" \
+ "  if asked:\\n" \
+ "   asked.clear()\\n" \
+ "   d.stdout.flush()\\n" \
+ "   os.write(d.stdout.fileno(),b'" E_D_PDB_INT_AT_PROMPT "'+bytes([10]))\\n" \
+ " def first():\\n" \
+ "  b()\\n" \
+ "  tell()\\n" \
  " def line(frame):\\n" \
- "  here[:]=[p]\\n" \
+ "  here[:]=[p,me()]\\n" \
  "  try: return v(frame)\\n" \
- "  finally: here.clear()\\n" \
+ "  finally:\\n" \
+ "   here.clear()\\n" \
+ "   if asked and not p.quitting:\\n" \
+ "    p.left=1\\n" \
+ "    halt(asked.pop(),sys._getframe())\\n" \
  " def up(*a,**k):\\n" \
- "  p.left,here[:]=0,[p]\\n" \
+ "  here[:]=[p,me()]\\n" \
+ "  p.left=0\\n" \
  "  return u(*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \
  "  f=frame or sys._getframe().f_back\\n" \
@@ -31484,7 +31508,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  finally: p.enterframe=e\\n" \
  " def after(stop,line):\\n" \
  "  stop=c(stop,line)\\n" \
- "  if stop: p.allow_kbdint,p.goes,p.left,here[:]=False,1,1,[]\\n" \
+ "  if stop:\\n" \
+ "   here[:]=[]\\n" \
+ "   p.allow_kbdint,p.goes,p.left=False,1,1\\n" \
+ "  else: tell()\\n" \
  "  if stop and not getattr(p,'trace_opcodes',True):\\n" \
  "   for g in p.stack: g[0].f_trace_opcodes=False\\n" \
  "  if ed: ed.clear(); sys.stdin=tty()\\n" \
@@ -31494,7 +31521,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  if p.__dict__.pop('goes',0):\\n" \
  "   d.stdout.flush()\\n" \
  "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
- " p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line=after,last,up,again,line\\n" \
+ " p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line,p.preloop=after,last,up,again,line,first\\n" \
+ " p.user_opcode=line\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
