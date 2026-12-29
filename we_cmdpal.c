@@ -12,7 +12,6 @@
    after it closes, as for every box. */
 
 #include <ctype.h>
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,11 +209,7 @@ static void palette_read_folder(Palette *p, const char *dir, char **folders,
  DIR *d = wpe_read_folder(dir[0] == '\0' ? "." : dir, dir[0] == '\0' ? &top : &below, &how);
 
  if (d == NULL)
- {
-  if (how.why == WPE_READ_REFUSED_BY_SYSTEM && how.err == ETIMEDOUT)
-   p->files_unheard = 1;
   return;
- }
  while (!p->files_cut && (e = readdir(d)) != NULL)
   palette_add_entry(p, d, dir, e->d_name, folders, nfolders);
  closedir(d);
@@ -232,6 +227,7 @@ static void palette_load_files(Palette *p)
 {
  char **folders = calloc(PALETTE_FOLDERS_MAX + 1, sizeof *folders);
  size_t nfolders = 0, head = 0, i;
+ unsigned long silent = wpe_read_silent_met();
 
  p->files_loaded = 1;
  p->files = calloc(PALETTE_FILES_MAX + 1, sizeof *p->files);
@@ -246,6 +242,7 @@ static void palette_load_files(Palette *p)
   palette_read_folder(p, folders[head], folders, &nfolders);
   head++;
  }
+ p->files_unheard = (wpe_read_silent_met() != silent);
  for (i = 0; i < nfolders; i++)
   free(folders[i]);
  free(folders);

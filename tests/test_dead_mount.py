@@ -1291,7 +1291,9 @@ def test_breakpoints_in_silent_folders_cost_the_debugger_one_wait(tmp_path, monk
 
 CTRL_P = "\x10"                    # Quick Open
 SEVEN_MORE = ["mnt%d" % number for number in range(2, 9)]   # beside mnt: eight in all
-WALK_WAIT_S = 20                   # a red walk is timed, not cut short
+ALT_S = "\x1bs"
+PAST_A_FRESH_SILENCE_S = 4.5       # a silence found less than 4 s ago is not waited for again
+WALK_WAIT_S = 20                 # a red walk is timed, not cut short
 
 
 def _seconds_to_show(w, needle, seconds):
@@ -1317,7 +1319,45 @@ def test_quick_open_waits_once_for_many_dead_mounts_and_says_so(tmp_path, monkey
         w.key(CTRL_P, delay=0.1)               # and once more: already known silent
         took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
         assert took < gui_owner.scaled(1.0), "again: %.1f s\n%s" % (took, _screen(w))
+        w.key(ESC, delay=PAST_A_FRESH_SILENCE_S)
+        w.key(CTRL_P, delay=0.1)               # the silence is old: asked anew, all in one wait
+        took = _seconds_to_show(w, "wanted.txt", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "later: %.1f s\n%s" % (took, _screen(w))
         w.key(ESC, delay=0.5)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_quick_open_in_a_folder_deep_in_a_dead_mount_keeps_the_editor(tmp_path, monkeypatch):
+    """The working folder itself lies in the mount that died: Quick Open says so and Esc goes on."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="d1")
+    with _session(tmp_path, str(tmp_path / "local.txt"), env={"XWPE_KEYS": "modern"}) as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(CTRL_P, delay=0.1)
+        assert _seconds_to_show(w, "folder not answering", WALK_WAIT_S) < gui_owner.scaled(ONE_WAIT_S), _screen(w)
+        w.key(ESC, delay=0.5)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
+
+
+@dead_mount
+def test_a_recursive_grep_leaves_dead_mounts_and_a_link_into_one_out_and_says_so(tmp_path, monkeypatch):
+    """Grep through all folders ends after one wait, and its title says the list is not whole."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, also=SEVEN_MORE)
+    os.symlink("mnt/a.txt", tmp_path / "link.txt")
+    (tmp_path / "wanted.txt").write_text("needle\n")
+    with _session(tmp_path, "local.txt") as w:
+        assert wait_screen(w, "local text", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(ALT.FILE, "g", delay=1.0)
+        w.key("needle", delay=0.3)
+        w.key(ALT_S, delay=0.3)                # Search Recursive
+        w.key("\r", delay=0.1)
+        took = _seconds_to_show(w, "Grep (incomplete)", WALK_WAIT_S)
+        assert took < gui_owner.scaled(ONE_WAIT_S), "%.1f s\n%s" % (took, _screen(w))
+        assert str(tmp_path)[:8] in _screen(w), _screen(w)      # wanted.txt, its long name cut by the list
         w.key(ALT_X)
         assert _ended_with(w) == 0, _screen(w)
 

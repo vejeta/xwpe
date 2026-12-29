@@ -22,7 +22,10 @@ Cannot reproduce:
 Bugs fixed in 1.6.x:
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
-  seconds, and the title says that a folder was left out.  The File Manager no
+  seconds, and the title says that a folder was left out.  A recursive Grep or
+  Find waits once too, no longer stops on a link into such a mount, and calls
+  its list "incomplete".  Quick Open works when the editor was started deep in
+  a mount that stopped answering, where it hung.  The File Manager no
   longer stops on a link that leads into such a mount, and a Save that the
   end of the editor cuts no longer stops on a state folder that is silent.
   Rows: tests/test_dead_mount.py.

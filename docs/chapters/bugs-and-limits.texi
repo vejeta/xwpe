@@ -132,7 +132,9 @@ and the last one is ten seconds old, one more is sent, up to sixteen: the
 folder is then found again after it answers or is mounted anew.  Past sixteen
 a Save says to use Save As into a folder of this machine.  Quick Open and a
 search over a project wait once for all the silent mounts beside each other,
-about two seconds, and leave them out; Quick Open says so in its title.  A
+about two seconds, and leave them out; Quick Open says so in its title, and
+the list of Grep or Find is called @samp{Grep (incomplete)} or @samp{Find
+(incomplete)}.  A
 list shows a link into such a mount as a link.  Opening a file and the start
 of the editor can still wait for it, and the editor takes no key until the
 mount answers or is unmounted.  The autosave does not: the bottom row says

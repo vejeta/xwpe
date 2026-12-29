@@ -29,6 +29,7 @@ typedef struct {
  pid_t pid;
  int rd;
  long sent;                      /* when the child was sent, by far_clock_ms */
+ long unheard;                   /* when a wait long enough to judge the folder ended without a byte; 0: none did */
 } far_ask_t;
 
 /* The children that did not answer in time.  Such a child is no proof about its
@@ -43,7 +44,8 @@ typedef struct {
 #define FAR_AGAIN_MS    10000L
 /* The editor's own looks.  A folder that takes longer than FAR_FIRST_MS may be one
    of several dead mounts, so the mounts beside it are asked inside the same wait;
-   one with a child left less than FAR_JUST_MS ago is waited for FAR_KNOWN_MS only. */
+   one that stayed silent through a wait that ended less than FAR_JUST_MS ago is
+   waited for FAR_KNOWN_MS only. */
 #define FAR_FIRST_MS    100
 #define FAR_JUST_MS     4000L
 #define FAR_KNOWN_MS    60
@@ -266,6 +268,7 @@ static int far_ask_begin(const char *path, int asked, far_ask_t *a)
  a->pid = (a->path != NULL ? far_fork(path, p[1]) : -1);
  a->rd = p[0];
  a->sent = far_clock_ms();
+ a->unheard = 0;
  close(p[1]);
  if (a->pid >= 0)
   return(1);
@@ -346,11 +349,16 @@ static void far_collect(far_ask_t *a, int n, int ms, char *answered,
  }
 }
 
-/** far_leave - End the child of @a, which did not answer, and remember it for the next question. */
-static void far_leave(far_ask_t *a)
+/** far_leave - End the child of @a, which did not answer, and remember it for the next question.
+ * @since: when the wait of @ms milliseconds for it began, by far_clock_ms.  A wait cut short, by
+ * an end or by the answer waited for, says nothing about the folder. */
+static void far_leave(far_ask_t *a, long since, int ms)
 {
+ long now = far_clock_ms();
  int i, at = 0;
 
+ if (ms > FAR_FIRST_MS && now - since >= ms)
+  a->unheard = now;
  wpe_far_end(a->pid);
  for (i = 0; i < FAR_STUCK_MAX; i++)
  {
@@ -373,6 +381,7 @@ static void far_ask_all(const char *const *path, int n, int ms, char *answered, 
                         int (*heard)(void *data), void *data)
 {
  far_ask_t a[WPE_FAR_ASK_MAX];
+ long since;
  int i;
 
  if (n > WPE_FAR_ASK_MAX)
@@ -388,11 +397,12 @@ static void far_ask_all(const char *const *path, int n, int ms, char *answered, 
   if (ms > 0 && !far_ask_begin(path[i], asked, &a[i]))
    answered[i] = 1;
  }
+ since = far_clock_ms();
  if (heard == NULL || (*heard)(data))          /* those nobody could be sent for */
   far_collect(a, n, ms, answered, heard, data);
  for (i = 0; i < n; i++)
   if (a[i].path != NULL)
-   far_leave(&a[i]);
+   far_leave(&a[i], since, ms);
 }
 
 void wpe_far_answers_as_heard(const char *const *path, int n, int ms, char *answered,
@@ -414,15 +424,20 @@ int wpe_far_answers_asked(const char *path, int ms)
  return(yes);
 }
 
-/** far_just_silent - Was a child left waiting on @path only a moment ago? */
+/** far_just_silent - Did a wait for @path end without an answer only a moment ago? */
 static int far_just_silent(const char *path)
 {
  char key[WPE_PATH_SIZE];
- int newest, used;
+ long since = far_clock_ms() - FAR_JUST_MS;
+ int i, newest, used;
 
- if (far_held(far_key(path, key), &newest, &used) == 0)
+ path = far_key(path, key);
+ if (far_held(path, &newest, &used) == 0)
   return(0);
- return(far_clock_ms() - far_stuck[newest].sent < FAR_JUST_MS);
+ for (i = 0; i < FAR_STUCK_MAX; i++)
+  if (far_stuck[i].path != NULL && far_stuck[i].unheard > since && strcmp(far_stuck[i].path, path) == 0)
+   return(1);
+ return(0);
 }
 
 /** The question that found its folder slow, and the mounts to be asked beside it. */
@@ -455,15 +470,27 @@ static void far_note_listed(const char *point, void *data)
   b->listed = 1;
 }
 
+/** far_is_asked - Is @point one of the folders of @b already?  A folder mounted
+ * twice stands in the table twice. */
+static int far_is_asked(const far_beside_t *b, const char *point)
+{
+ int i;
+
+ if (strcmp(point, b->key) == 0)
+  return(1);
+ for (i = 1; i < b->n; i++)
+  if (strcmp(b->a[i].path, point) == 0)
+   return(1);
+ return(0);
+}
+
 /** far_send_beside - wpe_seen_mounts: send a child to @point when it is beside
- * the folder asked about and nothing is known about it yet. */
+ * the folder asked about and was not found silent a moment ago. */
 static void far_send_beside(const char *point, void *data)
 {
  far_beside_t *b = data;
- int newest, used;
 
- if (b->n >= WPE_FAR_ASK_MAX || strcmp(point, b->key) == 0 || !far_is_beside(b, point) ||
-     far_held(point, &newest, &used) > 0)
+ if (b->n >= WPE_FAR_ASK_MAX || !far_is_beside(b, point) || far_is_asked(b, point) || far_just_silent(point))
   return;
  if (far_ask_begin(point, 0, &b->a[b->n]))
   b->n++;
@@ -492,6 +519,7 @@ static int far_ask_with_mounts(const char *path, int ms)
  char answered[WPE_FAR_ASK_MAX];
  char key[WPE_PATH_SIZE];
  far_beside_t b;
+ long since;
  int i;
 
  memset(answered, 0, sizeof answered);
@@ -509,11 +537,12 @@ static int far_ask_with_mounts(const char *path, int ms)
   if (b.listed)
    wpe_seen_mounts(far_send_beside, &b);
  }
+ since = far_clock_ms();
  if (a[0].path != NULL)
   far_collect(a, b.n, ms - FAR_FIRST_MS, answered, far_first_waits, &a[0]);
  for (i = 0; i < b.n; i++)
   if (a[i].path != NULL)
-   far_leave(&a[i]);
+   far_leave(&a[i], since, ms - FAR_FIRST_MS);
  return(answered[0]);
 }
 

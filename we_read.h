@@ -256,6 +256,22 @@ int wpe_read_mount_silent(const char *path);
  */
 int wpe_read_path_silent(const char *path);
 
+/** wpe_read_link_silent - Is @path a link that leads through a mount that does
+ * not answer?  A name that is no link costs one call.
+ *
+ * What the user gets: a search opens each file of a folder and does not sleep
+ * on the one that lies elsewhere.
+ */
+int wpe_read_link_silent(const char *path);
+
+/** wpe_read_silent_met - How many folders and links were left alone so far
+ * because nobody answered there.
+ *
+ * What the user gets: a list made by a walk can say that it lacks something,
+ * when the number is larger after the walk than before it.
+ */
+unsigned long wpe_read_silent_met(void);
+
 /* What an entry of that folder is, asked of the folder's descriptor and the
    entry's name, never of a joined path.  A link is reported as a link.
    Returns 0 or -1. */

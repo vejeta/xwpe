@@ -2760,7 +2760,7 @@ int WpeGrepFile(char *file, const FIND *fd)
   int             rc;
   unsigned long   lines = 0;
 
-  if((fp = fopen(file, "r")) == NULL)
+  if(wpe_read_link_silent(file) || (fp = fopen(file, "r")) == NULL)
     return(0);
 
   while(e_grep_read_line(fp, &line, &cap, &len))
@@ -5133,21 +5133,26 @@ extern struct dirfile **e_p_df;
  * e_data_search - Run the search a Grep or Find File list shows, as a work
  * the user can stop.
  * @f: the list's window; @cn: the editor; @words: what the bottom row calls
- * it ("Grep"); @nstr: the folder; @stopped: receives 1 when Esc stopped it.
+ * it ("Grep"); @nstr: the folder; @stopped: receives 1 when Esc stopped it;
+ * @silent: receives 1 when a folder or a link was left out because nobody
+ * answered there.
  *
  * What the user gets: Esc ends a search of a big tree at once and the list
  * shows the files found so far.  The keys typed while it ran are dropped,
  * not replayed into a list the user had not seen.
  * Return: the files found, whole or so far.
  */
-static struct dirfile *e_data_search(FENSTER *f, ECNT *cn, const char *words, char *nstr, int *stopped)
+static struct dirfile *e_data_search(FENSTER *f, ECNT *cn, const char *words, char *nstr, int *stopped,
+                                     int *silent)
 {
   WpeWork         work;
   struct dirfile *df;
+  unsigned long   met = wpe_read_silent_met();
 
   e_work_begin(&work, words, WPE_WORK_DROPS_KEYS);
   df = WpeSearchFiles(f, nstr, cn->fd.file, &cn->fd, NULL);
   *stopped = e_work_end(&work);
+  *silent = (wpe_read_silent_met() != met);
   return(df);
 }
 
@@ -5160,7 +5165,7 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   struct dirfile *df = NULL;
   FLWND          *fw;
   WpeListKind     kind;
-  int             stopped = 0, searched = 0;
+  int             stopped = 0, searched = 0, silent = 0;
 
   if(cn->mxedt >= MAXEDT)
   {
@@ -5219,17 +5224,21 @@ int e_data_first(int sw, ECNT *cn, char *nstr)
   {
     f->datnam = "Grep";
     searched = 1;
-    df = e_data_search(f, cn, "Grep", nstr, &stopped);
+    df = e_data_search(f, cn, "Grep", nstr, &stopped, &silent);
     if(stopped)
       f->datnam = "Grep (stopped)";
+    else if(silent)
+      f->datnam = "Grep (incomplete)";
   }
   else if(sw == WPE_LISTKIND_FOUND)
   {
     f->datnam = "Find";
     searched = 1;
-    df = e_data_search(f, cn, "Find", nstr, &stopped);
+    df = e_data_search(f, cn, "Find", nstr, &stopped, &silent);
     if(stopped)
       f->datnam = "Find (stopped)";
+    else if(silent)
+      f->datnam = "Find (incomplete)";
   }
   else if(sw == WPE_LISTKIND_WINDOWS)
   {
