@@ -17,6 +17,7 @@ tests/test_ai_hosted_net.py
 tests/test_ai_hosted_net_options.py
 tests/test_ai_hosted_net_table.py
 tests/test_ai_git_asked.py
+tests/test_ai_git_attacked.py
 tests/test_ai_git_ordinary.py
 tests/test_ai_git_box.py
 tests/test_ai_git_door.py
