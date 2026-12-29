@@ -22,6 +22,8 @@
 #define JAVA_NAME_MAX   1024        /* a class file's name with its folders */
 #define JAVA_WORD_MAX   256
 #define JAVA_SIZE_MAX   (32 << 20)  /* no source is larger */
+#define JAVA_OPEN_MAX   4096        /* no program nests deeper, */
+#define JAVA_CLASS_MAX  32768       /* or has more classes in a file */
 #define JAVA_FIRST_ROOM 16
 #define JAVA_TEXT_MARK  "\"\"\""    /* opens and closes a text block */
 #define JAVA_NO_CLASS   (-1)
@@ -34,6 +36,7 @@ typedef struct {
 	char *simple;               /* "Inner", "" for one without a name */
 	int in;                     /* the class it is written in, or JAVA_NO_CLASS */
 	int member;                 /* 1: declared right in it, not in a method */
+	int number;                 /* the 1 of "Main$1", 0 for a member */
 	int first, last;            /* its lines */
 } JavaClass;
 
@@ -43,12 +46,15 @@ typedef struct {
 	int cls;                    /* the class whose body it opens, or JAVA_NO_CLASS */
 	int constants;              /* 1: the constants of an enum are being read */
 	int made;                   /* 1: the parenthesis of a "new X(" */
+	int making;                 /* 1: an annotation's, inside "new @N(1) X" */
 } JavaOpen;
 
 struct WpeJavaSource {
 	char package[JAVA_NAME_MAX];
 	JavaClass *cls;
 	int n, room;
+	int loose;                  /* 1: methods stand in the file with no class
+	                               around them */
 };
 
 typedef struct {
@@ -65,8 +71,10 @@ typedef struct {
 	int making;                 /* 1: after "new", before its parenthesis */
 	int angles;                 /* the open "<" of what is made */
 	int made;                   /* 1: right after the parenthesis of a "new" */
-	int dot;                   /* 1: right after a dot */
-	int failed;                 /* out of memory */
+	int dot;                    /* 1: right after a dot, or the "@" of what is made */
+	int annotates;              /* 1: an annotation stands before what is made */
+	int taken;                  /* the line of the word or mark before */
+	int failed;                 /* out of memory, or no program: the rest is not read */
 } JavaScan;
 
 /**
@@ -114,6 +122,20 @@ static void java_skip_to(JavaScan *j, const char *mark, int escapes)
 		j->at += strlen(mark);
 }
 
+/** java_skip_quoted - Pass a string or a character, up to and with the @quote
+ * that ends it.  One the user has not closed yet ends with its line, so the
+ * classes below it are still read. */
+static void java_skip_quoted(JavaScan *j, char quote)
+{
+	while (j->at < j->end && *j->at != '\n' && *j->at != quote) {
+		if (*j->at == '\\' && j->at + 1 < j->end && j->at[1] != '\n')
+			j->at++;
+		j->at++;
+	}
+	if (j->at < j->end && *j->at == quote)
+		j->at++;
+}
+
 /**
  * java_skip_dead - Pass what holds no word and no mark: a blank, a comment, a
  * string, a text block, a character.
@@ -142,9 +164,9 @@ static int java_skip_dead(JavaScan *j)
 		return 1;
 	}
 	if (*j->at == '"' || *j->at == '\'') {
-		const char mark[2] = { *j->at++, '\0' };
+		char quote = *j->at++;
 
-		java_skip_to(j, mark, 1);
+		java_skip_quoted(j, quote);
 		return 1;
 	}
 	return 0;
@@ -183,29 +205,30 @@ static int java_class_open(const JavaScan *j, int *right_in)
 	return j->open[i].cls;
 }
 
-/** java_same_before - How many classes of the simple name @simple the class
- * @in holds already, not right in it but in its methods. */
-static int java_same_before(const WpeJavaSource *s, int in, const char *simple)
+/** java_next_number - The number of the next class of the simple name @simple
+ * in the methods of the class @in.  Read from the last class back, so a file
+ * with very many classes without a name is read at once. */
+static int java_next_number(const WpeJavaSource *s, int in, const char *simple)
 {
-	int i, same = 0;
+	int i;
 
-	for (i = 0; i < s->n; i++)
+	for (i = s->n - 1; i >= 0; i--)
 		if (s->cls[i].in == in && !s->cls[i].member &&
 		    !strcmp(s->cls[i].simple, simple))
-			same++;
-	return same;
+			return s->cls[i].number + 1;
+	return 1;
 }
 
-/** java_class_name - The name javac gives the class @simple written in @in. */
-static WPE_FMT_MUST_READ int java_class_name(const WpeJavaSource *s, int in, int member,
+/** java_class_name - The name javac gives the class @simple, that is @c. */
+static WPE_FMT_MUST_READ int java_class_name(const WpeJavaSource *s, const JavaClass *c,
                                              const char *simple, char *out, size_t n)
 {
-	if (in == JAVA_NO_CLASS)
-		return wpe_fmt_whole(out, n, "%s", simple);
-	if (member)
-		return wpe_fmt_whole(out, n, "%s$%s", s->cls[in].name, simple);
-	return wpe_fmt_whole(out, n, "%s$%d%s", s->cls[in].name,
-	                     java_same_before(s, in, simple) + 1, simple);
+	const char *in = c->in == JAVA_NO_CLASS ? "" : s->cls[c->in].name;
+	const char *sep = c->in == JAVA_NO_CLASS ? "" : "$";
+
+	if (c->member)
+		return wpe_fmt_whole(out, n, "%s%s%s", in, sep, simple);
+	return wpe_fmt_whole(out, n, "%s%s%d%s", in, sep, c->number, simple);
 }
 
 /**
@@ -218,9 +241,11 @@ static int java_class_add(JavaScan *j, const char *simple, int first)
 	WpeJavaSource *s = j->s;
 	char name[JAVA_NAME_MAX];
 	int right_in, in = java_class_open(j, &right_in);
-	JavaClass c = { NULL, NULL, in, right_in && simple[0], first, INT_MAX };
+	JavaClass c = { NULL, NULL, in, right_in && simple[0], 0, first, INT_MAX };
 
-	if (java_class_name(s, in, c.member, simple, name, sizeof name) != WPE_FMT_OK ||
+	if (!c.member)
+		c.number = java_next_number(s, in, simple);
+	if (java_class_name(s, &c, simple, name, sizeof name) != WPE_FMT_OK ||
 	    !java_room((void **)&s->cls, s->n, &s->room, sizeof *s->cls))
 		return JAVA_NO_CLASS;
 	c.name = strdup(name);
@@ -245,10 +270,12 @@ static int java_in_constants(const JavaScan *j)
 /** java_open - A brace or a parenthesis opens. */
 static void java_open(JavaScan *j, char mark)
 {
-	JavaOpen o = { mark, JAVA_NO_CLASS, 0, 0 };
+	JavaOpen o = { mark, JAVA_NO_CLASS, 0, 0, 0 };
 
-	if (mark == '(')
-		o.made = j->making;
+	if (mark == '(') {
+		o.made = j->making && !j->annotates;
+		o.making = j->making && j->annotates;
+	}
 	else if (j->name[0] && j->nopen == j->name_depth) {
 		o.cls = java_class_add(j, j->name, j->name_line);
 		o.constants = j->name_enum;
@@ -257,24 +284,41 @@ static void java_open(JavaScan *j, char mark)
 	else if (j->made || java_in_constants(j))
 		/* the line that opens it is the statement's that makes it */
 		o.cls = java_class_add(j, "", j->line + 1);
-	if (!java_room((void **)&j->open, j->nopen, &j->room, sizeof *j->open)) {
+	else if (j->nopen == 0)
+		j->s->loose = 1;
+	if (j->nopen == JAVA_OPEN_MAX || j->s->n == JAVA_CLASS_MAX ||
+	    !java_room((void **)&j->open, j->nopen, &j->room, sizeof *j->open)) {
 		j->failed = 1;
 		return;
 	}
 	j->open[j->nopen++] = o;
 }
 
+/** java_last_line - The last line of the class @c, whose brace closes here.
+ * When that brace starts its line, the rest of the line is the statement's
+ * that made a class without a name ("}.start();"). */
+static int java_last_line(const JavaScan *j, const JavaClass *c)
+{
+	if (!c->simple[0] && j->taken < j->line)
+		return j->line - 1;
+	return j->line;
+}
+
 /** java_close - A brace or a parenthesis closes. */
 static void java_close(JavaScan *j)
 {
+	JavaClass *c;
 	JavaOpen *o;
 
 	if (j->nopen == 0)
 		return;
 	o = &j->open[--j->nopen];
-	if (o->cls != JAVA_NO_CLASS)
-		j->s->cls[o->cls].last = j->line;
+	if (o->cls != JAVA_NO_CLASS) {
+		c = &j->s->cls[o->cls];
+		c->last = java_last_line(j, c);
+	}
 	j->made = o->made;
+	j->making |= o->making;
 }
 
 /** java_package - Read the name after "package", to its semicolon. */
@@ -319,6 +363,12 @@ static void java_take_word(JavaScan *j)
 	java_word(j, word, sizeof word);
 	j->dot = 0;
 	j->made = 0;
+	if (!after_dot)
+		j->annotates = 0;
+	if (j->declares && !strcmp(word, "instanceof")) {
+		j->declares = 0;    /* a variable called record */
+		return;
+	}
 	if (j->declares) {
 		memcpy(j->name, word, sizeof j->name);
 		j->name_line = j->line;
@@ -350,7 +400,7 @@ static void java_making(JavaScan *j, char c)
 	if (c == '>')
 		j->angles--;
 	if (c == '(' || c == '{' || c == ';' || c == ')' || (c == '[' && j->angles == 0))
-		j->making = 0;
+		j->making = j->annotates = 0;
 }
 
 /** java_take_mark - One mark of the source. */
@@ -358,8 +408,11 @@ static void java_take_mark(JavaScan *j)
 {
 	char c = *j->at++;
 
-	j->dot = (c == '.');
+	j->annotates |= (c == '@' && j->making);
+	j->dot = (c == '.' || (c == '@' && j->making));
 	j->declares = 0;            /* "record(" and "record =" declare nothing */
+	if ((c == ';' || c == '=') && j->nopen <= j->name_depth)
+		j->name[0] = '\0';  /* nor does "record r = " */
 	if (c == '{' || c == '(')
 		java_open(j, c);
 	if (c == ';' && java_in_constants(j))
@@ -370,7 +423,27 @@ static void java_take_mark(JavaScan *j)
 		java_close(j);
 }
 
-WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len)
+/** java_name_loose - Put the classes of a file whose main has no class around
+ * it into the class javac names by the file, @file. */
+static void java_name_loose(JavaScan *j, const char *file)
+{
+	WpeJavaSource *s = j->s;
+	char name[JAVA_NAME_MAX];
+	char *whole;
+	int i;
+
+	for (i = 0; i < s->n; i++) {
+		if (wpe_fmt_whole(name, sizeof name, "%s$%s", file, s->cls[i].name) != WPE_FMT_OK)
+			continue;
+		whole = strdup(name);
+		if (!whole)
+			return;
+		free(s->cls[i].name);
+		s->cls[i].name = whole;
+	}
+}
+
+WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len, const char *file)
 {
 	JavaScan j;
 
@@ -388,7 +461,10 @@ WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len)
 			java_take_word(&j);
 		else
 			java_take_mark(&j);
+		j.taken = j.line;
 	}
+	if (j.s->loose)
+		java_name_loose(&j, file);
 	free(j.open);
 	return j.s;
 }
@@ -411,8 +487,22 @@ static size_t java_read_whole(int fd, char *text, size_t len)
 	return done;
 }
 
+/** java_file_class - The name of the file @path without its folder and its
+ * suffix; "" when it does not fit. */
+static void java_file_class(const char *path, char *out, size_t n)
+{
+	const char *slash = strrchr(path, JAVA_DIR_SEP);
+	const char *name = slash ? slash + 1 : path;
+	const char *dot = strrchr(name, '.');
+	size_t len = dot ? (size_t)(dot - name) : strlen(name);
+
+	if (wpe_fmt_whole(out, n, "%.*s", (int)len, name) != WPE_FMT_OK)
+		out[0] = '\0';
+}
+
 WpeJavaSource *wpe_javasrc_read(const char *path)
 {
+	char file[JAVA_NAME_MAX];
 	WpeJavaSource *s = NULL;
 	struct stat st;
 	char *text;
@@ -422,7 +512,9 @@ WpeJavaSource *wpe_javasrc_read(const char *path)
 		return NULL;
 	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= JAVA_SIZE_MAX &&
 	    (text = malloc((size_t)st.st_size + 1)) != NULL) {
-		s = wpe_javasrc_of_text(text, java_read_whole(fd, text, (size_t)st.st_size));
+		java_file_class(path, file, sizeof file);
+		s = wpe_javasrc_of_text(text, java_read_whole(fd, text, (size_t)st.st_size),
+		                        file);
 		free(text);
 	}
 	close(fd);

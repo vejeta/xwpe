@@ -25,7 +25,7 @@ static int fails;
 
 static int package_is(const char *text, const char *package)
 {
-	WpeJavaSource *s = wpe_javasrc_of_text(text, strlen(text));
+	WpeJavaSource *s = wpe_javasrc_of_text(text, strlen(text), "");
 	int same = s && !strcmp(wpe_javasrc_package(s), package);
 
 	if (s && !same)
@@ -34,10 +34,13 @@ static int package_is(const char *text, const char *package)
 	return same;
 }
 
+/* The file the texts are said to come from. */
+static const char *loose_file = "";
+
 /* The class of the line that holds "HERE" is @name (NULL: none). */
 static int class_is(const char *text, const char *name)
 {
-	WpeJavaSource *s = wpe_javasrc_of_text(text, strlen(text));
+	WpeJavaSource *s = wpe_javasrc_of_text(text, strlen(text), loose_file);
 	const char *here = strstr(text, "HERE"), *got, *p;
 	int line = 1, same;
 
@@ -111,10 +114,57 @@ static void test_what_opens_no_class(void)
 	CHECK(class_is("}}))\nclass A {\n HERE\n}", "A"));
 }
 
+/* "record" is a word like any other where no record is declared. */
+static void test_a_name_called_record(void)
+{
+	CHECK(class_is("class A { void f() { if (record instanceof B) { if (b) {\n HERE\n }}}}", "A"));
+	CHECK(class_is("class A { void f() { while (record instanceof B) { R r = () -> {\n HERE\n };}}}",
+	               "A"));
+	CHECK(class_is("class A { record r = new record(); {\n HERE\n }}", "A"));
+}
+
+/* What follows the brace that ends a class without a name is the statement's
+   that made it, and has its code in the class around. */
+static void test_the_line_that_ends_a_class_without_a_name(void)
+{
+	CHECK(class_is("class A { void f() {\n new B() {\n int c;\n }.HERE();}}", "A"));
+	CHECK(class_is("class A { void f() {\n g(new B() {\n void c() {\n } }, HERE);}}", "A$1"));
+}
+
+/* An annotation's own parentheses are not those of what is made. */
+static void test_an_annotated_class_without_a_name(void)
+{
+	CHECK(class_is("class A { B b = new @N(\"x\") B() {\n HERE\n };}", "A$1"));
+	CHECK(class_is("class A { B b = new @m.N @O(1) m.B<>() {\n HERE\n };}", "A$1"));
+	CHECK(class_is("class A { B b = new @N(1) B[] {\n HERE\n };}", "A"));
+}
+
+/* A quote the user has not closed yet ends with its line. */
+static void test_a_quote_not_closed(void)
+{
+	CHECK(class_is("class A { String s = \"\n; class B {\n HERE\n } }", "A$B"));
+	CHECK(class_is("class A { char c = '\n; class B {\n HERE\n } }", "A$B"));
+}
+
+/* A file with a main and no class around it: javac names the class by the
+   file, and what is declared in the file lies in that class. */
+static void test_a_file_without_a_class_around_it(void)
+{
+	loose_file = "Loose";
+	CHECK(class_is("class In {\n HERE\n}\nvoid main() { }", "Loose$In"));
+	CHECK(class_is("void main() { }\nstatic class In { class B {\n HERE\n}}", "Loose$In$B"));
+	CHECK(class_is("void main() { new R() {\n HERE\n }; }", "Loose$1"));
+	CHECK(class_is("R r = new R() {\n HERE\n };\nvoid main() { }", "Loose$1"));
+	CHECK(class_is("void main() { class L {\n HERE\n } }", "Loose$1L"));
+	CHECK(class_is("void main() {\n HERE\n }", NULL));
+	CHECK(class_is("@N({1}) class In {\n HERE\n}", "In"));
+	loose_file = "";
+}
+
 static void test_what_a_file_declares(void)
 {
 	const char *text = "class A { class B { } } class C { }";
-	WpeJavaSource *s = wpe_javasrc_of_text(text, strlen(text));
+	WpeJavaSource *s = wpe_javasrc_of_text(text, strlen(text), "");
 
 	CHECK(s && wpe_javasrc_declares(s, "A") && wpe_javasrc_declares(s, "A$B"));
 	CHECK(s && wpe_javasrc_declares(s, "C") && !wpe_javasrc_declares(s, "B"));
@@ -167,6 +217,11 @@ int main(void)
 	test_members();
 	test_classes_in_methods();
 	test_what_opens_no_class();
+	test_a_name_called_record();
+	test_the_line_that_ends_a_class_without_a_name();
+	test_an_annotated_class_without_a_name();
+	test_a_quote_not_closed();
+	test_a_file_without_a_class_around_it();
 	test_what_a_file_declares();
 	test_the_folder_the_packages_lie_in();
 	test_the_options();

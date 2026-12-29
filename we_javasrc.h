@@ -19,8 +19,9 @@ typedef struct WpeJavaSource WpeJavaSource;
  */
 WpeJavaSource *wpe_javasrc_read(const char *path);
 
-/** wpe_javasrc_of_text - The same of the @len bytes at @text. */
-WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len);
+/** wpe_javasrc_of_text - The same of the @len bytes at @text; @file: the
+ * file's name without ".java", the class of a main with no class around it. */
+WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len, const char *file);
 
 /** wpe_javasrc_free - Let go of it; NULL is fine. */
 void wpe_javasrc_free(WpeJavaSource *s);
