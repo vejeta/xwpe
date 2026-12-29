@@ -1,6 +1,7 @@
 /* we_githolder.c -- whether a living program could still hold a lock in a git folder. */
 #include "config.h"
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,6 @@
 #define HOLDER_GIT        "git"
 #define HOLDER_COMM_MAX   63                 /* the system cuts a program's name far below this */
 #define HOLDER_WORDS_MAX  (1024 * 1024)      /* a command line or an environment is read to here */
-#define HOLDER_NAME_ROOM  64                 /* "/proc/<number>/environ" */
 
 /* The repository the lock belongs to, as its processes are compared with it. */
 typedef struct {
@@ -31,7 +31,7 @@ static char *holder_text(long pid, const char *leaf, size_t max, size_t *len)
 {
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(HOLDER_WHAT, max);
  WpeReadOutcome o;
- char path[HOLDER_NAME_ROOM];
+ char path[WPE_PATH_SIZE];
 
  *len = 0;
  if (WPE_FMT_WHOLE(path, HOLDER_TABLE "/%ld/%s", pid, leaf) != WPE_FMT_OK)
@@ -76,7 +76,7 @@ static int holder_inside(const char *path, const char *top)
 /** holder_is_folder - Does the git folder a process was given, @named (from @cwd when relative), lie in the repository? */
 static int holder_is_folder(const Holder *h, const char *named, const char *cwd)
 {
- char whole[WPE_PATH_SIZE], real[PATH_MAX];
+ char whole[WPE_PATH_SIZE], real[WPE_PATH_MAX];
 
  if (named[0] == '/' ? wpe_path_copy(whole, sizeof whole, named) != 0 : wpe_path_join(whole, sizeof whole, cwd, named) != 0)
   return 0;
@@ -112,7 +112,7 @@ static int holder_has_open(const Holder *h, long pid)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(HOLDER_WHAT);
  WpeReadOutcome o;
- char folder[HOLDER_NAME_ROOM], path[WPE_PATH_SIZE], target[WPE_PATH_SIZE];
+ char folder[WPE_PATH_SIZE], path[WPE_PATH_SIZE], target[WPE_PATH_SIZE];
  struct dirent *e;
  int is = 0;
  DIR *d;
@@ -129,34 +129,27 @@ static int holder_has_open(const Holder *h, long pid)
 /** holder_may_be_his - Is the process @pid the user's or the system's, so that one hidden from us could work here? */
 static int holder_may_be_his(long pid)
 {
- char path[HOLDER_NAME_ROOM];
+ char path[WPE_PATH_SIZE];
  struct stat st;
 
  return WPE_FMT_WHOLE(path, HOLDER_TABLE "/%ld", pid) == WPE_FMT_OK && stat(path, &st) == 0 &&
         (st.st_uid == geteuid() || st.st_uid == 0);
 }
 
-/** holder_runs - Is the process @pid still there and not ended? */
-static int holder_runs(long pid)
-{
- WpeProcid now;
-
- wpe_procid_read(pid, &now);
- return now.state != WPE_PROCID_GONE && now.state != WPE_PROCID_ENDED;
-}
-
-/** holder_works_here - Does the process @pid work in the repository: a git in its files, or a step of one given its folder? */
+/**
+ * holder_works_here - Does the process @pid work in the repository: a git in its files, or a step of one given its folder?
+ * One that has ended has no working folder any more (ENOENT); one we may not look into counts when it is a git.
+ */
 static int holder_works_here(const Holder *h, long pid)
 {
- char path[HOLDER_NAME_ROOM], cwd[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE], cwd[WPE_PATH_SIZE];
  int git = holder_is_git(pid);
 
  if (WPE_FMT_WHOLE(path, HOLDER_TABLE "/%ld/cwd", pid) != WPE_FMT_OK || holder_link(path, cwd) != 0)
-  return git && holder_may_be_his(pid) && holder_runs(pid);
- if (git && (holder_inside(cwd, h->common) || wpe_git_is_repo_of(cwd, h->common) ||
-             holder_words_name(h, pid, "cmdline", "--git-dir", cwd)))
-  return holder_runs(pid);
- return holder_words_name(h, pid, "environ", "GIT_DIR", cwd) && holder_runs(pid);
+  return git && errno != ENOENT && errno != ESRCH && holder_may_be_his(pid);
+ return (git && (holder_inside(cwd, h->common) || wpe_git_is_repo_of(cwd, h->common) ||
+                 holder_words_name(h, pid, "cmdline", "--git-dir", cwd))) ||
+        holder_words_name(h, pid, "environ", "GIT_DIR", cwd);
 }
 
 /** wpe_githolder_look - See we_githolder.h. */

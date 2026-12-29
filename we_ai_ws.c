@@ -13327,6 +13327,27 @@ static void ws_commit_not_begun(void)
  "< \"$L\" | tr -cd '\\0' | wc -c); " \
  "[ \"$H\" -ge \"$W\" ] || xargs -0 " WS_GIT_WORD " diff --quiet \"$C\" -- < \"$L\""
 
+/* The line of ws_commit_begun_index.  The entries of before the commit are read back through an index of the
+   start's own room ($X), never the user's. */
+#define WS_BEGUN_INDEX_FMT \
+ "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && O=$(cat \"$" WS_ROOM_IN_VAR "/head\") && " \
+ "{ [ \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD^)\" = \"$O\" ] || exit 0; } && " \
+ "{ [ -n \"$O\" ] || O=$(" WS_GIT_WORD " hash-object -t tree /dev/null); } && " \
+ "M=\"$" WS_ROOM_OUT_VAR "/made\" && B=\"$" WS_ROOM_OUT_VAR "/behind\" && N=\"$" WS_ROOM_OUT_VAR "/own\" && " \
+ "E=\"$" WS_ROOM_IN_VAR "/entries\" && X=\"$" WS_ROOM_OUT_VAR "/began\" && export O E X && " \
+ "xargs -0 " WS_GIT_WORD " diff-index --cached -z --no-renames --name-only HEAD -- < \"$" WS_ROOM_IN_VAR "/names\" > \"$M\" && " \
+ "{ [ -s \"$M\" ] || exit 0; } && " \
+ "xargs -0 " WS_GIT_WORD " --literal-pathspecs diff-index --cached -z --no-renames --name-only \"$O\" -- < \"$M\" > \"$N\" && " \
+ "if [ -s \"$N\" ]; then " \
+ "{ [ ! -s \"$E\" ] || GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " update-index -z --index-info < \"$E\"; } && " \
+ "xargs -0 -n 1 sh -c '" WS_GIT_WORD " --literal-pathspecs diff-index --cached --quiet \"$O\" -- \"$1\"; " \
+ "case $? in 0) printf \"%%s\\0\" \"$1\"; exit 0;; 1) ;; *) exit 255;; esac; [ -s \"$E\" ] || exit 0; " \
+ WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.now\" && " \
+ "GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.then\" || exit 255; " \
+ "if cmp -s \"$X.now\" \"$X.then\"; then printf \"%%s\\0\" \"$1\"; fi' sh < \"$M\" > \"$B\"; " \
+ "else cp \"$M\" \"$B\"; fi && { [ -s \"$B\" ] || exit 0; } && " \
+ "GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$B\" --pathspec-file-nul 2>&1"
+
 /**
  * ws_commit_begun_index - The commit is made: bring the index after it where the killed editor's git had not.
  * @head: the head before that commit; @paths/@len: what it committed, each ended by a NUL.
@@ -13338,24 +13359,6 @@ static void ws_commit_not_begun(void)
  */
 static void ws_commit_begun_index(const char *head, const char *paths, size_t len)
 {
- static const char follow[] =
-  "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && O=$(cat \"$" WS_ROOM_IN_VAR "/head\") && "
-  "{ [ \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD^)\" = \"$O\" ] || exit 0; } && "
-  "{ [ -n \"$O\" ] || O=$(" WS_GIT_WORD " hash-object -t tree /dev/null); } && "
-  "M=\"$" WS_ROOM_OUT_VAR "/made\" && B=\"$" WS_ROOM_OUT_VAR "/behind\" && N=\"$" WS_ROOM_OUT_VAR "/own\" && "
-  "E=\"$" WS_ROOM_IN_VAR "/entries\" && X=\"$" WS_ROOM_OUT_VAR "/began\" && export O E X && "
-  "xargs -0 " WS_GIT_WORD " diff-index --cached -z --no-renames --name-only HEAD -- < \"$" WS_ROOM_IN_VAR "/names\" > \"$M\" && "
-  "{ [ -s \"$M\" ] || exit 0; } && "
-  "xargs -0 " WS_GIT_WORD " --literal-pathspecs diff-index --cached -z --no-renames --name-only \"$O\" -- < \"$M\" > \"$N\" && "
-  "if [ -s \"$N\" ]; then "
-  "{ [ ! -s \"$E\" ] || GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " update-index -z --index-info < \"$E\"; } && "
-  "xargs -0 -n 1 sh -c '" WS_GIT_WORD " --literal-pathspecs diff-index --cached --quiet \"$O\" -- \"$1\"; "
-  "case $? in 0) printf \"%%s\\0\" \"$1\"; exit 0;; 1) ;; *) exit 255;; esac; [ -s \"$E\" ] || exit 0; "
-  WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.now\" && "
-  "GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.then\" || exit 255; "
-  "if cmp -s \"$X.now\" \"$X.then\"; then printf \"%%s\\0\" \"$1\"; fi' sh < \"$M\" > \"$B\"; "
-  "else cp \"$M\" \"$B\"; fi && { [ -s \"$B\" ] || exit 0; } && "
-  "GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$B\" --pathspec-file-nul 2>&1";
  char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], began[WPE_PATH_SIZE], *entries = NULL;
  WpeReadOutcome o;
  WsRoomInput in[3];
@@ -13378,7 +13381,7 @@ static void ws_commit_begun_index(const char *head, const char *paths, size_t le
  in[1].bytes = paths;
  in[1].len = len;
  /* The form of a commit: it writes git's own folder also where a hook's git would write into a copy. */
- if (ws_quote_whole(q, sizeof q, ck_dir) == 0 && ws_git_fmt(cmd, sizeof cmd, follow, q) == WPE_FMT_OK)
+ if (ws_quote_whole(q, sizeof q, ck_dir) == 0 && ws_git_fmt(cmd, sizeof cmd, WS_BEGUN_INDEX_FMT, q) == WPE_FMT_OK)
   free(ws_git_run_with(WS_GITQ_MARKS, cmd, &rc, WS_GIT_KIND_COMMIT, WPE_CONTAIN_SIGN_NONE, &use));
  free(entries);
  wpe_ai_trace("changeset commit begun index status=%d", rc);

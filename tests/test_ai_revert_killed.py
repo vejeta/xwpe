@@ -16,7 +16,6 @@ import os
 import re
 import select
 import signal
-import subprocess
 
 import pytest
 
@@ -488,8 +487,9 @@ class HisGit:
         editor = d.ws.dir.parent / "his-editor"
         editor.write_text("#!/bin/sh\nread -r x < '%s'\necho 'his commit' > \"$1\"\n" % self.go)
         editor.chmod(0o755)
-        self.run = subprocess.Popen(host_git.argv([*host_git.IDENTITY, "-c", "core.editor=%s" % editor, "commit", "his.txt"]),
-                                    cwd=d.ws.dir, env=host_git.environment(), stdout=subprocess.DEVNULL)
+        words = host_git.argv([*host_git.IDENTITY, "-c", "core.editor=%s" % editor, "commit", "his.txt"])
+        self.run = gui_owner.current().launch(words, host_git.environment(), str(d.ws.dir), str(d.ws.dir.parent),
+                                              "tool", "the user's own commit").proc
         gui_owner.wait_for(self.lock.exists, "the user's git to hold the index", 30)
         self.took = self.lock.stat().st_ino
 
