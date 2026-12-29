@@ -314,6 +314,7 @@ noinst_HEADERS = \
   WeProg.h \
   WeExpArr.h \
   we_debpath.h \
+  we_javasrc.h \
   we_debsess.h \
   we_debreq.h \
   we_debkeys.h \
@@ -1692,6 +1693,13 @@ TESTS += test_rowread tests/check-brk-bounds.sh
 # debugger command by a number of its own; the caps that are not debugger
 # lines are in tests/debug-command.allow, each with its reason.
 TESTS += tests/check-debug-command.sh
+
+# What a Java source says of its classes: we_javasrc.c only, always runs.  A
+# breakpoint is told to jdb by the class javac put its line into.
+check_PROGRAMS += test_javasrc
+TESTS += test_javasrc
+test_javasrc_SOURCES = tests/test_javasrc.c we_javasrc.c we_fmt.c
+test_javasrc_CFLAGS = $(TEST_CFLAGS)
 
 # One writer for each of the debugger's lists: the watch list is written only
 # by e_d_watch_list_*, the breakpoint list only by e_d_brk_list_* and
@@ -3431,6 +3439,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ga68_debug.py \
   tests/test_go_dap.py \
   tests/test_brk_closed_window.py \
+  tests/test_java_packages.py \
   tests/test_pause_unanswered.py \
   tests/test_rust_dap.py \
   tests/test_lldb_exit_words.py \

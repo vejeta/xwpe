@@ -1,0 +1,538 @@
+/* we_javasrc.c -- what a Java source says of the classes javac makes of it.
+ *
+ * One pass over the file's words and marks, past comments, strings and text
+ * blocks.  Every brace is kept with the class it opens, if it opens one, and
+ * a class is named as javac names its .class file (JLS 13.1): a member is
+ * Outer$Name, a class inside a method Outer$1Name, one without a name Outer$1.
+ */
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "we_fmt.h"
+#include "we_javasrc.h"
+#include "we_path.h"
+
+#define JAVA_NAME_MAX   1024        /* a class file's name with its folders */
+#define JAVA_WORD_MAX   256
+#define JAVA_SIZE_MAX   (32 << 20)  /* no source is larger */
+#define JAVA_FIRST_ROOM 16
+#define JAVA_TEXT_MARK  "\"\"\""    /* opens and closes a text block */
+#define JAVA_NO_CLASS   (-1)
+#define JAVA_PACKAGE_SEP '.'
+#define JAVA_DIR_SEP     '/'
+
+/* One class of the file. */
+typedef struct {
+	char *name;                 /* "Main$Inner" */
+	char *simple;               /* "Inner", "" for one without a name */
+	int in;                     /* the class it is written in, or JAVA_NO_CLASS */
+	int member;                 /* 1: declared right in it, not in a method */
+	int first, last;            /* its lines */
+} JavaClass;
+
+/* An open brace or parenthesis. */
+typedef struct {
+	char mark;                  /* '{' or '(' */
+	int cls;                    /* the class whose body it opens, or JAVA_NO_CLASS */
+	int constants;              /* 1: the constants of an enum are being read */
+	int made;                   /* 1: the parenthesis of a "new X(" */
+} JavaOpen;
+
+struct WpeJavaSource {
+	char package[JAVA_NAME_MAX];
+	JavaClass *cls;
+	int n, room;
+};
+
+typedef struct {
+	WpeJavaSource *s;
+	const char *at, *end;
+	int line;
+	JavaOpen *open;
+	int nopen, room;
+	/* what the words before say of the next brace */
+	char name[JAVA_WORD_MAX];   /* the class just declared, "" for none */
+	int name_line, name_depth, name_enum;
+	int declares;               /* 1: the next word is a class's name */
+	int declares_enum;
+	int making;                 /* 1: after "new", before its parenthesis */
+	int angles;                 /* the open "<" of what is made */
+	int made;                   /* 1: right after the parenthesis of a "new" */
+	int dot;                   /* 1: right after a dot */
+	int failed;                 /* out of memory */
+} JavaScan;
+
+/**
+ * java_room - Make room for one more element in a list that grows.
+ * @list: the list; @n: its elements; @room: what it has room for; @size: one's.
+ * Return: 1, or 0 out of memory (the list stays as it is).
+ */
+static int java_room(void **list, int n, int *room, size_t size)
+{
+	int more = *room ? *room * 2 : JAVA_FIRST_ROOM;
+	void *grown;
+
+	if (n < *room)
+		return 1;
+	if (*room > INT_MAX / 2)
+		return 0;
+	grown = realloc(*list, (size_t)more * size);
+	if (!grown)
+		return 0;
+	*list = grown;
+	*room = more;
+	return 1;
+}
+
+/** java_starts - Do the bytes to be read start with @mark? */
+static int java_starts(const JavaScan *j, const char *mark)
+{
+	size_t len = strlen(mark);
+
+	return (size_t)(j->end - j->at) >= len && !memcmp(j->at, mark, len);
+}
+
+/** java_skip_to - Pass everything up to and with @mark; @escapes: a backslash
+ * takes the byte after it along. */
+static void java_skip_to(JavaScan *j, const char *mark, int escapes)
+{
+	while (j->at < j->end && !java_starts(j, mark)) {
+		if (escapes && *j->at == '\\' && j->at + 1 < j->end)
+			j->at++;
+		if (*j->at == '\n')
+			j->line++;
+		j->at++;
+	}
+	if (j->at < j->end)
+		j->at += strlen(mark);
+}
+
+/**
+ * java_skip_dead - Pass what holds no word and no mark: a blank, a comment, a
+ * string, a text block, a character.
+ * Return: 1 when something was passed.
+ */
+static int java_skip_dead(JavaScan *j)
+{
+	if (isspace((unsigned char)*j->at)) {
+		if (*j->at++ == '\n')
+			j->line++;
+		return 1;
+	}
+	if (java_starts(j, "//")) {
+		while (j->at < j->end && *j->at != '\n')
+			j->at++;
+		return 1;
+	}
+	if (java_starts(j, "/*")) {
+		j->at += strlen("/*");
+		java_skip_to(j, "*/", 0);
+		return 1;
+	}
+	if (java_starts(j, JAVA_TEXT_MARK)) {
+		j->at += strlen(JAVA_TEXT_MARK);
+		java_skip_to(j, JAVA_TEXT_MARK, 1);
+		return 1;
+	}
+	if (*j->at == '"' || *j->at == '\'') {
+		const char mark[2] = { *j->at++, '\0' };
+
+		java_skip_to(j, mark, 1);
+		return 1;
+	}
+	return 0;
+}
+
+/** java_word_byte - May @c be part of a name? */
+static int java_word_byte(char c)
+{
+	unsigned char u = (unsigned char)c;
+
+	return isalnum(u) || u == '_' || u == '$' || u >= 0x80;
+}
+
+/** java_word - Read the name that starts here, cut to what fits @out. */
+static void java_word(JavaScan *j, char *out, size_t n)
+{
+	size_t len = 0;
+
+	for (; j->at < j->end && java_word_byte(*j->at); j->at++)
+		if (len + 1 < n)
+			out[len++] = *j->at;
+	out[len] = '\0';
+}
+
+/** java_class_open - The class whose body the reader is in, or JAVA_NO_CLASS;
+ * @right_in: receives 1 when no method's brace lies between. */
+static int java_class_open(const JavaScan *j, int *right_in)
+{
+	int i;
+
+	for (i = j->nopen - 1; i >= 0 && j->open[i].cls == JAVA_NO_CLASS; i--)
+		;
+	*right_in = (i == j->nopen - 1);
+	if (i < 0)
+		return JAVA_NO_CLASS;
+	return j->open[i].cls;
+}
+
+/** java_same_before - How many classes of the simple name @simple the class
+ * @in holds already, not right in it but in its methods. */
+static int java_same_before(const WpeJavaSource *s, int in, const char *simple)
+{
+	int i, same = 0;
+
+	for (i = 0; i < s->n; i++)
+		if (s->cls[i].in == in && !s->cls[i].member &&
+		    !strcmp(s->cls[i].simple, simple))
+			same++;
+	return same;
+}
+
+/** java_class_name - The name javac gives the class @simple written in @in. */
+static WPE_FMT_MUST_READ int java_class_name(const WpeJavaSource *s, int in, int member,
+                                             const char *simple, char *out, size_t n)
+{
+	if (in == JAVA_NO_CLASS)
+		return wpe_fmt_whole(out, n, "%s", simple);
+	if (member)
+		return wpe_fmt_whole(out, n, "%s$%s", s->cls[in].name, simple);
+	return wpe_fmt_whole(out, n, "%s$%d%s", s->cls[in].name,
+	                     java_same_before(s, in, simple) + 1, simple);
+}
+
+/**
+ * java_class_add - Note the class whose body opens here.
+ * @simple: its name, "" for none; @first: its first line.
+ * Return: its index, or JAVA_NO_CLASS out of memory.
+ */
+static int java_class_add(JavaScan *j, const char *simple, int first)
+{
+	WpeJavaSource *s = j->s;
+	char name[JAVA_NAME_MAX];
+	int right_in, in = java_class_open(j, &right_in);
+	JavaClass c = { NULL, NULL, in, right_in && simple[0], first, INT_MAX };
+
+	if (java_class_name(s, in, c.member, simple, name, sizeof name) != WPE_FMT_OK ||
+	    !java_room((void **)&s->cls, s->n, &s->room, sizeof *s->cls))
+		return JAVA_NO_CLASS;
+	c.name = strdup(name);
+	c.simple = strdup(simple);
+	if (!c.name || !c.simple) {
+		free(c.name);
+		free(c.simple);
+		j->failed = 1;
+		return JAVA_NO_CLASS;
+	}
+	s->cls[s->n] = c;
+	return s->n++;
+}
+
+/** java_in_constants - Is the reader among the constants of an enum, where a
+ * brace opens the body of one? */
+static int java_in_constants(const JavaScan *j)
+{
+	return j->nopen > 0 && j->open[j->nopen - 1].constants;
+}
+
+/** java_open - A brace or a parenthesis opens. */
+static void java_open(JavaScan *j, char mark)
+{
+	JavaOpen o = { mark, JAVA_NO_CLASS, 0, 0 };
+
+	if (mark == '(')
+		o.made = j->making;
+	else if (j->name[0] && j->nopen == j->name_depth) {
+		o.cls = java_class_add(j, j->name, j->name_line);
+		o.constants = j->name_enum;
+		j->name[0] = '\0';
+	}
+	else if (j->made || java_in_constants(j))
+		/* the line that opens it is the statement's that makes it */
+		o.cls = java_class_add(j, "", j->line + 1);
+	if (!java_room((void **)&j->open, j->nopen, &j->room, sizeof *j->open)) {
+		j->failed = 1;
+		return;
+	}
+	j->open[j->nopen++] = o;
+}
+
+/** java_close - A brace or a parenthesis closes. */
+static void java_close(JavaScan *j)
+{
+	JavaOpen *o;
+
+	if (j->nopen == 0)
+		return;
+	o = &j->open[--j->nopen];
+	if (o->cls != JAVA_NO_CLASS)
+		j->s->cls[o->cls].last = j->line;
+	j->made = o->made;
+}
+
+/** java_package - Read the name after "package", to its semicolon. */
+static void java_package(JavaScan *j)
+{
+	char word[JAVA_WORD_MAX];
+	WpeFmtText t;
+	int part = 1;               /* 1: a name comes next, 0: a dot or the end */
+
+	wpe_fmt_begin_whole(&t, j->s->package, sizeof j->s->package);
+	while (j->at < j->end && *j->at != ';') {
+		if (java_skip_dead(j))
+			continue;
+		if (!part && *j->at == JAVA_PACKAGE_SEP) {
+			wpe_fmt_add(&t, "%c", *j->at++);
+			part = 1;
+			continue;
+		}
+		if (!part || !java_word_byte(*j->at))
+			break;
+		part = 0;
+		java_word(j, word, sizeof word);
+		wpe_fmt_add(&t, "%s", word);
+	}
+	if (wpe_fmt_end(&t, NULL) != WPE_FMT_OK || j->at == j->end || *j->at != ';')
+		j->s->package[0] = '\0';
+}
+
+/** java_declares - Does @word declare a class whose name comes next? */
+static int java_declares(const char *word)
+{
+	return !strcmp(word, "class") || !strcmp(word, "interface") ||
+	       !strcmp(word, "enum") || !strcmp(word, "record");
+}
+
+/** java_take_word - One word of the source. */
+static void java_take_word(JavaScan *j)
+{
+	char word[JAVA_WORD_MAX];
+	int after_dot = j->dot;
+
+	java_word(j, word, sizeof word);
+	j->dot = 0;
+	j->made = 0;
+	if (j->declares) {
+		memcpy(j->name, word, sizeof j->name);
+		j->name_line = j->line;
+		j->name_depth = j->nopen;
+		j->name_enum = j->declares_enum;
+		j->declares = 0;
+		return;
+	}
+	if (after_dot && strcmp(word, "new"))
+		return;
+	if (!strcmp(word, "package") && j->nopen == 0 && j->s->n == 0)
+		java_package(j);
+	else if (!strcmp(word, "new")) {
+		j->making = 1;
+		j->angles = 0;
+	}
+	else if (java_declares(word)) {
+		j->declares = 1;
+		j->declares_enum = !strcmp(word, "enum");
+	}
+}
+
+/** java_making - Follow what is made after "new" over the mark @c: its type's
+ * "<...>" is passed whole, an array or the end of a statement makes no class. */
+static void java_making(JavaScan *j, char c)
+{
+	if (c == '<')
+		j->angles++;
+	if (c == '>')
+		j->angles--;
+	if (c == '(' || c == '{' || c == ';' || c == ')' || (c == '[' && j->angles == 0))
+		j->making = 0;
+}
+
+/** java_take_mark - One mark of the source. */
+static void java_take_mark(JavaScan *j)
+{
+	char c = *j->at++;
+
+	j->dot = (c == '.');
+	j->declares = 0;            /* "record(" and "record =" declare nothing */
+	if (c == '{' || c == '(')
+		java_open(j, c);
+	if (c == ';' && java_in_constants(j))
+		j->open[j->nopen - 1].constants = 0;
+	java_making(j, c);
+	j->made = 0;
+	if (c == '}' || c == ')')
+		java_close(j);
+}
+
+WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len)
+{
+	JavaScan j;
+
+	memset(&j, 0, sizeof j);
+	j.s = calloc(1, sizeof *j.s);
+	if (!j.s)
+		return NULL;
+	j.at = text;
+	j.end = text + len;
+	j.line = 1;
+	while (j.at < j.end && !j.failed) {
+		if (java_skip_dead(&j))
+			continue;
+		if (java_word_byte(*j.at))
+			java_take_word(&j);
+		else
+			java_take_mark(&j);
+	}
+	free(j.open);
+	return j.s;
+}
+
+/** java_read_whole - Read @len bytes of @fd; what the file lost since is left
+ * out.  Return: how many were read. */
+static size_t java_read_whole(int fd, char *text, size_t len)
+{
+	size_t done = 0;
+	ssize_t got;
+
+	while (done < len) {
+		got = read(fd, text + done, len - done);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0)
+			break;
+		done += (size_t)got;
+	}
+	return done;
+}
+
+WpeJavaSource *wpe_javasrc_read(const char *path)
+{
+	WpeJavaSource *s = NULL;
+	struct stat st;
+	char *text;
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+
+	if (fd < 0)
+		return NULL;
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= JAVA_SIZE_MAX &&
+	    (text = malloc((size_t)st.st_size + 1)) != NULL) {
+		s = wpe_javasrc_of_text(text, java_read_whole(fd, text, (size_t)st.st_size));
+		free(text);
+	}
+	close(fd);
+	return s;
+}
+
+void wpe_javasrc_free(WpeJavaSource *s)
+{
+	int i;
+
+	if (!s)
+		return;
+	for (i = 0; i < s->n; i++) {
+		free(s->cls[i].name);
+		free(s->cls[i].simple);
+	}
+	free(s->cls);
+	free(s);
+}
+
+const char *wpe_javasrc_package(const WpeJavaSource *s)
+{
+	return s->package;
+}
+
+const char *wpe_javasrc_class_at(const WpeJavaSource *s, int line)
+{
+	const char *name = NULL;
+	int i;
+
+	/* A class stands before those written in it: the last that holds the
+	   line is the innermost. */
+	for (i = 0; i < s->n; i++)
+		if (s->cls[i].first <= line && line <= s->cls[i].last)
+			name = s->cls[i].name;
+	return name;
+}
+
+int wpe_javasrc_declares(const WpeJavaSource *s, const char *name)
+{
+	int i;
+
+	for (i = 0; i < s->n; i++)
+		if (!strcmp(s->cls[i].name, name))
+			return 1;
+	return 0;
+}
+
+int wpe_javasrc_root(const char *dir, const char *package, char *out, size_t n)
+{
+	size_t d = strlen(dir), p = strlen(package);
+
+	while (d > 1 && dir[d - 1] == JAVA_DIR_SEP)
+		d--;
+	if (p == 0 || p >= d || dir[d - p - 1] != JAVA_DIR_SEP) {
+		out[0] = '\0';
+		return -1;
+	}
+	d -= p;
+	while (p > 0) {
+		p--;
+		if (dir[d + p] != (package[p] == JAVA_PACKAGE_SEP ? JAVA_DIR_SEP : package[p])) {
+			out[0] = '\0';
+			return -1;
+		}
+	}
+	while (d > 1 && dir[d - 1] == JAVA_DIR_SEP)
+		d--;
+	if (wpe_fmt_whole(out, n, "%.*s", (int)d, dir) == WPE_FMT_OK)
+		return 0;
+	return -1;
+}
+
+/** java_option_is - Is the word of @len bytes at @word one of @names?
+ * Return: its bytes up to its value: @len, or fewer for "--name=value"; 0
+ * when it is none. */
+static size_t java_option_is(const char *word, size_t len, const char *const *names)
+{
+	size_t own;
+
+	for (; *names; names++) {
+		own = strlen(*names);
+		if (own > len || memcmp(*names, word, own))
+			continue;
+		if (own == len)
+			return len;
+		if (!strncmp(*names, "--", 2) && word[own] == '=')
+			return own + 1;
+	}
+	return 0;
+}
+
+int wpe_javasrc_option(const char *options, const char *const *names, char *out,
+                       size_t n)
+{
+	int found = 0, next = 0;
+	size_t len, own;
+
+	out[0] = '\0';
+	while (options && *options) {
+		options += strspn(options, " ");
+		len = strcspn(options, " ");
+		own = 0;
+		if (!next)
+			own = java_option_is(options, len, names);
+		if (len > 0 && (next || (own && own < len)))
+			found = wpe_fmt_whole(out, n, "%.*s", (int)(len - own),
+			                      options + own) == WPE_FMT_OK;
+		next = (own && own == len);
+		options += len;
+	}
+	return found;
+}
