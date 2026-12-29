@@ -30,6 +30,7 @@
 #include "we_child.h"     /* wpe_child_process_exists: is the editor that left a side file gone */
 #include "we_testseam.h"  /* a test may refuse the Nth dialog's box */
 #include "we_winkind.h"   /* e_window_file_name: the file a window shows */
+#include "we_read.h"      /* wpe_read_real_name: where a project really is */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -187,6 +188,11 @@ static char *e_opt_user_file;
 #define E_OPT_PROJECT_REFUSED_FMT \
  "./xwperc names the project\n%s\nwhich is outside this folder.\nIt was not opened.\n" \
  "If you trust it, open it with Project > Open Project."
+
+/* And when nobody can tell where it is, because its folder does not answer. */
+#define E_OPT_PROJECT_SILENT_FMT \
+ "./xwperc names the project\n%s\nwhose folder is not answering.\nIt was not opened.\n" \
+ "When the folder answers again, open it with Project > Open Project."
 
 /* What the box says when the start folder's xwperc is a link and the options
    were not written through it. */
@@ -3460,6 +3466,7 @@ static void e_opt_note_named(const char *section, const char *option, const char
 /* The Project a start-folder xwperc named that lies outside that folder, kept
    for the sentence the editor says once it can; NULL when none. */
 static char *e_opt_refused_project;
+static int e_opt_refused_silent;           /* its folder did not answer: where it lies is not known */
 
 /**
  * e_opt_path_under - Is a resolved path the folder or inside it?
@@ -3487,9 +3494,9 @@ static int e_opt_real_or_parent(const char *path, char *out, size_t n)
  struct stat st;
  size_t len;
 
- if (realpath(path, real) != NULL)
+ if (wpe_read_real_name(path, real) != NULL)
   return wpe_path_copy(out, n, real);
- if (lstat(path, &st) == 0) return -1;
+ if (errno == ETIMEDOUT || lstat(path, &st) == 0) return -1;
  slash = strrchr(path, DIRC);
  if (slash == NULL) return -1;
  len = slash == path ? 1 : (size_t)(slash - path);
@@ -3511,7 +3518,7 @@ static int e_opt_project_inside(const char *value)
 {
  char root[WPE_PATH_SIZE], joined[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
 
- if (e_opt_folder_dir == NULL || realpath(e_opt_folder_dir, root) == NULL) return 0;
+ if (e_opt_folder_dir == NULL || wpe_read_real_name(e_opt_folder_dir, root) == NULL) return 0;
  if (value[0] == DIRC)
  {
   if (wpe_path_copy(joined, sizeof joined, value) != 0) return 0;
@@ -3540,7 +3547,9 @@ static int e_opt_project_refused(const char *section, const char *option, const 
  if (mode != E_OPT_READ_SHARED) return 0;
  if (!e_opt_section_is(section, OPT_SECTION_PROGRAMMING)) return 0;
  if (WpeStrccmp("Project", option) != 0 || value[0] == '\0') return 0;
+ errno = 0;
  if (e_opt_project_inside(value)) return 0;
+ e_opt_refused_silent = (errno == ETIMEDOUT);
  if (e_opt_refused_project) FREE(e_opt_refused_project);
  e_opt_refused_project = WpeStrdup(value);
  return 1;
@@ -3556,15 +3565,15 @@ static int e_opt_project_refused(const char *section, const char *option, const 
 static void e_opt_say_project_refused(ECNT *cn)
 {
  char *text;
- size_t size;
 
  if (!e_opt_refused_project || !cn || !cn->fb) return;
- size = strlen(e_opt_refused_project) + strlen(E_OPT_PROJECT_REFUSED_FMT) + 1;
- text = MALLOC(size);
+ if (e_opt_refused_silent)
+  text = wpe_fmt_dup(E_OPT_PROJECT_SILENT_FMT, e_opt_refused_project);
+ else
+  text = wpe_fmt_dup(E_OPT_PROJECT_REFUSED_FMT, e_opt_refused_project);
  if (!text) return;
- snprintf(text, size, E_OPT_PROJECT_REFUSED_FMT, e_opt_refused_project);
  e_message(0, text, cn->f[0]);
- FREE(text);
+ free(text);
  FREE(e_opt_refused_project);
  e_opt_refused_project = NULL;
 }

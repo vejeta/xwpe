@@ -294,6 +294,11 @@ Bugs fixed in 1.6.x:
   Grep passes a single file mounted from such a mount, where it hung, and a
   folder mounted anew is listed again however often the old one was asked.
   Rows: tests/test_dead_mount.py, tests/test_far_walks.py.
+* Starting xwpe with a file on a network mount that stopped answering, or in a
+  folder whose xwperc names a project there, showed an empty screen that took
+  no key.  The editor now comes up after about two seconds, says that the
+  folder is not answering, and works on.  Opening a file or a project there
+  says the same.  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:

@@ -231,13 +231,18 @@ char *wpe_path_join_dup(const char *dir, const char *name)
  *
  * Lets the user look for the real cause: "not found" means a typo, anything
  * else (a folder closed to reading, a loop of links) is the system's own
- * words, so nobody searches for a typo that is not there.
- * Return: "not found" for ENOENT, else strerror(@err).
+ * words, so nobody searches for a typo that is not there.  A folder nobody
+ * answered for in time (a dead network mount) is called that: the system's
+ * words for it speak of a connection he never made.
+ * Return: "not found" for ENOENT, "the folder is not answering" for ETIMEDOUT,
+ * else strerror(@err).
  */
 const char *wpe_path_refused_reason(int err)
 {
  if (err == ENOENT)
   return "not found";
+ if (err == ETIMEDOUT)
+  return "the folder is not answering";
  return strerror(err);
 }
 

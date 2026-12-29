@@ -256,6 +256,15 @@ int wpe_read_mount_silent(const char *path);
  */
 int wpe_read_path_silent(const char *path);
 
+/** wpe_read_real_name - @path without links, "." and "..", into @out, as realpath.
+ *
+ * What the user gets: a file of his is known by its real place, and one behind
+ * a mount that does not answer is refused (errno ETIMEDOUT), where realpath
+ * would sleep in the kernel.
+ * Return: @out, or NULL with errno set.
+ */
+char *wpe_read_real_name(const char *path, char out[WPE_PATH_SIZE]);
+
 /** wpe_read_file_silent - Is @path a link into a mount that does not answer, or
  * a single file mounted from one (a container's)?  Any other file costs two calls.
  *

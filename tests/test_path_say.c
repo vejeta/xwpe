@@ -70,6 +70,7 @@ static void refused_sentences(void)
 	chk_eq("a folder", b, "Cannot open folder /w/closed: Permission denied.");
 	chk_eq("the reason of a missing name", wpe_path_refused_reason(ENOENT), "not found");
 	chk_eq("the reason of another", wpe_path_refused_reason(EACCES), "Permission denied");
+	chk_eq("the reason of a dead mount", wpe_path_refused_reason(ETIMEDOUT), "the folder is not answering");
 	/* the first letter is raised for ASCII a to z only */
 	wpe_path_say_refused(b, sizeof b, "\xc3\xa9" "x", "/x/a", ENOENT);
 	chk_eq("a byte above 127 is left alone", b, "\xc3\xa9" "x not found: /x/a.");
