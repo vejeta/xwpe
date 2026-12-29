@@ -246,7 +246,7 @@ PY_BLOCKS_THE_SIGNAL = (
     "n = 1\n"                                                        # 5
     "signal.pthread_sigmask(signal.SIG_UNBLOCK, U)\n"                # 6
     "print('R' + 'DY', flush=True)\n"
-    "time.sleep(3600)\n"
+    "input()\n"
 )
 
 
