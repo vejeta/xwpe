@@ -17,8 +17,9 @@ import host_git
 from build_config import requires
 from contain_support import read_text
 from host_tools import needs
-from test_ai_contain_host_git_held import (SEED, Session, _pane, home,   # noqa: F401 (home is a fixture)
+from test_ai_contain_host_git_held import (SEED, WAIT_S, Session, _pane, home,   # noqa: F401 (home is a fixture)
                                            sh)
+from wpe_driver import wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -209,3 +210,46 @@ def test_a_bare_repository_of_the_session_is_asked_about_and_changed(tmp_path, h
     out, ws, _ = _asked(tmp_path, home, engine, "git -C bare.git config user.name New", YES, before)
     assert "act=0" in out, out
     assert sh("git -C bare.git config --get user.name", ws).strip() == "New"
+
+
+BOX_TITLE = "Change this repository"
+ADD = "git remote add up ../up.git"
+
+
+def _screen(s):
+    return "\n".join(s.display())
+
+
+def _box(run, s, count=1):
+    """Wait for the box of the @count-th question to take keys; its screen."""
+    assert wait_until(s, lambda: run.trace().count("box git-settings-box settled") >= count, WAIT_S,
+                      what="the settings box"), _screen(s) + run.trace()[-900:]
+    s._drain(1.2)
+    return _screen(s)
+
+
+def _asking(tmp_path, home, plant, **kw):
+    """A session of the stand-in command whose plant will ask; not yet started."""
+    run = Session(tmp_path, home, before=REMOTE, plant=plant, **kw)
+    return run, run.ws / ".git" / "config"
+
+
+def _done(run, s):
+    """The plant is over: its output."""
+    assert wait_until(s, lambda: (run.ws / "engine.up").exists(), WAIT_S, what="the plant's end"), _screen(s)
+    s._drain(0.8)
+    return read_text(run.ws / "plant.out")
+
+
+def test_yes_in_the_box_writes_the_settings_once(tmp_path, home):
+    run, config = _asking(tmp_path, home, ADD + "; echo act=$?; git remote")
+    with run.editor() as s:
+        run.ask(s)
+        box = _box(run, s)
+        assert BOX_TITLE in box and "| " + ADD in box and "y once  n / Esc no" in box, box
+        assert str(run.ws) in box and '"up"' not in config.read_text(), box
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=0" in out and "up" in out.split(), out
+    assert config.read_text().count('[remote "up"]') == 1
