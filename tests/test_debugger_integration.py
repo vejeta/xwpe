@@ -15853,6 +15853,52 @@ def test_pdb_interrupt_that_meets_its_prompt_is_taken_back(tmp_path):
             "(mark on %s):\n%s" % (_mark_line(w), _screen(w))
 
 
+# The editor asks again when pdb is slow to answer, and the second signal comes
+# while pdb writes its words about the first.
+PDB_SECOND_SIGNAL = ("import os, pdb, signal\n"
+                     "real = pdb.Pdb.message\n"
+                     "def message(self, text, *a, **k):\n"
+                     "    if '--KeyboardInterrupt--' in str(text) and not os.path.exists('second'):\n"
+                     "        open('second', 'w').close()\n"
+                     "        signal.raise_signal(signal.SIGURG)\n"
+                     "    return real(self, text, *a, **k)\n"
+                     "pdb.Pdb.message = message\n")
+
+
+# @scenario SC-debug-07
+@pytest.mark.parametrize("asked", ["pause", "breakpoint"])
+def test_a_second_interrupt_at_pdbs_prompt_leaves_the_script_stopped(tmp_path, asked):
+    """The script stops by itself as Pause is pressed, or as a breakpoint is
+    set, and two signals meet pdb's prompt: the script stays on its line,
+    nothing false is said, no traceback shows, and F8 goes to the next line."""
+    _need("python3")
+    fifo = str(tmp_path / GDB_FIFO_NAME)
+    os.mkfifo(fifo)
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(PDB_SECOND_SIGNAL)
+    env = _pdb_stub_env("", extra={"XWPE_STUB_HOLD_SIGINT": "1",
+                                   "PYTHONPATH": str(tmp_path / "patch")})
+    with WpeSession(str(tmp_path), PDB_FIFO_PROG, filename="p.py",
+                    wait=1.5, env_extra=env) as w:
+        _go_to_line(w, PDB_FIFO_STOP_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        _stop_on_a_breakpoint_at(w, PDB_FIFO_OPEN_LINE, START_TIMEOUT_S)
+        w.key(CTRL_G, "r", delay=0.5)
+        _go_to_line(w, PDB_FIFO_TOGGLE_LINE)
+        w.key(CTRL_G, "i" if asked == "pause" else "b", delay=0.4)
+        assert _wait_for(w, lambda: PDB_INTERRUPT_HELD in _pdb_stub_log(tmp_path),
+                         STEP_TIMEOUT_S), _screen(w)
+        _fifo_let_open_return(w, fifo)
+        assert _wait_for(w, lambda: (tmp_path / "second").exists()
+                         and _mark_line(w) == PDB_FIFO_STOP_LINE, LIVE_STOP_TIMEOUT_S), _screen(w)
+        w._drain(NOTHING_MORE_S)
+        assert _mark_line(w) == PDB_FIFO_STOP_LINE, _screen(w)
+        assert OWN_SIGINT_WORDS not in _bottom_row(w), _screen(w)
+        assert "KeyboardInterrupt" not in _screen(w), _screen(w)
+        w.key(F8, delay=0.5)
+        assert _wait_for(w, lambda: _mark_line(w) == PDB_FIFO_TOGGLE_LINE, STEP_TIMEOUT_S), _screen(w)
+
+
 # @scenario SC-debug-07
 def test_pdb_interrupt_that_takes_the_settle_command_is_taken_back(tmp_path):
     """The interrupt a breakpoint change sent reaches pdb only once it has
