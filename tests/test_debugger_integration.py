@@ -10807,10 +10807,9 @@ def test_a_script_function_named_like_pdbs_handler_stays_in_the_stack_window(
                 % (PY_OWN_HANDLER_NAME_ROWS, _screen(w))
 
 
-# A script that handles SIGINT itself: the interrupt reaches its handler, not
-# pdb, so the script goes on and the pause is only its next stop.  pdb puts
-# its own handler in while it continues and takes it out at the stop, so the
-# script installs its handler after the run has begun.
+# A script that handles SIGINT itself is paused all the same, and its handler is
+# not run.  pdb puts its own handler in while it continues and takes it out at
+# the stop, so the script installs its handler after the run has begun.
 PY_OWN_HANDLER_PROG = (
     "import signal, time\n"
     "got = []\n"
@@ -10825,15 +10824,14 @@ PY_OWN_HANDLER_PROG = program_gate.sleeping_program(
     PY_OWN_HANDLER_PROG, "the script installs its handler after the run has "
     "begun and the interrupt lands in its sleep: the sleep is the subject")
 PY_OWN_HANDLER_FIRST_LINE = 3    # print('ready')
-PY_OWN_HANDLER_NEXT_LINE = 8      # x = 1, the next breakpoint
+PY_OWN_HANDLER_NEXT_LINE = 8      # x = 1, reached only when its handler ran
+PY_OWN_HANDLER_LOOP_LINES = (6, 7)
 
 
 # @scenario SC-debug-45
-def test_pause_under_pdb_with_the_scripts_own_sigint_handler_waits_for_the_next_stop(
-        tmp_path):
-    """The script handles SIGINT itself, so the interrupt does not stop it:
-    the pause becomes the next stop, the breakpoint on line 8, and the
-    status row says that the interrupt did not stop the program."""
+def test_pause_under_pdb_stops_a_script_with_its_own_sigint_handler(tmp_path):
+    """The script handles SIGINT itself: Pause stops it in its loop, and its
+    handler, which would let it go on to the breakpoint on line 8, is not run."""
     _need("python3")
     with WpeSession(str(tmp_path), PY_OWN_HANDLER_PROG, filename="p.py",
                     wait=1.5) as w:
@@ -10852,14 +10850,10 @@ def test_pause_under_pdb_with_the_scripts_own_sigint_handler_waits_for_the_next_
             "the program should run:\n%s" % _screen(w)
         w._drain(PAUSE_SETTLE_S)
         w.key(*CTRL_G_I, delay=0.5)
-        assert _wait_for(w, lambda: _mark_line(w) == PY_OWN_HANDLER_NEXT_LINE,
-                         PAUSE_TIMEOUT_S), \
-            "the script should go on to line %d (mark on %s):\n%s" \
-            % (PY_OWN_HANDLER_NEXT_LINE, _mark_line(w), _screen(w))
-        assert _wait_for(w, lambda: "did not stop the program"
-                         in _bottom_row(w), PAUSE_TIMEOUT_S), \
-            "the status row should say the interrupt missed:\n%s" \
-            % _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) in PY_OWN_HANDLER_LOOP_LINES
+                         and "Paused" in _bottom_row(w), PAUSE_TIMEOUT_S), \
+            "the script should be paused in its loop (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
 
 
 # @scenario SC-debug-45
@@ -13372,26 +13366,48 @@ PY_OWN_SIGINT_WORDS_PROG = PY_OWN_SIGINT_PROG_FMT % (
 PY_OWN_SIGINT_START_LINE = 4      # n = 0
 PY_OWN_SIGINT_TOGGLE_LINE = 8     # n += 1, marked while it sleeps
 PY_OWN_SIGINT_STOP_LINE = 9       # m = n, armed: the next stop
-OWN_SIGINT_WORDS = "handles Ctrl-C itself"
+OWN_SIGINT_WORDS = "handles SIGURG itself"
+OWN_SIGURG = ("signal.SIGINT", "signal.SIGURG")      # the signal the editor sends pdb
 
 
 # @scenario SC-debug-07
-def test_pdb_falls_back_to_the_next_stop_when_the_program_handles_sigint(
+def test_pdb_falls_back_to_the_next_stop_when_the_program_handles_sigurg(
         tmp_path):
-    """A script with its own SIGINT handler is not stopped by the interrupt:
+    """A script with its own SIGURG handler is not stopped by the interrupt:
     the breakpoint set while it runs is applied at its next stop, and the
     status row says why it did not take effect at once."""
-    _pdb_own_sigint_falls_back(tmp_path, PY_OWN_SIGINT_PROG)
+    _pdb_own_sigint_falls_back(tmp_path, PY_OWN_SIGINT_PROG.replace(*OWN_SIGURG))
 
 
 # @scenario SC-debug-07
 def test_pdb_own_handler_that_names_keyboardinterrupt_is_still_told(
         tmp_path):
-    """The script's own SIGINT handler prints "KeyboardInterrupt", the word
+    """The script's own SIGURG handler prints "KeyboardInterrupt", the word
     pdb's answer to an interrupt at its prompt holds.  What the script
     printed is not pdb's answer: the status row still says the script
-    handles Ctrl-C itself, and the change still waits for its next stop."""
-    _pdb_own_sigint_falls_back(tmp_path, PY_OWN_SIGINT_WORDS_PROG)
+    handles the signal itself, and the change still waits for its next stop."""
+    _pdb_own_sigint_falls_back(tmp_path, PY_OWN_SIGINT_WORDS_PROG.replace(*OWN_SIGURG))
+
+
+# @scenario SC-debug-07
+def test_pdb_takes_a_breakpoint_at_once_when_the_program_handles_sigint(tmp_path):
+    """A script with its own Ctrl-C handler: the breakpoint set while it runs
+    stops it at that very pass, and its handler is not run."""
+    _need("python3")
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(PY_OWN_SIGINT_PROG, "py"), filename="p.py",
+                    wait=1.5) as w:
+        _stop_on_a_breakpoint_at(w, PY_OWN_SIGINT_START_LINE, START_TIMEOUT_S)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: gate.has_arrived(1), LIVE_STOP_TIMEOUT_S), _screen(w)
+        _go_to_line(w, PY_OWN_SIGINT_TOGGLE_LINE)
+        w.key(CTRL_G, "b", delay=0.6)
+        _assert_solid(w, PY_OWN_SIGINT_TOGGLE_LINE, "while the script runs")
+        gate.open(1)
+        assert _wait_for(w, lambda: _mark_line(w) == PY_OWN_SIGINT_TOGGLE_LINE
+                         and OWN_SIGINT_WORDS not in _bottom_row(w)
+                         and "own handler" not in _screen(w).replace("print('own handler", ""),
+                         LIVE_STOP_TIMEOUT_S), _screen(w)
 
 
 def _pdb_own_sigint_falls_back(tmp_path, prog):
