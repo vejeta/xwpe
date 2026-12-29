@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if os.path.dirname(HERE) not in sys.path:
     sys.path.insert(0, os.path.dirname(HERE))
 
-from edit_model import model, option_row  # noqa: E402
+from edit_model import blocks, model, option_row  # noqa: E402
 
 BUDGET_ENV = "EDIT_MODEL_BUDGET"
 # The short gate: the first row of each key style, two walks each.
@@ -75,12 +75,14 @@ WEIGHTS = {
     "comment_toggle": 2, "comment_add": 1, "comment_remove": 1,
     "move_line_up": 2, "move_line_down": 2,
     "duplicate_line": 1, "duplicate_line_up": 1, "unindent": 1,
+    "change_case": 1, "goto_line": 1, "matching_bracket": 1, "select_word": 1,
     ROWS_BLOCK: 4,
 }
 # Without these the weights draw the walks a seed gave before they were added:
 # a row that names a step of such a walk asks for those.
 HELP_AND_WINDOW_KEYS = ("help_strip", "window_top", "window_bottom")
-WEIGHTS_BEFORE_HELP_AND_WINDOW_KEYS = {k: n for k, n in WEIGHTS.items() if k not in HELP_AND_WINDOW_KEYS}
+WEIGHTS_BEFORE_HELP_AND_WINDOW_KEYS = {k: n for k, n in WEIGHTS.items()
+                                       if k not in HELP_AND_WINDOW_KEYS + blocks.COMMANDS}
 # What "type" draws: letters, a blank and a dash (the wrap points), braces
 # and a hash (auto-indent's quirks), a multibyte letter.
 TYPED = [b"x", b"q", b"a", b"Z", b" ", b" ", b"-", b"{", b"}", b"#", "é".encode()]
@@ -145,9 +147,10 @@ class Drawer:
         if kind == ROWS_BLOCK:
             self.queue = self._rows_block(st)
             return self.queue.pop(0)
-        return self.make(kind)
+        return self.make(kind, st)
 
-    def make(self, kind):
+    def make(self, kind, st=None):
+        """The step of @kind; @st, the state before it, for the kinds that look at the text."""
         rng = self.rng
         if kind == "type":
             return kind, rng.choice(TYPED)
@@ -160,6 +163,13 @@ class Drawer:
             return kind, (field, rng.choice(OPTION_VALUES[field]))
         if kind in ("marker_set", "marker_goto"):
             return kind, rng.randrange(MARKER_COUNT)
+        if kind == "goto_line":
+            return kind, rng.randint(1, len(st.rows) + 2)
+        if kind == "change_case":
+            refused = st.ins == model.INS_READONLY or blocks._block_empty(st)
+            return kind, None if refused else rng.choice("ud")
+        if kind == "matching_bracket" and not blocks.brackets_are_plain(st):
+            return "word_left", None        # quoted text or a comment: the model has no rule for it
         return kind, None
 
     def _wrapped_line(self, st):

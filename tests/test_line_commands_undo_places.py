@@ -245,3 +245,52 @@ def test_redo_puts_the_cursor_where_the_command_had_put_it(tmp_path, style, name
         assert redone.lines == done.lines
         assert (redone.cursor, _place(redone)) == (done.cursor, _place(done)), "Redo"
         assert (redone.mb, redone.me) == (done.mb, done.me), "the block after Redo"
+
+
+# The lines a Duplicate Line of the rows below copies, and the keys that pick them.
+COPIED = {"one-line": (1, ["file_start", "down"]),
+          "two-lines": (2, ["file_start", "down", "shift_down", "shift_down"])}
+
+
+@pytest.mark.parametrize("on_copy", [0, 1], ids=["upper", "lower"])
+@pytest.mark.parametrize("picked", list(COPIED))
+@pytest.mark.parametrize("name", ["duplicate_line", "duplicate_line_up"], ids=["down", "up"])
+def test_a_marker_set_on_a_duplicated_line_keeps_its_column_after_undo(tmp_path, name, picked, on_copy):
+    """After Duplicate Line the user sets a marker on the last of the upper or of the lower lines.  One Undo takes the
+    copy away: the marker is on the line that remains, at its column.  Redo puts it back where it was set."""
+    style = keymap.STYLE_MODERN
+    n, pick = COPIED[picked]
+    rc = "[General]\nOptions2 : 2201\nKeysNotice : 1\n"
+    with EditSession(str(tmp_path), "one\nab cd\nef gh\nend\n", filename="t.txt", xwperc=rc) as s:
+        def send(*keys):
+            for key in keys:
+                w = s.send(keymap.keys_for(style, key, 1) if key.startswith("marker") else
+                           keymap.keys_for(style, key)).win
+            return w
+
+        def marker(*keys):
+            w = send(*keys)
+            x, y = w.pt[1]
+            return sum(end == "H" for end, _data in w.lines[:y]), x      # no line here wraps
+
+        send(*pick)
+        send(name)
+        last = n            # the line of the file the last copied line is, the first copied one being line 1
+        line = last + on_copy * n
+        send("file_start", *["down"] * line, "right", "right", "right")
+        assert marker("marker_set") == (line, 3), "set"
+        assert marker("undo") == (last, 3), "after Undo"
+        assert marker("redo") == (line, 3), "after Redo"
+
+
+def test_a_breakpoint_stays_on_the_upper_line_of_a_duplicate_line_up(tmp_path):
+    """The breakpoint is on the line that is copied upwards: it stays on the upper of the two, where the cursor is, also
+    after one Undo and one Redo."""
+    style = keymap.STYLE_MODERN
+    rc = "[General]\nOptions2 : 2201\nKeysNotice : 1\n"
+    with EditSession(str(tmp_path), "one\nab cd\nend\n", filename="t.c", xwperc=rc) as s:
+        for key in ("file_start", "down"):
+            s.send(keymap.keys_for(style, key))
+        assert s.send(keymap.BREAKPOINT_KEYS[style]).win.brp == [1]
+        for key in ("duplicate_line_up", "undo", "redo"):
+            assert s.send(keymap.keys_for(style, key)).win.brp == [1], key
