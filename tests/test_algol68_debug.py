@@ -23,7 +23,7 @@ import pytest
 
 import deep_folder
 from host_tools import needs
-from wpe_driver import WpeSession
+from wpe_driver import ALT, WpeSession, wait_until
 
 pytestmark = needs("a68g")
 
@@ -41,7 +41,9 @@ FACTORIAL = (
 
 CTRL_G = "\x07"     # debugger command prefix
 DOWN = "\033OB"     # application-cursor-mode Down (see module docstring)
+F7 = "\033[18~"     # Trace into
 F8 = "\033[19~"     # Step (over)
+F9 = "\033[20~"     # Make
 
 
 def _text(w):
@@ -341,3 +343,217 @@ def test_current_line_is_a_readable_green_bar(tmp_path):
         assert _mark_line(w) is not None, \
             "current execution line is not highlighted with the mark:\n%s" \
             % _text(w)
+
+
+# ---- a warning does not end the start -------------------------------------
+
+WARNED = ("BEGIN\n"
+          "  INT unused = 3;\n"
+          "  INT x := 1;\n"
+          "  x := x + 1;\n"
+          "  print ((\"x is \", whole (x, 0), new line))\n"
+          "END\n")
+START_S = 30
+STEP_S = 15
+
+
+def _marks(w, line, timeout, why):
+    there = lambda: w.mark_line(drain=0.1) == line
+    assert wait_until(w, there, timeout) or there(), \
+        "%s: the mark should be on line %d, it is on %s:\n%s" \
+        % (why, line, w.mark_line(), _text(w))
+
+
+def _settled_mark(w):
+    """The marked line once nothing moves any more."""
+    w._drain(1.5)
+    return w.mark_line()
+
+
+def _break_at(w, line):
+    """The cursor goes to @line and the breakpoint there changes."""
+    w.key(ALT.SEARCH, delay=0.5)
+    w.key("g", delay=0.6)
+    w.key(str(line))
+    w.key("\r", delay=0.6)
+    w.key(CTRL_G, "b", delay=0.5)
+
+
+def _says(w, words, timeout):
+    said = lambda: words in "\n".join(w.display(drain=0.1))
+    assert wait_until(w, said, timeout) or said(), \
+        "%r is not on the screen:\n%s" % (words, _text(w))
+
+
+def test_a68g_debugs_a_program_it_only_warns_about(tmp_path):
+    """A name that is not used is a warning: the session starts all the same
+    and stops on the marked line, and Messages counts the warning."""
+    with WpeSession(str(tmp_path), WARNED, filename="w.a68", wait=1.5) as w:
+        _break_at(w, 4)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, 4, START_S, "the run")
+        w.key(CTRL_G, "p", delay=1.0)
+        _says(w, "0 errors, 1 warning", STEP_S)
+
+
+def test_a68g_shows_a_warning_with_its_line(tmp_path):
+    """Make shows the line and what a68g says of it, counts a warning and no
+    error, and does not say that the build failed."""
+    with WpeSession(str(tmp_path), WARNED, filename="w.a68", wait=1.5,
+                    rows=40) as w:         # Messages shows the whole of it
+        w.key(F9, delay=1.0)
+        _says(w, "0 errors, 1 warning", START_S)
+        _says(w, "2       INT unused = 3;", STEP_S)
+        _says(w, "is not used", STEP_S)
+        assert "failed" not in _text(w), _text(w)
+
+
+def test_a68g_does_not_start_a_program_with_an_error(tmp_path):
+    """A name that is not declared is an error: no session.  a68g says
+    nothing of its warnings then."""
+    wrong = WARNED.replace("x + 1", "x + nosuch")
+    with WpeSession(str(tmp_path), wrong, filename="w.a68", wait=1.5) as w:
+        _break_at(w, 5)
+        w.key(CTRL_G, "r", delay=1.0)
+        _says(w, "1 error, 0 warnings", START_S)
+        assert _settled_mark(w) is None, "a session started:\n%s" % _text(w)
+
+
+# ---- a step over a call, and Finish ---------------------------------------
+
+CALLS = ("BEGIN\n"
+         "  PROC fac = (INT n) INT: (\n"
+         "    INT r := 1;\n"
+         "    IF n > 1 THEN\n"
+         "      r := n * fac (n - 1)\n"
+         "    FI;\n"
+         "    r\n"
+         "  );\n"
+         "  PROC fib = (INT n) INT: (\n"
+         "    INT r := n;\n"
+         "    IF n > 1 THEN\n"
+         "      r := fib (n - 1) + fib (n - 2)\n"
+         "    FI;\n"
+         "    r\n"
+         "  );\n"
+         "  INT x := fac (4);\n"
+         "  x := fib (3);\n"
+         "  print ((\"x is \", whole (x, 0), new line))\n"
+         "END\n")
+FAC_FIRST, FAC_IF, FAC_CALL, FAC_LAST = 3, 4, 5, 7
+FIB_FIRST, FIB_IF, FIB_CALL, FIB_LAST = 10, 11, 12, 14
+MAIN_FAC, MAIN_FIB, MAIN_PRINT = 16, 17, 18
+
+
+def _stopped_at(tmp_path, line):
+    """CALLS under a68g, stopped on @line, the one breakpoint."""
+    w = WpeSession(str(tmp_path), CALLS, filename="c.a68", wait=1.5)
+    _break_at(w, line)
+    w.key(CTRL_G, "r", delay=1.0)
+    _marks(w, line, START_S, "the run")
+    return w
+
+
+def _f8_goes(w, *lines):
+    """One F8 for each of @lines, the mark on it after the press."""
+    for line in lines:
+        w.key(F8, delay=0.3)
+        _marks(w, line, STEP_S, "F8")
+        assert _settled_mark(w) == line, \
+            "F8 went on from line %d:\n%s" % (line, _text(w))
+
+
+def test_a68g_f8_passes_a_recursive_call(tmp_path):
+    """F8 on the line that calls the procedure it is in goes to the line
+    after it in the same call, and the last line leads back to the main
+    program."""
+    with _stopped_at(tmp_path, FAC_FIRST) as w:
+        _break_at(w, FAC_FIRST)            # gone again
+        _f8_goes(w, FAC_IF, FAC_CALL, FAC_LAST, MAIN_FIB)
+
+
+def test_a68g_f8_passes_two_recursive_calls_of_one_line(tmp_path):
+    with _stopped_at(tmp_path, FIB_FIRST) as w:
+        _break_at(w, FIB_FIRST)
+        _f8_goes(w, FIB_IF, FIB_CALL, FIB_LAST, MAIN_PRINT)
+
+
+def test_a68g_f8_stops_on_a_breakpoint_inside_the_call(tmp_path):
+    """The user's own breakpoint inside the call is a stop, as under gdb."""
+    with _stopped_at(tmp_path, FAC_FIRST) as w:
+        _break_at(w, FAC_FIRST)
+        _f8_goes(w, FAC_IF, FAC_CALL)
+        _break_at(w, FAC_IF)
+        _f8_goes(w, FAC_IF)
+
+
+def test_a68g_finish_leaves_a_call_whose_line_calls_again(tmp_path):
+    """Finish in fib (2), called as fib (n - 1) + fib (n - 2), passes the
+    second call and stops in fib (3): F8 leads to the main program then."""
+    with _stopped_at(tmp_path, FIB_FIRST) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _settled_mark(w) == FIB_FIRST, _text(w)
+        _break_at(w, FIB_FIRST)
+        w.key(CTRL_G, "f", delay=0.5)
+        _marks(w, FIB_LAST, STEP_S, "Finish")
+        assert _settled_mark(w) == FIB_LAST, _text(w)
+        _f8_goes(w, MAIN_PRINT)
+
+
+def test_a68g_f8_off_the_last_line_leaves_a_call_whose_line_calls_again(
+        tmp_path):
+    """F8 on the last line of fib (2) stops in fib (3), which called it, and
+    not on the first line of the call that comes next."""
+    with _stopped_at(tmp_path, FIB_LAST) as w:
+        w.key(CTRL_G, "r", delay=1.0)      # from fib (1) of fib (2) to fib (0)
+        w.key(CTRL_G, "r", delay=1.0)      # to fib (2)
+        assert _settled_mark(w) == FIB_LAST, _text(w)
+        _break_at(w, FIB_LAST)
+        w.key(F8, delay=0.5)
+        assert _settled_mark(w) == FIB_LAST, \
+            "F8 should stop on the last line of fib (3):\n%s" % _text(w)
+        _f8_goes(w, MAIN_PRINT)
+
+
+def test_a68g_f7_goes_into_the_call(tmp_path):
+    """F7 on the line of the call goes into the procedure."""
+    with _stopped_at(tmp_path, MAIN_FAC) as w:
+        for _ in range(4):                 # by the units a68g steps through
+            w.key(F7, delay=0.6)
+            if _settled_mark(w) != MAIN_FAC:
+                break
+        assert _settled_mark(w) in (FAC_FIRST - 1, FAC_FIRST), \
+            "F7 should go into fac:\n%s" % _text(w)
+
+
+LOOP = ("BEGIN\n"
+        "  INT x := 0;\n"
+        "  FOR i TO 1000 DO x +:= i OD;\n"
+        "  print ((\"x is \", whole (x, 0), new line))\n"
+        "END\n")
+
+
+def test_a68g_f8_on_a_loop_that_never_ends_gives_the_keys_back(tmp_path):
+    """F8 on a line that loops for ever shows the line again after a while,
+    and the session goes on."""
+    endless = LOOP.replace("FOR i TO 1000 DO x +:= i OD",
+                           "WHILE x >= 0 DO x := 1 OD")
+    with WpeSession(str(tmp_path), endless, filename="l.a68", wait=1.5) as w:
+        _break_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, 3, START_S, "the run")
+        for _ in range(2):
+            w.key(F8, delay=0.5)
+            _marks(w, 3, START_S, "F8")
+
+
+def test_a68g_f8_passes_a_loop_of_one_line_and_ends_the_program(tmp_path):
+    """One F8 passes a thousand turns of a loop that stands on one line; F8
+    on the last line ends the program and says so."""
+    with WpeSession(str(tmp_path), LOOP, filename="l.a68", wait=1.5) as w:
+        _break_at(w, 3)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, 3, START_S, "the run")
+        _f8_goes(w, 4)
+        w.key(F8, delay=0.5)
+        _says(w, "Program exited", STEP_S)
