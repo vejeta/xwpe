@@ -11,6 +11,7 @@ Nothing here is timed: the program waits for what the row types in Messages.
 
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_finish_out_of_a_library.py
 """
+import os
 import re
 
 import pytest
@@ -370,3 +371,92 @@ def test_finish_in_a_thread_does_not_stop_where_another_thread_returns(tmp_path)
         w.key(CTRL_G, "f", delay=0.5)
         assert wait_until(w, lambda: w.mark_line() in THREAD_CALLERS, STOP_S, what="the mark in work()"), _text(w)
         assert wait_until(w, lambda: _watched(w, "id") == "1", STOP_S, what="his own thread"), _text(w)
+
+
+# A way out of a library's code that takes long: F8 off the comparison a sort calls goes out of the sort, and the sort
+# calls the comparison again, which waits.  The wait is the program's own, on a fifo the row writes to; no clock.
+LEAVING = "Still leaving the library's code: Pause stops it"
+QUIET_S = 3                      # longer than the 2 s after which the line is said
+RUST_LONG = ("fn main() {\n    let mut v = vec![3, 1, 2];\n    let mut calls = 0;\n    v.sort_by(|a, b| {\n"
+             "        calls += 1;\n        if calls == WAITS_AT {\n            std::fs::read(GATE).unwrap();\n"
+             "        }\n        a.cmp(b)\n    });\n    println!(\"after {:?}\", v);\n}\n")
+GO_LONG = ("package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)\n\nfunc main() {\n\tv := []int{3, 1, 2}\n"
+           "\tcalls := 0\n\tsort.Slice(v, func(i, j int) bool {\n\t\tcalls++\n\t\tif calls == WAITS_AT {\n"
+           "\t\t\tos.ReadFile(GATE)\n\t\t}\n\t\treturn v[i] < v[j]\n\t})\n\tfmt.Println(\"after\", v)\n}\n")
+# The source and its end, which holds the fifo's name, and the comparison's last line.
+LONG = {"go": (GO_LONG, "const GATE = \"%s\"\n", 17), "rs": (RUST_LONG, "const GATE: &str = \"%s\";\n", 9)}
+LONG_NEVER = 0                   # a comparison that never waits: the way out is short
+F8_UNTIL_IT_LEAVES = 4
+
+
+def _long_way(tmp_path, adapter, waits_at):
+    """The editor on the sort's program, its fifo, and the comparison's last line."""
+    filename, tools, env = ADAPTERS[adapter]
+    require(*tools)
+    source, end, line = LONG[filename.rsplit(".", 1)[1]]
+    gate = str(tmp_path / "gate")
+    os.mkfifo(gate)
+    if filename.endswith(".go"):
+        (tmp_path / "go.mod").write_text("module waits\n\ngo 1.21\n")
+    source = source.replace("WAITS_AT", str(waits_at)) + end % gate
+    return WpeSession(str(tmp_path), source, filename=filename, wait=2.0, env_extra=env, rows=40), gate, line
+
+
+def _opened_and_closed(gate):
+    """The waiting read gets its end of file; False while the program has not reached it."""
+    try:
+        os.close(os.open(gate, os.O_WRONLY | os.O_NONBLOCK))
+    except OSError:
+        return False
+    return True
+
+
+def _f8_into_the_long_way(w):
+    """F8 line by line in the comparison, until the one that leaves it has taken long enough to say so."""
+    for _ in range(F8_UNTIL_IT_LEAVES):
+        before = w.mark_line()
+        w.key(F8, delay=0.3)
+        assert wait_until(w, lambda: LEAVING in _text(w) or w.mark_line() not in (None, before), STOP_S,
+                          what="the step's end, or the row"), _text(w)
+        if LEAVING in _text(w):
+            return
+    raise AssertionError("never left the comparison:\n" + _text(w))
+
+
+# @scenario SC-debug-181
+@EACH
+def test_a_long_way_out_of_a_library_says_so_until_the_stop(tmp_path, adapter):
+    session, gate, line = _long_way(tmp_path, adapter, 2)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        _f8_into_the_long_way(w)
+        assert LEAVING in w.display()[-1] or LEAVING in w.display()[-2], _text(w)
+        assert wait_until(w, lambda: _opened_and_closed(gate), STOP_S, what="the program's wait")
+        assert wait_until(w, lambda: w.mark_line() == line, STOP_S, what="the next comparison"), _text(w)
+        assert LEAVING not in _text(w), _text(w)
+
+
+# @scenario SC-debug-181
+@pytest.mark.parametrize("keys", [(CTRL_G, "i"), (CTRL_G, "q")], ids=["pause", "quit"])
+def test_pause_and_quit_take_the_long_way_row_away(tmp_path, keys):
+    session, _, line = _long_way(tmp_path, "gdb-dap", 2)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        _f8_into_the_long_way(w)
+        w.key(*keys, delay=0.5)
+        assert wait_until(w, lambda: LEAVING not in _text(w), STOP_S, what="the row to go"), _text(w)
+        w._read_for(QUIET_S, 0)
+        assert LEAVING not in _text(w), _text(w)
+
+
+# @scenario SC-debug-181
+@EACH
+def test_a_short_way_out_of_a_library_says_nothing(tmp_path, adapter):
+    session, _, line = _long_way(tmp_path, adapter, LONG_NEVER)
+    with session as w:
+        _stopped_at_his_breakpoint(w, line)
+        for _ in range(F8_UNTIL_IT_LEAVES):
+            w.key(F8, delay=0.3)
+            assert wait_until(w, lambda: w.mark_line() is not None, STOP_S, what="the step's end"), _text(w)
+        w._read_for(QUIET_S, 0)
+        assert LEAVING not in _text(w), _text(w)
