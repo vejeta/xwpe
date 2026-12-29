@@ -76,6 +76,10 @@ Bugs fixed in 1.6.x:
   The watch took every lock that was new since the command began.  A lock
   that somebody may still be using stays, and one line names it and the
   process.  Rows: tests/test_ai_revert_killed.py.
+* A git of any project that stands in a network folder which has died no longer
+  stops the editor when it looks who may hold a lock.  That look read the folder
+  of every running git and waited there for ever.  Now the folder's name alone
+  is compared with your repository and its worktrees.
 * Pause pressed right after Run (or Go to cursor) stops the program where it starts,
   with the line marked and "Paused" on the status row, under every debugger.  Before,
   while the program was built or the debugger started, the key was lost ("No debug
