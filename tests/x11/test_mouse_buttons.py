@@ -79,6 +79,22 @@ def test_on_an_entry_of_an_open_menu_they_choose_nothing(xwpe, button):
 
 # @scenario SC-term-key-reader-49
 @seeded
+@pytest.mark.parametrize("keys", [("alt+o", "a", "e"), ("alt+o", "a", "e", "Return")], ids=["names", "one-colour"])
+def test_the_colour_picker_stays_open_under_them(xwpe, keys):
+    screen = Screen(xwpe)
+    screen.wait("one two")
+    for key in keys:
+        xwpe.key(key)
+    colour = at(screen, "Txt Mrk.1", -15)
+    before = screen.text
+    for button in (MIDDLE, RIGHT):
+        xwpe.click(*colour, button=button)
+        screen.shows("")
+        assert screen.text == before
+
+
+# @scenario SC-term-key-reader-49
+@seeded
 def test_in_a_box_the_middle_button_pastes_into_the_field_and_the_right_one_does_not(xwpe):
     screen = Screen(xwpe)
     mark_one(xwpe, screen)
