@@ -195,7 +195,7 @@ def test_pause_in_a_python_sleep_says_python_stops_at_its_next_line(tmp_path):
 
 
 # The main thread waits for one that works: it has no next line for as long as that takes.
-PY_JOIN = ("import threading, time\n\ndef work():\n    while True:\n        time.sleep(0.01)\n\n"
+PY_JOIN = ("import threading\n\ndef work():\n    while True:\n        pass\n\n"
            "t = threading.Thread(target=work, daemon=True)\nt.start()\nprint('R' + 'DY', flush=True)\nt.join()\n")
 PY_JOIN_LINE = 10
 
@@ -481,9 +481,9 @@ HELD_AT_ITS_PROMPT = ("real = pdb.Pdb.preloop\n"
                       "        %s\n"
                       "    real(self)\n"
                       "pdb.Pdb.preloop = held\n")
-PY_STOPS_IN_A_THREAD = ("import threading, time\n\ndef f():\n    open('armed', 'w').close()\n    breakpoint()\n"
+PY_STOPS_IN_A_THREAD = ("import threading\n\ndef f():\n    open('armed', 'w').close()\n    breakpoint()\n"
                         "    print('thread ' + 'on')\n\nt = threading.Thread(target=f)\nt.start()\n"
-                        "try:\n    while t.is_alive(): time.sleep(0.05)\n    print('main ' + 'well')\n"
+                        "try:\n    while t.is_alive(): t.join(0.05)\n    print('main ' + 'well')\n"
                         "except KeyboardInterrupt:\n    print('main ' + 'hit')\n")
 THREAD_STOP_LINES = (5, 6)
 
