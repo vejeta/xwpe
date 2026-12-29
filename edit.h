@@ -1189,6 +1189,7 @@ typedef enum
 EMousePart e_window_mouse_part(const FENSTER *f);
 void e_scroll_bar_mouse(FENSTER *f);
 int e_edt_mouse(int c, FENSTER *f);
+int e_click_modifiers(void);
 int e_ccp_mouse(int c, FENSTER *f);
 void e_cur_mouse(FENSTER *f);
 int e_opt_ck_mouse(int xa, int ya, int md);

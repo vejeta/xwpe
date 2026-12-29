@@ -1680,22 +1680,40 @@ int e_mouse_cursor(BUFFER *b, SCHIRM *s, FENSTER *f)
  return(b->b.x);
 }
 
+/**
+ * e_click_modifiers - The modifiers held for the click being handled.
+ *
+ * What the user gets: Shift, Ctrl and Alt mean the same for a click on every
+ * display.  A terminal says them with the click's own report and only the bare
+ * Linux console has a keyboard state to ask, so both are taken.
+ * Return: E_MOUSE_MOD_* bits.
+ */
+int e_click_modifiers(void)
+{
+ extern struct mouse e_mouse;
+
+ return(e_mouse.k | bioskey());
+}
+
 /*  Copy, Cut and Paste functions    */
 int e_ccp_mouse(int c, FENSTER *f)
 {
  BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
  SCHIRM *s = e_window_screen(f->ed->f[f->ed->mxedt]);
+ int held = e_click_modifiers();
 
  if (!e_hold_until_release("a click for copy, cut or paste"))
   return(0);
  if (c == -2)
  {
   e_mouse_cursor(b, s, f);
-  return((bioskey() & 8) ? AltEin : ShiftEin);
+  return((held & E_MOUSE_MOD_ALT) ? AltEin : ShiftEin);
  }
  else if (c == -4)
  {
-  return((bioskey() & 3) ? ShiftDel : ((bioskey() & 8) ? AltDel : CEINFG));
+  if (held & E_MOUSE_MOD_SHIFT)
+   return(ShiftDel);
+  return((held & E_MOUSE_MOD_ALT) ? AltDel : CEINFG);
  }
  else return(0);
 }
@@ -1829,7 +1847,7 @@ void e_cur_mouse(f)
    POINT bs;
    bs.x = b->b.x;  bs.y = b->b.y;
    e_mouse_cursor(b, s, f);
-   if((bioskey() & 3) == 0)
+   if((e_click_modifiers() & E_MOUSE_MOD_SHIFT) == 0)
    {  if(b->b.x == bs.x && b->b.y == bs.y && f->dtmd != DTMD_HELP)
       {  if(e_mouse_on_selected_word(b, s))
 	    e_mouse_select_line(b);
