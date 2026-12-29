@@ -13,6 +13,7 @@
 #include "linebuf.h"
 #include <stdlib.h>
 #include <string.h>
+#include <locale.h>
 #include <stdarg.h>
 
 #include "../we_buffer.h"
@@ -281,6 +282,18 @@ static void test_the_end_inside_a_bracket_lays_the_row_first(void)
  chk_row("the news (above the empty row the buffer keeps)", b, 1, "news");
  chk_row("the row is laid", b, 2, "BB");
  chk("and forgotten", wpe_progrow_cursor(b, &row, &len), 0);
+ free_buffer(b);
+}
+
+/* A backspace from the program takes the letter it wrote with its accent, as
+   the one cell a terminal showed them in. */
+static void test_a_backspace_takes_a_letter_with_its_accent(void)
+{
+ BUFFER *b = fresh_messages();
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ prog(b, "ae\xcc\x81\bx\n");
+ chk_row("one cell back over the accented letter", b, 0, "ax");
  free_buffer(b);
 }
 
@@ -568,6 +581,7 @@ int main(void)
  test_a_tab_is_spaces_to_the_next_stop();
  test_a_tab_at_the_row_edge_fills_the_row_and_stops();
  test_an_escape_sequence_shows_nothing();
+ test_a_backspace_takes_a_letter_with_its_accent();
  test_a_lone_escape_takes_no_text();
  test_a_title_and_a_charset_switch_show_nothing();
  test_other_control_bytes_show_nothing();

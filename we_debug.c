@@ -38956,6 +38956,7 @@ static int e_lsp_diag_end_col(int line, int c0, int end_line, e_lsp_units end_ch
 {
  int len = 0, c1;
  const char *row;
+ EUtf8Cluster letter;
 
  if (end_line != line)
   return(E_LSP_DIAG_TO_ROW_END);
@@ -38965,7 +38966,8 @@ static int e_lsp_diag_end_col(int line, int c0, int end_line, e_lsp_units end_ch
  row = e_lsp_text_index_row(e_lsp_synced_rows(), line, &len);
  if (!row || c0 >= len)
   return(c0 + 1);                                  /* zero-width: one cell */
- return(c0 + e_utf8_seq_len((const unsigned char *)row + c0, len - c0));
+ return(c0 + e_utf8_cluster_at((const unsigned char *)row + c0, len - c0,
+                               &letter));
 }
 
 /* on_diagnostic: record the problem's range for inline marking, and (unless a

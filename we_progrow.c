@@ -262,14 +262,14 @@ static int progrow_finish_row(BUFFER *b, int *dirty)
 /**
  * progrow_erase_char - Backspace: take one whole character off the line.
  *
- * What the user gets: a program that erases with backspace removes a whole
- * UTF-8 character, never half of one.
+ * What the user gets: a program that erases with backspace removes what one
+ * cell of a terminal held: a whole character, with its accents.
  */
 static void progrow_erase_char(void)
 {
  if (g_progrow.len > 0)
-  g_progrow.len = e_utf8_char_before((const unsigned char *)g_progrow.text,
-                                     g_progrow.len, g_progrow.len);
+  g_progrow.len = e_utf8_cluster_before((const unsigned char *)g_progrow.text,
+                                        g_progrow.len, g_progrow.len);
 }
 
 /**

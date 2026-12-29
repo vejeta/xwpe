@@ -4595,8 +4595,6 @@ static int buffer_wrap_cut(const char *str, int len, int maxc)
   brk--;
  if (brk > 0)
   return(buffer_wrap_place_floor(str, len, brk, maxc));
- while (cut > 1 && ((unsigned char) str[cut] & 0xC0) == 0x80)
-  cut--;
  return(buffer_wrap_place_floor(str, len, cut, maxc));
 }
 

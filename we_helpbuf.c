@@ -37,8 +37,8 @@ static size_t help_keep_whole_glyphs(const char *src, size_t len, size_t cap)
   return(len);
  if (len > (size_t) INT_MAX)
   len = INT_MAX;
- glyph_start = e_utf8_glyph_floor((const unsigned char *) src, (int) len,
-                                  (int) cap);
+ glyph_start = e_utf8_cluster_floor((const unsigned char *) src, (int) len,
+                                    (int) cap);
  return((size_t) glyph_start);
 }
 
