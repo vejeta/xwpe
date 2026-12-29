@@ -49,7 +49,7 @@ static const char *at(const char *rel)
  static int turn;
 
  turn = (turn + 1) % 4;
- snprintf(room[turn], sizeof room[turn], "%s/%s", base, rel);
+ test_path_join(room[turn], sizeof room[turn], base, rel);
  return room[turn];
 }
 
@@ -297,7 +297,7 @@ static void case_the_answer_is_read_as_gdb_writes_it(void)
 
 static void setup(void)
 {
- char made[PATH_ROOM];
+ char made[TEST_DIR_PATH_SIZE];
 
  if (test_dir_make(made, sizeof made, "xwpe-gdbtrust-") != 0 || !realpath(made, base)) {
   perror("scratch folder");
