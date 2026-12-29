@@ -496,11 +496,11 @@ static void e_cut_saves_say(ECNT *cn)
 
 /**
  * e_far_end_fd - What makes a wait for a folder give up: an end asked for.
- * Not while the end itself asks where the copies can go.
+ * Not while the end itself asks where the copies, or the note of a cut Save, can go.
  */
 static int e_far_end_fd(void)
 {
- return(e_emergency_save_running() ? -1 : wpe_end_wake_fd());
+ return(e_emergency_save_running() || wpe_write_asks_for_note() ? -1 : wpe_end_wake_fd());
 }
 
 /** e_write_hooks_set - Tell the owner of the Save whom to tell and whom to ask. */

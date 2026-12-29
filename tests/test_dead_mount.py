@@ -1341,3 +1341,23 @@ def test_the_file_manager_lists_a_local_folder_that_holds_dead_mounts(tmp_path, 
         w.key(ALT_X)
         w.key("n")
         assert _ended_with(w) == 0, _screen(w)
+
+
+ROWS_OF_A_SLOW_SAVE = 640          # ten ticks of the slow disk of save-slow, at every 64 rows
+
+
+@dead_mount
+def test_the_end_inside_a_save_leaves_no_note_in_a_dead_state_folder(tmp_path, monkeypatch):
+    """The state folder stops answering and the terminal closes inside a Save: the file is whole and the editor
+    gone, where the note about that Save put it to sleep."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    text = "".join("line %d\n" % number for number in range(ROWS_OF_A_SLOW_SAVE))
+    env = {"XWPE_TEST_TOOLS": "unshare", "XDG_STATE_HOME": str(tmp_path / "mnt"),
+           "XWPE_TEST_FAULT": "save-slow:300"}
+    with WpeSession(str(tmp_path), text, filename="local.txt", env_extra=env, cols=100) as w:
+        _type_into(w, "ONE")
+        flag.touch()
+        w.key(F2, delay=0)
+        w._read_for(1, 0)                      # not a wait to be stretched: the end comes inside the Save
+        _hang_up(w, END_DEADLINE_S)
+    assert _read(tmp_path / "local.txt") == "ONE" + text

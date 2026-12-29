@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A project with several network mounts that stopped answering held Quick
+  Open for two seconds for each of them.  The wait is now one, about two
+  seconds, and the title says that a folder was left out.  The File Manager no
+  longer stops on a link that leads into such a mount, and a Save that the
+  end of the editor cuts no longer stops on a state folder that is silent.
+  Rows: tests/test_dead_mount.py.
+
 * The answers in the bottom row of the assistant's boxes ("y allow", "n / Esc
   deny", "PgDn") can be clicked: they look like a dialog's buttons, and a click is
   the same as the key.  It says yes only when the key would, and a pointer left
