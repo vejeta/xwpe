@@ -433,7 +433,7 @@ static void java_name_loose(JavaScan *j, const char *file)
 	int i;
 
 	for (i = 0; i < s->n; i++) {
-		if (wpe_fmt_whole(name, sizeof name, "%s$%s", file, s->cls[i].name) != WPE_FMT_OK)
+		if (WPE_FMT_WHOLE(name, "%s$%s", file, s->cls[i].name) != WPE_FMT_OK)
 			continue;
 		whole = strdup(name);
 		if (!whole)

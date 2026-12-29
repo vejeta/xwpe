@@ -7455,7 +7455,7 @@ int e_make_stack(FENSTER *f)
    that file when its window is closed, and two files named alike in two
    folders keep their own. */
 
-static int e_d_in_silent_folder(const char *file);
+static const char *e_d_real_of(const char *file);
 
 /**
  * e_d_brk_is_file - Is the list's @file the file at @path?
@@ -7467,17 +7467,15 @@ static int e_d_in_silent_folder(const char *file);
  */
 static int e_d_brk_is_file(const char *file, const char *path)
 {
- char a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
+ const char *a, *b;
 
  if (!strcmp(file, path))
   return(1);
  if (file[0] && !strchr(file, DIRC))
   return(!strcmp(file, e_ds_file_last_name(path)));
- if (e_d_in_silent_folder(file) || e_d_in_silent_folder(path))
-  return(0);                  /* told apart by name alone */
- if (!realpath(file, a) || !realpath(path, b))
-  return(0);
- return(!strcmp(a, b));
+ a = e_d_real_of(file);
+ b = a ? e_d_real_of(path) : NULL;
+ return(b && !strcmp(a, b));
 }
 
 /**
@@ -7742,44 +7740,180 @@ static int e_d_file_folder(const char *file, char *dir, size_t size)
  if (slash)
   slash[slash == dir ? 1 : 0] = '\0';
  else
-  (void)snprintf(dir, size, "%s", ".");
+  return(wpe_path_copy(dir, size, "."));
  return(0);
 }
 
-/* The folders of breakpoint files that did not answer when this session
-   started.  Nothing below them is touched: a stat there never comes back. */
-static char (*e_d_silent_dir)[WPE_PATH_SIZE];
-static int e_d_nsilent_dir;
+/* The folders, and the links to a file, that did not answer.  Nothing there is
+   touched again before the next session asks: a stat there never comes back. */
+static char **e_d_silent;
+static int e_d_nsilent;
+
+/* Where the files the breakpoints are compared with really are, so the disk
+   is asked once and not at every line drawn. */
+typedef struct {
+ char *file;                  /* as the list or the window names it   */
+ char *real;                  /* without links, NULL: it is not there */
+ long read_ms;                /* when that was read                   */
+} E_D_REAL_PATH;
+static E_D_REAL_PATH *e_d_real;
+static int e_d_nreal;
+
+/* A file that was not there is looked for again after this long. */
+#define E_D_REAL_AGAIN_MS 2000
+
+static long e_d_ga_now_ms(void *io);   /* the editor's clock (below) */
 
 /**
- * e_d_silent_forget - Forget which folders were silent; the next start asks
- * again.
+ * e_d_paths_forget - Forget which folders were silent and where the files
+ * are; the next start asks again.
  */
-static void e_d_silent_forget(void)
+static void e_d_paths_forget(void)
 {
- if (e_d_silent_dir)
-  FREE(e_d_silent_dir);
- e_d_silent_dir = NULL;
- e_d_nsilent_dir = 0;
-}
-
-/**
- * e_d_in_silent_folder - Does @file lie in a folder that did not answer?  The
- * margins and the debugger's stops compare the list's files all the time, and
- * following the links of such a file would hang the editor.
- * Return: 1 when it does.
- */
-static int e_d_in_silent_folder(const char *file)
-{
- char dir[WPE_PATH_SIZE];
  int i;
 
- if (!e_d_nsilent_dir || e_d_file_folder(file, dir, sizeof dir))
-  return(0);
- for (i = 0; i < e_d_nsilent_dir; i++)
-  if (!strcmp(e_d_silent_dir[i], dir))
+ for (i = 0; i < e_d_nsilent; i++)
+  FREE(e_d_silent[i]);
+ for (i = 0; i < e_d_nreal; i++)
+ {
+  FREE(e_d_real[i].file);
+  FREE(e_d_real[i].real);
+ }
+ FREE(e_d_silent);
+ FREE(e_d_real);
+ e_d_silent = NULL;
+ e_d_real = NULL;
+ e_d_nsilent = e_d_nreal = 0;
+}
+
+/**
+ * e_d_silent_has - Is @path one that did not answer?
+ */
+static int e_d_silent_has(const char *path)
+{
+ int i;
+
+ for (i = 0; i < e_d_nsilent; i++)
+  if (!strcmp(e_d_silent[i], path))
    return(1);
  return(0);
+}
+
+/**
+ * e_d_file_is_silent - Is it known that @file does not answer: its folder, or
+ * the link it is?
+ */
+static int e_d_file_is_silent(const char *file)
+{
+ char dir[WPE_PATH_SIZE];
+
+ if (!e_d_nsilent || e_d_file_folder(file, dir, sizeof dir))
+  return(0);
+ return(e_d_silent_has(file) || e_d_silent_has(dir));
+}
+
+/**
+ * e_d_silent_ask_each - Ask the @n paths of @path all at once and keep the
+ * silent ones, so several cost one wait.
+ */
+static void e_d_silent_ask_each(const char *const *path, int n)
+{
+ char *yes = n > 0 ? MALLOC((size_t)n) : NULL;
+ char **more;
+ int i;
+
+ if (!yes)
+  return;
+ wpe_far_answers_each(path, n, WPE_FAR_ANSWER_MS, yes);
+ for (i = 0; i < n; i++)
+ {
+  if (yes[i] || e_d_silent_has(path[i]))
+   continue;
+  more = REALLOC(e_d_silent, (size_t)(e_d_nsilent + 1) * sizeof *more);
+  if (!more)
+   break;
+  e_d_silent = more;
+  if ((more[e_d_nsilent] = WpeStrdup(path[i])) != NULL)
+   e_d_nsilent++;
+ }
+ FREE(yes);
+}
+
+/**
+ * e_d_is_link - Is @file, in a folder that answers, a link?  What it leads to
+ * may lie in a folder that does not.
+ */
+static int e_d_is_link(const char *file)
+{
+ struct stat st;
+
+ return(lstat(file, &st) == 0 && S_ISLNK(st.st_mode));
+}
+
+/**
+ * e_d_file_answers - May @file be opened now without the editor going to
+ * sleep on it?  What is known to be silent is not waited for again.
+ */
+static int e_d_file_answers(const char *file)
+{
+ char dir[WPE_PATH_SIZE];
+ const char *ask = dir;
+
+ if (e_d_file_is_silent(file) || e_d_file_folder(file, dir, sizeof dir))
+  return(0);
+ e_d_silent_ask_each(&ask, 1);
+ if (!e_d_silent_has(dir) && e_d_is_link(file))
+  e_d_silent_ask_each(&file, 1);
+ return(!e_d_file_is_silent(file));
+}
+
+/**
+ * e_d_real_entry - The entry of @file among the files looked up, a new one
+ * when it has none.
+ * Return: it, or NULL out of memory.
+ */
+static E_D_REAL_PATH *e_d_real_entry(const char *file)
+{
+ E_D_REAL_PATH *more;
+ int i;
+
+ for (i = 0; i < e_d_nreal; i++)
+  if (!strcmp(e_d_real[i].file, file))
+   return(&e_d_real[i]);
+ more = REALLOC(e_d_real, (size_t)(e_d_nreal + 1) * sizeof *more);
+ if (!more)
+  return(NULL);
+ e_d_real = more;
+ more += e_d_nreal;
+ more->file = WpeStrdup(file);
+ more->real = NULL;
+ more->read_ms = e_d_ga_now_ms(NULL) - E_D_REAL_AGAIN_MS;
+ if (!more->file)
+  return(NULL);
+ e_d_nreal++;
+ return(more);
+}
+
+/**
+ * e_d_real_of - Where @file really is, without links.  The margins and the
+ * debugger's stops ask all the time; a folder that fell silent never holds
+ * the editor here.
+ * Return: the path, good until the next session starts, or NULL when the
+ * file is not there or does not answer.
+ */
+static const char *e_d_real_of(const char *file)
+{
+ E_D_REAL_PATH *e = e_d_real_entry(file);
+ char real[WPE_PATH_SIZE];
+
+ if (!e)
+  return(NULL);
+ if (e->real || e_d_ga_now_ms(NULL) - e->read_ms < E_D_REAL_AGAIN_MS)
+  return(e->real);
+ if (e_d_file_answers(file) && realpath(file, real))
+  e->real = WpeStrdup(real);
+ e->read_ms = e_d_ga_now_ms(NULL);
+ return(e->real);
 }
 
 static void e_d_brk_set_state(int i, int state, const char *msg);
@@ -7800,59 +7934,53 @@ static void e_d_brk_say_not_set(ECNT *cn, int i, const char *why)
 }
 
 /**
+ * e_d_ask_once - Put @path at the end of the @n paths to be asked, unless it
+ * is among them.
+ * Return: how many there are now.
+ */
+static int e_d_ask_once(const char **ask, int n, const char *path)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (!strcmp(ask[i], path))
+   return(n);
+ ask[n] = path;
+ return(n + 1);
+}
+
+/**
  * e_d_silent_ask - Ask the folders of the user's breakpoint files all at once,
- * before anything of the session touches those files, and keep the silent
- * ones.  Several dead folders cost the start of the debugger one wait.
+ * before anything of the session touches those files, then the links among
+ * the files, and keep the silent ones.  Several dead folders cost the start
+ * of the debugger one wait.
  */
 static void e_d_silent_ask(void)
 {
  char (*dir)[WPE_PATH_SIZE];
  const char **ask;
- char *yes;
- int i, k, n = 0;
+ int i, n = 0;
 
- e_d_silent_forget();
+ e_d_paths_forget();
  if (e_d_nbrpts < 1)
   return;
  dir = MALLOC((size_t)e_d_nbrpts * sizeof *dir);
  ask = MALLOC((size_t)e_d_nbrpts * sizeof *ask);
- yes = MALLOC((size_t)e_d_nbrpts);
- if (dir && ask && yes)
+ if (dir && ask)
  {
   for (i = 0; i < e_d_nbrpts; i++)
-  {
-   if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC) ||
-       e_d_file_folder(e_d_sbrpts[i], dir[n], sizeof *dir))
-    continue;
-   for (k = 0; k < n && strcmp(dir[k], dir[n]); k++)
-    ;
-   if (k == n)
-   {
-    ask[n] = dir[n];
-    n++;
-   }
-  }
-  if (n)
-   wpe_far_answers_each(ask, n, WPE_FAR_ANSWER_MS, yes);
-  for (k = 0; k < n; k++)
-   if (!yes[k])
-   {
-    if (k != e_d_nsilent_dir)
-     memcpy(dir[e_d_nsilent_dir], dir[k], sizeof *dir);
-    e_d_nsilent_dir++;
-   }
-  if (e_d_nsilent_dir)
-  {
-   e_d_silent_dir = dir;           /* the session keeps them */
-   dir = NULL;
-  }
+   if (!e_d_brk_is_start_entry(i) && strchr(e_d_sbrpts[i], DIRC) &&
+       !e_d_file_folder(e_d_sbrpts[i], dir[i], sizeof *dir))
+    n = e_d_ask_once(ask, n, dir[i]);
+  e_d_silent_ask_each(ask, n);
+  for (i = n = 0; i < e_d_nbrpts; i++)
+   if (!e_d_brk_is_start_entry(i) && strchr(e_d_sbrpts[i], DIRC) &&
+       !e_d_file_is_silent(e_d_sbrpts[i]) && e_d_is_link(e_d_sbrpts[i]))
+    n = e_d_ask_once(ask, n, e_d_sbrpts[i]);
+  e_d_silent_ask_each(ask, n);
  }
- if (dir)
-  FREE(dir);
- if (ask)
-  FREE(ask);
- if (yes)
-  FREE(yes);
+ FREE(dir);
+ FREE(ask);
 }
 
 /**
@@ -7872,12 +8000,14 @@ static void e_d_brk_name_gone_files(ECNT *cn)
  {
   if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC))
    continue;
-  if (e_d_in_silent_folder(e_d_sbrpts[i]))
+  if (e_d_real_of(e_d_sbrpts[i]))
+   continue;
+  if (e_d_file_is_silent(e_d_sbrpts[i]))
   {
    e_d_brk_set_state(i, E_D_BRK_REFUSED, E_D_BRK_FOLDER_SILENT);
    e_d_brk_say_not_set(cn, i, E_D_BRK_FOLDER_SILENT);
   }
-  else if (access(e_d_sbrpts[i], F_OK))
+  else
    e_d_brk_say_not_set(cn, i, E_D_BRK_FILE_GONE);
  }
 }
@@ -13944,6 +14074,30 @@ static void e_d_dap_forget_last_stop(void)
  g_dap_n_entered = 0;                  /* the files he went into belong to that session */
 }
 
+/**
+ * e_d_dap_add_early - Give a new adapter the breakpoints set before the
+ * start, each as a full path it can resolve.
+ * @f: the program's window.
+ *
+ * One in a folder that does not answer is left out: the adapter would hang.
+ */
+static void e_d_dap_add_early(FENSTER *f)
+{
+ char full[WPE_PATH_SIZE];
+ int i, refused = 0;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_file_is_silent(e_d_sbrpts[i]))
+   continue;
+  e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
+  if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
+   refused++;
+ }
+ if (refused > 0)
+  e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
+}
+
 /* Open the adapter for f's language, install the user's pre-set breakpoints, and
    run to the first stop.  Leaves e_d_swtch=3 and e_deb_type=DEB_DAP so the other
    hooks route here.  Returns 0 on success, -1 on failure (popup already shown). */
@@ -13953,7 +14107,7 @@ static int e_d_dap_start(FENSTER *f)
  char dir[WPE_PATH_SIZE], binary[WPE_PATH_SIZE];
  char *const *adapter;
  const char *program;
- int i, dlen, compiled, refused = 0;
+ int i, dlen, compiled;
 
  if (g_dap)
   return(0);
@@ -14030,20 +14184,7 @@ static int e_d_dap_start(FENSTER *f)
  if (wpe_path_copy(e_d_file, sizeof e_d_file, f->datnam))
   e_d_file[0] = '\0';
  e_d_brk_name_gone_files(f->ed);
- /* The breakpoints set before Run (the e_d_*brpts arrays), each as a full
-    path the adapter can resolve. */
- for (i = 0; i < e_d_nbrpts; i++)
- {
-  char full[WPE_PATH_SIZE];
-
-  if (e_d_in_silent_folder(e_d_sbrpts[i]))
-   continue;                  /* the adapter would hang on it */
-  e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
-  if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
-   refused++;
- }
- if (refused > 0)
-  e_error(E_D_DAP_BRK_NOMEM_LINE, 0, f->fb);
+ e_d_dap_add_early(f);
  e_d_dap_add_start_cursor();
  e_d_dap_take_type();
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
@@ -22270,11 +22411,7 @@ static void e_d_java_seen_forget(void)
  */
 static WpeJavaSource *e_d_java_read(const char *file)
 {
- char dir[WPE_PATH_SIZE];
-
- if (e_d_in_silent_folder(file) ||          /* waited for already */
-     e_d_file_folder(file, dir, sizeof dir) ||
-     !wpe_far_answers(dir, WPE_FAR_ANSWER_MS))
+ if (!e_d_file_answers(file))
   return(NULL);
  return(wpe_javasrc_read(file));
 }
@@ -35942,20 +36079,21 @@ static int e_d_gm_flush_cmd(char *cmd, size_t n, void *ctx)
  */
 static void e_d_gm_window_file(ECNT *cn, const char *full, char *out, size_t n)
 {
- char path[WPE_PATH_SIZE], real_win[WPE_PATH_SIZE], real_full[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
  const char *slash = strrchr(full, DIRC);
  const char *name = slash ? slash + 1 : full;
+ const char *real_full = e_d_real_of(full), *real_win;
  int i;
 
  snprintf(out, n, "%s", full);
- if (!realpath(full, real_full))
+ if (!real_full)
   return;
  for (i = cn->mxedt; i > 0; i--)
  {
   if (!e_window_title_is(cn->f[i], name))
    continue;
   if (!wpe_path_join(path, sizeof path, cn->f[i]->dirct, name) &&
-      realpath(path, real_win) && !strcmp(real_win, real_full))
+      (real_win = e_d_real_of(path)) != NULL && !strcmp(real_win, real_full))
   {
    snprintf(out, n, "%s", path);
    return;
