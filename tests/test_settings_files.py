@@ -1,5 +1,6 @@
 """Probe rows for the second look: each states what a user expects."""
 import os
+import re
 import stat
 
 import pytest
@@ -33,6 +34,13 @@ def test_a_file_that_was_saved_before_is_still_saved(tmp_path, who):
     assert names(p) == ["xwperc"]
 
 
+def says_not_saved(shown):
+    """True when the box says "not saved".  The box breaks its lines where the
+    file's path makes it, also between the two words, and then the frame and
+    the scroll bar stand between them."""
+    return re.search(r"\bnot(\s+\S)*\s+saved\b", shown) is not None
+
+
 def test_read_only_own_folder(tmp_path):
     home = str(tmp_path / "home")
     persist.write_xwperc(home, RC)
@@ -43,13 +51,13 @@ def test_read_only_own_folder(tmp_path):
         persist.open_dialog(s)
         s.key("\033o", delay=0.2)
         # Either the file is written or the editor says it is not: wait for one of the two, not for a time.
-        told = wait_until(s, lambda: read(p) != before or "not saved" in screen(s, 0), what="the save or its notice")
+        told = wait_until(s, lambda: read(p) != before or says_not_saved(screen(s, 0)), what="the save or its notice")
         shown = screen(s, 0)
         assert told, "OK should save the file or say that it is not saved:\n" + shown
         s.key("\r", delay=0.4)
         os.chmod(os.path.dirname(p), 0o700)
     print("saved" if read(p) != before else "not saved, file whole")
-    assert read(p) != before or "not saved" in shown, shown
+    assert read(p) != before or says_not_saved(shown), shown
 
 
 def test_link_chain_relative(tmp_path):
