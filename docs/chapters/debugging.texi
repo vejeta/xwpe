@@ -225,7 +225,9 @@ whatever reason the adapter gives it (lldb-dap says
 @samp{signal SIGSTOP}, dlv may stop inside Go's runtime): the status
 row says @samp{Paused}, the bar goes to the first frame of the stack that
 is in your program, and that frame is the one the Watches are read in.
-Continue goes on as after any stop.  Go's runtime interrupts a function for a
+A Pause pressed just as the program stops by itself makes that stop the
+Pause's; when it is a crash or an uncaught exception you read its words instead
+of @samp{Paused}.  Continue goes on as after any stop.  Go's runtime interrupts a function for a
 moment of its own, and dlv leaves your function out of the stack there: xwpe
 lets the program go on and pauses it again, for a second at most, and only then
 says that no line of your own is on the stack.  A breakpoint, a panic or the

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Pause pressed just as the program stops, after Run, Continue or Finish, is
+  that stop's: the row says "Paused".  It said that there was nothing to pause.
+  Under dlv, lldb-dap and gdb's adapter a program that stood at its start does
+  not run on to the breakpoint behind it.  When the stop is a crash or an
+  uncaught exception, its words stay and "Paused" is not written over them.
+  Rows: tests/test_pause_at_a_held_stop.py.
 * A question before a start that is read in pages says on its first page
   where Run it comes: "Page 1 of 3: Run it comes on the last page", in a
   narrow box "1/3: Run it on page 3".  Rows: tests/test_start_whole.py.
