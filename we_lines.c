@@ -351,10 +351,12 @@ static int e_lines_copy_in(BUFFER *b, int first, int n, int at)
  * @f: the window the command came from; @down: 1 to put the copy below, 0 above;
  * @action: the command, for the words a window that cannot change says.
  *
- * What the user gets: the copy stands next to the original, with no
- * breakpoint, and the cursor and the selection are on the copy when it is
- * below and stay in place (on the upper copy) when it is above.  One Ctrl-U
- * takes the copy away.
+ * What the user gets: the two stand next to each other, and the cursor and
+ * the selection are on the lower one after Duplicate Line and stay on the
+ * upper one after Duplicate Line Up.  The text always goes in below, so
+ * breakpoints and markers stay on the upper lines, and one Ctrl-U takes the
+ * lower ones away: a marker set there since goes to the same column of the
+ * line that remains.
  * Return: 0.
  */
 static int e_line_duplicate(FENSTER *f, int down, int action)
@@ -372,9 +374,10 @@ static int e_line_duplicate(FENSTER *f, int down, int action)
  e_lines_rows(f, &first, &last);
  n = last - first + 1;
  e_buffer_step_begin(b);
- put = e_lines_copy_in(b, first, n, down ? last + 1 : first);
+ put = e_lines_copy_in(b, first, n, last + 1);
  if (put >= 0)
  {
+  e_buffer_markers_copied(b, first, put);
   sh.first = first;
   sh.last = last;
   sh.run_rows = down ? put : 0;

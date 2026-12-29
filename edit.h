@@ -242,6 +242,7 @@ typedef struct {
  int at, in;               /* the byte where text comes in, and how many bytes come */
  int travel;               /* E_BUFFER_MARKERS_*: what goes comes in there */
  int swap_first, swap_second;   /* two runs of rows from the top traded places: their lengths, or 0 */
+ int copied;              /* that many rows from the top were copied right below themselves, or 0 */
 } WpeMarkerPlaces;
 
 /* Where each marker stood before a step and where the step left it, when the
