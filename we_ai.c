@@ -2552,16 +2552,20 @@ static void ai_key_held_words(int claude, const char *whose, const char *url, co
                        AI_WHERE_TO_TYPE, whose, to);
 }
 
+/* What ai_key_pick_at looks at beside the key file. */
+#define AI_KEY_TYPED_TOO    1     /* the key typed this session */
+#define AI_KEY_VARIABLE_TOO 2     /* the key variable */
+
 /**
  * ai_key_pick_at - The one key that may go to the server of @url, from where the user keeps them.
- * @claude: 1 for the Claude API; @provider: the active profile or NULL; @with_typed: the key typed this
- * session counts; @url: where the request goes; @words/@n: receive the line about a key held back, or "";
- * @words may be NULL.
+ * @claude: 1 for the Claude API; @provider: the active profile or NULL; @sources: AI_KEY_TYPED_TOO,
+ * AI_KEY_VARIABLE_TOO, the sources that count beside the key file; @url: where the request goes;
+ * @words/@n: receive the line about a key held back, or ""; @words may be NULL.
  *
  * What the user gets: a key reaches the server it was typed for or the one they confirmed, and no other.
  * Return: the key (free it), or NULL when none may go there.
  */
-static char *ai_key_pick_at(int claude, const char *provider, int with_typed, const char *url,
+static char *ai_key_pick_at(int claude, const char *provider, int sources, const char *url,
                             char *words, size_t n)
 {
  const struct wpe_ai_provider *p;
@@ -2573,12 +2577,14 @@ static char *ai_key_pick_at(int claude, const char *provider, int with_typed, co
  if (words && n) (void) wpe_fmt_shown(words, n, "%s", "");
  if (ai_key_leaf(claude, name, leaf, sizeof leaf) != 0) return NULL;
  p = name ? wpe_ai_provider_find(name) : NULL;
- variable = ai_variable_value(claude ? WPE_AI_VAR_ANTHROPIC : WPE_AI_VAR_OPENAI);
+ variable = NULL;
+ if (sources & AI_KEY_VARIABLE_TOO)
+  variable = ai_variable_value(claude ? WPE_AI_VAR_ANTHROPIC : WPE_AI_VAR_OPENAI);
  file_key = ai_read_key_leaf(leaf, &file_for);
  memset(&f, 0, sizeof f);
  f.claude = claude;
  f.name = name;
- f.typed = with_typed ? e_ai_key : NULL;
+ f.typed = (sources & AI_KEY_TYPED_TOO) ? e_ai_key : NULL;
  f.typed_for = e_ai_key_for;
  f.typed_claude = e_ai_key_claude;
  f.variable = variable;
@@ -2603,7 +2609,7 @@ static char *ai_key_pick_at(int claude, const char *provider, int with_typed, co
 
 char *wpe_ai_key_to_keep(const char *provider, const char *endpoint, int with_typed)
 {
- return ai_key_pick_at(0, provider, with_typed, endpoint, NULL, 0);
+ return ai_key_pick_at(0, provider, with_typed ? AI_KEY_TYPED_TOO : 0, endpoint, NULL, 0);
 }
 
 int wpe_ai_openai_variable_set(void)
@@ -2620,7 +2626,8 @@ static char *ai_backend_key(int backend, const char *url, char *words, size_t n)
 {
  if (words && n) (void) wpe_fmt_shown(words, n, "%s", "");
  if (backend != WPE_AI_OPENAI && backend != WPE_AI_CLAUDE) return NULL;
- return ai_key_pick_at(backend == WPE_AI_CLAUDE, e_ai_provider, 1, url, words, n);
+ return ai_key_pick_at(backend == WPE_AI_CLAUDE, e_ai_provider, AI_KEY_TYPED_TOO | AI_KEY_VARIABLE_TOO, url,
+                       words, n);
 }
 
 /* The most servers a session remembers having told the user about. */
@@ -6647,7 +6654,7 @@ static char *ai_stream_server_words(wpe_ai_stream *st)
 char *wpe_ai_stream_error_message(wpe_ai_stream *st)
 {
  char *words = ai_stream_server_words(st), *said, no_key[AI_NO_KEY_ROOM];
- if (!words || st->backend != WPE_AI_OPENAI) return words;
+ if (!words) return words;
  ai_no_key_words(st->backend, wpe_http_stream_status(&st->hs), no_key, sizeof no_key);
  if (!no_key[0]) return words;
  said = wpe_fmt_dup("%s%s", words, no_key);

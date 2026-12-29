@@ -470,8 +470,9 @@ extern char *e_ai_key;        /* session OpenAI key from the dialog; NULL=use fi
 extern char *e_ai_key_for;
 /* e_ai_key was typed for the Claude API: it is no OpenAI-compatible server's, and it is saved as Claude's. */
 extern int   e_ai_key_claude;
-/** wpe_ai_key_to_keep - The OpenAI-compatible key that may go to @endpoint under @provider: variable or file,
- * and with @with_typed the one typed this session first.  free it; NULL if none may. */
+/** wpe_ai_key_to_keep - The OpenAI-compatible key that may go to @endpoint under @provider and may be written to
+ * a file: the stored one, and with @with_typed the one typed this session first; never the variable's, which the
+ * user keeps out of files.  free it; NULL if none may. */
 char       *wpe_ai_key_to_keep(const char *provider, const char *endpoint, int with_typed);
 /** wpe_ai_openai_variable_set - Does OPENAI_API_KEY, or the file it names, give a key? */
 int         wpe_ai_openai_variable_set(void);

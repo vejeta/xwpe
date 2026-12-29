@@ -14,6 +14,7 @@ from conftest import wait_for
 AT = "http://127.0.0.1:1/v1"
 ALPHA = "http://127.0.0.1:2/v1"
 KEY = "sktyped"
+KEY_FILE = "%s\n# for %s\n" % (KEY, AT)            # the key, and the server it was typed for
 POLL_S = 0.1
 XWPERC = ("[Programming]\nAIBackend : 1\nAIEndpoint : %s\nAIModel : model-before\nAIPolicy : ask\n"
           "AIProvider : alpha|%s|alpha-model|\n" % (AT, ALPHA))
@@ -54,7 +55,7 @@ def test_save_current_as_stands_after_cancel_and_cancel_writes_nothing_else(xwpe
     assert xwpe.proc.poll() is None, "xwpe died in the AI settings dialog"
     saved = _read(xwpe, "xwperc")
     assert "AIProviderName : mine" not in saved.splitlines(), saved
-    assert _read(xwpe, "openai-api-key-mine").strip() == KEY, saved
+    assert _read(xwpe, "openai-api-key-mine") == KEY_FILE, saved
     assert _read(xwpe, "openai-api-key") == "", saved
 
 
@@ -66,7 +67,7 @@ def test_ok_stores_a_typed_key_with_the_address_it_was_typed_for(xwpe):
     xwpe.key("alt+k", delay=0.4)
     xwpe.type(KEY)
     xwpe.key("alt+o", delay=1.0)                    # Ok
-    wait_for(lambda: _read(xwpe, "openai-api-key-alpha").strip() == KEY, "alpha's key file", 6.0,
+    wait_for(lambda: _read(xwpe, "openai-api-key-alpha") == KEY_FILE,"alpha's key file", 6.0,
              poll=POLL_S, state_fn=lambda: _read(xwpe, "xwperc") or "(no file)")
     assert xwpe.proc.poll() is None, "xwpe died in the AI settings dialog"
     saved = _read(xwpe, "xwperc")

@@ -36,6 +36,7 @@ class Refusing:
     def __init__(self):
         self.sent = []                           # the Authorization header of each request
         self.seen = []                           # and all its headers, names in lower case
+        self.moved_to = None                     # an address to send every request on to, in place of the 401
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -47,7 +48,9 @@ class Refusing:
                 outer.sent.append(self.headers.get("Authorization", ""))
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 body = json.dumps({"error": {"message": "Invalid API Key"}}).encode()
-                self.send_response(401)
+                self.send_response(307 if outer.moved_to else 401)
+                if outer.moved_to:
+                    self.send_header("Location", outer.moved_to + "/chat/completions")
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -568,3 +571,232 @@ def test_a_key_held_back_is_said_once_for_an_address(tmp_path, server):
     said = _words(screen)                         # the server's error repeats it, the editor's own line does not
     own = said.count(HELD + server.hostport) - said.count("Invalid API Key; " + HELD)
     assert own == 1, screen
+
+
+# Orders of picking, typing and going back, each asked before and after a restart.
+
+RUB_KEY = "\x05" + "\x7f" * 60                    # the end of the key field, then rub it out
+
+
+@pytest.fixture
+def other():
+    stand_in = Refusing()
+    yield stand_in
+    stand_in.stop()
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    """The row's editor starts where only the row's own stand-ins listen."""
+    made = Room()
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", made.program(tmp_path / "room", wpe_driver.WPE_BIN))
+    yield made
+    made.close()
+
+
+def _click_backend(s, name):
+    """Mark the backend @name in the open dialog with the mouse."""
+    screen = s.screen.display
+    row = next(i for i, line in enumerate(screen) if ") " + name in line)
+    at = "%d;%d" % (screen[row].index(") " + name) + 1, row + 1)      # the cell inside the brackets, from 1
+    s.key("\033[<0;%sM" % at, delay=0.2)
+    s.key("\033[<0;%sm" % at, delay=0.4)
+    _await(s, lambda t: "(*) " + name in t, "the mark on " + name)
+
+
+def _take_listed_server(s, model):
+    """Alt-M, and the found server that lists @model."""
+    s.key("\033m", delay=0.5)
+    _await(s, lambda t: model in t, "the server's model")
+    s.key("\r", delay=0.8)
+    return _await(s, lambda t: "127.0.0.1:8080" in t and model in t, "the picked server")
+
+
+# @scenario SC-ai-options-key-server
+def test_pick_type_change_the_address_and_go_back(tmp_path, server, other):
+    config = Config(tmp_path, providers=[("two", server.url)], keys=[("two", SAVED)])
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _pick(s, 0)
+        _type_key(s, RUB_KEY + KEY)
+        _type_endpoint(s, other.url)
+        _type_endpoint(s, server.url)
+        _ok(s)
+        _asked(s, server)
+    assert server.got(KEY) and not server.got(SAVED), server.sent
+    del server.sent[:]
+    _ask_after_start(tmp_path, _env(config), server)
+    assert server.got(KEY) and config.key("two") == KEY, server.sent
+    assert other.sent == [], other.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_a_key_left_for_its_server_is_there_when_the_address_comes_back(tmp_path, server, other):
+    config = Config(tmp_path, endpoint=server.url)
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _type_key(s)
+        _ok(s)
+        _open_dialog(s)
+        _type_endpoint(s, other.url)
+        _ok(s)
+        screen = _ask(s)
+        assert other.sent and not other.got(KEY), other.sent
+        assert "is for " + server.hostport in _words(screen), screen
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _ok(s)
+        _asked(s, server)
+    assert server.got(KEY), server.sent
+    del server.sent[:]
+    _ask_after_start(tmp_path, _env(config), server)
+    assert server.got(KEY), server.sent
+
+
+# @scenario SC-ai-options-key-server
+@needs(*ROOM_NEEDS)
+def test_a_key_typed_before_a_server_was_taken_from_the_list_is_kept_and_the_bar_says_for_whom(tmp_path, room):
+    srv = Server(room, ["found-listed"], port=8080)
+    srv.start()
+    try:
+        config = Config(tmp_path, endpoint="http://localhost:11434")
+        with _start(tmp_path, _env(config)) as s:
+            _open_dialog(s)
+            _type_key(s)
+            _take_listed_server(s, "found-listed")
+            _ok(s)
+            _await(s, lambda t: "The key typed stays with localhost:11434" in t, "the word on whose the key is")
+    finally:
+        srv.stop()
+    assert config.key_path().read_text() == "%s\n# for http://localhost:11434\n" % KEY
+    assert srv.asked and not any(KEY in sent for sent in srv.authorization), srv.authorization
+
+
+# @scenario SC-ai-options-key-server
+@needs(*ROOM_NEEDS)
+def test_a_claude_key_does_not_go_to_a_server_taken_from_the_list_before(tmp_path, room):
+    srv = Server(room, ["found-listed"], port=8080)
+    srv.start()
+    try:
+        config = Config(tmp_path)
+        with _start(tmp_path, _env(config)) as s:
+            _open_dialog(s)
+            _type_endpoint(s, "")
+            _take_listed_server(s, "found-listed")
+            _click_backend(s, "Claude API")
+            _type_key(s)
+            _ok(s)                                # nothing is asked here: the address is the maker's own
+    finally:
+        srv.stop()
+    assert (config.folder / "anthropic-api-key").read_text() == KEY + "\n# for https://api.anthropic.com\n"
+
+
+# @scenario SC-ai-options-key-server
+def test_the_variable_is_not_copied_into_a_file_by_save_current_as(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add("AIKeyAddress : OPENAI_API_KEY|" + server.url)
+    with _start(tmp_path, _env(config, VARIABLE)) as s:
+        _open_dialog(s)
+        _save_as(s, 0, "mine")
+        screen = _await(s, lambda t: "OPENAI_API_KEY is not copied" in _words(t) or "(saved)" in t, "the save")
+        assert "OPENAI_API_KEY is not copied" in _words(screen), screen
+        s.key("\r", delay=0.5)
+        _await(s, lambda t: "(saved)" in t, "the saved profile")
+        _cancel(s)
+    holds = [p.name for p in config.folder.iterdir() if p.is_file() and VARIABLE in p.read_text()]
+    assert holds == [], screen
+
+
+# @scenario SC-ai-options-key-server
+def test_ok_says_where_the_variable_goes_when_the_backend_was_marked_in_the_dialog(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add("AIBackend : 0")
+    config.add(NOBODY)
+    with _start(tmp_path, _env(config, VARIABLE)) as s:
+        _open_dialog(s)
+        _click_backend(s, "OpenAI-compatible")
+        _ok(s)
+        _await(s, lambda t: "OPENAI_API_KEY now goes to " + server.hostport in _words(t), "where the variable goes")
+        _asked(s, server)
+    assert server.got(VARIABLE), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_an_address_of_the_environment_is_not_confirmed_for_later_by_ok(tmp_path, server):
+    config = Config(tmp_path, endpoint=QUIET)
+    config.add(NOBODY)
+    with _start(tmp_path, _env(config, VARIABLE, XWPE_AI_ENDPOINT=server.url)) as s:
+        _open_dialog(s)
+        _ok(s)
+        _asked(s, server)
+    assert server.got(VARIABLE), server.sent
+    assert NOBODY in config.lines() and "AIEndpoint : " + QUIET in config.lines(), config.lines()
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("active", [None, "one"], ids=["unnamed", "named"])
+def test_a_key_file_of_an_older_xwpe_goes_on_working(tmp_path, server, active):
+    providers = [("one", server.url)] if active else []
+    config = Config(tmp_path, endpoint=server.url, active=active, providers=providers, keys=[(active, SAVED)])
+    with _start(tmp_path, _env(config)) as s:
+        _asked(s, server)
+        assert server.got(SAVED), server.sent
+        _open_dialog(s)
+        _ok(s)
+    del server.sent[:]
+    _ask_after_start(tmp_path, _env(config), server)
+    assert server.got(SAVED) and config.key_path(active).read_text() == SAVED + "\n", server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_an_address_an_old_version_moved_gets_the_key_once_it_is_typed(tmp_path, server, other):
+    config = Config(tmp_path, endpoint=server.url, active="one", providers=[("one", other.url)],
+                    keys=[("one", SAVED)])
+    with _start(tmp_path, _env(config)) as s:
+        _asked(s, server)
+        assert not server.got(SAVED), server.sent
+        _open_dialog(s)
+        _pick(s, 0)
+        _ok(s)
+        _asked(s, other)
+        assert not other.got(SAVED), other.sent
+        _open_dialog(s)
+        _type_endpoint(s, server.url)
+        _type_key(s, RUB_KEY + KEY)
+        _ok(s)
+        _asked(s, server)
+    assert server.got(KEY), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_a_name_without_a_profile_keeps_its_key_at_its_address(tmp_path, server, other):
+    config = Config(tmp_path, endpoint=server.url, active="ghost", keys=[("ghost", SAVED)])
+    with _start(tmp_path, _env(config)) as s:
+        _asked(s, server)
+        _open_dialog(s)
+        _type_endpoint(s, other.url)
+        _ok(s)
+        _asked(s, other)
+    _ask_after_start(tmp_path, _env(config), other)
+    assert server.got(SAVED) and not other.got(SAVED), (server.sent, other.sent)
+
+
+# @scenario SC-ai-options-key-server
+def test_a_server_that_sends_the_request_elsewhere_does_not_pass_the_key_on(tmp_path, server, other):
+    server.moved_to = other.url
+    config = Config(tmp_path, endpoint=server.url)
+    with _start(tmp_path, _env(config, VARIABLE)) as s:
+        s.key("\033a", delay=0.6)
+        s.key("a", delay=0.8)
+        s.key("hi", delay=0.3)
+        s.key("\r", delay=0.5)
+        _await(s, lambda t: server.sent and "Invalid API Key" in t, "the words of the answer")
+    assert server.got(VARIABLE) and other.sent == [], other.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_a_claude_refusal_says_again_that_the_key_stayed_behind(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add("AIBackend : 2")
+    screen = _ask_after_start(tmp_path, _env(config, ANTHROPIC_API_KEY=KEY), server)
+    assert "Invalid API Key; ANTHROPIC_API_KEY was not sent to " + server.hostport in _words(screen), screen

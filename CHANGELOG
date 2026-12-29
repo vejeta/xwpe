@@ -308,7 +308,8 @@ Bugs fixed in 1.6.x:
   from ANTHROPIC_API_KEY or a hand-made file goes only to api.anthropic.com and
   ANTHROPIC_BASE_URL: a Claude proxy named only by AIEndpoint now needs that
   variable or a typed key.  A key held back is named in the pane, with what to
-  do.
+  do.  OPENAI_API_KEY is never written to a file by "Save current as...", and
+  Ok names the new server it goes to.
 * Ok with a settings file that cannot be written left the typed key in its
   file; key files are now written only after the settings.
 * "Save current as..." under the active name, then Cancel, left the new key

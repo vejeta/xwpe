@@ -34,6 +34,14 @@ static const row rows[] = {
  /* typed */
  {"a typed key goes to the server it was typed for", {TYPED(MINE)}, MINE "/models", "typed"},
  {"a typed key goes to no other port", {TYPED(MINE)}, OTHER, NULL},
+ /* one server in other spellings, and others that look like it */
+ {"the case of the host, its own port and a slash do not matter", {VAR}, "https://API.OpenAI.com:443/", "var"},
+ {"another port of the maker's host is another server", {VAR}, "https://api.openai.com:8443/v1", NULL},
+ {"a host before an @ is not the server", {VAR}, "https://api.openai.com@evil.example/v1", NULL},
+ {"nor is one with the port before the @", {VAR}, "https://api.openai.com:443@evil.example/v1", NULL},
+ {"nor a longer name that begins with it", {VAR}, "https://api.openai.com.evil.example/v1", NULL},
+ {"an address nobody can read gets no key of the maker", {VAR}, "api.openai.com", NULL},
+ {"nor does an empty one", {VAR, .variable_note = "", .env_endpoint = "", .base = ""}, "", NULL},
  {"a typed key nobody noted an address for goes nowhere", {TYPED(NULL)}, MINE, NULL},
  {"a typed key comes before the variable", {TYPED(OPENAI), VAR}, OPENAI, "typed"},
  {"a key typed elsewhere leaves the variable its own server", {TYPED(MINE), VAR}, OPENAI, "var"},

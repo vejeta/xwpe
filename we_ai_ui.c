@@ -19995,6 +19995,8 @@ static void ai_opt_opened_at(int backend, const char *address)
  g_ai_opt_before_claude = NULL;
 }
 
+static void ai_opt_listed_at(const char *address);
+
 /** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
 static void ai_opt_keys_drop(void)
 {
@@ -20010,6 +20012,7 @@ static void ai_opt_keys_drop(void)
  g_ai_opt_saved_as = NULL;
  ai_opt_key_show(NULL);
  ai_opt_opened_at(-1, NULL);
+ ai_opt_listed_at(NULL);
 }
 
 static int ai_opt_save_committed(FENSTER *f);
@@ -20146,10 +20149,22 @@ static int ai_opt_dialog_claude(const W_OPTSTR *o)
  return backend == WPE_AI_CLAUDE;
 }
 
-/** ai_opt_address_unedited - Is @field an address the dialog put there itself: the one it opened with, or a
-    picked provider's? */
+/* The address of the server last taken from the list in this dialog, NULL for none: no Claude server. */
+static char *g_ai_opt_listed_address;
+
+/** ai_opt_listed_at - Remember @address as the one of a server taken from the list; NULL forgets it. */
+static void ai_opt_listed_at(const char *address)
+{
+ free(g_ai_opt_listed_address);
+ g_ai_opt_listed_address = address ? strdup(address) : NULL;
+}
+
+/** ai_opt_address_unedited - Is @field an address the dialog put there itself: a listed server's, or, when it
+    was not opened under the Claude API, the one it opened with or a picked provider's? */
 static int ai_opt_address_unedited(const char *field)
 {
+ if (g_ai_opt_listed_address && strcmp(field, g_ai_opt_listed_address) == 0) return 1;
+ if (g_ai_opt_opened_backend == WPE_AI_CLAUDE) return 0;
  return (g_ai_opt_opened_address && strcmp(field, g_ai_opt_opened_address) == 0) ||
         (g_ai_opt_left_address && strcmp(field, g_ai_opt_left_address) == 0);
 }
@@ -20167,7 +20182,7 @@ static void ai_opt_claude_address(W_OPTSTR *o)
  char *field = ai_opt_typed(w->txt);
  int claude = ai_opt_dialog_claude(o);
 
- if (field && claude && g_ai_opt_opened_backend != WPE_AI_CLAUDE && ai_opt_address_unedited(field)) {
+ if (field && claude && ai_opt_address_unedited(field)) {
   free(g_ai_opt_before_claude);
   g_ai_opt_before_claude = field;
   e_opt_field_show(w, WPE_AI_URL_ANTHROPIC);
@@ -20204,6 +20219,19 @@ static void ai_opt_say_again(void)
 {
  if (g_ai_opt_said) e_status_say_when_free(g_ai_opt_said);
  ai_opt_say_forget();
+}
+
+/** ai_opt_say_server - Say @lead and the host and port of @url, unless a line already waits to be read. */
+static void ai_opt_say_server(const char *lead, const char *url)
+{
+ char host[AI_UI_PEER_MAX], at[AI_UI_PEER_MAX], line[AI_LISTING_LINE_MAX];
+ int port = 0, https = 0;
+
+ if (g_ai_opt_said) return;
+ if (wpe_http_parse_url(url ? url : "", host, sizeof host, &port, &https, NULL, 0) != 0) return;
+ wpe_http_hostport(at, sizeof at, host, port);
+ (void) WPE_FMT_SHOWN(line, "%s %s", lead, at);
+ ai_opt_say(line);
 }
 
 /* Said when a key was typed while the Endpoint field was empty. */
@@ -20314,13 +20342,17 @@ static void ai_opt_server_picked(W_OPTSTR *o)
 {
  char *typed;
  if (!o) return;
+ ai_opt_listed_at(e_ai_endpoint);
  if (o->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(o->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  if (o->wn <= AI_OPT_KEY_WSTR) return;
  typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]->txt);
  if (typed && (!e_ai_key || !e_ai_key_for || strcmp(e_ai_key, typed) != 0))
   ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
- else if (typed)
+ else if (typed && !wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+  ai_opt_say_server("The key typed stays with", e_ai_key_for);
+ } else if (typed)
   ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
  free(typed);
  (void) ai_opt_drop_nobodys_key();
@@ -20579,6 +20611,31 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  return saved;
 }
 
+static int ai_opt_variable_is_the_key(void);
+
+/**
+ * ai_opt_save_named - Save the profile @name with the key that belongs to the address the dialog shows.
+ * @f: the window; @name: a usable name.
+ *
+ * What the user gets: a key they keep in OPENAI_API_KEY is never written to a file for them.  A named provider
+ * does not use the variable, so a box says that the new one has no key yet.
+ */
+static void ai_opt_save_named(FENSTER *f, const char *name)
+{
+ char *key = ai_opt_key_to_save();
+ int variable_left = !key && ai_opt_variable_is_the_key();
+
+ if (ai_opt_would_strand_key(name, key))
+  e_error("Not saved: type the key for this address in API key, then save again", 0, f->fb);
+ else if (ai_opt_write_profile(f, name, key)) {
+  free(g_ai_opt_saved_as);
+  g_ai_opt_saved_as = strdup(name);
+  if (variable_left)
+   e_error("Saved without a key: OPENAI_API_KEY is not copied, type one in API key", 0, f->fb);
+ }
+ free(key);
+}
+
 /**
  * ai_opt_save_provider_as - Store the Connection fields as a new named profile.
  *
@@ -20603,14 +20660,7 @@ static void ai_opt_save_provider_as(FENSTER *f)
   ai_opt_refuse_provider_name(f);
   return;
  }
- { char *key = ai_opt_key_to_save();
-   if (ai_opt_would_strand_key(name, key))
-    e_error("Not saved: type the key for this address in API key, then save again", 0, f->fb);
-   else if (ai_opt_write_profile(f, name, key)) {
-    free(g_ai_opt_saved_as);
-    g_ai_opt_saved_as = strdup(name);
-   }
-   free(key); }
+ ai_opt_save_named(f, name);
 }
 
 /* Provider button (Alt-V): pick a saved OpenAI-compatible provider profile, or
@@ -20987,11 +21037,14 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
 static void ai_opt_save_with_keys(FENSTER *f)
 {
  ai_opt_held_key *k;
- int saved;
+ int saved, noted;
 
  for (k = g_ai_opt_keys; k; k = k->next)
   ai_opt_move_profile(k, &k->moved);
+ noted = wpe_ai_same_server(wpe_ai_note_get(WPE_AI_VAR_OPENAI), e_ai_endpoint);
  wpe_ai_note_ok();       /* before the save: the line it writes is this Ok's */
+ if (!noted && ai_opt_variable_is_the_key())
+  ai_opt_say_server(WPE_AI_VAR_OPENAI " now goes to", e_ai_endpoint);
  saved = e_save_opt(f) == 0;
  for (k = g_ai_opt_keys; k; k = k->next) {
   if (saved)
