@@ -2,10 +2,12 @@
 editor.
 
 Twin of tests/test_cluster_steps.py for the backends that drive the editor
-with keys of a keyboard.  The Wayland twin runs these bodies.
+with keys and a pointer.  The Wayland twin runs these bodies.
 
-Right and Left step over the letter with its accent, and Backspace takes
-both; the file keeps the bytes it was given.
+Right and Left step over the letter with its accent, Backspace and Delete
+take both, a click on the letter's cell puts the text cursor before the
+letter and a mouse selection of that cell holds both; the file keeps the
+bytes it was given.
 """
 import pytest
 
@@ -14,6 +16,17 @@ from conftest import XWPE_BIN  # noqa: F401  (the layer's binary)
 ACCENT = "\u0301"
 SEED = ("e" + ACCENT + "x\n").encode("utf-8")
 ROW = {"XWPE_TEST_SOURCE": SEED}
+
+# The window's cells: a text column and line in pixels, at a cell's middle.
+CELL_W, CELL_H = 8, 17
+TEXT_COL, TEXT_ROW = 1, 2       # the frame; the menu bar and the title
+ACCENTED_MID = {"XWPE_TEST_SOURCE": ("ae" + ACCENT + "x\n").encode("utf-8")}
+
+
+def _cell(column):
+    """The middle pixel of text column `column` on the first line."""
+    return ((TEXT_COL + column) * CELL_W + CELL_W // 2,
+            TEXT_ROW * CELL_H + CELL_H // 2)
 
 
 def _first_row(xwpe):
@@ -47,6 +60,33 @@ def test_backspace_takes_the_letter_with_its_accent(xwpe):
     xwpe.key("Right")
     xwpe.key("BackSpace")
     assert _first_row(xwpe) == "x"
+
+
+# @scenario SC-cluster-steps-02
+@pytest.mark.parametrize("xwpe", [ROW], indirect=True)
+def test_delete_takes_the_letter_with_its_accent(xwpe):
+    xwpe.key("Home")
+    xwpe.key("Delete")
+    assert _first_row(xwpe) == "x"
+
+
+# @scenario SC-cluster-steps-01
+@pytest.mark.parametrize("xwpe", [ACCENTED_MID], indirect=True)
+def test_a_click_on_the_letters_cell_stands_before_the_letter(xwpe):
+    xwpe.key("End")
+    xwpe.click(*_cell(1))
+    xwpe.key("X")
+    assert _first_row(xwpe) == "aXe" + ACCENT + "x"
+
+
+# @scenario SC-cluster-steps-01
+@pytest.mark.parametrize("xwpe", [ACCENTED_MID], indirect=True)
+def test_a_drag_over_the_letters_cell_copies_letter_and_accent(xwpe):
+    xwpe.drag(*_cell(1), *_cell(2))
+    xwpe.key("ctrl+Insert")
+    xwpe.key("End")
+    xwpe.key("shift+Insert")
+    assert _first_row(xwpe) == "ae" + ACCENT + "xe" + ACCENT
 
 
 # A man, a joiner and a laptop, and a flag of two regional letters: each is
