@@ -17,6 +17,7 @@ from host_tools import needs
 from contain_support import home_outside_emptied
 from test_ai_contain_d185_commit import _session
 from test_ai_contain_git_escapes import _host, _repo
+from wpe_driver import pane_logical_lines, pane_rows, pane_says
 
 pytestmark = [requires("enable-ai"), needs("git"), needs("fact:namespaces")]
 
@@ -47,7 +48,8 @@ def _home_with_git_lfs(request, where, link_to=None):
 
 
 def _run_with_a_changed_file(tmp_path, home, where, more=None):
-    """A run in a repository whose a.dat goes through the filter and is changed; (the screen, the trace)."""
+    """A run in a repository whose a.dat goes through the filter and is changed; (the pane's lines, the trace).
+    The length of the home's name moves the pane's wrap, so its rows are joined into lines."""
     env = {"HOME": str(home), "XDG_CONFIG_HOME": "", "GIT_CONFIG_NOSYSTEM": "1",
            "PATH": "%s:%s" % ((home / where).parent, SYSTEM_PATH)}
     env.update(more or {})
@@ -62,18 +64,18 @@ def _run_with_a_changed_file(tmp_path, home, where, more=None):
     seen = {}
 
     def look(s, trace):
-        seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+        seen["pane"] = "\n".join(pane_logical_lines(pane_rows(s.display(drain=0))))
 
     _, trace = _session(tmp_path, ws, "printf 'int x;\\n' > t.c && echo ok", look, more=env)
-    return seen["screen"], trace
+    return seen["pane"], trace
 
 
 # @scenario SC-ai-contain-user-filter
 @pytest.mark.parametrize("where", [".local/bin/git-lfs", "bin/git-lfs"], ids=["local-bin", "home-bin"])
 def test_the_checkpoint_runs_the_git_lfs_of_the_users_own_folder(tmp_path, request, where):
     """The user's own git takes the changed file through the filter, and so does the checkpoint's."""
-    screen, trace = _run_with_a_changed_file(tmp_path, _home_with_git_lfs(request, where), where)
-    assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + screen
+    pane, trace = _run_with_a_changed_file(tmp_path, _home_with_git_lfs(request, where), where)
+    assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + pane
 
 
 # @scenario SC-ai-contain-user-filter-link
@@ -83,10 +85,10 @@ def test_a_git_lfs_that_is_a_link_to_another_folder_is_named_and_works_once_list
     home = _home_with_git_lfs(request, LINKED, "opt/git-lfs/git-lfs")
     (tmp_path / "one").mkdir()
     (tmp_path / "two").mkdir()
-    screen, trace = _run_with_a_changed_file(tmp_path / "one", home, LINKED)
+    pane, trace = _run_with_a_changed_file(tmp_path / "one", home, LINKED)
     assert CHECKPOINT_BY_GIT not in trace, "the premise: the link is followed"
-    assert "git could not save the workspace" in screen, screen
-    assert "(PATH link git-lfs)" in screen and "AIContainRead" in screen, screen
-    screen, trace = _run_with_a_changed_file(tmp_path / "two", home, LINKED,
-                                             {"XWPE_AI_CONTAIN_READ": str(home / "opt" / "git-lfs")})
-    assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + screen
+    assert pane_says(pane, "git could not save the workspace"), pane
+    assert pane_says(pane, "(PATH link git-lfs)") and pane_says(pane, "AIContainRead"), pane
+    pane, trace = _run_with_a_changed_file(tmp_path / "two", home, LINKED,
+                                           {"XWPE_AI_CONTAIN_READ": str(home / "opt" / "git-lfs")})
+    assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + pane
