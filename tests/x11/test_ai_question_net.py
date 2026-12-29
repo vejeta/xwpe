@@ -15,6 +15,8 @@ import pytest
 import gui_owner
 from build_config import requires_gui
 from conftest import wait_for
+from test_ai_pane_clicks import _pixel as answer_pixel
+from test_box_layout import CELL_H
 from test_question_typeahead import Held, AI_TRACE, UI_TRACE, WAIT_S
 
 WAITS = "agent question waits for the user"
@@ -128,6 +130,7 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence_on_a_displa
     # question would open unarmed.
     wait_for(lambda: h.ai().count("question settled") >= 2, "the second question to settle", WAIT_S)
     quiet = h.ai().count("question quiet for a second")
+    x, y = answer_pixel(h.ai(), "y")
     # The editor is stopped while the display sends the two events, so they are
     # both read at once, inside the second whatever the speed of the machine:
     # a stopped process is owed one tick when it runs again, never its whole stop.
@@ -136,7 +139,7 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence_on_a_displa
         if between == "wheel":
             xwpe.wheel(5, count=1, delay=0.1)
         elif between == "click":
-            xwpe.click(40, 40, delay=0.1)
+            xwpe.click(x, y - CELL_H, delay=0.1)     # in the question's text, on none of its answers
         else:
             xwpe.key_now("Next")
         xwpe.key_now("y")
