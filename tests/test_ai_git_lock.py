@@ -8,15 +8,16 @@ import os
 import shlex
 import signal
 import stat
-import subprocess
 import threading
 
 import pytest
 
+import procinfo
 import wpe_driver
 from build_config import requires
 from host_tools import needs
-from test_ai_contain_host_git_held import WAIT_S, home   # noqa: F401 (home is a fixture)
+from mode_premise import folder_mode_is_obeyed
+from test_ai_contain_host_git_held import WAIT_S, home, sh   # noqa: F401 (home is a fixture)
 from test_ai_git_asked import ADD, _asking, _box, _done
 from test_ai_git_hands import _works
 from wpe_driver import wait_until
@@ -25,18 +26,6 @@ pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespa
 
 ADD_AND_TELL = ADD + "; echo act=$?; git remote | tr '\\n' ' '"
 STOPPED = ("T", "t")
-
-
-def _state(pid):
-    """The state letter, the parent and the session of the process @pid."""
-    with open("/proc/%d/stat" % pid) as fh:
-        words = fh.read().rsplit(")", 1)[1].split()
-    return words[0], int(words[1]), int(words[3])
-
-
-def _children(pid):
-    with open("/proc/%d/task/%d/children" % (pid, pid)) as fh:
-        return [int(word) for word in fh.read().split()]
 
 
 def _stop_at_the_lock(pid, lock, over, stopped):
@@ -51,13 +40,10 @@ def _stop_at_the_lock(pid, lock, over, stopped):
 def _holder(pid):
     """The child of the editor @pid that is in a session of its own and holds the lock, two pipes and nothing else."""
     found = []
-    for child in _children(pid):
-        try:
-            held = [os.readlink("/proc/%d/fd/%s" % (child, fd)) for fd in os.listdir("/proc/%d/fd" % child)]
-        except OSError:
-            continue
-        held = [name for name in held if not name.endswith("/.git/config.lock")]
-        if _state(child)[2] == child and len(held) == 2 and all(name.startswith("pipe:") for name in held):
+    for child in procinfo.descendants(pid):
+        held = [str(name) for name in procinfo.descriptor_targets(child)]
+        if any(name.endswith("/.git/config.lock") for name in held):
+            assert len(held) == 3 and sum("pipe:" in name for name in held) == 2 and os.getsid(child) == child, held
             found.append(child)
     return found
 
@@ -79,12 +65,12 @@ def test_the_editor_held_still_under_the_lock(tmp_path, home, killed):
         watcher.join()
         try:
             assert seen, "the lock was never seen"
-            assert wait_until(s, lambda: _state(s.proc.pid)[0] in STOPPED, WAIT_S, what="the editor to stand still")
+            assert wait_until(s, lambda: procinfo.run_state(s.proc.pid) in STOPPED, WAIT_S, what="the editor to stand still")
             holder = _holder(s.proc.pid)
             if os.path.exists(lock):
                 assert len(holder) == 1, holder
-                his = subprocess.run(["git", "config", "his.word", "x"], cwd=run.ws, capture_output=True, text=True)
-                assert his.returncode != 0 and "lock" in his.stderr, his.stderr
+                his = sh("git config his.word x 2>&1; echo his=$?", run.ws)
+                assert "his=0" not in his and "lock" in his, his
                 if killed:
                     os.kill(holder[0], signal.SIGKILL)
         finally:
@@ -97,6 +83,7 @@ def test_the_editor_held_still_under_the_lock(tmp_path, home, killed):
 
 
 def test_a_folder_that_takes_no_new_file_is_told(tmp_path, home):
+    folder_mode_is_obeyed(str(tmp_path), 0o555, create=True)
     run, config = _asking(tmp_path, home, ADD_AND_TELL)
     before, folder = config.read_text(), run.ws / ".git"
     mode = stat.S_IMODE(folder.stat().st_mode)
@@ -134,7 +121,7 @@ def test_settings_that_are_a_link(tmp_path, home, where):
 
 
 #: The folder .git on a disk of its own, which the command fills before it changes the settings.
-FULL = ("head -c 9000000 /dev/zero > .git/fill 2>/dev/null; echo filled=$?; " + ADD + "; echo act=$?; "
+FULL = ("dd if=/dev/zero of=.git/fill bs=4096 count=2200 2>/dev/null; echo filled=$?; " + ADD + "; echo act=$?; "
         "cat .git/config; ls .git; : > .git/fill; " + ADD + "; echo again=$?")
 SMALL_DISK = ("cp -a \"$0/.git\" \"$0/.was\" && mount -t tmpfs -o size=4m,mode=700 none \"$0/.git\" && "
               "cp -a \"$0/.was/.\" \"$0/.git/\" && exec \"$@\"")

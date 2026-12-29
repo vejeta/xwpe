@@ -189,8 +189,9 @@ GONE = {"window": close_window_and_its_work, "web": _web_off}
 @pytest.mark.parametrize("what", GONE)
 def test_a_question_whose_session_he_ends_writes_nothing(tmp_path, home, what):
     run, config = _asking(tmp_path, home, HELD + ADD + "; echo act=$?", claude=True)
-    (home / ".config" / "xwpe").mkdir(parents=True, exist_ok=True)
-    (home / ".config" / "xwpe" / "xwperc").write_text("[Programming]\nAIWeb : on\n")
+    options = home / ".config" / "xwpe"
+    options.mkdir(parents=True, exist_ok=True)
+    (options / "xwperc").write_text("[Programming]\nAIWeb : on\n")
     go = _gate(run)
     before = config.read_text()
     with run.editor() as s:
