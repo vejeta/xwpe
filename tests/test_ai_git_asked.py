@@ -702,3 +702,47 @@ def test_every_written_setting_is_said_as_news(tmp_path, home, act, env, lines):
     assert _told(run) == lines, _told(run)
     assert TOLD in pane and "\x1b" not in run.trace(), pane
     assert news == machinery, (news, machinery)
+
+
+#: How the watch names a setting that git could run a program for.
+NOTICED = "was added or changed since the session began"
+
+
+@pytest.mark.parametrize("act,key", [
+    ("git config core.fsmonitor ./evil", "core.fsmonitor"),
+    ("git config core.sshCommand 'ssh -v'", "core.sshcommand"),
+    ("git config alias.x '!echo x'", "alias.x"),
+    ("git config core.hooksPath .hk2", "core.hookspath"),
+], ids=["fsmonitor", "sshcommand", "alias", "hookspath"])
+def test_a_program_he_said_yes_to_is_not_noticed_as_somebody_elses(tmp_path, home, act, key):
+    run, config = _asking(tmp_path, home, "mkdir .hk2; echo '# a' > .hk2/pre-commit; " + HELD + act + "; echo act=$?")
+    go = _gate(run)
+    with run.editor() as s:
+        run.ask(s)
+        go()
+        _box(run, s)
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        s._drain(1.5)
+        run.end_engine(s)
+    assert "act=0" in out, out
+    assert len(_told(run)) == 1 and NOTICED not in run.said(), run.said()
+
+
+def test_what_somebody_else_names_in_the_same_look_is_still_noticed(tmp_path, home):
+    """The command writes the settings of a worktree of its own, then has a change of the repository's allowed."""
+    plant = ("git worktree add -q -b nb wt; " + HELD +
+             "printf '[core]\\n\\tsshCommand = ./other\\n' > .git/worktrees/wt/config.worktree; "
+             "git config core.fsmonitor ./evil; echo act=$?")
+    run, config = _asking(tmp_path, home, plant, env_more=YES)
+    go = _gate(run)
+    with run.editor() as s:
+        run.ask(s)
+        go()
+        out = _done(run, s)
+        s._drain(1.5)
+        run.end_engine(s)
+    named = [line for line in run.said().splitlines() if NOTICED in line]
+    assert "act=0" in out, out
+    assert len(named) == 1 and "config.worktree core.sshcommand" in named[0].lower(), run.said()
+

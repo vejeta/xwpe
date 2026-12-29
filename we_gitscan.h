@@ -168,6 +168,8 @@ int wpe_git_runs_programs(const char *common, const char *gitdir, char *what, si
    file from another); a nonzero answer ends the walk and is returned. */
 typedef int (*WpeGitProgramFn)(const char *what, const char *content, void *data);
 int wpe_git_programs(const char *common, const char *gitdir, WpeGitProgramFn fn, void *data);
+/* The same for the settings of a repository given as @text, the whole of its config file. */
+int wpe_git_programs_of_settings(const char *text, WpeGitProgramFn fn, void *data);
 
 /**
  * wpe_git_scan_is_git_folder - Is this folder a git folder by its identity?

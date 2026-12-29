@@ -1087,13 +1087,48 @@ static int gs_config_tell(const GsConfig *c, const char *what, const char *line,
  return found;
 }
 
-/** gs_config_each - Every setting of the config @file of @dir that could name a program, with its lines. */
+/** gs_text_each - Every setting in @text, the settings file @file, that could name a program.  @text is cut into
+ *  its lines. */
+static int gs_text_each(char *text, const char *file, WpeGitProgramFn fn, void *data)
+{
+ char key[2 * GS_KEY_MAX], *line, *next;
+ char what[3 * GS_KEY_MAX] = "";
+ GsConfig c = { "", NULL, 0, 0, 0 };
+ int found = 0;
+
+ line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
+ for (; line && !found; line = next) {
+  next = strchr(line, '\n');
+  if (next)
+   *next++ = '\0';
+  if (c.goes_on) {
+   c.goes_on = gs_value_goes_on(line, &c.quoted);
+  } else if (gs_line_key(line, &c, key, sizeof key)) {
+   WPE_FMT_SHOWN(what, "%s %s", file, key);
+  } else {
+   what[0] = '\0';
+  }
+  if (what[0])
+   found = gs_config_tell(&c, what, line, fn, data);       /* a value's further lines belong to it */
+ }
+ return found;
+}
+
+/** wpe_git_programs_of_settings - See we_gitscan.h. */
+int wpe_git_programs_of_settings(const char *text, WpeGitProgramFn fn, void *data)
+{
+ char *lines = strdup(text);
+ int found = lines ? gs_text_each(lines, GS_CONFIG, fn, data) : 0;
+
+ free(lines);
+ return found;
+}
+
+/** gs_config_each - gs_text_each for the config @file of @dir as it is on the disk. */
 static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn, void *data)
 {
  WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
- char path[WPE_PATH_SIZE], key[2 * GS_KEY_MAX], *text, *line, *next;
- char what[3 * GS_KEY_MAX] = "";
- GsConfig c = { "", NULL, 0, 0, 0 };
+ char path[WPE_PATH_SIZE], what[3 * GS_KEY_MAX], *text;
  WpeReadOutcome outcome;
  struct stat st;
  size_t len = 0;
@@ -1110,21 +1145,7 @@ static int gs_config_each(const char *dir, const char *file, WpeGitProgramFn fn,
   WPE_FMT_SHOWN(what, "%s (not read)", file);
   return fn(what, "", data);
  }
- line = strncmp(text, "\xef\xbb\xbf", 3) == 0 ? text + 3 : text;
- for (; line && !found; line = next) {
-  next = strchr(line, '\n');
-  if (next)
-   *next++ = '\0';
-  if (c.goes_on) {
-   c.goes_on = gs_value_goes_on(line, &c.quoted);
-  } else if (gs_line_key(line, &c, key, sizeof key)) {
-   WPE_FMT_SHOWN(what, "%s %s", file, key);
-  } else {
-   what[0] = '\0';
-  }
-  if (what[0])
-   found = gs_config_tell(&c, what, line, fn, data);       /* a value's further lines belong to it */
- }
+ found = gs_text_each(text, file, fn, data);
  free(text);
  return found;
 }

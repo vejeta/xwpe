@@ -16,6 +16,7 @@
 #include "we_gitscan.h"
 #include "we_gitserve.h"
 #include "we_gitset.h"
+#include "we_gitwatch.h"
 #include "we_path.h"
 #include "we_read.h"
 #include "we_startcmd.h"
@@ -191,8 +192,10 @@ static void serve_keep(ServeCaller *c)
   if (wpe_write_unlink_at(AT_FDCWD, lock) != 0)
    wpe_ai_trace("git door: the lock stays: %s", strerror(errno));
  }
- if (!why)
+ if (!why) {
+  wpe_gitwatch_own_settings(c->now.text[1], c->now.text[2], c->now.text[3]);
   serve_tell(c->now.text[2], c->now.text[3]);
+ }
  serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");
 }
 
