@@ -20,7 +20,6 @@ R2|we_debug.c|e_d_gdbmi_pick|E_D_GDBMI_SWITCH|1|a word of the debugger's command
 R2|we_debug.c|e_d_gdb_program|E_D_GDB_PROGRAM|1|the name of gdb, the debugger's command word, read and never freed
 R2|we_debug.c|e_d_gdbmi_wanted|E_D_GDBMI_SWITCH|1|a word of the debugger's command, read and never freed
 R2|we_debug.c|e_d_pause_signal_line|e_d_pause_no_report|1|its own argument or an empty text, read and never freed
-R2|we_prog.c|e_prj_object_base|g_prj.ofile|1|the tail of the project's object path in its own buffer, read and never freed
 R2|we_prog.c|e_prj_library|""|1|the project's library path, or an empty text when none could be made; never freed
 R7|we_ai_ui.c|ai_chat_take_tool_turn|ai_step_no_tool|1|the chat's turn budget is spent: the reply is the answer
 R7|we_ai_ui.c|ai_chat_tool_result|ai_step_no_tool|1|the reply has no tool line: it is the answer

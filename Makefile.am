@@ -110,6 +110,7 @@ we_SOURCES = \
   we_rowkey.c \
   we_hold.c \
   we_opt.c \
+  we_headers.c \
   we_startcmd.c \
   we_startplan.c \
   we_path.c \
@@ -351,6 +352,7 @@ noinst_HEADERS = \
   we_pin.h \
   we_contain_hold.h \
   we_contain_lock.h \
+  we_headers.h \
   we_startcmd.h \
   we_startplan.h \
   we_path.h \
@@ -1204,9 +1206,10 @@ test_tool_say_CFLAGS = $(TEST_CFLAGS)
 test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c
 test_clipboard_CFLAGS = $(TEST_CFLAGS)
 
-test_checkheader_SOURCES = tests/test_checkheader.c
+# The look at a source's headers (we_headers.c), without the editor.
+test_checkheader_SOURCES = tests/test_checkheader.c we_testseam.c we_headers.c we_progname.c we_path.c we_places.c we_read.c we_seen.c we_startplan.c we_startcmd.c we_child.c we_procid.c we_fdloop.c we_debreq.c we_fmt.c
 test_checkheader_CFLAGS = $(TEST_CFLAGS)
-test_checkheader_LDFLAGS =
+test_checkheader_LDADD = $(UTIL_LIBS)
 
 test_fl_sel_len_SOURCES = tests/test_fl_sel_len.c
 test_fl_sel_len_CFLAGS = $(TEST_CFLAGS)
@@ -4134,6 +4137,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
+  tests/test_project_objects.py \
+  tests/test_project_names.py \
   tests/test_project_save_ahead.py \
   tests/x11/test_project_save_ahead.py \
   tests/wayland/test_project_save_ahead.py \

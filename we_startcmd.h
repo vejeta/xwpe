@@ -57,8 +57,10 @@
    for the same reason (a clone could ship it).  A program, an object or a
    library counts as current only when it is the very file the editor wrote
    here (device, inode, modification and change times in nanoseconds, size),
-   so a built file a clone ships never makes a build skip. */
-#define WPE_BUILT_STORE_NAME  "built-outputs"
+   so a built file a clone ships never makes a build skip.  Editors up to
+   1.6.6 keep theirs in "built-outputs" and refuse a record with a field they
+   do not know, so records with one more field have a file of their own. */
+#define WPE_BUILT_STORE_NAME  "built-records"
 #define WPE_BUILT_STORE_MAGIC "xwpe-built-outputs 1"
 /* The most records the store keeps, in all; the oldest go first.  There is no
    cap per folder: a project of many files must keep its own records. */
@@ -72,6 +74,8 @@ typedef struct WpeBuiltRec {
  char *output;               /* the output's real path                    */
  unsigned long long dev, ino, size;
  long long mtime_s, mtime_ns, ctime_s, ctime_ns;
+ char *from;                 /* what it was made from, as the editor marks
+                                it; "" or NULL when nothing says            */
 } WpeBuiltRec;
 
 /* The records of one build folder, loaded once per build and held. */
@@ -106,6 +110,13 @@ int  wpe_startcmd_note_built(WpeBuiltSet *set, const char *output, const struct 
    caller already made of it (NULL: made here).  0 for no record, another
    identity, another real path, or a refused store. */
 int  wpe_startcmd_built_here(const WpeBuiltSet *set, const char *output, const struct stat *st);
+/* wpe_startcmd_note_built, and what the output was made from: a short word
+   the caller chooses, kept with the record. */
+int  wpe_startcmd_note_made(WpeBuiltSet *set, const char *output, const struct stat *st,
+                            const char *from);
+/* Was @output noted as made from @from?  0 for no record, or one that does
+   not say (an older editor's): the caller builds again. */
+int  wpe_startcmd_made_from(const WpeBuiltSet *set, const char *output, const char *from);
 /* Write the set's records into the store at most once per step: the store is
    read again, this folder's records are replaced, records whose file is gone
    or changed are dropped and the oldest go past WPE_BUILT_MAX_RECORDS.
@@ -115,5 +126,9 @@ void wpe_startcmd_built_free(WpeBuiltSet *set);
 /* Is a file, as it is now, the file it was before a step?  All of device,
    inode, size, and the times of modification and change in nanoseconds. */
 int  wpe_startcmd_same_file(const struct stat *before, const struct stat *now);
+/* What tells a source from the one an output was made of: which file it is,
+   its size and its time of modification in nanoseconds, as text for the mark
+   an output is noted with.  "" when the file cannot be looked at. */
+void wpe_startcmd_source_state(const char *path, char *out, size_t n);
 
 #endif
