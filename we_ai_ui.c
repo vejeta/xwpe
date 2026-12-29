@@ -19,6 +19,7 @@
 #include "we_lineend.h"
 #include "we_ai.h"
 #include "we_ai_http.h"  /* the head of the reason of a connect nothing took */
+#include "we_ai_conn.h"  /* the maker's address of the Claude API */
 #include "we_ai_path.h"
 #include "we_ai_ckfolder.h"
 #include "we_ai_box.h"
@@ -7073,6 +7074,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  req.parts = NULL; req.tools = 0;
  err[0] = '\0';
  s->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(sys);
  free(msgs);
  if (!s->st) {
@@ -16877,6 +16879,7 @@ static void ai_conv_next_turn(ai_async_op *op)
  op->paused = 0;
  op->spin = ai_spin_begin(op->f, op->label);
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(msgs);
  free(parts);
  if (!op->st) {
@@ -17727,6 +17730,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  op = ai_op_new();
  if (!op) { free(user); free(cur); return; }
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(user);
  free(cur);
  if (!op->st) {
@@ -18289,6 +18293,7 @@ static int e_ai_complete(FENSTER *f)
  if (!op || !ud) { free(op); free(ud); free(before); free(after); free(user); return 0; }
  ud->before = before; ud->after = after;
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
+ wpe_ai_key_held_tell();
  free(user);
  if (!op->st) {
   snprintf(line, sizeof line, "[AI complete] %s", err[0] ? err : "could not start");
@@ -19886,7 +19891,8 @@ typedef struct ai_opt_profile_was {
 typedef struct ai_opt_held_key {
  struct ai_opt_held_key *next;
  char *provider, *key;          /* provider "" is the generic key file */
- char *at;                      /* the address the key was typed for, or NULL */
+ char *at;                      /* the address the key was typed for */
+ int claude;                    /* typed for the Claude API; its provider is "" */
  ai_opt_profile_was moved;      /* its profile as it was, while Ok saves the new address */
 } ai_opt_held_key;
 
@@ -19894,31 +19900,33 @@ static ai_opt_held_key *g_ai_opt_keys;
 /* The name "Save current as..." last wrote to the settings file in this dialog, NULL for none. */
 static char *g_ai_opt_saved_as;
 
-/** ai_opt_key_slot - The held key of @provider, or NULL. */
-static ai_opt_held_key *ai_opt_key_slot(const char *provider)
+/** ai_opt_key_slot - The held key of @provider, or with @claude the held Claude key; NULL for none. */
+static ai_opt_held_key *ai_opt_key_slot(const char *provider, int claude)
 {
+ const char *name = !claude && provider ? provider : "";
  ai_opt_held_key *k;
  for (k = g_ai_opt_keys; k; k = k->next)
-  if (strcmp(k->provider, provider ? provider : "") == 0)
+  if (k->claude == claude && strcmp(k->provider, name) == 0)
    return k;
  return NULL;
 }
 
-/** ai_opt_key_held - The key typed for @provider and not yet written, or NULL. */
-static const char *ai_opt_key_held(const char *provider)
+/** ai_opt_key_held - The key typed for that file and not yet written, or NULL. */
+static const char *ai_opt_key_held(const char *provider, int claude)
 {
- const ai_opt_held_key *k = ai_opt_key_slot(provider);
+ const ai_opt_held_key *k = ai_opt_key_slot(provider, claude);
  return k ? k->key : NULL;
 }
 
-/** ai_opt_key_hold - Keep @key as typed for @provider at the address @at until the dialog ends. */
-static void ai_opt_key_hold(const char *provider, const char *key, const char *at)
+/** ai_opt_key_hold - Keep @key as typed for that file at the address @at until the dialog ends. */
+static void ai_opt_key_hold(const char *provider, int claude, const char *key, const char *at)
 {
- ai_opt_held_key *k = ai_opt_key_slot(provider);
+ ai_opt_held_key *k = ai_opt_key_slot(provider, claude);
  if (!key || !*key) return;
  if (!k) {
   k = calloc(1, sizeof *k);
-  if (!k || !(k->provider = strdup(provider ? provider : ""))) { free(k); return; }
+  if (!k || !(k->provider = strdup(!claude && provider ? provider : ""))) { free(k); return; }
+  k->claude = claude;
   k->next = g_ai_opt_keys;
   g_ai_opt_keys = k;
  }
@@ -19938,6 +19946,33 @@ static void ai_opt_key_show(const char *key)
  g_ai_opt_shown_key = key ? strdup(key) : NULL;
 }
 
+/**
+ * ai_opt_field_key - What the key field shows: the key held for that file, else the stored one.
+ * @provider: the active profile; @claude: 1 under the Claude API, whose key has a file of its own.
+ * Return: the key (free it), or NULL.
+ */
+static char *ai_opt_field_key(const char *provider, int claude)
+{
+ const char *held = ai_opt_key_held(provider, claude);
+ return held ? strdup(held) : wpe_ai_read_key_file(claude, claude ? NULL : provider);
+}
+
+/* The backend and the address the dialog opened with, and the address the Endpoint field read before marking
+ * Claude API put the maker's there (NULL: it did not). */
+static int   g_ai_opt_opened_backend;
+static char *g_ai_opt_opened_address;
+static char *g_ai_opt_before_claude;
+
+/** ai_opt_opened_at - Remember the backend and the address the dialog opens with; -1 and NULL forget them. */
+static void ai_opt_opened_at(int backend, const char *address)
+{
+ g_ai_opt_opened_backend = backend;
+ free(g_ai_opt_opened_address);
+ g_ai_opt_opened_address = address ? strdup(address) : NULL;
+ free(g_ai_opt_before_claude);
+ g_ai_opt_before_claude = NULL;
+}
+
 /** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
 static void ai_opt_keys_drop(void)
 {
@@ -19952,6 +19987,7 @@ static void ai_opt_keys_drop(void)
  free(g_ai_opt_saved_as);
  g_ai_opt_saved_as = NULL;
  ai_opt_key_show(NULL);
+ ai_opt_opened_at(-1, NULL);
 }
 
 static int ai_opt_save_committed(FENSTER *f);
@@ -20020,28 +20056,41 @@ static void ai_set_cafile(const char *text)
  e_ai_cafile = (*ca) ? strdup(ca) : NULL;
 }
 
-/* Adopt an API key typed in the dialog's key field (trimmed) as the session key,
- * so it is used immediately by Alt-M without waiting for Ok, for the address in
- * the Endpoint field.  A field that is blank, or still shows the stored key, was
- * not typed in and leaves the current key untouched.  A key already adopted stays
- * with its address while the Endpoint field is not edited (@address_edited), so a
- * server taken from the list does not inherit it.  Returns 1 if a key was typed. */
-static int ai_set_typed_key(const char *text, int address_edited)
+/** ai_opt_key_typed - The key typed into the field reading @text (free it), or NULL: it is blank, or still
+    shows what it was given to show. */
+static char *ai_opt_key_typed(const char *text)
 {
  char *typed = ai_opt_typed(text);
- if (!typed) return 0;
- if (g_ai_opt_shown_key && strcmp(typed, g_ai_opt_shown_key) == 0) {
+ if (typed && g_ai_opt_shown_key && strcmp(typed, g_ai_opt_shown_key) == 0) {
   free(typed);
-  return 0;
+  return NULL;
  }
- if (e_ai_key && strcmp(e_ai_key, typed) == 0 && e_ai_key_for && !address_edited) {
+ return typed;
+}
+
+/* Adopt an API key typed in the dialog's key field as the session key, so it is
+ * used immediately by Alt-M without waiting for Ok, for the address @at of the
+ * Endpoint field (NULL: the field is blank and the key is nobody's) and, with
+ * @claude, for the Claude API.  A field that was not typed in leaves the current
+ * key untouched.  A key already adopted stays with its address while the
+ * Endpoint field is not edited (@address_edited), so a server taken from the
+ * list does not inherit it, and stays the kind it was adopted as.
+ * Returns 1 if a key was typed. */
+static int ai_set_typed_key(const char *text, const char *at, int address_edited, int claude)
+{
+ char *typed = ai_opt_key_typed(text);
+ int again;
+ if (!typed) return 0;
+ again = e_ai_key && e_ai_key_for && strcmp(e_ai_key, typed) == 0;
+ if (again && (!address_edited || e_ai_key_claude != claude)) {
   free(typed);
   return 1;
  }
  free(e_ai_key);
  e_ai_key = typed;
  free(e_ai_key_for);
- e_ai_key_for = e_ai_endpoint ? strdup(e_ai_endpoint) : NULL;
+ e_ai_key_for = at ? strdup(at) : NULL;
+ e_ai_key_claude = claude;
  return 1;
 }
 
@@ -20050,6 +20099,78 @@ static int ai_set_typed_key(const char *text, int address_edited)
 #define AI_OPT_ENDPOINT_WSTR 0
 #define AI_OPT_CAFILE_WSTR   1
 #define AI_OPT_KEY_WSTR      2
+
+/* The address that is in the dialog for another kind of server than Ollama: the one it opened with, or that of a
+ * provider picked in it.  Is it still there, he has not written one for Ollama. */
+static char *g_ai_opt_left_address;
+
+/**
+ * ai_opt_endpoint_blank - Is the dialog's Endpoint field empty (blanks aside)?
+ * @o: the open dialog, or NULL.  Return: 1 when it is.
+ */
+static int ai_opt_endpoint_blank(W_OPTSTR *o)
+{
+ char *typed;
+ if (!o || o->wn <= AI_OPT_ENDPOINT_WSTR) return 0;
+ typed = ai_opt_typed(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
+ free(typed);
+ return typed == NULL;
+}
+
+/** ai_opt_dialog_claude - Is the Claude API the backend the dialog @o marks now? */
+static int ai_opt_dialog_claude(const W_OPTSTR *o)
+{
+ int backend = o && o->pn > 0 ? ai_opt_backend_from_radio(o->pstr[0]->num) : e_ai_backend;
+ return backend == WPE_AI_CLAUDE;
+}
+
+/** ai_opt_address_unedited - Is @field an address the dialog put there itself: the one it opened with, or a
+    picked provider's? */
+static int ai_opt_address_unedited(const char *field)
+{
+ return (g_ai_opt_opened_address && strcmp(field, g_ai_opt_opened_address) == 0) ||
+        (g_ai_opt_left_address && strcmp(field, g_ai_opt_left_address) == 0);
+}
+
+/**
+ * ai_opt_claude_address - Marking Claude API puts its maker's address in an Endpoint field nobody wrote in.
+ * @o: the open dialog.
+ *
+ * What the user gets: a Claude key never goes to the server that was there before; an address typed by hand (a
+ * proxy) stays, and marking another backend again gives the old address back.
+ */
+static void ai_opt_claude_address(W_OPTSTR *o)
+{
+ W_O_WRSTR *w = o->wstr[AI_OPT_ENDPOINT_WSTR];
+ char *field = ai_opt_typed(w->txt);
+ int claude = ai_opt_dialog_claude(o);
+
+ if (field && claude && g_ai_opt_opened_backend != WPE_AI_CLAUDE && ai_opt_address_unedited(field)) {
+  free(g_ai_opt_before_claude);
+  g_ai_opt_before_claude = field;
+  e_opt_field_show(w, WPE_AI_URL_ANTHROPIC);
+  return;
+ }
+ if (field && !claude && g_ai_opt_before_claude && strcmp(field, WPE_AI_URL_ANTHROPIC) == 0) {
+  e_opt_field_show(w, g_ai_opt_before_claude);
+  free(g_ai_opt_before_claude);
+  g_ai_opt_before_claude = NULL;
+ }
+ free(field);
+}
+
+/* Said when a key was typed while the Endpoint field was empty. */
+#define AI_OPT_KEY_NOBODY_SAY "The key had no address: type it again"
+
+/** ai_opt_drop_nobodys_key - Forget a session key typed with no address, and say so.  Return: 1 when it did. */
+static int ai_opt_drop_nobodys_key(void)
+{
+ if (!e_ai_key || e_ai_key_for) return 0;
+ free(e_ai_key);
+ e_ai_key = NULL;
+ e_status_say_when_free(AI_OPT_KEY_NOBODY_SAY);
+ return 1;
+}
 
 /**
  * ai_opt_commit_connection_fields - Make the Connection fields the session's values.
@@ -20064,24 +20185,23 @@ static int ai_set_typed_key(const char *text, int address_edited)
  */
 static int ai_opt_commit_connection_fields(W_OPTSTR *o)
 {
- int key_typed = 0, address_edited = 0;
+ int key_typed = 0, address_edited = 0, blank = 0;
  if (!o) return 0;
  if (o->wn > AI_OPT_ENDPOINT_WSTR) {
   char *before = e_ai_endpoint ? strdup(e_ai_endpoint) : NULL;
+  ai_opt_claude_address(o);
+  blank = ai_opt_endpoint_blank(o);
   ai_set_endpoint(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
-  address_edited = !before || !e_ai_endpoint || strcmp(before, e_ai_endpoint) != 0;
+  address_edited = !before || !e_ai_endpoint || strcmp(before, e_ai_endpoint) != 0 || blank;
   free(before);
  }
  if (o->wn > AI_OPT_CAFILE_WSTR)
   ai_set_cafile(o->wstr[AI_OPT_CAFILE_WSTR]->txt);
  if (o->wn > AI_OPT_KEY_WSTR)
-  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR]->txt, address_edited);
+  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR]->txt, blank ? NULL : e_ai_endpoint, address_edited,
+                               ai_opt_dialog_claude(o));
  return key_typed;
 }
-
-/* The address that is in the dialog for another kind of server than Ollama: the one it opened with, or that of a
- * provider picked in it.  Is it still there, he has not written one for Ollama. */
-static char *g_ai_opt_left_address;
 
 /** ai_opt_leave_address - Remember @address as another provider's; NULL for none. */
 static void ai_opt_leave_address(const char *address)
@@ -20121,19 +20241,6 @@ static int ai_opt_ollama_address(void)
 }
 
 /**
- * ai_opt_endpoint_blank - Is the dialog's Endpoint field empty (blanks aside)?
- * @o: the open dialog, or NULL.  Return: 1 when it is.
- */
-static int ai_opt_endpoint_blank(W_OPTSTR *o)
-{
- char *typed;
- if (!o || o->wn <= AI_OPT_ENDPOINT_WSTR) return 0;
- typed = ai_opt_typed(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
- free(typed);
- return typed == NULL;
-}
-
-/**
  * ai_opt_commit_and_look - Take the dialog's connection fields and say whether listing may look around.
  * @o: the open dialog, or NULL.  Return: AI_LOOK_*.
  *
@@ -20147,6 +20254,31 @@ static AiLook ai_opt_commit_and_look(W_OPTSTR *o)
  if (e_ai_backend != WPE_AI_OPENAI)
   return AI_LOOK_NEVER;
  return wpe_ai_endpoint_untouched() ? AI_LOOK_IF_SILENT : AI_LOOK_OFFERED;
+}
+
+/**
+ * ai_opt_server_picked - A server was taken from the list: show its address and empty the key field.
+ * @o: the open dialog, or NULL.
+ *
+ * What the user gets: a key never follows a server he picked.  A key typed for the address before is still saved
+ * for that one at Ok; a key typed with no address is forgotten, and the bar says so.
+ */
+static void ai_opt_server_picked(W_OPTSTR *o)
+{
+ char *typed;
+ if (!o) return;
+ if (o->wn > AI_OPT_ENDPOINT_WSTR)
+  e_opt_field_show(o->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
+ if (o->wn <= AI_OPT_KEY_WSTR) return;
+ typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]->txt);
+ if (typed && (!e_ai_key || !e_ai_key_for || strcmp(e_ai_key, typed) != 0))
+  e_status_say_when_free(AI_OPT_KEY_NOBODY_SAY);
+ else if (typed)
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+ free(typed);
+ (void) ai_opt_drop_nobodys_key();
+ e_opt_field_show(o->wstr[AI_OPT_KEY_WSTR], NULL);
+ ai_opt_key_show(NULL);
 }
 
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
@@ -20177,9 +20309,8 @@ static int e_ai_opt_pick_model(FENSTER *f)
  look = ai_opt_commit_and_look(g_ai_opt_dlg);
  if (ai_opt_ollama_address() && g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
- if (e_ai_pick_model_apply(f, 0, look) &&        /* announce=0: do not raise the pane */
-     g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
-  e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);   /* the chosen server's */
+ if (e_ai_pick_model_apply(f, 0, look))          /* announce=0: do not raise the pane */
+  ai_opt_server_picked(g_ai_opt_dlg);
  ai_opt_mlabel();
  if (g_ai_opt_dlg)
   for (i = 0; i < g_ai_opt_dlg->bn; i++)
@@ -20207,8 +20338,7 @@ static void ai_opt_sync_widgets(void)
  if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_CAFILE_WSTR], e_ai_cafile);
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
-  const char *held = ai_opt_key_held(e_ai_provider);
-  char *k = held ? strdup(held) : wpe_ai_read_key_file(0, e_ai_provider);
+  char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE);
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
   ai_opt_key_show(k);
   free(k);
@@ -20225,7 +20355,7 @@ static void ai_opt_sync_widgets(void)
 
 /**
  * ai_opt_save_key - Keep a key typed in the settings, and say when it is not kept.
- * @provider: the profile the key belongs to (NULL or "" for the generic one);
+ * @claude: 1 for a Claude API key; @provider: the profile the key belongs to (NULL or "" for the generic one);
  * @key: the key typed; @address: the server it was typed for.
  *
  * The key stays in use for this session either way.  When the file cannot be
@@ -20233,11 +20363,11 @@ static void ai_opt_sync_widgets(void)
  * which file and why, so a key that will not survive the session is never a
  * surprise at the next start.
  */
-static void ai_opt_save_key(const char *provider, const char *key, const char *address)
+static void ai_opt_save_key(int claude, const char *provider, const char *key, const char *address)
 {
  WpeWriteOutcome o;
 
- if (wpe_ai_write_key(0, provider, key, address, &o) == 0 || !WpeEditor)
+ if (wpe_ai_write_key(claude, provider, key, address, &o) == 0 || !WpeEditor)
   return;
  wpe_write_say(WpeEditor->f[WpeEditor->mxedt], &o, WPE_WRITE_THEN_NOTHING_MORE);
 }
@@ -20259,12 +20389,13 @@ static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_type
 {
  const ai_opt_held_key *held;
  if (key_typed)
-  ai_opt_key_hold(e_ai_provider, e_ai_key, e_ai_key_for);
- held = ai_opt_key_slot(p->name);
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
+ held = ai_opt_key_slot(p->name, 0);
  free(e_ai_key);
  free(e_ai_key_for);
  e_ai_key = held ? strdup(held->key) : NULL;
  e_ai_key_for = held && held->at ? strdup(held->at) : NULL;
+ e_ai_key_claude = 0;
  e_ai_backend = WPE_AI_OPENAI;
  free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
  ai_opt_leave_address(p->endpoint);
@@ -20339,21 +20470,21 @@ static void ai_opt_profile_release(ai_opt_profile_was *was)
  */
 static char *ai_opt_key_to_save(void)
 {
- if (e_ai_key && *e_ai_key && (!e_ai_key_for || wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)))
-  return strdup(e_ai_key);
- return wpe_ai_saved_key_for(e_ai_provider, e_ai_endpoint);
+ return wpe_ai_key_to_keep(e_ai_provider, e_ai_endpoint, 1);
 }
 
 /**
  * ai_opt_would_strand_key - Would saving @name without a key leave it the key of another server?
  * @name: the profile to be written; @key: what goes with it, or NULL.
- * Return: 1 when the key file of @name holds a key and its profile is not at the dialog's address.
+ * Return: 1 when the key file of @name holds a key that may not go to the dialog's address.
  */
 static int ai_opt_would_strand_key(const char *name, const char *key)
 {
- const struct wpe_ai_provider *p = wpe_ai_provider_find(name);
- char *stored;
- if (key || (p && wpe_ai_same_server(p->endpoint, e_ai_endpoint))) return 0;
+ char *stored = key ? NULL : wpe_ai_key_to_keep(name, e_ai_endpoint, 0);
+ if (key || stored) {
+  free(stored);
+  return 0;
+ }
  stored = wpe_ai_read_key_file(0, name);
  free(stored);
  return stored != NULL;
@@ -20387,8 +20518,8 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  if (saved) {
   free(provider_was);
   if (key) {
-   ai_opt_key_hold(name, key, e_ai_endpoint);
-   ai_opt_save_key(name, key, e_ai_endpoint);
+   ai_opt_key_hold(name, 0, key, e_ai_endpoint);
+   ai_opt_save_key(0, name, key, e_ai_endpoint);
   }
  } else {
   ai_opt_active_exchange(active);
@@ -20455,7 +20586,14 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  sel = e_ai_pick(f, "AI providers", labels, np + 1, 0, AltV, 0);
  free(labels);
  if (sel < 0) { fk_cursor(0); return -1; }
+ if (sel == np && ai_opt_dialog_claude(g_ai_opt_dlg)) {
+  e_error("Not saved: a saved provider is OpenAI-compatible, mark that backend first", 0, f->fb);
+  fk_cursor(0);
+  return -1;
+ }
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
+ if (key_typed && ai_opt_drop_nobodys_key())
+  key_typed = 0;
  if (sel < np)
   ai_opt_switch_provider(wpe_ai_provider_get(sel), key_typed);
  else
@@ -20649,6 +20787,7 @@ struct ai_opt_opened {
  char *model_fallback, *edit_hook, *host_command;         /* the Advanced box's */
  char *egress_hosts, *host_read, *host_write;
  char *key_for;                                           /* the address the key was typed for */
+ int   key_claude;                                        /* and for the Claude API */
 };
 
 /** ai_opt_kept - A copy of a session string, NULL staying NULL. */
@@ -20699,6 +20838,7 @@ static void ai_opt_swap_pending(struct ai_opt_opened *was)
  ai_opt_swap(&e_ai_provider, &was->provider);
  ai_opt_swap(&e_ai_key, &was->key);
  ai_opt_swap(&e_ai_key_for, &was->key_for);
+ ai_opt_swap_int(&e_ai_key_claude, &was->key_claude);
  ai_opt_swap(&e_ai_model_fallback, &was->model_fallback);
  ai_opt_swap(&e_ai_edit_hook, &was->edit_hook);
  ai_opt_swap(&e_ai_host_command, &was->host_command);
@@ -20758,6 +20898,7 @@ static void ai_opt_active_exchange(struct ai_opt_opened *other)
  ai_opt_swap(&g_ai_opt_opened->cafile, &other->cafile);
  ai_opt_swap(&g_ai_opt_opened->key, &other->key);
  ai_opt_swap(&g_ai_opt_opened->key_for, &other->key_for);
+ ai_opt_swap_int(&g_ai_opt_opened->key_claude, &other->key_claude);    /* a saved one is never Claude's */
 }
 
 /** ai_opt_active_release - Free what ai_opt_active_to_become made. */
@@ -20775,8 +20916,8 @@ static void ai_opt_active_release(struct ai_opt_opened *other)
 /** ai_opt_hold_typed_key - Ok: take the fields, and hold the key typed in them for the active provider. */
 static void ai_opt_hold_typed_key(W_OPTSTR *o)
 {
- if (ai_opt_commit_connection_fields(o))
-  ai_opt_key_hold(e_ai_provider, e_ai_key, e_ai_key_for);
+ if (ai_opt_commit_connection_fields(o) && !ai_opt_drop_nobodys_key())
+  ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
 }
 
 /** ai_opt_move_profile - A key typed for another address takes its profile there; @was notes what it was. */
@@ -20807,7 +20948,7 @@ static void ai_opt_save_with_keys(FENSTER *f)
  saved = e_save_opt(f) == 0;
  for (k = g_ai_opt_keys; k; k = k->next) {
   if (saved)
-   ai_opt_save_key(k->provider, k->key, k->at);
+   ai_opt_save_key(k->claude, k->provider, k->key, k->at);
   else if (k->moved.name)
    ai_opt_profile_put_back(&k->moved);
   ai_opt_profile_release(&k->moved);
@@ -20820,7 +20961,9 @@ static void ai_opt_save_with_keys(FENSTER *f)
 static void ai_opt_opened_take(struct ai_opt_opened *was)
 {
  ai_opt_keys_drop();
+ ai_opt_opened_at(e_ai_backend, e_ai_endpoint);
  g_ai_opt_opened = was;
+ was->key_claude   = e_ai_key_claude;
  was->backend      = e_ai_backend;
  was->policy       = e_ai_policy;
  was->agent_engine = e_ai_agent_engine;
@@ -21251,6 +21394,22 @@ static void ai_web_reaches_holders(int was_on)
 #endif
 }
 
+/** ai_opt_variable_is_the_key - Is OPENAI_API_KEY the key the dialog is about: an OpenAI-compatible server, no
+    provider name and no key typed for this address? */
+static int ai_opt_variable_is_the_key(void)
+{
+ if (e_ai_backend != WPE_AI_OPENAI || (e_ai_provider && *e_ai_provider)) return 0;
+ if (e_ai_key && !e_ai_key_claude && wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) return 0;
+ return wpe_ai_openai_variable_set();
+}
+
+/** ai_opt_help_line - The dialog's help row: the keys that edit, or where OPENAI_API_KEY goes. */
+static char *ai_opt_help_line(void)
+{
+ return ai_opt_variable_is_the_key() ? "OPENAI_API_KEY: Ok sends it to the Endpoint"
+                                     : "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit";
+}
+
 /**
  * ai_opt_after_close - What Ok of Options > AI brings once the dialog is gone.
  * @agent_follows: 1 when the agent followed the pick of the backend; @web_was_on: the web switch before Ok.
@@ -21349,8 +21508,9 @@ int e_ai_options(FENSTER *f)
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
  ai_opt_add_field(o, 5, 22, 12, 40, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */
  ai_opt_add_field(o, 5, 22, 13, 40, AltC, "CA file (Alt-C):", e_ai_cafile);       /* wstr[1] */
- { char *k = wpe_ai_read_key_file(0, e_ai_provider);          /* show the saved key */
-   ai_opt_add_field(o, 5, 22, 14, 40, AltK, "API key (Alt-K):", k);                /* wstr[2] */
+ { char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE); /* show the saved key */
+   ai_opt_add_field(o, 5, 22, 14, 40, AltK,                                       /* wstr[2] */
+                    ai_opt_variable_is_the_key() ? "API key (env):" : "API key (Alt-K):", k);
    ai_opt_key_show(k); free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 
@@ -21361,13 +21521,13 @@ int e_ai_options(FENSTER *f)
  e_add_pswstr(2, 35, 16, 1, 4301, e_ai_agent_engine, "Claude Code", o);
  contain_group = 3;                     /* after Backend, Permission and Agent */
  ai_opt_contain_add(o, 17, contain_group);
- e_add_txtstr(3, 19, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_txtstr(3, 19, ai_opt_help_line(), o);
  e_add_bttstr(24, 20, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 20, -1, WPE_ESC, "Cancel", NULL, o);
 #else
  contain_group = 2;                     /* after Backend and Permission */
  ai_opt_contain_add(o, 16, contain_group);
- e_add_txtstr(3, 18, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_txtstr(3, 18, ai_opt_help_line(), o);
  e_add_bttstr(24, 19, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 19, -1, WPE_ESC, "Cancel", NULL, o);
 #endif

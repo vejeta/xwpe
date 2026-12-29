@@ -97,6 +97,7 @@ char *e_ai_key      = NULL;            /* OpenAI key typed in the dialog this
                                           session; overrides the key files/env so
                                           Alt-M works before the provider is saved */
 char *e_ai_key_for  = NULL;            /* the address e_ai_key was typed for     */
+int   e_ai_key_claude = 0;             /* e_ai_key was typed for the Claude API  */
 
 /* ---- provider profiles: named OpenAI-compatible endpoints ---------------- */
 static struct wpe_ai_provider *g_ai_providers;
@@ -2579,6 +2580,7 @@ static char *ai_key_pick_at(int claude, const char *provider, int with_typed, co
  f.name = name;
  f.typed = with_typed ? e_ai_key : NULL;
  f.typed_for = e_ai_key_for;
+ f.typed_claude = e_ai_key_claude;
  f.variable = variable;
  f.variable_note = wpe_ai_note_get(WPE_AI_VAR_OPENAI);
  f.file_key = file_key;
@@ -2599,9 +2601,18 @@ static char *ai_key_pick_at(int claude, const char *provider, int with_typed, co
  return key;
 }
 
-char *wpe_ai_saved_key_for(const char *provider, const char *endpoint)
+char *wpe_ai_key_to_keep(const char *provider, const char *endpoint, int with_typed)
 {
- return ai_key_pick_at(0, provider, 0, endpoint, NULL, 0);
+ return ai_key_pick_at(0, provider, with_typed, endpoint, NULL, 0);
+}
+
+int wpe_ai_openai_variable_set(void)
+{
+ char *value = ai_variable_value(WPE_AI_VAR_OPENAI);
+ int set = value != NULL;
+
+ free(value);
+ return set;
 }
 
 /** ai_backend_key - ai_key_pick_at for what @backend asks of @url under the settings of now. */
@@ -2633,6 +2644,15 @@ static void ai_key_held_say(const char *url, const char *words)
   wpe_ai_pane_note(WpeEditor->f[WpeEditor->mxedt], words);
 }
 
+void wpe_ai_key_held_tell(void)
+{
+ char words[AI_NO_KEY_ROOM];
+ char *key = ai_backend_key(e_ai_backend, e_ai_endpoint, words, sizeof words);
+
+ free(key);
+ ai_key_held_say(e_ai_endpoint, words);
+}
+
 /** ai_note_provider - Note where the key file of profile @name went, when it does not say so itself. */
 static void ai_note_provider(const char *name, const char *profile_at, int unclear)
 {
@@ -2662,7 +2682,7 @@ void wpe_ai_note_ok(void)
 
  if (e_ai_backend != WPE_AI_OPENAI || (e_ai_provider && *e_ai_provider) || !e_ai_endpoint || !*e_ai_endpoint)
   return;
- if (e_ai_key && *e_ai_key && wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
+ if (e_ai_key && *e_ai_key && !e_ai_key_claude && wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
   if (wpe_ai_same_server(noted, e_ai_endpoint))
    wpe_ai_note_set(WPE_AI_VAR_OPENAI, "");   /* the typed one is the key of this server from now on */
   return;
@@ -2728,15 +2748,14 @@ static int ai_key_refusal(int backend, const char *url, char *why, size_t whysz)
 
 /* Fill hdrs[] (NULL-terminated) with malloc'd "Key: Value" strings for a request to @url; count.
    The one sender of a key: it gets only the one that may go to the server of @url, one that must not
-   cross to it in clear is left out too, and the user is told once when a key stayed behind. */
+   cross to it in clear is left out too; wpe_ai_key_held_tell says when a key stayed behind. */
 static int ai_headers(int backend, const char *url, char *hdrs[], int max)
 {
  int n = 0, carries = 0;
- char *k = NULL, words[AI_NO_KEY_ROOM];
+ char *k = NULL;
  if (n < max) hdrs[n++] = ai_strdup("Content-Type: application/json");
  if (backend == WPE_AI_OPENAI || backend == WPE_AI_CLAUDE) {
-  k = ai_backend_key(backend, url, words, sizeof words);
-  ai_key_held_say(url, words);
+  k = ai_backend_key(backend, url, NULL, 0);
   if (k && ai_key_refusal(backend, url, NULL, 0)) { free(k); k = NULL; }
   /* A key goes whole, however long: a token of a login service can be some thousand bytes. */
   if (k && n < max) {

@@ -468,9 +468,15 @@ int         wpe_ai_provider_name_usable(const char *name);
 extern char *e_ai_key;        /* session OpenAI key from the dialog; NULL=use files */
 /* The address e_ai_key was typed for: it is sent to that server only (NULL: none was noted). */
 extern char *e_ai_key_for;
-/** wpe_ai_saved_key_for - The key kept (variable or file, not one typed this session) that may go to @endpoint
- * under @provider.  free it; NULL if none may. */
-char       *wpe_ai_saved_key_for(const char *provider, const char *endpoint);
+/* e_ai_key was typed for the Claude API: it is no OpenAI-compatible server's, and it is saved as Claude's. */
+extern int   e_ai_key_claude;
+/** wpe_ai_key_to_keep - The OpenAI-compatible key that may go to @endpoint under @provider: variable or file,
+ * and with @with_typed the one typed this session first.  free it; NULL if none may. */
+char       *wpe_ai_key_to_keep(const char *provider, const char *endpoint, int with_typed);
+/** wpe_ai_openai_variable_set - Does OPENAI_API_KEY, or the file it names, give a key? */
+int         wpe_ai_openai_variable_set(void);
+/** wpe_ai_key_held_tell - After a question was sent: say in the pane, once an address, that a key stayed behind. */
+void        wpe_ai_key_held_tell(void);
 /** wpe_ai_note_ok - Ok in Options > AI: the address shown is the one OPENAI_API_KEY may go to from now on. */
 void        wpe_ai_note_ok(void);
 /** wpe_ai_provider_forget - Take the profile @name out of the list, as after a save of it that failed. */
