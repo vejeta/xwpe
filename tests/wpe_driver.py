@@ -703,6 +703,25 @@ def wait_screen(session, needle, tmo=12):
     return False
 
 
+def file_question_shown(disp, name):
+    """Does the review ask "@name ?  y = keep  n = revert" on the screen @disp: on one row, or, in a Messages too
+    narrow for that, with each answer on a row of its own?"""
+    for at, row in enumerate(disp):
+        _, asked, rest = row.partition(name + " ?")
+        if asked and rest.startswith("  y = keep  n = revert"):
+            return True
+        if (asked and not rest.split("x")[0].strip("^▮a ")
+                and [r[1:].split("  ")[0].strip() for r in disp[at + 1:at + 3]] == ["y = keep", "n = revert"]):
+            return True
+    return False
+
+
+def wait_file_question(session, name, tmo=20):
+    """Wait until the review asks about the file @name; False when @tmo seconds run out."""
+    return wait_until(session, lambda: file_question_shown(session.display(drain=0), name), tmo,
+                      what="the question about %r" % name)
+
+
 # The windows whose lines the editor wraps to the window's width.
 WRAPPING_WINDOWS = ("AI", "Messages")
 

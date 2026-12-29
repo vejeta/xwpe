@@ -22,7 +22,8 @@ from build_config import requires
 from seen_premise import BIRTHS, proves_age, reports_birth_time
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import ALT_X, OWED_S, Ws
-from wpe_driver import pane_text_with_history, wait_answering_asks, wait_screen, wait_trace, wait_until
+from wpe_driver import (pane_text_with_history, wait_answering_asks, wait_file_question, wait_screen, wait_trace,
+                        wait_until)
 
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai")]
 
@@ -199,7 +200,7 @@ def test_file_by_file_is_one_folder(tmp_path):
         _review(ws)
         ws.answer("f")
         for i in (1, 2, 3):
-            assert wait_screen(s, "n%d.txt ?  y = keep" % i, 20), shown(s)
+            assert wait_file_question(s, "n%d.txt" % i), shown(s)
             s._drain(1.6)                     # past the quiet second of the question
             s.key("n", delay=0.8)
         assert wait_screen(s, "3 new files in the wastebasket", 20), shown(s)
@@ -753,7 +754,7 @@ def _f_takes_the_old_text(ws, name="0.txt", old="one\ntwo\n"):
         assert wait_screen(s, "for your review", 30), shown(s)
         ws.open_it()
         ws.answer("f")
-        assert wait_screen(s, name + " ?  y = keep", 20), shown(s)
+        assert wait_file_question(s, name), shown(s)
         s._drain(1.6)                     # past the quiet second of the question
         s.key("n", delay=0.8)
         assert wait_until(s, lambda: (ws.dir / name).read_text() == old, 20, what="the old text"), shown(s)

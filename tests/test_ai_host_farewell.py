@@ -18,7 +18,7 @@ import gui_owner
 import host_git
 from build_config import requires
 from test_ai_review_kept import QUIET
-from wpe_driver import ALT, WpeSession, wait_box_keys, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, WpeSession, wait_box_keys, wait_file_question, wait_screen, wait_trace, wait_until
 
 pytestmark = requires("enable-ai-agent-host")
 
@@ -416,8 +416,8 @@ def test_his_edit_while_a_turn_goes_on_is_not_taken_back(tmp_path, monkeypatch, 
         elif how == "f-here":
             _answer_in_this_session(s, trace, side, "f")
             # each answer has a row of its own in a window this narrow; "keep <name> ?" would be a plain row's
-            for words in ("xa_his.txt ? ", " y = keep ", " n = revert ", " (changed by the run or by you)"):
-                assert wait_screen(s, words, tmo=20), words + "\n" + "\n".join(s.display())
+            assert wait_file_question(s, "xa_his.txt"), "\n".join(s.display())
+            assert wait_screen(s, "(changed by the run or by you)"), "\n".join(s.display())
             return
         else:
             if how == "quit":
