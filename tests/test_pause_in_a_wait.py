@@ -11,6 +11,7 @@ import pathlib
 import re
 import shutil
 import signal
+import subprocess
 import sys
 
 import pytest
@@ -3724,6 +3725,57 @@ def test_f8_goes_through_a_library_the_interpreter_names_under_pdb(tmp_path, pla
             assert "p.py" in _active_title(w), _text(w)   # no window of the library's came up
         assert wait_until(w, lambda: w.mark_line() in (CALL_LINE, CALL_LINE + 1), PAUSE_STOP_S,
                           what="the mark back on his own call"), _text(w)
+
+
+# A library folder the interpreter reaches through a link is known by the name it resolves to as well:
+# pdb may name the file by either.
+# @scenario SC-debug-172
+def test_f8_goes_through_a_library_folder_kept_behind_a_link_under_pdb(tmp_path):
+    require("python3")
+    work, kept, env = tmp_path / "work", tmp_path / "kept", tmp_path / "env"
+    work.mkdir()
+    made = subprocess.run([shutil.which("python3"), "-m", "venv", "--without-pip", str(env)],
+                          capture_output=True)
+    if made.returncode:
+        pytest.skip("this python3 makes no environment of its own")
+    named = next(env.glob("lib*/python*/site-packages"))
+    named.rename(kept)
+    named.symlink_to(kept)
+    (kept / "helper.py").write_text(LIBRARY_HELPER)
+    seed = CALLS_A_LIBRARY.replace("'site-packages'", "'%s'" % kept)
+    with WpeSession(str(work), seed, filename="p.py", wait=2.0,
+                    env_extra={"PATH": "%s:%s" % (env / "bin", os.environ["PATH"])}) as w:
+        _stop_on_line(w, CALLBACK_LINE)
+        for _ in range(STEPS_OUT_OF_THE_CALLBACK):
+            if w.mark_line() in (CALL_LINE, CALL_LINE + 1):
+                break
+            w.key(F8, delay=1.5)
+            assert "p.py" in _active_title(w), _text(w)   # no window of the library's came up
+        assert wait_until(w, lambda: w.mark_line() in (CALL_LINE, CALL_LINE + 1), PAUSE_STOP_S,
+                          what="the mark back on his own call"), _text(w)
+
+
+# The interpreter is asked for its folders outside his project's folder.
+PYTHON_THAT_SAYS_WHERE_IT_IS_ASKED = ('#!/bin/sh\n[ "$1" = -I ] && { pwd -P > \'%s\'; exit 0; }\n'
+                                      'exec %s "$@"\n')
+
+
+# @scenario SC-debug-172
+def test_the_interpreter_is_asked_for_its_folders_outside_the_project(tmp_path):
+    require("python3")
+    work, tools, asked = tmp_path / "work", tmp_path / "tools", tmp_path / "asked"
+    work.mkdir()
+    tools.mkdir()
+    (tools / "python3").write_text(PYTHON_THAT_SAYS_WHERE_IT_IS_ASKED % (asked, shutil.which("python3")))
+    (tools / "python3").chmod(0o755)
+    with WpeSession(str(work), "x = 1\ny = 2\n", filename="p.py", wait=2.0,
+                    env_extra={"PATH": "%s:%s" % (tools, os.environ["PATH"])}) as w:
+        w.key(DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: asked.exists() and asked.read_text().strip(), PAUSE_START_S,
+                          what="the interpreter asked for its folders"), _text(w)
+    assert asked.read_text().strip() == "/"
 
 
 # A library file he opened himself is stepped through as any file of his, and so is a breakpoint he

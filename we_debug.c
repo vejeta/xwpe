@@ -19802,12 +19802,17 @@ static void e_d_pdb_take_goes_on(E_D_STEP_REPLY *r)
 /* Isolated, and with the working folder taken off its path before the first
    import, so no sysconfig.py or site.py of his folder is ever run. */
 #define E_D_PDB_FOLDERS_ISOLATED "-I"
+/* Each folder is named twice, as python knows it and with its links resolved:
+   pdb names a file by either. */
 #define E_D_PDB_FOLDERS_QUESTION \
- "import sys;sys.path[:]=[p for p in sys.path if p];import site,sysconfig;" \
- "print(*[sysconfig.get_path(k) for k in" \
- "('stdlib','platstdlib','purelib','platlib')]," \
- "site.getusersitepackages(),sep=chr(10))"
-#define E_D_PDB_FOLDERS_MAX      4096
+ "import sys;sys.path[:]=[p for p in sys.path if p];import os,site,sysconfig;" \
+ "f=[sysconfig.get_path(k) for k in" \
+ "('stdlib','platstdlib','purelib','platlib')]+" \
+ "site.getsitepackages()+[site.getusersitepackages()];" \
+ "print(*dict.fromkeys(f+[os.path.realpath(p) for p in f]),sep=chr(10))"
+#define E_D_PDB_FOLDERS_MAX      16384
+/* Nobody waits for it: the time only ends an interpreter that hangs. */
+#define E_D_PDB_FOLDERS_LIMIT_MS 30000L
 
 /* The answer: one folder a line, "" until it has come. */
 static char e_d_pdb_folders[E_D_PDB_FOLDERS_MAX];
@@ -19845,9 +19850,10 @@ static void e_d_pdb_folders_ask(void)
 
  if (asked)
   return;
- asked = wpe_startplan_capture_async(WPE_START_PROBE, E_D_PDB_FOLDERS_ASKER,
-                                     argv, sizeof e_d_pdb_folders - 1,
-                                     e_d_pdb_folders_answered, NULL) == 0;
+ asked = wpe_startplan_question_async(E_D_PDB_FOLDERS_ASKER, argv,
+                                      sizeof e_d_pdb_folders - 1,
+                                      E_D_PDB_FOLDERS_LIMIT_MS,
+                                      e_d_pdb_folders_answered, NULL) == 0;
 }
 
 /**

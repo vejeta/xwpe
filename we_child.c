@@ -6387,10 +6387,12 @@ static void wpe_capture_finish(WpeCapture *cap)
  * @plan: the start plan of a command the user started, or NULL;
  * @contain: how an assistant's command is held (we_contain.c), or NULL: only
  * one of the two is set;
+ * @cwd: the folder it runs in, or NULL for the editor's;
  * @path: where its output goes as a file, or NULL to read it into @out.
  * Return: WPE_CAPTURE_*; the rest as wpe_child_capture.
  */
 static int wpe_capture_run_as(const struct WpeStartPlan *plan, const WpeChildContain *contain,
+                              const char *cwd,
                               char *const argv[], const char *path, char *out, size_t max,
                               long deadline_ms, int *status, const char *what, int deaf)
 {
@@ -6406,6 +6408,7 @@ static int wpe_capture_run_as(const struct WpeStartPlan *plan, const WpeChildCon
  if (out && max)
   out[0] = '\0';
  wpe_capture_spec(&spec, plan, argv, path, what);
+ spec.cwd = cwd;
  if (contain)
  {
   spec.origin = WPE_CHILD_ORIGIN_AI;
@@ -6427,7 +6430,7 @@ static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
                            const char *path, char *out, size_t max, long deadline_ms,
                            int *status, const char *what, int deaf)
 {
- return(wpe_capture_run_as(plan, NULL, argv, path, out, max, deadline_ms, status, what,
+ return(wpe_capture_run_as(plan, NULL, NULL, argv, path, out, max, deadline_ms, status, what,
                            deaf));
 }
 
@@ -6443,7 +6446,22 @@ typedef struct {
  WpeCapture cap;                 /* the command; cap.out is the answer's buffer, owned here */
  WpeChildAsyncFn done;           /* told once when it ended */
  void *data;
+ int limit_timer;                /* ends it when its time is over, or WPE_ASYNC_NO_TIMER */
 } WpeAsyncCapture;
+
+#define WPE_ASYNC_NO_TIMER (-1)
+
+/**
+ * wpe_async_on_limit - The command's time is over: end it.  Its end is reported
+ * to wpe_async_on_end like any other, with the status of a killed program.
+ */
+static void wpe_async_on_limit(void *data)
+{
+ WpeAsyncCapture *a = data;
+
+ a->limit_timer = WPE_ASYNC_NO_TIMER;
+ wpe_child_end(&a->cap.child, SIGKILL);
+}
 
 /**
  * wpe_async_on_end - The owner: the command ended.  Release it, then tell the caller.
@@ -6457,6 +6475,8 @@ static void wpe_async_on_end(WpeChild *c, int status, int how, void *data)
  size_t len;
  int final;
 
+ if (a->limit_timer != WPE_ASYNC_NO_TIMER)
+  wpe_timer_del(a->limit_timer);
  wpe_capture_on_end(c, status, how, &a->cap);
  final = a->cap.status;
  wpe_capture_finish(&a->cap);
@@ -6470,13 +6490,16 @@ static void wpe_async_on_end(WpeChild *c, int status, int how, void *data)
 /**
  * wpe_child_capture_async - Start a short command of the editor's own and go on.
  * @plan: the start plan of the command, which the caller keeps until @done is called;
+ * @cwd: the folder it runs in, or NULL for the editor's; @limit_ms: the most time it
+ * gets before it is ended, or WPE_CAPTURE_NO_LIMIT;
  * @argv: the command; @max: the most of its output kept (one byte more is the end mark);
  * @what: names it on the status row; @done: called once, from the loop, with the
  * command's wait status (WPE_CAPTURE_STATUS_LOST when it did not end by itself) and its
  * output, which is the caller's only until @done returns; @data: its argument.
  * Return: 0 started, -1 when nothing could be started (nothing left running).
  */
-int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[], size_t max,
+int wpe_child_capture_async(const struct WpeStartPlan *plan, const char *cwd, long limit_ms,
+                            char *const argv[], size_t max,
                             const char *what, WpeChildAsyncFn done, void *data)
 {
  WpeAsyncCapture *a = calloc(1, sizeof *a);
@@ -6490,6 +6513,7 @@ int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[],
  a->cap.deaf = 1;
  a->done = done;
  a->data = data;
+ a->limit_timer = WPE_ASYNC_NO_TIMER;
  if (!a->cap.out)
  {
   free(a);
@@ -6497,6 +6521,7 @@ int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[],
  }
  wpe_capture_spec(&spec, plan, argv, NULL, what);
  spec.die_with_editor = 1;
+ spec.cwd = cwd;
  a->cap.what = spec.what;
  if (wpe_child_start(&spec, &a->cap.child, wpe_async_on_end, a) < 0)
  {
@@ -6504,6 +6529,8 @@ int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[],
   free(a);
   return(-1);
  }
+ if (limit_ms > WPE_CAPTURE_NO_LIMIT)
+  a->limit_timer = wpe_timer_add(limit_ms, 0, wpe_async_on_limit, a);
  if (a->cap.child.out_fd >= 0 &&
      wpe_fd_add(a->cap.child.out_fd, POLLIN, wpe_capture_on_readable, &a->cap) < 0)
  {
@@ -6528,7 +6555,7 @@ int wpe_child_probe_contained(const WpeChildContain *contain, char *const argv[]
                               char *out, size_t max, long deadline_ms, int *status,
                               const char *what)
 {
- return(wpe_capture_run_as(NULL, contain, argv, NULL, out, max, deadline_ms, status, what,
+ return(wpe_capture_run_as(NULL, contain, NULL, argv, NULL, out, max, deadline_ms, status, what,
                            WPE_CAPTURE_IGNORES_ESC));
 }
 
@@ -6600,6 +6627,22 @@ int wpe_child_probe_plan(const struct WpeStartPlan *plan, char *const argv[], ch
 {
  return(wpe_capture_run(plan, argv, NULL, out, max, deadline_ms, status, what,
                         WPE_CAPTURE_IGNORES_ESC));
+}
+
+/**
+ * wpe_child_probe_plan_in - wpe_child_probe_plan for a command that runs in a folder of its own.
+ * @cwd: the folder, or NULL for the editor's; the rest as there.
+ *
+ * A question to the user's debugger is asked away from their project, so
+ * nothing the project holds is read to answer it.
+ * Return: as wpe_child_probe.
+ */
+int wpe_child_probe_plan_in(const struct WpeStartPlan *plan, const char *cwd,
+                            char *const argv[], char *out, size_t max, long deadline_ms,
+                            int *status, const char *what)
+{
+ return(wpe_capture_run_as(plan, NULL, cwd, argv, NULL, out, max, deadline_ms, status, what,
+                           WPE_CAPTURE_IGNORES_ESC));
 }
 
 /**

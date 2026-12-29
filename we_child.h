@@ -416,7 +416,9 @@ void wpe_child_say_over_set(void (*over)(const char *line));
 /* A short command of the editor's own that nobody waits for (the sandbox's probe): its output is taken on the
    loop and @done is called once when it ended, with its wait status and its output (valid until it returns). */
 typedef void (*WpeChildAsyncFn)(void *data, int status, const char *out, size_t len);
-int  wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[], size_t max,
+#define WPE_CAPTURE_NO_LIMIT    0    /* wpe_child_capture_async: it may take as long as it likes */
+int  wpe_child_capture_async(const struct WpeStartPlan *plan, const char *cwd, long limit_ms,
+                             char *const argv[], size_t max,
                              const char *what, WpeChildAsyncFn done, void *data);
 int  wpe_child_capture(char *const argv[], char *out, size_t max,
                        long deadline_ms, int *status, const char *what);
@@ -435,6 +437,8 @@ int  wpe_child_capture_plan(const struct WpeStartPlan *plan, char *const argv[],
                             size_t max, long deadline_ms, int *status, const char *what);
 int  wpe_child_probe_plan(const struct WpeStartPlan *plan, char *const argv[], char *out,
                           size_t max, long deadline_ms, int *status, const char *what);
+int  wpe_child_probe_plan_in(const struct WpeStartPlan *plan, const char *cwd, char *const argv[],
+                             char *out, size_t max, long deadline_ms, int *status, const char *what);
 int  wpe_child_run_to_file_plan(const struct WpeStartPlan *plan, char *const argv[],
                                 const char *path, long deadline_ms, int *status,
                                 const char *what);

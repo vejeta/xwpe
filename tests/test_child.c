@@ -2765,13 +2765,59 @@ static void test_an_async_command_that_ended_before_it_was_read_leaves_nothing_w
 
 	async_calls = 0;
 	async_said_all = 0;
-	chk("started", wpe_child_capture_async(NULL, quick, CAPTURE_MAX, "a quick one", async_ended, NULL), 0);
+	chk("started", wpe_child_capture_async(NULL, NULL, WPE_CAPTURE_NO_LIMIT, quick, CAPTURE_MAX, "a quick one", async_ended, NULL), 0);
 	until_one_exited(P_ALL, 0);
 	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
 		wpe_fd_poll(LOOP_SLICE_MS);
 	chk("the caller was told once", async_calls, 1);
 	chk_true("with the whole output", async_said_all);
 	chk("and the loop watches what it watched before", watched_count(), before);
+}
+
+/* 24c: a command nobody waits for that never answers is ended when its time is
+ * over, and one that answers in time is told once and leaves no timer behind
+ * that would call back into its record. */
+#define ASYNC_LIMIT_MS 300L
+
+static void test_an_async_command_that_hangs_is_ended_at_its_limit(void)
+{
+	char *hangs[] = { "sleep", "60", NULL };
+	char *quick[] = { "sh", "-c", "echo said", NULL };
+	long t0 = now_ms();
+
+	async_calls = 0;
+	async_said_all = 0;
+	chk("started", wpe_child_capture_async(NULL, NULL, ASYNC_LIMIT_MS, hangs, CAPTURE_MAX, "a hanging one",
+					       async_ended, NULL), 0);
+	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk("the caller was told once", async_calls, 1);
+	chk_true("not before its time was over", now_ms() - t0 >= ASYNC_LIMIT_MS);
+	chk("and not that it answered", async_said_all, 0);
+
+	async_calls = 0;
+	chk("a quick one started", wpe_child_capture_async(NULL, NULL, ASYNC_LIMIT_MS, quick, CAPTURE_MAX,
+							   "a quick one", async_ended, NULL), 0);
+	t0 = now_ms();
+	while (now_ms() - t0 < 2 * ASYNC_LIMIT_MS)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk("told once, also after its time", async_calls, 1);
+	chk_true("with its whole output", async_said_all);
+}
+
+/* 24d: a command with a folder of its own runs there, not in the editor's. */
+static void test_an_async_command_runs_in_the_folder_it_is_given(void)
+{
+	char *where[] = { "sh", "-c", "test \"$(pwd -P)\" = / && echo said", NULL };
+	long t0 = now_ms();
+
+	async_calls = 0;
+	async_said_all = 0;
+	chk("started", wpe_child_capture_async(NULL, "/", FILE_CASE_DEADLINE, where, CAPTURE_MAX, "where",
+					       async_ended, NULL), 0);
+	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("in the folder it was given", async_said_all);
 }
 
 /* 25: a command that cannot be run is not started; one whose output goes to a
@@ -4563,6 +4609,8 @@ int main(int argc, char **argv)
 	run_row(test_capture_ends_a_command_at_its_deadline_with_a_status);
 	run_row(test_capture_reads_an_output_larger_than_a_pipe_buffer);
 	run_row(test_an_async_command_that_ended_before_it_was_read_leaves_nothing_watched);
+	run_row(test_an_async_command_that_hangs_is_ended_at_its_limit);
+	run_row(test_an_async_command_runs_in_the_folder_it_is_given);
 	run_row(test_a_command_into_a_file_takes_its_names_as_arguments);
 	run_row(test_a_slow_capture_is_named_with_its_deadline);
 	run_row(test_a_short_command_the_user_cancels_is_ended_at_once);

@@ -328,6 +328,12 @@ int wpe_startplan_capture(WpeStartPlan *p, char *out, size_t max, long deadline_
                           int *status, const char *what);
 int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
                                 void (*done)(void *data, int status, const char *out, size_t len), void *data);
+/* A question to the user's debugger or interpreter about their own set-up, asked outside
+   every project's folder and with a time limit: waited for, and not waited for. */
+int wpe_startplan_question(const char *name, char *const argv[], char *out, size_t max,
+                           long limit_ms, int *status);
+int wpe_startplan_question_async(const char *name, char *const argv[], size_t max, long limit_ms,
+                                 WpeChildAsyncFn done, void *data);
 int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms,
                         int *status, const char *what);
 int wpe_startplan_run_to_file(WpeStartPlan *p, const char *path, long deadline_ms,

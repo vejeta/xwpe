@@ -2452,6 +2452,31 @@ int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms
  return rc;
 }
 
+/* A question the editor asks the user's debugger or interpreter about their own
+   set-up before it starts their program.  It is asked here, in a folder that holds
+   nothing of a project: a tool that reads the folder it runs in (gdb a .gdbinit,
+   python a sysconfig.py) would run a downloaded project's code to answer. */
+#define STARTPLAN_QUESTION_FOLDER "/"
+
+/**
+ * wpe_startplan_question - Ask a tool about the user's own set-up and wait for the answer.
+ * @name: what the status row calls it; @argv: fixed words of the editor's;
+ * @limit_ms: the most the user waits for it; the rest as wpe_child_probe.
+ * Return: as wpe_child_probe.
+ */
+int wpe_startplan_question(const char *name, char *const argv[], char *out, size_t max,
+                           long limit_ms, int *status)
+{
+ WpeStartPlan *p = wpe_startplan_fixed(WPE_START_PROBE, name, argv);
+ int rc;
+
+ if (!p)
+  return WPE_CAPTURE_NOT_STARTED;
+ rc = wpe_child_probe_plan_in(p, STARTPLAN_QUESTION_FOLDER, argv, out, max, limit_ms, status, name);
+ wpe_startplan_free(p);
+ return rc;
+}
+
 /* A short fixed command nobody waits for: its plan is kept until its end. */
 typedef struct {
  WpeStartPlan *plan;
@@ -2473,16 +2498,12 @@ static void startplan_async_ended(void *data, int status, const char *out, size_
 }
 
 /**
- * wpe_startplan_capture_async - Start a fixed short command of the editor's own and go on.
- * @kind: WPE_START_*; @name: its name; @argv: the command line; @max: the most of its output kept;
- * @done: called once from the loop, with its status and output, when it ended; @data: its argument.
- * Return: 0 started, -1 when nothing was started (nothing left running).
- *
- * The sandbox's probe: its plan is clean, as wpe_startplan_fixed says, and the command is
- * not waited for.
+ * startplan_async_start - Start a fixed short command nobody waits for.
+ * @cwd: its folder, or NULL for the editor's; @limit_ms: the most time it gets, or
+ * WPE_CAPTURE_NO_LIMIT; the rest as wpe_startplan_capture_async.
  */
-int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
-                                WpeChildAsyncFn done, void *data)
+static int startplan_async_start(int kind, const char *name, const char *cwd, long limit_ms,
+                                 char *const argv[], size_t max, WpeChildAsyncFn done, void *data)
 {
  StartplanAsync *a = calloc(1, sizeof *a);
 
@@ -2491,12 +2512,42 @@ int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], 
  a->plan = wpe_startplan_fixed(kind, name, argv);
  a->done = done;
  a->data = data;
- if (!a->plan || wpe_child_capture_async(a->plan, argv, max, name, startplan_async_ended, a) != 0) {
+ if (!a->plan || wpe_child_capture_async(a->plan, cwd, limit_ms, argv, max, name,
+                                         startplan_async_ended, a) != 0) {
   wpe_startplan_free(a->plan);
   free(a);
   return -1;
  }
  return 0;
+}
+
+/**
+ * wpe_startplan_capture_async - Start a fixed short command of the editor's own and go on.
+ * @kind: WPE_START_*; @name: its name; @argv: the command line; @max: the most of its output kept;
+ * @done: called once from the loop, with its status and output, when it ended; @data: its argument.
+ * Return: 0 started, -1 when nothing was started (nothing left running).
+ *
+ * The sandbox's probe: its plan is clean, as wpe_startplan_fixed says, and the command is
+ * not waited for.  It bounds its own steps, so it gets no limit here.
+ */
+int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
+                                WpeChildAsyncFn done, void *data)
+{
+ return startplan_async_start(kind, name, NULL, WPE_CAPTURE_NO_LIMIT, argv, max, done, data);
+}
+
+/**
+ * wpe_startplan_question_async - Ask a tool about the user's own set-up and go on.
+ * @limit_ms: when it is ended if it has not answered; the rest as wpe_startplan_capture_async.
+ *
+ * As wpe_startplan_question, for an answer the user need not wait for.
+ * Return: as wpe_startplan_capture_async.
+ */
+int wpe_startplan_question_async(const char *name, char *const argv[], size_t max, long limit_ms,
+                                 WpeChildAsyncFn done, void *data)
+{
+ return startplan_async_start(WPE_START_PROBE, name, STARTPLAN_QUESTION_FOLDER, limit_ms, argv,
+                              max, done, data);
 }
 
 /**
