@@ -303,7 +303,7 @@ def test_gdb_dap_run_it_is_offered_at_80x24_with_two_files_listed(tmp_path):
         box = _debug_box(s, BOX_TITLE)
         buttons = [r for r in box.splitlines() if "Use mine" in r and "Cancel" in r]
         assert buttons and "Run it" in buttons[0], box
-        assert "No other file of the folder, nor one your ~/.gdbinit trusts, runs." in \
+        assert "No other file of the folder runs; your trusted gdb folders load." in \
             " ".join(box.split()), box
         s.key(RUN_IT, delay=0.8)
         both = _wait(s, lambda: folder.ran.exists() and late.exists(), STOP_S)
