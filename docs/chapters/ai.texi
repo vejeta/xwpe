@@ -3210,7 +3210,9 @@ file reads @samp{second name}, and a file the run replaced by another one
 name the pane sentence names that name (@samp{c.c was replaced by b.c, which
 the run moved here}), for a file and for a folder.  On FreeBSD and NetBSD, where no system
 call moves a birth time forward, a removed file stays @samp{removed} even when
-a file made after it took its inode number.  Whatever the review could not see is said: a folder
+a file made after it took its inode number.  Where the file system keeps no birth time
+(OpenBSD) it stays @samp{removed} too, and the new file that took the number reads
+@samp{new, kept}: it may be yours, renamed and changed, and the pane says so.  Whatever the review could not see is said: a folder
 the checkpoint or the review could not read, the bound of the walk, a workspace
 folder the run replaced, a git that did not answer after the run, or a
 sandbox that holds git that could not be started then (the sentence says

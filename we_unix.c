@@ -883,6 +883,7 @@ WPE_UNSANITIZED static void wpe_test_crash_fault(void)
  *nowhere = 1;
 }
 
+#if WPE_HAS_GLIBC_HEAP   /* what only the damage below needs */
 /**
  * wpe_test_crash_heap_drain - Use up the small blocks the C library has at
  * hand, never giving them back.
@@ -909,9 +910,10 @@ static void *wpe_test_crash_wait_for_ever(void *unused)
  for (;;)
   pause();
 }
+#endif
 
 /**
- * wpe_test_crash_heap - Damage the heap so the C library ends the editor from
+ * wpe_test_crash_heap -Damage the heap so the C library ends the editor from
  * inside free(), with its own lock held, as a stray write in the editor would.
  * Without the GNU library the editor aborts, which shows the same file.
  */

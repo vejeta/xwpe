@@ -2119,6 +2119,32 @@ static void lldb_stopped(char *dst, size_t sz, const char *reason, int thread,
           "\"preserveFocusHint\":%s}}", reason, thread, bool_text(beside));
 }
 
+/* The stackTrace request the engine sent before this call, or NULL when it
+   sent none (the caller frees it).  A look at the socket cannot say "none":
+   the loopback of FreeBSD and NetBSD delivers a moment after write()
+   returned.  So the engine is made to send a breakpoint list behind it: the
+   wire keeps the order, and what came before the list is all there was. */
+static struct json_object *stack_asked_by_now(int conn, e_dap_reader *rd,
+                                              e_dap_session *s)
+{
+ static const int line = 6;
+ struct json_object *m, *asked = NULL;
+
+ CHECK(e_dap_set_file_breakpoints_async(s, TEST_FILE, &line, 1) == 0,
+       "async setBreakpoints refused");
+ m = next_request(conn, rd);
+ if (m && str_field(m, "command") && !strcmp(str_field(m, "command"), "stackTrace"))
+ {
+  asked = m;
+  m = next_request(conn, rd);
+ }
+ CHECK(m && str_field(m, "command") && !strcmp(str_field(m, "command"), "setBreakpoints"),
+       "the breakpoint list did not come next");
+ if (m)
+  json_object_put(m);
+ return asked;
+}
+
 /* The two events of one stop, a pump each, then the location of the thread
    asked last.  Returns that thread, or -1 when no stack was asked. */
 static int stop_of_two(int conn, e_dap_reader *rd, e_dap_session *s,
@@ -2138,11 +2164,9 @@ static int stop_of_two(int conn, e_dap_reader *rd, e_dap_session *s,
  json_object_put(m);
  put_msg(conn, second);
  CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "a stop told unlocated");
- if (sent_within(conn, rd, 0))               /* the second event took its place */
+ m = stack_asked_by_now(conn, rd, s);
+ if (m)                                      /* the second event took its place */
  {
-  m = take_request(conn, rd, "stackTrace");
-  if (!m)
-   return -1;
   thread = arg_int(m, "threadId");
   seq = req_seq(m);
   json_object_put(m);

@@ -2186,6 +2186,7 @@ typedef struct {
  WpeCkVerdictKind object;     /* REPLACED: what the object now at the name is */
  WpeCkWhy         why;
  CkEntry         *from;
+ int              number_came_back;   /* MAYBE_COPY: see WpeCkVerdict */
 } CkCall;
 
 /** Is the name present now?  An entry the now side asked for and found absent is not. */
@@ -2233,6 +2234,35 @@ static CkEntry *ck_known_object(WpeCkRecord *r, const CkEntry *now, int *absent)
  }
  *absent = best_absent;
  return best;
+}
+
+/** ck_object_still_named - Does a name the checkpoint listed still hold the object this name holds now? */
+static int ck_object_still_named(WpeCkRecord *r, const CkEntry *now)
+{
+ CkSide *s = ck_side(r, WPE_CK_THEN);
+ int i;
+ for (i = 0; i < s->n; i++) {
+  const CkEntry *t = &s->e[i];
+  if (ck_seen_state(t) && ck_not_other(t, now) && !ck_absent_now(r, t)) return 1;
+ }
+ return 0;
+}
+
+/**
+ * ck_number_may_have_come_back - Can this file be a new one that took a removed file's number?
+ * @known: the then entry ck_known_object gave for @now, a name that no longer holds the object.
+ *
+ * What the user gets: where the file system keeps no birth time that proves (OpenBSD, ext3), a file the run removed
+ * is told as removed, and not as "moved" to whichever new file was given its number.  A rename leaves the size and
+ * the time of the text alone, so a file that has both is the moved one.  With another text nobody can say: it is
+ * kept, in case it is his file, renamed and changed.
+ * Return: 1 when nobody can say.
+ */
+static int ck_number_may_have_come_back(WpeCkRecord *r, const CkEntry *known, const CkEntry *now)
+{
+ if (now->is_folder || wpe_seen_same_text_stamps(&known->seen, &now->seen)) return 0;
+ if (wpe_seen_judge_proved(&known->seen, &now->seen) == WPE_SEEN_SAME) return 0;
+ return !ck_object_still_named(r, now);   /* a number that is still in use was not given to another file */
 }
 
 /** The answer for a name below a folder the checkpoint knew, by how far it read it. */
@@ -2360,6 +2390,8 @@ static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  if (known) {
   c->kind = absent ? WPE_CK_MOVED : WPE_CK_LINKED;
   c->from = known;
+  c->number_came_back = absent && ck_number_may_have_come_back(r, known, now);
+  if (c->number_came_back) c->kind = WPE_CK_MAYBE_COPY;
   return;
  }
  switch (ck_judge_under(r, now->path, &from, &c->why)) {
@@ -2558,6 +2590,7 @@ static void ck_verdict_of_call(const CkCall *c, const CkEntry *now, WpeCkVerdict
  v->why = c->why;
  v->from = c->from ? c->from->path : NULL;
  v->object = c->object;
+ v->number_came_back = c->number_came_back;
 }
 
 /**
@@ -2611,7 +2644,7 @@ static void ck_judge_now_names(WpeCkRecord *r, CkCall *calls)
   memset(c, 0, sizeof *c);
   if (!ck_seen_state(e)) { c->kind = WPE_CK_STAYED; continue; }
   ck_judge_present(r, e, c);
-  if (c->from && c->kind != WPE_CK_CREATED) ck_claim(c->from, e);
+  if (c->from && c->kind != WPE_CK_CREATED && !c->number_came_back) ck_claim(c->from, e);
  }
  for (i = 0; i < s->n; i++) {
   CkEntry *e = &s->e[s->order[i]];
@@ -3527,6 +3560,9 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
  case WPE_CK_LINKED:
   return ck_say(out, n,"%s is a second name of %s, added by the run. r leaves it.", v->path, from);
  case WPE_CK_MAYBE_COPY:
+  if (v->number_came_back)
+   return ck_say(out, n,"%s is new, or it is %s, renamed and changed by the run: this file system does not tell "
+                   "which. r keeps it.", v->path, from);
   return ck_say(out, n,"%s is new, and it is as large as %s, which the run removed and the "
                   "checkpoint holds no copy of. r keeps it.", v->path, from);
  case WPE_CK_REPLACED:        return ck_sentence_replaced(out, n, v);
