@@ -25,6 +25,11 @@ def _buttons_shown(screen):
     return all(name in screen for name in SHOWN_BUTTONS)
 
 
+def _run_it_button(screen):
+    """Is Run it among the buttons?  The first of several pages names it in a sentence too."""
+    return any("Run it" in row and "Cancel" in row for row in screen.split("\n"))
+
+
 @pytest.mark.parametrize("size", [(60, 15), (40, 12)], ids=lambda z: "%dx%d" % z)
 def test_the_buttons_are_on_the_screen_when_it_shrinks_and_after_it_grows(tmp_path, size):
     folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc\n")
@@ -46,14 +51,14 @@ def test_run_it_is_offered_only_where_the_command_is_whole(tmp_path):
     folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc %s\n" % LONG_ARGS)
     with folder.session() as s:
         _open(folder, s)
-        assert "Run it" in _screen(s), "the command is not whole at 80x24:\n" + _screen(s)
+        assert _run_it_button(_screen(s)), "the command is not whole at 80x24:\n" + _screen(s)
         s.resize(60, 15)
         assert wait_until(s, lambda: _buttons_shown(_screen(s)), 10, what="the buttons"), _screen(s)
-        assert "Run it" not in _screen(s), "Run it is offered for a command that is cut:\n" + _screen(s)
+        assert not _run_it_button(_screen(s)), "Run it is offered for a command that is cut:\n" + _screen(s)
         s.key(RUN_IT, delay=0.8)
         assert not folder.marker.exists(), "Alt-R ran a command the box showed cut"
         s.resize(80, 24)
-        assert wait_until(s, lambda: "Run it" in _screen(s), 10, what="Run it back at the first size"), _screen(s)
+        assert wait_until(s, lambda: _run_it_button(_screen(s)), 10, what="Run it back at the first size"), _screen(s)
         s.key(ESC, delay=0.6)
     assert not folder.marker.exists()
 
