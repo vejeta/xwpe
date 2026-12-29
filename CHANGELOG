@@ -29,6 +29,10 @@ Bugs fixed in 1.6.x:
   again after F7 from a Pause inside such a call.  Before, the script ran on until
   the call was over.  Row:
   test_pause_stops_a_script_that_f7_took_into_a_call_that_waits.
+* Pause pressed together with F7 or F8 on a line that calls the Python library,
+  such as subprocess.run(), stops the script on your line.  Before, the editor
+  could wait for pdb's answer to "where" for good, and only Quit ended it.  Row:
+  test_a_pause_that_meets_pdb_at_a_prompt_in_a_library_stops_on_his_line.
 * Pause pressed several times in quick succession no longer ends a Python script
   with "RuntimeError: reentrant call".
 * Python 3.9 and 3.12: Run after a Pause takes the script on when a breakpoint is

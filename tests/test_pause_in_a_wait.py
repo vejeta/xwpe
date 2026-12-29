@@ -238,6 +238,55 @@ def test_pause_stops_a_script_that_f7_took_into_a_call_that_waits(tmp_path):
                           PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
 
 
+# pdb says that it goes on, and shows its next stop, in one write with the prompt: a signal the editor sends when it
+# reads the first always finds pdb at that prompt, whatever file the stop is in.
+SAYS_BOTH_AT_THE_PROMPT = """import os, pdb
+write, loop, held = os.write, pdb.Pdb.cmdloop, []
+def late(fd, data):
+    if data.startswith(b'(pdb goes on)') and os.path.exists('armed'):
+        held.append(data.decode())
+        return len(data)
+    return write(fd, data)
+def cmdloop(self, *a, **k):
+    plain = self.prompt
+    if held:
+        self.prompt = held.pop() + plain
+    real = self.precmd
+    def precmd(line):
+        if not line.startswith('_pdbcmd'):       # Python 3.13's own, which prints the place before the prompt
+            self.prompt = plain
+        return real(line)
+    self.precmd = precmd
+    try:
+        return loop(self, *a, **k)
+    finally:
+        self.precmd, self.prompt = real, plain
+os.write, pdb.Pdb.cmdloop = late, cmdloop
+"""
+PY_WAITS_IN_A_LIBRARY = "import threading\ne = threading.Event()\ne.wait()\nprint('after')\n"
+
+
+# @scenario SC-debug-172
+def test_a_pause_that_meets_pdb_at_a_prompt_in_a_library_stops_on_his_line(tmp_path):
+    """F7 went into the library's file, and the signal of his Pause reaches
+    pdb at that prompt: he is stopped at once on his own line, and the next
+    Run and Pause work as ever."""
+    require("python3")
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "sitecustomize.py").write_text(SAYS_BOTH_AT_THE_PROMPT)
+    with WpeSession(str(tmp_path), PY_WAITS_IN_A_LIBRARY, filename="p.py", wait=2.0,
+                    env_extra={"PYTHONPATH": str(tmp_path / "patch")}) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        _step_to(w, F8, (3,))
+        (tmp_path / "armed").write_text("")
+        for keys in (F7 + CTRL_G + "i", CTRL_G + "r" + CTRL_G + "i"):
+            w.key(keys, delay=0.5)
+            assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == 3,
+                              PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+            (tmp_path / "armed").unlink(missing_ok=True)      # a Run into the wait shows no prompt to say it at
+
+
 PY_BLOCKS_THE_SIGNAL = (
     "import signal\n"                                                # 1
     "U = {signal.SIGURG}\n"                                          # 2

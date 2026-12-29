@@ -19121,10 +19121,17 @@ static int e_d_pdb_feed(FENSTER *f)
  *
  * Used for the commands a stop calls for (step on out of Python's own
  * code, "up" after a Finish), which pdb must read now and not while the
- * program runs.
+ * program runs.  With an interrupt still to be answered at this prompt the
+ * command goes behind the settle, as every other one (e_d_ga_chain_start).
  */
 static void e_d_pdb_send_on(const char *cmd)
 {
+ if (e_d_run.int_owed > 0)
+ {
+  e_d_run.stop_on_loop = 1;         /* no stop of his yet: the command that goes out ends this */
+  e_d_ga_go_on(cmd);
+  return;
+ }
  e_d_pdb_answer_reset();
  e_d_send_cmd(cmd);
  e_d_run_resume();
@@ -19619,6 +19626,29 @@ static void e_d_pdb_say_uncaught(FENSTER *f)
 }
 
 /**
+ * e_d_pdb_stop_is_left - Is the stop just read one he would not be shown,
+ * since it is in Python's own code or in a library he did not ask for?
+ * @cn: the editor.
+ *
+ * A Pause asked before such a stop is answered at its prompt: the signal is
+ * spent there, and a script that goes on from it may wait for ever.  So the
+ * stop is the Pause's, and he is stopped on his own line under it.
+ * Return: 1 for a stop pdb would be told to leave.
+ */
+static int e_d_pdb_stop_is_left(ECNT *cn)
+{
+ E_D_PDB_RUN *r = &e_d_pdb_run;
+ char file[E_D_STOP_PATH_MAX];
+ int line;
+
+ if (e_d_pdb_stop_is_internal(r->reply.buf, &r->spill))
+  return(1);
+ line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
+ return(file[0] && e_d_pdb_file_is_library(file) &&
+        !e_d_pdb_library_stop_is_wanted(cn, file, line));
+}
+
+/**
  * e_d_pdb_stopped - What pdb does when its prompt comes: keep the program's
  * output for Ctrl-G P, then mark the stop, say the end, or go on.
  * @f: the window on top.
@@ -19639,6 +19669,8 @@ static void e_d_pdb_stopped(FENSTER *f)
   e_d_pause_taken();
  if (e_d_pdb_say_end(f, r->reply.buf))
   return;
+ if (e_d_run.pause == E_D_PAUSE_ASKED && e_d_pdb_stop_is_left(f->ed))
+  e_d_pause_taken();
  if (e_d_run.pause == E_D_PAUSE_TAKEN)
  {
   e_d_gp_pause_ask(f->ed);
@@ -21342,13 +21374,7 @@ static void e_d_say_finish_outermost(FENSTER *f)
  */
 static int e_d_pdb_finish(FENSTER *f)
 {
- int ret;
-
- e_d_send_cmd(E_D_PDB_FINISH);
- ret = e_d_run_hand_over(f, e_d_pdb_run_ops(), 0);
- if (e_d_run_going())
-  e_d_pdb_run.finish_up = 1;
- return(ret);
+ return(e_d_ga_go_step(f, E_D_PDB_FINISH, NULL));
 }
 
 /**
@@ -23642,6 +23668,10 @@ struct e_d_ga_backend
     measure on this host.  The request engine asks it only when the answer
     is not whole (e_d_ga_other_prompt). */
  const E_D_OTHER_PROMPT *other_prompts;
+ /* The settle step, which every chain of questions runs before its own when
+    interrupts or words are owed: whatever stop it asks at, no question can
+    be answered by them.  NULL for a debugger that owes none. */
+ const E_D_STEP *settle_steps;
 };
 
 /* The request engine, its world and what runs on it. */
@@ -24398,6 +24428,7 @@ static void e_d_ga_world(void)
  e_d_ga.via.notice = e_d_req_notice;
  e_d_ga.via.name = e_d_ga.be->name;
  e_d_ga.via.engine = &e_d_ga.link;
+ e_d_ga.via.first = e_d_ga.be->settle_steps;
 }
 
 /**
@@ -24731,6 +24762,14 @@ void e_d_answer_cancel(void)
  * e_d_ga_chain_start - Run a table of steps on gdb's engine.
  * @cn: the editor; @steps: the table; @ctx: handed to every step;
  * @finished: told once at the end; @kind: E_D_GA_STOP, _SYNC or _ASK.
+ *
+ * The one gate for what the debugger is asked at a prompt: from the moment an
+ * interrupt was sent, the settle steps go before the table's own, whatever
+ * stop the prompt belongs to.  A question that went first was answered by the
+ * interrupt's prompt, and each one after it by the answer of the last.
+ * A debugger that takes the signal in its own process (int_answer) answers
+ * all of them at its prompt; gdb's may be the program's, which the backend's
+ * settle has told apart (e_d_ga_owe_settle).
  * Return: 1 while it runs or when it ended well at once, 0 when it failed.
  */
 static int e_d_ga_chain_start(ECNT *cn, const E_D_STEP *steps, void *ctx,
@@ -24748,6 +24787,8 @@ static int e_d_ga_chain_start(ECNT *cn, const E_D_STEP *steps, void *ctx,
  e_d_ga_begin(cn);
  e_d_ga.chain = kind;
  e_d_ga_watch();
+ if (e_d_ga.be->int_answer)
+  e_d_ga_owe_settle(e_d_run.int_owed);
  ret = e_d_chain_run(&e_d_ga.via, steps, ctx, finished);
  e_d_ga_after_engine();
  return(ret);
@@ -27243,6 +27284,13 @@ static int e_d_gs_settle_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* What a chain asks before anything else: the answers gdb or pdb owes. */
+static const E_D_STEP e_d_gs_settle_steps[] =
+{
+ { e_d_gs_settle_cmd, e_d_gs_settle_answered },
+ { NULL, NULL }
+};
+
 /**
  * e_d_gdb_must_not_call - Would gdb go wrong here if it called a function of the program at this stop?
  *
@@ -28037,7 +28085,6 @@ static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
    breakpoint, which the next run must not stop on again. */
 static const E_D_STEP e_d_gdb_stop_steps[] =
 {
- { e_d_gs_settle_cmd, e_d_gs_settle_answered },
  { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
@@ -28054,7 +28101,6 @@ static const E_D_STEP e_d_gdb_stop_steps[] =
 /* A stop made to tell gdb of breakpoint changes while the program runs. */
 static const E_D_STEP e_d_gdb_sync_steps[] =
 {
- { e_d_gs_settle_cmd, e_d_gs_settle_answered },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { NULL, NULL }
@@ -29907,12 +29953,10 @@ static int e_d_gdb_finish_now(E_D_GA_GO *go)
  return(e_d_gdb_finish(f));
 }
 
-/* The prompts owed to interrupts first, so none is taken for the stop of
-   the command that follows; then the breakpoint changes gdb has not been
-   told of, and the start breakpoint before the first run. */
+/* The breakpoint changes gdb has not been told of, and the start breakpoint
+   before the first run. */
 static const E_D_STEP e_d_gdb_go_steps[] =
 {
- { e_d_gs_settle_cmd, e_d_gs_settle_answered },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gg_start_cmd,  e_d_gg_start_answered },
@@ -30049,6 +30093,8 @@ static int e_d_gg_step_now(E_D_GA_GO *go)
  ret = e_d_run_hand_over(f, e_d_run_ops_of_backend(), 0);
  if (go->follow && e_d_run_going())
   e_d_pause_follow = go->follow;
+ if (e_deb_type == DEB_PDB && !strcmp(go->cmd, E_D_PDB_FINISH) && e_d_run_going())
+  e_d_pdb_run.finish_up = 1;        /* pdb's Finish stops inside the function: "up" follows */
  return(ret);
 }
 
@@ -30698,12 +30744,11 @@ static int e_d_gp_cursor_clear_cmd(char *cmd, size_t n, void *ctx)
  return(e_d_pdb_cursor_brk_cmd(0, cmd, n));
 }
 
-/* The answers of a stop the user is shown: the interrupts' prompts first,
-   then the Stack window and the watches, then the breakpoints changed while
-   the program ran and Go to cursor's own. */
+/* The answers of a stop the user is shown: the Stack window and the watches,
+   then the breakpoints changed while the program ran and Go to cursor's
+   own. */
 static const E_D_STEP e_d_pdb_stop_steps[] =
 {
- { e_d_gs_settle_cmd,       e_d_gs_settle_answered },
  { e_d_gp_frames_cmd,       e_d_gp_frames_answered },
  { e_d_gp_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
@@ -30824,10 +30869,14 @@ static void e_d_gp_place_from_frame(E_D_GA_CTX *st, const e_d_frame *fr)
  * after the handler returned).
  * @st: receives the place.
  * Return: E_D_PDB_PAUSE_MARKED, or E_D_PDB_PAUSE_NOT_SEEN when no line was
- * remembered (an ordinary stop).
+ * remembered (an ordinary stop), E_D_PDB_PAUSE_NO_USER when that stop is in
+ * a library with no line of his under it (the script is over and a thread
+ * of it is waited for): going on from there would lose the Pause.
  */
 static int e_d_gp_pause_saved_place(E_D_GA_CTX *st)
 {
+ if (!e_d_pdb_run.pause_seen && e_d_nframes > 0 && e_d_pdb_file_is_library(e_d_frames[0].file))
+  return(E_D_PDB_PAUSE_NO_USER);
  if (!e_d_pdb_run.pause_seen)
   return(E_D_PDB_PAUSE_NOT_SEEN);
  snprintf(st->file, sizeof st->file, "%s", e_d_pdb_run.pause_file);
@@ -31038,7 +31087,6 @@ static int e_d_gp_up_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
 static const E_D_STEP e_d_pdb_pause_steps[] =
 {
- { e_d_gs_settle_cmd, e_d_gs_settle_answered },
  { e_d_gp_exceptions_cmd, e_d_gp_exceptions_answered },
  { e_d_gp_where_cmd,  e_d_gp_pause_where_answered },
  { e_d_gp_up_cmd,     e_d_gp_up_answered },
@@ -31265,7 +31313,6 @@ static int e_d_ga_cursor_set_cmd(char *cmd, size_t n, void *ctx);  /* below */
    paths (a bare line number would name bdb.py there). */
 static const E_D_STEP e_d_pdb_sync_steps[] =
 {
- { e_d_gs_settle_cmd,      e_d_gs_settle_answered },
  { e_d_gp_where_cmd,       e_d_gp_sync_where_answered },
  { e_d_gp_sync_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,         e_d_gb_add_answered, e_d_gb_add_failed },
@@ -31749,7 +31796,6 @@ static int e_d_gp_cursor_set_answered(E_D_REQ_END how, E_D_ANSWER *ans,
    Finish the frames. */
 static const E_D_STEP e_d_pdb_go_steps[] =
 {
- { e_d_gs_settle_cmd,        e_d_gs_settle_answered },
  { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
  { e_d_gb_add_cmd,           e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
@@ -32589,12 +32635,18 @@ static int e_d_gj_start_clear_cmd(char *cmd, size_t n, void *ctx)
  return(e_d_jdb_brk_remove_cmd(&start, cmd, n));
 }
 
-/* The answers of a stop the user is shown: the owed answers first, then
-   the Stack window and the watches, then the breakpoints changed while the
-   program ran and the editor's own two. */
+/* What a chain asks before anything else: the answers jdb owes. */
+static const E_D_STEP e_d_jdb_settle_steps[] =
+{
+ { e_d_gs_settle_cmd, e_d_gj_settle_answered },
+ { NULL, NULL }
+};
+
+/* The answers of a stop the user is shown: the Stack window and the watches,
+   then the breakpoints changed while the program ran and the editor's own
+   two. */
 static const E_D_STEP e_d_jdb_stop_steps[] =
 {
- { e_d_gs_settle_cmd,       e_d_gj_settle_answered },
  { e_d_gj_frames_cmd,       e_d_gj_frames_answered },
  { e_d_gj_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
@@ -32890,7 +32942,6 @@ static int e_d_gj_pause_watch_cmd(char *cmd, size_t n, void *ctx)
 
 static const E_D_STEP e_d_jdb_pause_steps[] =
 {
- { e_d_gs_settle_cmd,           e_d_gj_settle_answered },
  { e_d_gj_threads_cmd,          e_d_gj_threads_answered },
  { e_d_gj_thread_where_cmd,     e_d_gj_thread_where_answered },
  { e_d_gj_thread_pick_cmd,      e_d_gs_ignore_answer },
@@ -33057,7 +33108,6 @@ static int e_d_gj_finish_frames_cmd(char *cmd, size_t n, void *ctx)
    before the first run, and for Finish the frames. */
 static const E_D_STEP e_d_jdb_go_steps[] =
 {
- { e_d_gs_settle_cmd,        e_d_gj_settle_answered },
  { e_d_gb_remove_cmd,        e_d_gb_remove_answered },
  { e_d_gb_add_cmd,           e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_ga_cursor_set_cmd,    e_d_gs_ignore_answer },
@@ -36710,7 +36760,8 @@ static const E_D_GA_BACKEND e_d_ga_gdb_backend =
  NULL,
  NULL,
  e_d_gdb_refused_words,
- e_d_gdb_other_prompts
+ e_d_gdb_other_prompts,
+ e_d_gs_settle_steps
 };
 
 static const E_D_GA_BACKEND e_d_ga_pdb_backend =
@@ -36751,7 +36802,8 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  e_d_pdb_settle_cmd_for,
  NULL,
  e_d_pdb_refused_words,
- e_d_pdb_other_prompts
+ e_d_pdb_other_prompts,
+ e_d_gs_settle_steps
 };
 
 /* jdb's prompt is no fixed string (e_d_jdb_ends_in_prompt); E_D_JDB_BARE_PROMPT
@@ -36795,7 +36847,8 @@ static const E_D_GA_BACKEND e_d_ga_jdb_backend =
  NULL,
  NULL,
  e_d_jdb_refused_words,
- e_d_no_other_prompts
+ e_d_no_other_prompts,
+ e_d_jdb_settle_steps
 };
 
 /* a68g's word prompt ends each answer; its refusals of a breakpoint are on
