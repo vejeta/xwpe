@@ -36,15 +36,17 @@ CASES = {"gdb": ("p.c", C, "gdb", ("gcc",), {}),
          "pdb": ("p.py", PY, "python3", (), {}),
          "dlv": ("main.go", GO, "dlv", ("go",), {})}
 EACH = pytest.mark.parametrize("name", list(CASES))
-WAITS = '#!/bin/sh\ncase "$*" in *--version*|*-dumpversion*) exec %s "$@";; esac\n' \
+WAITS = '#!/bin/sh\ncase "$*" in %s) exec %s "$@";; esac\n' \
         ': > %s\n[ -e %s ] || read go < %s\nexec %s "$@"\n'
+NOT_HELD = "*--version*|*-dumpversion*"
+QUESTION = "|*-batch*"          # the editor asks gdb which folders the user trusts, before the start
 CALLS = 64                      # more calls of one tool than a start makes
 
 
 class Held:
-    """A session whose @tool waits until the row lets it go."""
+    """A session whose @tool waits until the row lets it go, at its start or, with @question, before it is asked."""
 
-    def __init__(self, tmp_path, name, tool=None):
+    def __init__(self, tmp_path, name, tool=None, question=False):
         filename, self.source, own, more, env = CASES[name]
         tool = tool or own
         require(own, tool, *more)
@@ -57,7 +59,8 @@ class Held:
         os.mkfifo(str(gate))
         self.gate = os.open(str(gate), os.O_RDWR)     # held open, so a call that comes late still finds its line
         real, stub = shutil.which(tool), stubs / tool
-        stub.write_text(WAITS % (real, self.arrived, self.open, gate, real))
+        passes = NOT_HELD if question else NOT_HELD + QUESTION
+        stub.write_text(WAITS % (passes, real, self.arrived, self.open, gate, real))
         stub.chmod(0o755)
         if filename.endswith(".go"):
             (folder / "go.mod").write_text("module asks\n\ngo 1.21\n")
@@ -114,6 +117,18 @@ def test_letters_typed_while_the_debugger_starts_reach_the_program(tmp_path, nam
         h.w.key("Ann\r", delay=0.3)
         h.w.key("Bob\r", delay=0.3)
         assert KEPT % 8 in h.bottom(), h.text()
+        h.go()
+        _to_the_answer(h, "got Ann and Bob")
+        h.source_is_whole()
+
+
+# @scenario SC-debug-174
+def test_letters_typed_while_gdb_reads_his_set_up_reach_the_program(tmp_path):
+    """A long ~/.gdbinit: the editor waits for gdb's answer before it starts the debugger."""
+    with Held(tmp_path, "gdb", question=True) as h:
+        h.run()
+        h.w.key("Ann\r", delay=0.3)
+        h.w.key("Bob\r", delay=0.3)
         h.go()
         _to_the_answer(h, "got Ann and Bob")
         h.source_is_whole()
