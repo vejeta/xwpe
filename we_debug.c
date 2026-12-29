@@ -22942,8 +22942,7 @@ int e_d_step_next(FENSTER *f, int sw)
   /* If the user has breakpoints set, use those instead of adding
      a temporary breakpoint at main(). This way the first F8/F7
      stops at the user's breakpoint, not at main's entry point.
-     a68g stands at line 1 already, so it skips e_mk_brk_main entirely and
-     is asked for that place (e_d_gg_first_run). */
+     a68g stands at line 1 already and is asked for it (e_d_gg_first_run). */
   if (e_d_nbrpts <= 0 && e_deb_type != DEB_A68G)
   {
    jdb_trace("e_d_step_next: no breakpoints, calling e_mk_brk_main\n");
