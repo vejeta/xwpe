@@ -14,10 +14,14 @@
  *  What the user gets: `git push -u` and `git switch dev` ask him nothing, and nothing else passes as they do. */
 int wpe_gitset_tracks(const char *from, const char *to);
 
-/** wpe_gitset_unshown - The first change the words @argv did not show.
- *  @name, @n: receives its name and value for a sentence.  Return: 1 when there is one, 0 when the words
- *  showed every change, -1 out of memory. */
-int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, char *name, size_t n);
+/** Hears one change nobody was shown: @value is NULL for a key with no value; @gone: it was taken away;
+ *  @careful: git would run a program by it. */
+typedef void (*WpeGitsetMore)(const char *name, const char *value, int gone, int careful, void *data);
+
+/** wpe_gitset_unshown - Tell @fn (NULL: nobody) every change the words @argv did not show.
+ *  What the user gets: he reads all that a yes would write, not the first of it.
+ *  Return: 1 when there is one, 0 when the words showed every change, -1 out of memory. */
+int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, WpeGitsetMore fn, void *data);
 
 /** Hears one setting that changed: @name as git names it; @value as the file writes it, NULL for a key with
  *  no value; @gone: 0 the name has this value now, 1 this value was taken away and others of the name stay,

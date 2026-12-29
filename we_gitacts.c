@@ -64,6 +64,25 @@ static int ga_has_short(const GaLine *l, const char *letters)
  return 0;
 }
 
+/** ga_takes_next - Does the option @word take the next word as its value: one of @valued, or short ones joined
+ *  to one word ("-qb dev") of which the last does?  "-bdev" carries its value itself. */
+static int ga_takes_next(const char *word, const char *valued)
+{
+ char one[3] = { '-', '\0', '\0' };
+ const char *p;
+
+ if (ga_is(word, valued))
+  return 1;
+ if (word[1] == '-')
+  return 0;
+ for (p = word + 1; *p; p++) {
+  one[1] = *p;
+  if (ga_is(one, valued))
+   return p[1] == '\0';
+ }
+ return 0;
+}
+
 /** ga_plain - The @nth word that is no option (0 the first), skipping the values of @valued; or NULL. */
 static const char *ga_plain(const GaLine *l, int nth, const char *valued)
 {
@@ -75,7 +94,7 @@ static const char *ga_plain(const GaLine *l, int nth, const char *valued)
    continue;
   }
   if (options && l->argv[i][0] == '-' && l->argv[i][1]) {
-   i += ga_is(l->argv[i], valued);
+   i += ga_takes_next(l->argv[i], valued);
    continue;
   }
   if (nth-- == 0)
@@ -302,7 +321,7 @@ static WpeGitAct ga_switch(const GaLine *l)
    return GA_TRACKING;
  if (ga_has(l, "--no-track --detach -d --orphan"))
   return GA_PASS;
- if (ga_has(l, "-b -B -c -C --create --force-create"))
+ if (ga_has_short(l, "bBcC") || ga_has(l, "--create --force-create"))
   return ga_tracking_if(ga_new_branch(l, name));
  /* one bare name: no file list, and nothing after it */
  if (!name || ga_file_list(l) || ga_plain(l, 1, valued))
@@ -326,7 +345,7 @@ static WpeGitAct ga_worktree_add(const GaLine *l)
   return GA_PASS;
  if (!l->ask)
   return GA_TRACKING;
- if (ga_has(l, "-b -B"))
+ if (ga_has_short(l, "bB"))
   return ga_tracking_if(ga_new_branch(l, start));
  if (start)
   return ga_tracking_if(ga_remote_only(l, start));

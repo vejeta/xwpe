@@ -2775,6 +2775,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_host_home.py \
   tests/test_ai_contain_host_git_held.py \
   tests/test_ai_git_asked.py \
+  tests/test_ai_git_box.py \
   tests/test_ai_git_front.py \
   tests/test_ai_contain_host_names.py \
   tests/test_ai_contain_host_script.py \

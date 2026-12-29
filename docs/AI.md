@@ -2276,9 +2276,12 @@ project that leads out counts as outside) and judges where a path really lands:
   ask again. A command you have just allowed is not asked about a second time,
   unless it names a program; the tracking of a branch is written without asking.
   The pane names each setting that was changed. Where your `git` runs only from
-  its own folder, the session has it as it is, and these fail.
-  It can add a linked worktree, commit in it and remove it; the worktrees that were there when the session
-  started stay read-only to it (one inside your workspace takes its commits).
+  its own folder, the session has it as it is, and these fail. The box shows
+  everything a `y` would write; a long one is read with `PgDn`, and `y` counts
+  only after its last row.
+  It can add a linked worktree, commit in it and remove it; the worktrees that
+  were there when the session started stay read-only to it (one inside your
+  workspace takes its commits).
   Those that were missing are made empty first and taken away at the end if
   still empty; no file is made in a bare repository. A session of the built-in
   hosted engine is held the same way; that engine may write your whole home, and

@@ -27,14 +27,34 @@ static void check(const char *row, int got, int want)
 /** unshown - Is something of @from to @to asked, when the user saw the words of @line (spaces between them)? */
 static int unshown(const char *from, const char *to, const char *line)
 {
- char text[SAID_MAX], said[SAID_MAX];
+ char text[SAID_MAX];
  char *argv[32], *word;
  int argc = 0;
 
  snprintf(text, sizeof text, "%s", line);
  for (word = strtok(text, " "); word && argc < 32; word = strtok(NULL, " "))
   argv[argc++] = word;
- return wpe_gitset_unshown(from, to, argc, argv, said, sizeof said);
+ return wpe_gitset_unshown(from, to, argc, argv, NULL, NULL);
+}
+
+/** count_more - Count what is told: one for each change, a hundred more for one that names a program. */
+static void count_more(const char *name, const char *value, int gone, int careful, void *data)
+{
+ (void)name;
+ (void)value;
+ (void)gone;
+ *(int *)data += careful ? 101 : 1;
+}
+
+/** every_change_row - A program behind an everyday setting is told too, and as what it is. */
+static void every_change_row(void)
+{
+ static char *const words[] = { "git" };
+ int told = 0;
+
+ check("two changes are asked",
+       wpe_gitset_unshown("", "[user]\nname = P\n[core]\nfsmonitor = ./x\n", 1, words, count_more, &told), 1);
+ check("both are told, one with care", told, 102);
 }
 
 #define REMOTE_UP "[remote \"up\"]\n\turl = U\n\tfetch = +refs/heads/*:refs/remotes/up/*\n"
@@ -166,6 +186,7 @@ static void big_rows(void)
 int main(void)
 {
  order_rows();
+ every_change_row();
  bare_and_case_rows();
  odd_rows();
  line_rows();

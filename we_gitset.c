@@ -502,8 +502,9 @@ typedef struct {
  const SetAll *old, *new;
  int argc;
  char *const *argv;
- char *said;                      /* receives the change nobody was shown */
- size_t n;
+ WpeGitsetMore more_fn;           /* hears the changes nobody was shown, or NULL */
+ void *more_data;
+ int *more;                       /* set when there was one */
  WpeGitsetSaid name_fn;           /* hears the changed names */
  void *name_data;
 } SetJudge;
@@ -687,20 +688,17 @@ static int set_shown(const WpeGitsetChange *c, const SetJudge *j)
         (set_had_value(j->old, c->value) && slen && set_word(j, sub, (size_t)slen));
 }
 
-/** set_say_unshown - Ends the walk at a change nobody was shown, and names it. */
+/** set_say_unshown - Name a change nobody was shown; the walk goes on to the next one. */
 static int set_say_unshown(const WpeGitsetChange *c, void *data)
 {
  const SetJudge *j = data;
- const char *form;
 
  if (set_shown(c, j))
   return 0;
- if (c->bare)
-  form = c->gone ? "%s, with no value%s (taken away)" : "%s, with no value%s";
- else
-  form = c->gone ? "%s = %s (taken away)" : "%s = %s";
- wpe_fmt_shown(j->said, j->n, form, c->name, c->value);
- return 1;
+ *j->more = 1;
+ if (j->more_fn)
+  j->more_fn(c->name, c->bare ? NULL : c->value, c->gone, !c->gone && !set_is_plain(c), j->more_data);
+ return 0;
 }
 
 /** set_judge - Walk the changes with @fn, which looks at both texts. */
@@ -776,14 +774,16 @@ int wpe_gitset_tracks(const char *from, const char *to)
  return set_judge(from, to, &j, set_untracked) == 0;
 }
 
-int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, char *name, size_t n)
+int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, WpeGitsetMore fn, void *data)
 {
  SetJudge j;
+ int more = 0;
 
  memset(&j, 0, sizeof j);
  j.argc = argc;
  j.argv = argv;
- j.said = name;
- j.n = n;
- return set_judge(from, to, &j, set_say_unshown);
+ j.more_fn = fn;
+ j.more_data = data;
+ j.more = &more;
+ return set_judge(from, to, &j, set_say_unshown) < 0 ? -1 : more;
 }

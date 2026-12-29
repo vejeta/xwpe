@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -34,7 +35,8 @@
 #define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
 #define SERVE_NOT_HELD   "git: This is no repository of the session. Its settings are as they were."
 #define SERVE_MEANWHILE  "git: The repository's settings were changed meanwhile. Run the command again."
-#define SERVE_LOCKED     "git: Another git writes the repository's settings now. Run the command again."
+#define SERVE_NOT_SHOWN  "git: Out of memory. The repository's settings are as they were."
+#define SERVE_LOCKED    "git: Another git writes the repository's settings now. Run the command again."
 
 /** What a caller waits for. */
 typedef enum { SERVE_IDLE, SERVE_MAY_RUN, SERVE_MAY_KEEP } ServeWait;
@@ -47,7 +49,7 @@ typedef struct {
  int shown;                       /* the user said yes to the words in @line */
  WpeGitdoorMsg line;              /* the ASK: the folder and the words */
  WpeGitdoorMsg now;               /* the message that arrives, or waits for its answer */
- char more[SERVE_SAID];           /* what the words did not show */
+ char *more;                      /* what the words did not show, a line for each, or NULL */
 } ServeCaller;
 
 static ServeCaller *serve_callers[SERVE_CALLERS];
@@ -85,6 +87,7 @@ static void serve_drop(int i)
   serve_asker(c->id, "", 0, NULL, NULL);
  wpe_gitdoor_forget(&c->line);
  wpe_gitdoor_forget(&c->now);
+ free(c->more);
  free(c);
 }
 
@@ -199,6 +202,51 @@ static void serve_keep(ServeCaller *c)
  serve_say(c, why ? WPE_GITDOOR_NO : WPE_GITDOOR_YES, why ? why : "");
 }
 
+/** serve_printable - @text whole, with every control byte written out, in memory of its own; or NULL. */
+static char *serve_printable(const char *text)
+{
+ const size_t need = wpe_startcmd_printable(text, NULL, 0);
+ char *shown = malloc(need + 1);
+
+ if (shown)
+  (void)wpe_startcmd_printable(text, shown, need + 1);
+ return shown;
+}
+
+/** serve_more_line - Add one change nobody was shown to the rows of the question (a stream), whole. */
+static void serve_more_line(const char *name, const char *value, int gone, int careful, void *data)
+{
+ char *key = serve_printable(name), *set = serve_printable(value ? value : "");
+ FILE *rows = data;
+
+ if (!key || !set)
+  fputs("| (a setting that could not be shown)\n", rows);
+ else
+  fprintf(rows, "| %s%s%s%s\n", key, value ? " = " : ", with no value", set, gone ? " (taken away)" : "");
+ if (careful && key)
+  fprintf(rows, WPE_GITSERVE_CAREFUL_FMT "\n", key);
+ free(key);
+ free(set);
+}
+
+/** serve_find_unshown - Put every change of @c's text that its words did not show in @c->more.
+ *  Return: 1 when there is one, 0 for none, -1 out of memory. */
+static int serve_find_unshown(ServeCaller *c)
+{
+ size_t len = 0;
+ FILE *rows;
+ int found;
+
+ free(c->more);
+ c->more = NULL;
+ rows = open_memstream(&c->more, &len);
+ if (!rows)
+  return -1;
+ found = wpe_gitset_unshown(c->now.text[2], c->now.text[3], c->shown ? c->line.count - 2 : 0, c->line.text + 2,
+                            serve_more_line, rows);
+ return fclose(rows) == 0 ? found : -1;
+}
+
 /** serve_judge_keep - Is the text of @c written at once, asked by name, or refused? */
 static void serve_judge_keep(ServeCaller *c)
 {
@@ -215,14 +263,15 @@ static void serve_judge_keep(ServeCaller *c)
   serve_say(c, WPE_GITDOOR_NO, SERVE_MEANWHILE);
   return;
  }
- unshown = wpe_gitset_tracks(from, to) ? 0 :
-           wpe_gitset_unshown(from, to, c->shown ? c->line.count - 2 : 0, c->line.text + 2, c->more, sizeof c->more);
+ unshown = wpe_gitset_tracks(from, to) ? 0 : serve_find_unshown(c);
  if (unshown == 0) {
   serve_keep(c);
   return;
  }
- if (unshown < 0)
-  c->more[0] = '\0';
+ if (unshown < 0) {               /* what cannot be shown is not asked, and not written */
+  serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_SHOWN);
+  return;
+ }
  c->wait = SERVE_MAY_KEEP;
 }
 
@@ -238,7 +287,8 @@ static void serve_hear(ServeCaller *c)
   c->line = c->now;               /* the words are kept for the text that follows them */
   memset(&c->now, 0, sizeof c->now);
   c->shown = 0;
-  c->more[0] = '\0';
+  free(c->more);
+  c->more = NULL;
   c->wait = SERVE_MAY_RUN;
  } else {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
@@ -270,7 +320,7 @@ static void serve_question(ServeCaller *c)
  const int has_line = c->line.count > 2;
 
  c->put = 1;
- serve_asker(c->id, has_line ? c->line.text[1] : "", has_line ? c->line.count - 2 : 1,
+ serve_asker(c->id, has_line ? c->line.text[1] : c->now.text[1], has_line ? c->line.count - 2 : 1,
              has_line ? c->line.text + 2 : nameless, c->wait == SERVE_MAY_KEEP ? c->more : NULL);
 }
 

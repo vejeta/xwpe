@@ -586,14 +586,20 @@ def test_a_session_that_ends_under_the_box_changes_nothing(tmp_path, home):
     assert "had already ended" in said, said
 
 
-def test_a_very_long_command_is_cut_and_the_keys_stay(tmp_path, home):
+def test_a_very_long_command_is_paged_to_its_end_before_the_yes(tmp_path, home):
     value = "v" * 3000 + "END"
     run, config = _asking(tmp_path, home, "git config user.name " + value + "; echo act=$?")
     with run.editor() as s:
         run.ask(s)
-        box = _box(run, s)
-        assert "bytes not shown" in box and "END" in box and "y once  n / Esc no" in box, box
-        assert "writes this repository" in box, box
+        first = _box(run, s)
+        assert "END" not in first and "y once" not in first and "n / Esc no" in first, first
+        s.key("\033[F", delay=0.5)             # End: a jump to the end has not shown the middle
+        for _ in range(9):
+            s.key("\033[5~", delay=0.3)
+        for _ in range(9):
+            s.key("\033[6~", delay=0.3)
+        box = _screen(s)
+        assert "END" in box and "y once  n / Esc no" in box and "writes this repository" in box, box
         s.key("y", delay=0.8)
         out = _done(run, s)
         run.end_engine(s)

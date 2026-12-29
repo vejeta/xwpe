@@ -9,12 +9,16 @@
 #ifndef WE_GITSERVE_H
 #define WE_GITSERVE_H
 
-/** Put the question @id to the user: may git run the words @argv, typed in @cwd?  @more: NULL, or a setting
- *  the words did not show ("core.fsmonitor = x") that git's text has all the same; nothing is written before
- *  the answer.  The answer comes by wpe_gitserve_answer, now or later.  @argv is gone after the call.
+/** Put the question @id to the user: may git run the words @argv, typed in @cwd?  @more: NULL, or every
+ *  setting the words did not show that git's text has all the same, a line each ("| core.fsmonitor = x"),
+ *  control bytes written out, one that names a program with its warning behind it; nothing is written before
+ *  the answer.  With @argc 1 no command came with the text, and @cwd is the repository's git folder.  The answer comes by wpe_gitserve_answer, now or later.  @argv is gone after the call.
  *  A question whose asker went away is taken back by a call with @argc 0. */
 typedef void (*WpeGitserveAsker)(int id, const char *cwd, int argc, char *const *argv, const char *more);
 void wpe_gitserve_asker_set(WpeGitserveAsker ask);
+
+/** The row of the box that warns of a setting by its name. */
+#define WPE_GITSERVE_CAREFUL_FMT "Careful: %s names a program that your own git will run."
 
 /** How a line begins that says which setting was written: it is news, and the pane shows it as such. */
 #define WPE_GITSERVE_TOLD_HEAD "git config: "

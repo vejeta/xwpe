@@ -31664,9 +31664,6 @@ static void host_let_go(int asks)
 #define AI_GIT_BOX_FREE_HINT " n / Esc no "
 #define AI_GIT_ENDED_LINE \
  "[agent] the git command had already ended - your answer changed nothing"
-/* A part of the question longer than this is shown as its two ends. */
-#define AI_GIT_HEAD_BYTES 400
-#define AI_GIT_TAIL_BYTES 200
 
 static int g_git_box_id;      /* the question whose box is up, or 0 */
 static int g_git_box_ended;   /* its git went away under the box */
@@ -31694,53 +31691,28 @@ static void git_question_refuse_all(void)
  }
 }
 
-/** git_shown_part - @text as the box shows it: control bytes written out, a long one cut in its middle. */
-static char *git_shown_part(const char *text)
-{
- char *shown = ai_approval_text(text), *cut;
- size_t len, head = AI_GIT_HEAD_BYTES, tail, start;
+/* A word that holds one of these, or none at all, is shown in quotes, as he would type it. */
+#define AI_GIT_QUOTED_BYTES " \t\r\n'\"\\$`|&;()<>{}[]*?~#!"
 
- if (!shown)
-  return NULL;
- len = strlen(shown);
- if (len <= AI_GIT_HEAD_BYTES + AI_GIT_TAIL_BYTES)
-  return shown;
- tail = len - AI_GIT_TAIL_BYTES;
- head = (size_t)e_utf8_cluster_floor((const unsigned char *)shown, (int)len, (int)head);
- start = (size_t)e_utf8_cluster_floor((const unsigned char *)shown, (int)len, (int)tail);
- if (start < tail)
-  tail = (size_t)e_utf8_cluster_after((const unsigned char *)shown, (int)start, (int)len);
- cut = wpe_fmt_dup("%.*s [... %zu bytes not shown ...] %s", (int)head, shown, tail - head, shown + tail);
- free(shown);
- return cut;
+/** git_word_shown - One word of the command as he would type it, in memory of its own; or NULL. */
+static char *git_word_shown(const char *word)
+{
+ return !word[0] || strpbrk(word, AI_GIT_QUOTED_BYTES) ? wpe_ai_shell_quote_dup(word) : strdup(word);
 }
 
-/** git_command_words - The words of the command on one line, a word with a blank in it quoted. */
+/** git_command_words - The words of the command on one line, so that two commands never read alike. */
 static char *git_command_words(int argc, char *const *argv)
 {
- size_t room = 1;
- char *line, *p;
+ char *line = strdup(""), *word, *longer;
  int i;
 
- for (i = 0; i < argc; i++)
-  room += strlen(argv[i]) + 3;          /* two quotes and a blank */
- line = malloc(room);
- if (!line)
-  return NULL;
- for (p = line, i = 0; i < argc; i++) {
-  const size_t len = strlen(argv[i]);
-  const int quoted = !len || strchr(argv[i], ' ') != NULL;
-
-  if (i)
-   *p++ = ' ';
-  if (quoted)
-   *p++ = '\'';
-  memcpy(p, argv[i], len);
-  p += len;
-  if (quoted)
-   *p++ = '\'';
+ for (i = 0; line && i < argc; i++) {
+  word = git_word_shown(argv[i]);
+  longer = word ? wpe_fmt_dup("%s%s%s", line, i ? " " : "", word) : NULL;
+  free(word);
+  free(line);
+  line = longer;
  }
- *p = '\0';
  return line;
 }
 
@@ -31753,49 +31725,59 @@ static char *git_setting_careful(const char *name, const char *value)
 {
  char *shown, *row = NULL;
 
- if (wpe_gitset_name_careful(name, value) && (shown = git_shown_part(name)) != NULL) {
-  row = wpe_fmt_dup("Careful: %s names a program that your own git will run.", shown);
+ if (wpe_gitset_name_careful(name, value) && (shown = ai_approval_text(name)) != NULL) {
+  row = wpe_fmt_dup(WPE_GITSERVE_CAREFUL_FMT, shown);
   free(shown);
  }
  return row;
 }
 
+/** git_word_in - Is @word one of @list, which ends with NULL? */
+static int git_word_in(const char *word, const char *const *list)
+{
+ for (; *list; list++)
+  if (strcmp(word, *list) == 0)
+   return 1;
+ return 0;
+}
+
+/** git_config_careful - The warning for the setting the words behind `config` set; NULL for one they take away. */
+static char *git_config_careful(int argc, char *const *argv)
+{
+ static const char *const valued[] = { "-f", "--file", "--blob", "--type", "--comment", "--default", "--value",
+                                       "--url", NULL };
+ static const char *const takes[] = { "--unset", "--unset-all", "unset", NULL };
+ int i;
+
+ for (i = 0; i < argc && (argv[i][0] == '-' || strcmp(argv[i], "set") == 0); i++) {
+  if (git_word_in(argv[i], takes))
+   return NULL;
+  i += git_word_in(argv[i], valued);
+ }
+ return i + 1 < argc ? git_setting_careful(argv[i], argv[i + 1]) : NULL;
+}
+
 /** git_words_careful - The warning for a setting the command itself names, after `config` or `-c`. */
 static char *git_words_careful(int argc, char *const *argv)
 {
+ static const char *const valued[] = { "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", NULL };
  char *row = NULL;
- int i, j;
+ int i;
 
- for (i = 1; i < argc && !row; i++) {
+ for (i = 1; i < argc && argv[i][0] == '-' && !row; i++) {
   if (strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
-   const char *eq = strchr(argv[++i], '=');
-   char *name = eq ? wpe_fmt_dup("%.*s", (int)(eq - argv[i]), argv[i]) : NULL;
+   const char *set = argv[++i], *eq = strchr(set, '=');
+   char *name = wpe_fmt_dup("%.*s", (int)(eq ? (size_t)(eq - set) : strlen(set)), set);
 
    if (name)
-    row = git_setting_careful(name, eq + 1);
+    row = git_setting_careful(name, eq ? eq + 1 : "true");
    free(name);
-  } else if (strcmp(argv[i], "config") == 0) {
-   for (j = i + 1; j < argc && (argv[j][0] == '-' || strcmp(argv[j], "set") == 0); j++)
-    ;
-   if (j + 1 < argc)
-    row = git_setting_careful(argv[j], argv[j + 1]);
-   break;
+  } else {
+   i += git_word_in(argv[i], valued);
   }
  }
- return row;
-}
-
-/** git_more_careful - The warning for the setting the words did not show ("name = value"). */
-static char *git_more_careful(const char *more)
-{
- const char *eq = more ? strstr(more, " = ") : NULL;
- char *name, *row;
-
- if (!eq || strstr(more, " (taken away)"))
-  return NULL;
- name = wpe_fmt_dup("%.*s", (int)(eq - more), more);
- row = name ? git_setting_careful(name, eq + 3) : NULL;
- free(name);
+ if (!row && i < argc && strcmp(argv[i], "config") == 0)
+  row = git_config_careful(argc - i - 1, argv + i + 1);
  return row;
 }
 
@@ -31803,20 +31785,19 @@ static char *git_more_careful(const char *more)
 static char *git_question_text(const char *cwd, const char *command, int argc, char *const *argv,
                                const char *more)
 {
- char *words = git_shown_part(command), *folder = git_shown_part(cwd);
- char *other = more && more[0] ? git_shown_part(more) : NULL;
+ char *words = ai_approval_text(command), *folder = ai_approval_text(cwd);
  char *careful = git_words_careful(argc, argv), *text = NULL;
+ const int adds = more && more[0];       /* its rows end with a line break each */
 
- if (!careful)
-  careful = git_more_careful(more);
- if (words && folder)
-  text = wpe_fmt_dup("The assistant wants to run:\n| %s\nin %s\n%s%s%s%s%s"
-                     "It writes this repository's settings.",
-                     words, folder, other ? "It also writes: " : "", other ? other : "", other ? "\n" : "",
-                     careful ? careful : "", careful ? "\n" : "");
+ if (words && folder && argc > 1)
+  text = wpe_fmt_dup("The assistant wants to run:\n| %s\nin %s\n%s%s%s%sIt writes this repository's settings.",
+                     words, folder, careful ? careful : "", careful ? "\n" : "", adds ? "It also writes:\n" : "",
+                     adds ? more : "");
+ else if (words && folder)
+  text = wpe_fmt_dup("A program of the assistant wants to change the settings in\n%s\nIt writes:\n%s"
+                     "It did not say by which command.", folder, adds ? more : "");
  free(words);
  free(folder);
- free(other);
  free(careful);
  return text;
 }

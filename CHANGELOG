@@ -170,10 +170,10 @@ Bugs fixed in 1.6.x:
   git config, remote add and submodule add still work: you are asked in a box,
   a setting that names a program is marked Careful, after two noes in a turn it
   is not asked again, and the pane names each setting that was changed.  It adds
-  a linked worktree, commits in it and removes it as before;the worktrees that
+  a linked worktree, commits in it and removes it as before; the worktrees that
   were there when it started stay read-only to it (one inside your workspace
-  takes its commits).  What you do with your own git meanwhile stays.  A commondir that appears
-  in a repository is set aside and said, and a new repository that could run a
+  takes its commits).  What you do with your own git meanwhile stays.  A
+  commondir that appears in a repository is set aside and said, and a new repository that could run a
   program is named.  A name your own git writes anew during the session (git
   config does) is held no longer; each setting or hook added or changed there is
   then named, by you or by the command, three times at most.  A repository led
