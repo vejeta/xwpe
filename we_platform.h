@@ -908,4 +908,42 @@ static inline int wpe_platform_pin_signal(int held, int sig)
 # define WPE_PLATFORM_VFORK_DEPRECATED 0
 #endif
 
+/*
+ * WPE_PLATFORM_WANTS_FOLDER_WAY - Going through folders in a child, with
+ * calls that take no lock: a file that needs it asks by defining this.
+ * WPE_PLATFORM_FOLDER_WAY opens a folder that is only a way to what is in it
+ * (where the system has no such way, it must be one the user may read), and
+ * WPE_PLATFORM_GETDENTS64 says that wpe_platform_getdents reads a folder's
+ * entries straight from the kernel, as struct wpe_platform_dirent.
+ */
+#ifdef WPE_PLATFORM_WANTS_FOLDER_WAY
+# include <fcntl.h>
+# include <stddef.h>
+# include <unistd.h>
+# if defined(__linux__)
+#  include <sys/syscall.h>
+# endif
+# ifdef O_PATH
+#  define WPE_PLATFORM_FOLDER_WAY O_PATH
+# else
+#  define WPE_PLATFORM_FOLDER_WAY O_RDONLY
+# endif
+# if defined(SYS_getdents64)
+#  define WPE_PLATFORM_GETDENTS64 1
+struct wpe_platform_dirent {
+ unsigned long long ino;
+ long long off;
+ unsigned short len;
+ unsigned char type;
+ char name[];
+};
+static inline long wpe_platform_getdents(int fd, void *into, size_t size)
+{
+ return(syscall(SYS_getdents64, fd, into, size));
+}
+# else
+#  define WPE_PLATFORM_GETDENTS64 0
+# endif
+#endif
+
 #endif /* WE_PLATFORM_H */

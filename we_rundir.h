@@ -45,6 +45,11 @@ void wpe_run_folder_end(void);
    nothing else.  Async-signal-safe. */
 void wpe_run_folder_end_from_handler(void);
 
+/* For an end that was asked for and is cut short (a signal or a lost display
+   the editor could not serve in time), from a handler too: the folder and
+   everything in it, by a child, in a few seconds at most. */
+void wpe_run_folder_end_cut_short(void);
+
 /* At a start: remove the folders that editors which ended without their end
    (a kill, a crash, a power loss) left behind, and the records that name them.
    Only a folder that a record of an editor that is gone names, that is still

@@ -1410,6 +1410,13 @@
    "layer": "ncurses",
    "test": "tests/test_cluster_steps.py::test_an_accent_on_the_letter_of_a_flag_leaves_it_one_place",
    "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-24",
+   "requirement": "A letter with more accents than a row holds is cut between two characters, never inside one",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_a_place_longer_than_the_row_is_cut_between_its_characters",
+   "status": "new"
   }
  ]
 }

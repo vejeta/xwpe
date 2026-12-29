@@ -5,10 +5,12 @@ When nothing matched the list is empty, and Enter used to take the name of
 an entry that does not exist: the editor died.  The list now says "No entry
 in this list" and stays open until the user closes it.
 """
-from wpe_driver import WpeSession, ALT
+from test_dead_mount import _ended_with
+from wpe_driver import ALT, WpeSession, wait_screen
 
 NO_MATCH = "zzqnomatchzzq"
 NO_ENTRY = "No entry in this list"
+ALT_X = "\033x"
 
 
 def _open_empty_result(w, item):
@@ -107,6 +109,26 @@ def test_enter_in_an_empty_function_index_section_says_no_entry(tmp_path):
         assert "Function-Index" in _screen(w), _screen(w)
         _key_says_no_entry(w, "\r", "Function-Index")
         _key_says_no_entry(w, "\033s", "Function-Index")
+
+
+def test_result_lists_that_were_closed_leave_nothing_behind(tmp_path):
+    """Grep, Find and the Function Index with entries, each closed, then the
+    end: a sanitizer build ends with a status of its own when the names of a
+    closed list are still held."""
+    pages = tmp_path / "man" / "man1"
+    pages.mkdir(parents=True)
+    (pages / "zzqpage.1").write_text(".TH ZZQPAGE 1\n")
+    with WpeSession(str(tmp_path), "int zzqmatchzzq;\n", filename="t.c", wait=2.0,
+                    env_extra={"MANPATH": str(tmp_path / "man")}) as w:
+        for keys, title, entry in (((ALT.FILE, "g", "zzqmatchzzq", "\r"), "Grep", "t.c"),
+                                   ((ALT.FILE, "f", "t.c", "\r"), "Find", "t.c"),
+                                   ((ALT.HELP, "u", "u"), "Function-Index", "zzqpage")):
+            w.key(*keys, delay=1.0)
+            assert wait_screen(w, title, 10) and entry in _screen(w), _screen(w)
+            w.key("\x17", delay=0.8)           # Ctrl-W closes the list
+            assert title not in _screen(w), _screen(w)
+        w.key(ALT_X)
+        assert _ended_with(w) == 0, _screen(w)
 
 
 # @scenario SC-empty-list-entry-06

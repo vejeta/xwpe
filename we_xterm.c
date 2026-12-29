@@ -355,6 +355,81 @@ static XftFont *e_xft_fallback_font(int codepoint);
 static void e_xft_draw_acs(int sc, int px, int py, int fg_idx);
 static void e_xft_copy_cell_area(int x1, int y1, int x2, int y2);
 
+/* The marks that only choose how the letter before them looks: no ink. */
+#define X_VARIATION_FIRST 0xFE00
+#define X_VARIATION_LAST 0xFE0F
+
+/**
+ * e_xft_font_for - The font a character is drawn with: the editor's own, or
+ * for a character it lacks one that has it.
+ */
+static XftFont *e_xft_font_for(int rune)
+{
+ if (rune < 128 || XftCharExists(WpeXInfo.display, WpeXInfo.xftfont, rune))
+  return(WpeXInfo.xftfont);
+ return(e_xft_fallback_font(rune));
+}
+
+/**
+ * e_xft_mark_has_ink - Is there something to draw for this mark?
+ *
+ * What the user gets: a joiner, a variation selector and a mark no font has
+ * put no box over the letter.
+ */
+static int e_xft_mark_has_ink(int mark)
+{
+ if (mark == E_PLACE_ZWJ || (mark >= X_VARIATION_FIRST && mark <= X_VARIATION_LAST))
+  return(0);
+ return(XftCharExists(WpeXInfo.display, e_xft_font_for(mark), mark));
+}
+
+/**
+ * e_xft_draw_mark - Draw one accent centred over its cell or cells.
+ * @mark: the accent; @px, @py: the cell's top left; @cells_px: its width.
+ *
+ * The place comes from the ink the font reports, as in wpe_glyph_mark_shift:
+ * a font draws a mark at an offset of its own, often in the next cell.
+ */
+static void e_xft_draw_mark(int mark, int px, int py, int cells_px, int fg_idx)
+{
+ XftFont *font = e_xft_font_for(mark);
+ FcChar32 rune = (FcChar32)mark;
+ XGlyphInfo ink;
+
+ XftTextExtents32(WpeXInfo.display, font, &rune, 1, &ink);
+ XftDrawString32(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx], font,
+                 px + (cells_px - (int)ink.width) / 2 + ink.x,
+                 py + WpeXInfo.xftfont->ascent, &rune, 1);
+}
+
+/**
+ * e_xft_draw_cell_text - Draw the text of one cell with the Xft renderer, on
+ * the background already painted.
+ * @sc: the cell; @px, @py: its top left; @cells_px: its width in pixels.
+ *
+ * What the user gets: as wpe_glyph_show_text on the other renderer, a letter
+ * with accents leaves no ink in the cell beside it, and an accent alone is
+ * drawn in its own cell.
+ */
+static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_idx)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+ int i, n = wpe_cell_scalars(sc, scalars);
+ FcChar32 base = (FcChar32)scalars[0];
+ XRectangle cell = { px, py, cells_px, WpeXInfo.font_height };
+
+ if (n > 1)
+  XftDrawSetClipRectangles(WpeXInfo.xftdraw, 0, 0, &cell, 1);
+ XftDrawString32(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
+                 e_xft_font_for(scalars[0]), px, py + WpeXInfo.xftfont->ascent,
+                 &base, 1);
+ for (i = 1; i < n; i++)
+  if (e_xft_mark_has_ink(scalars[i]))
+   e_xft_draw_mark(scalars[i], px, py, cells_px, fg_idx);
+ if (n > 1)
+  XftDrawSetClip(WpeXInfo.xftdraw, NULL);
+}
+
 static void e_x_render_cell(int sc, int px, int py, int cw,
                             int fg_idx, int bg_idx)
 {
@@ -377,21 +452,14 @@ static void e_x_render_cell(int sc, int px, int py, int cw,
  {
   unsigned char u8[WPE_CELL_UTF8_MAX];
   int u8len = wpe_cell_utf8(sc, u8);
-  int base = e_x_cell_base(sc);
 
   if (WpeRender.draw_text)
    WpeRender.draw_text(px, py, (const char *)u8, u8len, cw, fg_idx, bg_idx);
   else
   {
-   XftFont *font = WpeXInfo.xftfont;
    XftDrawRect(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[bg_idx],
      px, py, WpeXInfo.font_width * cw, WpeXInfo.font_height);
-   if (base >= 128
-       && !XftCharExists(WpeXInfo.display, WpeXInfo.xftfont, base))
-    font = e_xft_fallback_font(base);
-   XftDrawStringUtf8(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
-     font, px, py + WpeXInfo.xftfont->ascent,
-     (FcChar8 *)u8, u8len);
+   e_xft_draw_cell_text(sc, px, py, WpeXInfo.font_width * cw, fg_idx);
   }
  }
  else

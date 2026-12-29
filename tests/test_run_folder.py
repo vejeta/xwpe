@@ -227,6 +227,34 @@ def test_a_second_signal_removes_an_empty_folder(tmp_path):
         remove_by_exact_path(folder)
 
 
+# @scenario SC-run-folder-09
+def test_a_second_signal_removes_a_folder_with_files_and_its_record(tmp_path):
+    """The same end with copies of his files in the folder, one in a folder
+    made read-only: they go with the editor, and so does the record that would
+    have the next start look for them."""
+    folder = None
+    try:
+        extra = {"XWPE_TEST_FAULT": "emergency-save-hangs:1"}
+        with editor(tmp_path, extra) as (w, trace):
+            folder = wait_for_run_folder(w)
+            inner = os.path.join(folder, "copies")
+            os.mkdir(inner)
+            with open(os.path.join(inner, "his.c"), "w") as fh:
+                fh.write(SEED)
+            os.chmod(inner, READ_ONLY)
+            w.key("typed", delay=0.6)
+            os.kill(w.proc.pid, signal.SIGTERM)
+            assert wait_for_end(w, HUNG_SAVE_WATCH_S) is None, "the save should be waiting"
+            assert len(records_of(tmp_path)) == 1, records_of(tmp_path)
+            os.kill(w.proc.pid, signal.SIGTERM)
+            code = wait_for_end(w, SIGNAL_END_DEADLINE_S)
+            assert code == -signal.SIGTERM, code
+        assert not os.path.exists(folder), "the second signal's end left " + folder
+        assert records_of(tmp_path) == [], "the record of a folder that is gone stayed"
+    finally:
+        remove_by_exact_path(folder)
+
+
 # @scenario SC-run-folder-10
 def test_a_crash_leaves_no_empty_folder(tmp_path):
     folder = None

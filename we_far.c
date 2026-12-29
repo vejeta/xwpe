@@ -249,6 +249,15 @@ static long far_again_ms(void)
  return(FAR_AGAIN_MS);
 }
 
+/** far_may_have - May a folder with @held children, the last one sent at place
+ * @newest, @used places being taken in all, get one more?  @asked: the user asked for this. */
+static int far_may_have(int held, int newest, int used, int asked)
+{
+ if (held < FAR_LOOK_MAX)
+  return(1);
+ return(asked && !far_is_spent(held, used) && far_clock_ms() - far_stuck[newest].sent >= far_again_ms());
+}
+
 /** far_take_stuck - When no child is to be sent for @path, move the newest one
  * that waits there into @a to be waited for again.  @asked: the user asked for
  * this.  Return: 1 when it did, 0 to send one. */
@@ -258,9 +267,7 @@ static int far_take_stuck(const char *key, int asked, far_ask_t *a)
  int newest, used;
  int held = far_held(path, &newest, &used);
 
- if (held < FAR_LOOK_MAX)
-  return(0);
- if (asked && !far_is_spent(held, used) && far_clock_ms() - far_stuck[newest].sent >= far_again_ms())
+ if (far_may_have(held, newest, used, asked))
   return(0);
  *a = far_stuck[newest];
  far_stuck[newest].path = NULL;
@@ -402,6 +409,64 @@ static void far_leave(far_ask_t *a, long since, int ms)
   far_forget(&far_stuck[at]);               /* full: the oldest is let go */
  far_stuck[at] = *a;
  a->path = NULL;
+}
+
+int wpe_far_may_send(const char *path)
+{
+ char key[WPE_PATH_SIZE];
+ int newest, used;
+ int held;
+
+ path = far_key(path, key);
+ held = far_held(path, &newest, &used);
+ return(far_may_have(held, newest, used, 1));
+}
+
+int wpe_far_shut_places(const char **into, int max)
+{
+ char place[WPE_PATH_SIZE];
+ int i, j, n = 0;
+
+ for (i = 0; i < FAR_STUCK_MAX && n < max; i++)
+ {
+  if (far_stuck[i].path == NULL || wpe_path_copy(place, sizeof place, far_stuck[i].path))
+   continue;
+  if (wpe_far_may_send(place) || far_stuck[i].path == NULL)      /* asking may let one go */
+   continue;
+  for (j = 0; j < n && strcmp(into[j], place) != 0; j++)
+   ;
+  if (j == n)
+   into[n++] = far_stuck[i].path;
+ }
+ return(n);
+}
+
+void wpe_far_leave_asleep(const char *path, pid_t pid, int rd, long age)
+{
+ char key[WPE_PATH_SIZE], old[WPE_PATH_SIZE];
+ far_ask_t a;
+
+ memset(&a, 0, sizeof a);
+ a.path = strdup(far_key(path, key));
+ a.pid = pid;
+ a.rd = rd;
+ a.sent = far_clock_ms() - age;
+ if (a.path == NULL)
+ {
+  wpe_far_end(pid);
+  close(rd);
+  return;
+ }
+ far_leave(&a, a.sent, WPE_FAR_ANSWER_MS);
+ while (read(rd, old, sizeof old) > 0)     /* what it said before is no sign that it woke */
+  ;
+}
+
+void wpe_far_heard(const char *path)
+{
+ char key[WPE_PATH_SIZE];
+
+ far_stuck_drop(far_key(path, key));
 }
 
 /** far_ask_all - wpe_far_answers_as_heard, for a request of the user's when @asked. */

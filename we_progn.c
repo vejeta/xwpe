@@ -1812,14 +1812,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      vkcb[nic] = brk-1;
     }
     else
-    {
-     for(n = k = 0; k < j; k++)
-     {
-      if (wpe_row_byte(b, i, k) == '\t')
-       n += tabn - (n % tabn);
-      else n++;
-     }
-    }
+     n = e_buffer_col_of(b, i, j);
     n += ndif;
     tstr = e_mbt_mk_sp(tstr, n, (sw & 4) ? 0 : tabn, &m);
     e_mbt_level_set(&nvek, brk, n);
@@ -1886,13 +1879,7 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
      {
       e_del_nchar(b, s, j+1, i, k-j-1);
       e_ins_nchar(b, s, bstr, j+1, i, ndif-1);
-      for (n = k = 0; k < j; k++)
-      {
-       if (wpe_row_byte(b, i, k) == '\t')
-        n += tabn - (n % tabn);
-       else
-        n++;
-      }
+      n = e_buffer_col_of(b, i, j);
      }
     }
     else if (nstrct == 2)

@@ -1,35 +1,23 @@
-# Functions that still decide what a character of a row is themselves.
+# Functions that read a row by code point on purpose.
 # Checked by tests/check-cluster.sh, which fails on a function outside this
 # list that does so, and on a line here that matches nothing.
 #
 #   RULE file:function  reason
 #
-# "moves" is a function that has to ask the owner (we_utf8.h) when its
-# surface follows the cluster rule: its line is deleted then.  "keeps" is a
-# site that reads code points on purpose.  The file only shrinks:
-# ALLOW_LIMIT in the script is its line count.
+# Every other function asks the owner (we_utf8.h) what a character of a row
+# is.  The file only shrinks: ALLOW_LIMIT in the script is its line count.
 
 # C1: names the cluster rule retires.
-C1 we_ai_ui.c:ai_pane_glyph_cols  moves: the assistant pane wraps by columns
 C1 we_buffer.c:buffer_glyph_floor  keeps: the ends of an undo record, a change and a block a command works on are byte places
-C1 we_fmt.c:fmt_keep_whole_chars  moves: a cut keeps a letter with its marks
-C1 we_helpbuf.c:help_keep_whole_glyphs  moves: a cut keeps a letter with its marks
 C1 we_lsp_pos.c:e_lsp_col_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
 C1 we_lsp_pos.c:e_lsp_units_of  keeps: server columns are units per code point, so the reader is renamed to the scalar reader
 C1 we_rowfind.c:glyph_char  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
 C1 we_rowfind.c:wide_char_at  keeps: the pattern engine works on code points, so the reader is renamed to the scalar reader
 
-# C2: wcwidth or the C library's decoder outside the owner.
-C2 we_lsp.c:lsp_screen_draws  moves: the width of a Doctor icon
-C2 we_startcmd.c:startcmd_has_no_column  moves: a width-0 character in a command to approve
-C2 we_wind.c:e_ed_rahmen  moves: the padlock glyph in the frame
-
 # C3: reads of a row by code point.
 C3 we_ai_ui.c:ai_pending_ends_whole  keeps: a stream cut at a character boundary of the wire
-C3 we_debug.c:e_lsp_diag_end_col  moves: a problem's end covers the whole cell
-C3 we_fmt.c:fmt_whole_chars_of_prefix  moves: a cut keeps a letter with its marks
+C3 we_fmt.c:fmt_whole_chars_of_prefix  keeps: the end of a cut format result, whose next character was never written
 C3 we_lsp.c:lsp_put_raw  keeps: writes a character as the shown-form classifier does
-C3 we_progrow.c:progrow_erase_char  moves: the program row's erase
 C3 we_rowfind.c:pattern_glyph_bytes  keeps: the pattern engine works on code points
 C3 we_startcmd.c:startcmd_piece_above_ascii  keeps: a command to approve is read by code point
 C3 we_wayland.c:keysym_to_xwpe  keeps: decodes typed input
@@ -43,7 +31,6 @@ C3 we_xterm.c:-  keeps: declarations for the input decoder
 # C4: a hand-written lead or continuation byte test.
 C4 we_ai_path.c:path_first_code_point  keeps: validates the first character of a path by the wire's shape
 C4 we_ai_ws.c:ws_present_head_bytes  keeps: a code-point cut of a too long item
-C4 we_buffer.c:buffer_wrap_cut  moves: a soft row never starts inside a cluster
 C4 we_rowfind_dialect.c:dialect_glyph_bytes  keeps: pattern parsing works on code points
 C4 we_synrow.c:syn_utf8_length  keeps: the syntax scanner steps over a character constant by code point
 
@@ -52,4 +39,4 @@ C6 we_ai_ui.c:ai_pane_glyph_cols  keeps: the assistant pane's own tab rule
 C6 we_block.c:e_shift_left_pieces  keeps: counts the leading blanks and tabs of an indent only
 C6 we_edit.c:e_car_a_ind_width  keeps: counts the leading blanks, tabs and braces of an indent only
 C6 we_edit.c:e_del_a_ind_plan  keeps: counts the leading blanks and tabs of an indent only
-C6 we_progn.c:e_mk_beauty_pieces  moves: the project window's columns
+C6 we_progn.c:e_mk_beauty_pieces  keeps: counts the leading blanks and tabs of an indent only
