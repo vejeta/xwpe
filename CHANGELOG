@@ -32,6 +32,8 @@ Bugs fixed in 1.6.x:
   to end in the usual way no longer leaves its temporary folder, with copies of
   your files, behind until the next start.  Rows: tests/test_run_folder.py,
   tests/x11/test_bounded_end.py, tests/wayland/test_bounded_end.py.
+* A list of Grep, Find or the Function Index gives its memory back when it is
+  closed.  Rows: tests/test_empty_list_enter.py.
 * Quick Open no longer holds the editor over a slow disk or a network mount
   that dies while its folders are read.  The list opens at once, takes keys
   while it fills, and says when a folder is not answering yet; a slow folder

@@ -5113,6 +5113,7 @@ struct dirfile *e_make_funct(char *man)
    dout->name[k] = df->name[j];
    dout->anz++;
   }
+  FREE(df->name);                /* its names are the list's now */
   FREE(df);
  }
  free(manpath);

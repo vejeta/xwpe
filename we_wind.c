@@ -5037,8 +5037,8 @@ static int e_end_release_list(FENSTER *f)
  (void)e_window_release_list(f);   /* the close is certain now */
  if (f->dirct)
   FREE(f->dirct);
- if (swt == WPE_LISTKIND_WINDOWS)
-  freedf(fw->df);
+ if (wpe_listsel_is_result_kind(swt))
+  freedf(fw->df);                /* made for this window; a project's list is the project's */
  if (swt == WPE_LISTKIND_PROJECT_FILES)
   FREE(f->datnam);               /* the title e_prj_ob_btt made; every other list's is a constant */
  FREE(fw);

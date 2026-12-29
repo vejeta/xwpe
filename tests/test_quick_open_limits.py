@@ -23,7 +23,7 @@ pytest.importorskip("pyte")
 import gui_owner  # noqa: E402
 import test_debugger_integration as dbg  # noqa: E402
 import wpe_driver  # noqa: E402
-from build_config import requires  # noqa: E402
+from build_config import requires, skip_on_a_sanitizer_build  # noqa: E402
 from host_tools import needs  # noqa: E402
 from mode_premise import folder_mode_is_obeyed  # noqa: E402
 from procinfo import PROC_ROOT, command_line, open_descriptors  # noqa: E402
@@ -464,6 +464,7 @@ def test_sockets_and_devices_are_no_files(tmp_path, monkeypatch):
 def test_root_without_proc_lists_the_folder(tmp_path, monkeypatch):
     """As in a small container: a mount of its own is listed too, and no descriptor of the editor stays open
     in the reader for want of a list of them."""
+    skip_on_a_sanitizer_build("its look for leaks at the end reads the process table this row takes away")
     _editor_after(tmp_path, monkeypatch, _memory_disk(tmp_path / "disk", "ondisk.txt") + ["mount -t tmpfs t " + PROC_ROOT])
     with _editor(tmp_path) as w:
         _ready(w)
