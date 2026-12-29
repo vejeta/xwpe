@@ -1844,6 +1844,7 @@ static int  e_d_dap_run(FENSTER *f);
 static int  e_d_dap_step(FENSTER *f, int sw);
 static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
+static void e_d_dap_leaving_end(void);
 static void e_d_dap_take_output(void);          /* what waits in the adapter's terminal */
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
 static void e_d_dap_exit_line(char *msg, size_t n, long code);
@@ -12512,6 +12513,7 @@ static void e_d_dap_say_ending(FENSTER *f)
  */
 static void e_d_dap_quit(FENSTER *f)
 {
+ e_d_dap_leaving_end();
  e_d_run_forget();
  g_dap_closing = 1;
  e_d_dr_forget();
@@ -15106,6 +15108,7 @@ static int e_d_dap_take_first_run(FENSTER *f, int kind)
 
  if (e_d_pause_kept)
   kind = E_D_DAP_ON_STOP_SHOW;
+ e_d_dap_leaving_end();
  g_dap_first = 0;
  g_dap_run.kind = kind;
  g_dap_run.first = 1;
@@ -15131,6 +15134,7 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
 {
  if (e_dap_ended(g_dap))
   return(e_d_dap_end_session(f));
+ e_d_dap_leaving_end();
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
  g_dap_run.stepped = e_dap_thread(g_dap);
@@ -27168,6 +27172,65 @@ static void e_d_stands_in_library_say(ECNT *cn)
 #define E_D_HELD_FOR_HIT_LINE \
  " Not gone on yet: another thread is at a breakpoint too. Press the key again"
 
+#define E_D_LEAVING_LINE " Still leaving the library's code: Pause stops it"
+#define E_D_LEAVING_LINE_WHAT "the row of a long way out"
+#define E_D_LEAVING_SAY_MS 2000   /* a way out shorter than this says nothing */
+
+static struct
+{
+ int timer;              /* runs from the first stop that is left */
+ int said;               /* the time is over: the line is owed or on the row */
+} g_dap_leaving;
+
+/**
+ * e_d_dap_leaving_say - The status row says that the program still goes out
+ * of a library's code, with the key that stops it.
+ * @data: unused.
+ */
+static void e_d_dap_leaving_say(void *data)
+{
+ static const WpeRowKey pause = { "Pause", CtrlBrk, 0 };
+
+ (void)data;
+ if (!g_dap_leaving.said)
+  return;                           /* the stop came while a box was open */
+ e_row_keys(E_D_LEAVING_LINE, &pause, 1);
+ e_status_say_until_key(e_d_run_window(e_d_run.cn), E_D_LEAVING_LINE);
+}
+
+/** e_d_dap_leaving_on_timer - The way out has taken long: say so, but not over a Pause's own words. */
+static void e_d_dap_leaving_on_timer(void *data)
+{
+ (void)data;
+ g_dap_leaving.timer = 0;
+ if(e_d_pause_kept || e_d_run.pause != E_D_PAUSE_NONE)
+  return;
+ g_dap_leaving.said = 1;
+ wpe_paint_request(e_d_dap_leaving_say, NULL, E_D_LEAVING_LINE_WHAT);
+}
+
+/**
+ * e_d_dap_leaving_begin - A stop inside a library's code is left by a step
+ * out: when the way out takes long, the user is told so, once.
+ */
+static void e_d_dap_leaving_begin(void)
+{
+ if (g_dap_leaving.timer > 0 || g_dap_leaving.said)
+  return;
+ g_dap_leaving.timer = wpe_timer_add(E_D_LEAVING_SAY_MS, 0, e_d_dap_leaving_on_timer, NULL);
+}
+
+/** e_d_dap_leaving_end - The way out is over: nothing is said any more. */
+static void e_d_dap_leaving_end(void)
+{
+ if (g_dap_leaving.timer > 0)
+  wpe_timer_del(g_dap_leaving.timer);
+ g_dap_leaving.timer = 0;
+ g_dap_leaving.said = 0;
+ if (e_status_drop_held_line(E_D_LEAVING_LINE))
+  wpe_paint_request(e_d_bars_after_run_show, WpeEditor, "the bar after a long way out");
+}
+
 /**
  * e_d_dap_held_say - F8 (or Run, F7, Finish, Go to cursor) led to another
  * thread's breakpoint and not to where he asked: the row says why, and that
@@ -27983,6 +28046,7 @@ static const E_D_STEP e_d_dap_watch_steps[] =
  */
 static void e_d_dap_stop_tail(ECNT *cn, int shown)
 {
+ e_d_dap_leaving_end();
  e_d_run_stop_chores(cn->f[cn->mxedt]);
  if (!shown)
   return;
@@ -28073,8 +28137,10 @@ static void e_d_dap_leave_lifted(void)
   e_d_dap_stopped_by_pause(e_d_run_window(cn));
   return;
  }
+ if (!strcmp(e_d_dap_leave_verb, E_D_DAP_VERB_OUT) &&!e_d_dap_frame_is_users(&e_d_frames[0]))
+  e_d_dap_leaving_begin();
  e_d_dap_run_on(e_d_run_window(cn), e_d_dap_leave_verb);
- if (pauses && g_dap && e_dap_pause_again(g_dap) == 0)
+ if (pauses &&g_dap && e_dap_pause_again(g_dap) == 0)
  {
   e_d_run.pause = E_D_PAUSE_ASKED;
   e_d_pause_watch();

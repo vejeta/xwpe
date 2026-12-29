@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Under the debug adapters, a step out of a library's code that takes long
+  (F8 off the comparison a sort of many elements calls) no longer runs
+  without a word: after two seconds the status row says "Still leaving the
+  library's code: Pause stops it", until the program stops.
+  Rows: tests/test_finish_out_of_a_library.py.
 * What you type in Messages between Run under the debugger and the program's
   start (the build, the debugger's load) is the program's, as in a terminal:
   it is kept, the status row counts it ("Kept for the program: 5 letters"),
