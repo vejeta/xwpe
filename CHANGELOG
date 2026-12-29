@@ -43,6 +43,9 @@ Bugs fixed in 1.6.x:
   test_a_run_pressed_behind_the_pause_takes_it_back,
   test_esc_in_the_start_forgets_the_pause,
   test_a_pause_behind_a_run_that_does_not_compile_is_forgotten.
+* Algol 68: F8 or F7 as the first key stops on the first line of the program.
+  Before, the program ran on to a breakpoint or to its end.  Row:
+  test_the_first_step_of_an_algol_68_program_stands_on_its_first_line.
 * Python: Finish after a Pause that came inside a library's function leaves your own
   function, the one with the marked line.  Before, it now and then left only the
   library's function and stopped again inside yours.  Row:
