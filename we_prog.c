@@ -2109,7 +2109,9 @@ typedef struct {
  * @extra: receives the words, released by e_java_extra_free; @source: the
  * file compiled; @options: the compile options.
  *
- * Options that already say where the sources are stay the user's word.
+ * A class path of the user's (a library) follows the folder of the packages:
+ * javac takes the last "-cp", so his is written again in it.  A source path
+ * of his stays his word on where the sources are.
  */
 static void e_java_compile_extra(e_java_extra *extra, const char *source,
                                  const char *options)
@@ -2126,9 +2128,8 @@ static void e_java_compile_extra(e_java_extra *extra, const char *source,
   extra->word[extra->n++] = E_JAVA_HERE;
  }
  if (place.root[0] &&
-     !e_java_option(options, e_java_cp_options, said, sizeof said) &&
      !e_java_option(options, e_java_source_options, said, sizeof said) &&
-     (extra->path = e_java_class_path(place.root, NULL)) != NULL)
+     (extra->path = e_java_class_path(place.root, options)) != NULL)
  {
   extra->word[extra->n++] = E_JAVA_OPT_CP;
   extra->word[extra->n++] = extra->path;
@@ -7327,19 +7328,17 @@ int e_make_arg(char ***arg, char *str)
   (*arg)[2] = NULL;
   return(2);
  }
- for (j = 2, i = 0; p[i] != '\0'; j++)
+ /* several blanks part two words as one does: an empty word is an option no
+    compiler knows */
+ for (j = 2, p += strspn(p, " "); *p != '\0'; j++)
  {
-  for (; p[i] != '\0' && p[i] != ' '; i++)
-   ;
+  i = (int)strcspn(p, " ");
   (*arg)[j] = MALLOC(i + 1);
   strncpy((*arg)[j], p, i);
   (*arg)[j][i] = '\0';
   *arg = (char **) REALLOC(*arg, (j + 3)*sizeof(char *));
-  if (p[i] != '\0')
-  {
-   p += (i + 1);
-   i = 0;
-  }
+  p += i;
+  p += strspn(p, " ");
  }
  (*arg)[j] = NULL;
  return(j);

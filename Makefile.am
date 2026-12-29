@@ -3441,6 +3441,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_go_dap.py \
   tests/test_brk_closed_window.py \
   tests/test_java_packages.py \
+  tests/test_java_places.py \
   tests/test_pause_unanswered.py \
   tests/test_rust_dap.py \
   tests/test_lldb_exit_words.py \

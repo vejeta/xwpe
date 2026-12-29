@@ -1401,10 +1401,10 @@ build writes the classes below that folder with @code{-d .}.
 classes are looked for in that folder.  A relative @var{folder} starts
 in the source's folder.  The options are split at blanks, so a folder
 with a blank in its name cannot be named.  If they hold @code{-cp},
-@code{-classpath} or @code{--class-path}, xwpe gives @command{javac} no
-class path of its own, and your path follows the classes' folder when
-the program starts.  With @code{-sourcepath} or @code{--source-path},
-@command{javac} gets no class path from xwpe either.  When a folder's
+@code{-classpath} or @code{--class-path}, your path follows the folder
+of the packages for @command{javac}, and the classes' folder when the
+program starts.  With @code{-sourcepath} or @code{--source-path},
+@command{javac} gets no class path from xwpe.  When a folder's
 @file{xwperc} holds @code{-d}, xwpe asks you first.  The same file adds
 no class path of its own to the program.
 

@@ -578,6 +578,7 @@ static void test_the_legacy_debuggers_and_jdb(void)
 	place_row(E_D_SYNTAX_DBX, "a\"b.c", 3, NO_PLACE);
 	place_row(E_D_SYNTAX_DBX, "a;b.c", 3, NO_PLACE);
 	place_row(E_D_SYNTAX_JDB, "pkg.Main", 3, "pkg.Main:3");
+	place_row(E_D_SYNTAX_JDB, "a\303\261b.\303\221", 3, "a\303\261b.\303\221:3");
 	place_row(E_D_SYNTAX_JDB, "a b", 3, NO_PLACE);
 	place_row(E_D_SYNTAX_XDB, "p.c", 3, "p.c:3");
 	place_row(E_D_SYNTAX_XDB, "a b.c", 3, NO_PLACE);
