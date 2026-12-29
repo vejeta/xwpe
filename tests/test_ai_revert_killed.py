@@ -6,7 +6,7 @@ there, starts it again and answers the review that waits.  Then every text of th
 a whole answer keeps, is in the project, in the wastebasket or in git, and what the pane says is so.
 
 The suite takes a spread of the steps.  By hand, all of them: XWPE_TEST_KILL_STEPS=1-80 makes a row of each number; a
-number past the last step skips.  Each row leaves `table.txt` in its folder: the step, what stood on the disk, what the
+number past the last step takes the last.  Each row leaves `table.txt` in its folder: the step, what stood on the disk, what the
 next start said.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_killed.py
@@ -125,11 +125,12 @@ class Dies:
             if at:
                 s.owned.expect_crash(signal.SIGKILL)
             self.press(key)
-            done = lambda: ENDS[key] in ws.trace()
-            assert wait_until(s, lambda: s.proc.poll() is not None or (not at and done()), 90, what="the end"), shown(s)
-            self.arm.unlink()
-            if not at:
+            if at:
+                s.ended_within(90, what="the kill at step %d" % at)
+            else:
+                assert wait_until(s, lambda: ENDS[key] in ws.trace(), 90, what="the end of the answer"), shown(s)
                 s._drain(0.5)
+            self.arm.unlink()
         return self.log.read_text().splitlines()
 
     def press(self, key):
@@ -143,9 +144,7 @@ def _place(which, key, tmp_path, make):
         _counted[key] = (len(whole.answer(key[0])), whole.texts())
     total, kept = _counted[key]
     assert total > 0, "the library counted nothing"
-    at = which if isinstance(which, int) else 1 + which[0] * (total - 1) // (which[1] - 1)
-    if at > total:
-        pytest.skip("a whole answer has %d steps" % total)
+    at = min(which, total) if isinstance(which, int) else 1 + which[0] * (total - 1) // (which[1] - 1)
     return at, kept
 
 
