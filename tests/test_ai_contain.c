@@ -2812,7 +2812,96 @@ static void test_the_last_stage_is_told_what_the_commands_errors_become(void)
 	a = wpe_contain_host_argv(&v, prog);
 	chk_true("the helper alone is told too", a && count_of(a, "--err-out") == 1);
 	wpe_contain_env_free(a);
+	v.streams = WPE_CONTAIN_STREAMS_OWN;
+	a = wpe_contain_host_argv(&v, prog);
+	chk_true("errors of its own: the helper alone is told --err-own",
+	         a && count_of(a, "--err-own") == 1 && count_of(a, "--err-out") == 0);
+	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
+
+	lock_view(&v, WPE_CONTAIN_LOCK_NS);
+	v.streams = WPE_CONTAIN_STREAMS_OWN;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("errors of its own: the helper in namespaces is told --err-own",
+	         a && count_of(a, "--err-own") == 1 && count_of(a, "--err-null") == 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 0);
+	v.streams = WPE_CONTAIN_STREAMS_OWN;
+	a = wpe_contain_ns_argv(&v, prog);
+	shell = at(a, "sh", 0);
+	chk_true("without a helper the shell writes the mark, then becomes the command",
+	         a && shell > 0 && strcmp(a[shell - 1], "printf '\\036' >&2; exec \"$@\"") == 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+#define OWN_ERRORS_SCRIPT "printf 'engine words\\n' >&2; printf 'out\\n'"
+#define SANDBOX_WORD_SAID "said: xwpe-contain: a word of the sandbox's own"
+
+static int helper_reports(const char *what);
+
+/** errors_through - A start of OWN_ERRORS_SCRIPT by @p that asks for the
+ * command's error stream: each stream holds the command's words alone, and
+ * the sandbox's (@sandbox_words: the seam asked for them) are in the trace. */
+static void errors_through(const WpeContainProfile *p, const char *force,
+                           int sandbox_words, const char *what)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+	char out[256], err[512], row[160];
+	size_t len = 0;
+	ssize_t n;
+	Run r;
+
+	if (force)
+		setenv(WPE_CONTAIN_ENV_FORCE, force, 1);
+	else
+		unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	memset(&r, 0, sizeof r);
+	traced[0] = '\0';
+	spec_sh(&spec, argv, OWN_ERRORS_SCRIPT, NULL);
+	spec.stderr_to_stdout = 0;
+	spec.command_stderr_pipe = 1;
+	snprintf(row, sizeof row, "%s: the command's errors: started", what);
+	chk(row, wpe_contain_start(p, &spec, &r.c, on_ended, &r), 0);
+	if (!r.c.pid && !r.calls)
+		return;
+	wait_for_end(&r, "the end of the child with an error stream of its own");
+	read_all(&r, out, sizeof out);
+	while ((n = wpe_child_command_errors(&r.c, err + len, sizeof err - 1 - len)) != 0) {
+		if (n < 0 && errno != EAGAIN)
+			break;
+		if (n > 0)
+			len += (size_t)n;
+	}
+	err[len] = '\0';
+	close(r.c.command_errors_fd);
+	r.c.command_errors_fd = WPE_CHILD_NO_FD;
+	snprintf(row, sizeof row, "%s: the command's errors are its words alone", what);
+	chk_true(row, strcmp(err, "engine words\n") == 0);
+	if (strcmp(err, "engine words\n") != 0)
+		printf("  got \"%s\", trace:\n%s", err, traced);
+	snprintf(row, sizeof row, "%s: its output is its own", what);
+	chk_true(row, strcmp(out, "out\n") == 0);
+	snprintf(row, sizeof row, "%s: the sandbox's words are in the trace", what);
+	chk_true(row, !sandbox_words || strstr(traced, SANDBOX_WORD_SAID) != NULL);
+}
+
+static void test_a_commands_own_errors_are_apart_in_every_sandbox(void)
+{
+	clear_settings();
+	errors_through(&wpe_contain_tool, WPE_CONTAIN_FORCE_NONE, 0, "no sandbox");
+	if (a_sandbox_is_there()) {
+		errors_through(&wpe_contain_tool, "helper-word=2", 1, "bwrap");
+		errors_through(&wpe_contain_tool_web, "helper-word=2", 1, "pasta");
+	}
+	if (helper_reports("the command's errors under the helper alone"))
+		errors_through(&wpe_contain_tool, "no-bwrap,helper-word=2", 1, "Landlock alone");
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system_forget();
 }
 
 /* @scenario SC-ai-contain-stage2-lost-rights */
@@ -12501,6 +12590,7 @@ int main(int argc, char **argv)
 	test_a_start_that_names_no_profile_is_refused_before_the_fork();
 	test_strict_refuses_every_start_while_nothing_is_held();
 	test_a_contained_child_sees_the_built_environment_and_its_limits();
+	test_a_commands_own_errors_are_apart_in_every_sandbox();
 	test_a_host_plan_refusal_is_the_sandboxs_and_a_long_workspace_is_not();
 	test_off_keeps_the_environment_and_nothing_else();
 	test_an_engine_never_runs_a_program_the_workspace_planted();
