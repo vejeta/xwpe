@@ -532,6 +532,12 @@ the whole place, so it is found, and replaced, whole.  A plain text that
 starts or ends inside a place is no hit, as a plain @samp{e} does not find an
 @samp{@'e} typed as one letter.
 
+@cindex wide characters, graphical window
+A place is also coloured whole when a language server's problem or highlight
+covers only a part of it.  In the graphical window a character whose font
+draws it wider than its cells is made smaller, so it is seen whole and leaves
+nothing on the letters beside it.
+
 An expression that matches empty text (@code{^}, @code{$}, @code{x*})
 finds a position, not nothing.  Find puts the cursor there and the next
 Search Again steps past it, so no search stands on one place for ever.
