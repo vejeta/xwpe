@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#define WPE_PLATFORM_WANTS_MOUNT_TABLE
 #include "we_platform.h"
 #include "we_testseam.h"
 
@@ -17,20 +18,7 @@
 #include <sys/vfs.h>
 #endif
 
-/* The reader of the table of mounts, which touches no mount. */
-#if defined(__linux__)
-#include <mntent.h>
-#define SEEN_MOUNT_LINE 8192       /* the longest line of the table that is read whole */
-#elif defined(__NetBSD__)
-#include <sys/statvfs.h>
-typedef struct statvfs SeenMount;
-#elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || defined(__APPLE__)
-#include <sys/param.h>
-#include <sys/mount.h>
-typedef struct statfs SeenMount;
-#else
-#define SEEN_NO_MOUNT_TABLE
-#endif
+#define SEEN_MOUNT_LINE 8192       /* the longest line of the table of mounts that is read whole */
 
 /* Whether this system has statx with a birth time, and which member of a
    struct stat carries one, are facts of we_platform.h. */
@@ -538,8 +526,8 @@ int wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s)
 
 void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
 {
-#if defined(__linux__)
- FILE *table = setmntent("/proc/self/mounts", "r");
+#if WPE_PLATFORM_MOUNT_TABLE
+ FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
  struct mntent entry;
  char line[SEEN_MOUNT_LINE];
 
@@ -548,65 +536,10 @@ void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
  while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
   (*each)(entry.mnt_dir, data);
  endmntent(table);
-#elif !defined(SEEN_NO_MOUNT_TABLE)
- SeenMount *table;
- int i, n = getmntinfo(&table, MNT_NOWAIT);    /* what the kernel holds: no file system is asked */
-
- for (i = 0; i < n; i++)
-  (*each)(table[i].f_mntonname, data);
 #else
  (void)each; (void)data;
 #endif
 }
-
-#if !WPE_SEEN_USE_STATX
-/** One name looked for in the table of mounts. */
-typedef struct {
- const char *path;
- int found;
-} SeenPoint;
-
-/** seen_is_this_point - wpe_seen_mounts's look for one name. */
-static void seen_is_this_point(const char *point, void *data)
-{
- SeenPoint *wanted = data;
-
- if (strcmp(point, wanted->path) == 0)
-  wanted->found = 1;
-}
-
-/**
- * seen_listed_mount - Is @path, a whole name, in the table of mounts?
- *
- * What the user gets without statx (BSD, macOS): a walk still tells a mount
- * point before it enters it.  A name below the working folder is completed
- * with it; nothing on the way is looked at.
- */
-static int seen_listed_mount(const char *path)
-{
- char whole[WPE_PATH_SIZE];
- SeenPoint wanted;
- size_t at;
-
- if (path[0] != '/')
- {
-  while (path[0] == '.' && path[1] == '/')
-   path += 2;
-  if (getcwd(whole, sizeof whole) == NULL)
-   return(0);
-  at = strlen(whole);                          /* this file links no path owner */
-  if (at + 1 + strlen(path) >= sizeof whole)
-   return(0);
-  whole[at] = '/';
-  memcpy(whole + at + 1, path, strlen(path) + 1);
-  path = whole;
- }
- wanted.path = path;
- wanted.found = 0;
- wpe_seen_mounts(seen_is_this_point, &wanted);
- return(wanted.found);
-}
-#endif
 
 int wpe_seen_is_mount_point(int dirfd, const char *leaf)
 {
@@ -615,7 +548,8 @@ int wpe_seen_is_mount_point(int dirfd, const char *leaf)
 
  return(seen_statx_mount(dirfd, leaf, AT_SYMLINK_NOFOLLOW, &s));
 #else
- return(dirfd == AT_FDCWD && seen_listed_mount(leaf));
+ (void)dirfd; (void)leaf;
+ return(0);
 #endif
 }
 

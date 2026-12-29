@@ -197,8 +197,8 @@ static void palette_add_entry(Palette *p, DIR *d, const char *dir, const char *n
  *
  * A folder that cannot be read is skipped without a word: the list is what
  * the user can reach.  One that does not answer is skipped too, and the box
- * says so: its files are there, only not now.  The top folder is the user's own; a link met below it
- * is a link, and is never entered.
+ * says so: its files are there, only not now.  The top folder is the user's own;
+ * a link met below it is a link, and is never entered.
  */
 static void palette_read_folder(Palette *p, const char *dir, char **folders,
                                 size_t *nfolders)
@@ -400,8 +400,10 @@ static const char *palette_title(const Palette *p)
    return("Symbols (list cut)");
   return("Symbols");
  }
+ if (p->files_unheard && p->files_cut)
+  return("Quick open: list cut, folder not answering");
  if (p->files_unheard)
-  return("Quick open (folder not answering, left out)");
+  return("Quick open: folder not answering, left out");
  if (p->files_cut)
   return("Quick open (list cut)");
  return("Quick open");

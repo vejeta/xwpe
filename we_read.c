@@ -1006,6 +1006,20 @@ static int read_mount_silent_lately(const char *path)
  return(kept[i].silent);
 }
 
+/** read_link_target - Where the link @name of the folder @dirfd leads, into @target.
+ *
+ * Return: 1, 0 when @name is no link, -1 when nothing can be found behind it.
+ */
+static int read_link_target(int dirfd, const char *name, char target[WPE_PATH_SIZE])
+{
+ ssize_t len = readlinkat(dirfd, name, target, WPE_PATH_SIZE - 1);
+
+ if (len < 0)
+  return(errno == EINVAL ? 0 : -1);
+ target[len] = '\0';
+ return(1);
+}
+
 /** read_way_link - Put what the link @way leads to before @rest.
  *
  * Return: 1 when @way is a link (it is cut back to where its target begins),
@@ -1014,12 +1028,11 @@ static int read_mount_silent_lately(const char *path)
 static int read_way_link(char way[WPE_PATH_SIZE], char rest[WPE_PATH_SIZE])
 {
  char target[WPE_PATH_SIZE], more[WPE_PATH_SIZE];
- ssize_t len = readlink(way, target, sizeof target - 1);
+ int link = read_link_target(AT_FDCWD, way, target);
  char *slash;
 
- if (len < 0)
-  return(errno == EINVAL ? 0 : -1);
- target[len] = '\0';
+ if (link <= 0)
+  return(link);
  if (wpe_path_join(more, sizeof more, target, rest) || wpe_path_copy(rest, WPE_PATH_SIZE, more))
   return(-1);
  slash = strrchr(way, '/');
@@ -1067,22 +1080,14 @@ int wpe_read_path_silent(const char *path)
 static int read_link_silent(int dirfd, const char *name)
 {
  char target[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], way[WPE_PATH_SIZE];
- ssize_t len;
 
- if (read_folder_answers == NULL)
+ if (read_folder_answers == NULL || read_link_target(dirfd, name, target) != 1)
   return(0);
- len = readlinkat(dirfd, name, target, sizeof target - 1);
- if (len < 0)
-  return(0);
- target[len] = '\0';
  if (target[0] == '/')
   return(wpe_read_path_silent(target));
- if (WPE_FMT_WHOLE(way, READ_SPELLING_PROC_FD "%d", dirfd) != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(way, READ_SPELLING_PROC_FD "%d", dirfd) != WPE_FMT_OK ||
+     read_link_target(AT_FDCWD, way, folder) != 1)       /* no /proc: the link is looked at as before */
   return(0);
- len = readlink(way, folder, sizeof folder - 1);   /* no /proc: the link is looked at as before */
- if (len < 0)
-  return(0);
- folder[len] = '\0';
  return(!wpe_path_join(way, sizeof way, folder, target) && wpe_read_path_silent(way));
 }
 

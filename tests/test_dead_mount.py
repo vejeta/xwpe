@@ -12,7 +12,6 @@ import shlex
 import signal
 import sys
 import termios
-import time
 
 import pytest
 
@@ -1297,10 +1296,9 @@ WALK_WAIT_S = 20                   # a red walk is timed, not cut short
 
 def _seconds_to_show(w, needle, seconds):
     """How long until @needle is on the screen, at most @seconds."""
-    begun = time.monotonic()
-    while needle not in "\n".join(w.display(drain=KEY_LOOK_S)):
-        assert time.monotonic() - begun < gui_owner.scaled(seconds), "%r never shown\n%s" % (needle, _screen(w))
-    return time.monotonic() - begun
+    since = gui_owner.Stopwatch()
+    assert wait_until(w, lambda: needle in _screen(w), seconds, what=needle, turn_s=KEY_LOOK_S), _screen(w)
+    return since.took()
 
 
 @dead_mount
