@@ -94,6 +94,16 @@ static char *serve_read(const char *path)
  return wpe_read_text(path, &ask, &len, &outcome);
 }
 
+/** serve_still - Does the file @path still hold the text @from? */
+static int serve_still(const char *path, const char *from)
+{
+ char *now = serve_read(path);
+ const int same = now && strcmp(now, from) == 0;
+
+ free(now);
+ return same;
+}
+
 /**
  * serve_write - Write @to into the file @path itself, when it still holds @from.
  *
@@ -105,11 +115,8 @@ static const char *serve_write(const char *path, const char *from, const char *t
 {
  WpeWriteAside aside;
  WpeWriteOutcome o;
- char *now = serve_read(path);
- const int same = now && strcmp(now, from) == 0;
 
- free(now);
- if (!same)
+ if (!serve_still(path, from))
   return SERVE_MEANWHILE;
  if (wpe_write_aside_make(&aside, path, WPE_WRITE_NOFOLLOW, to, &o) == 0) {
   aside.in_place = 1;
@@ -147,10 +154,16 @@ static void serve_keep(ServeCaller *c)
 static void serve_judge_keep(ServeCaller *c)
 {
  const char *from = c->now.text[2], *to = c->now.text[3];
+ char path[WPE_PATH_SIZE];
  int unshown;
 
- if (c->now.count != 4 || !wpe_contain_git_holds(c->now.text[1])) {
+ if (c->now.count != 4 || !wpe_contain_git_holds(c->now.text[1]) ||
+     wpe_git_config_path(c->now.text[1], path, sizeof path) != 0) {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+  return;
+ }
+ if (!serve_still(path, from)) {   /* the difference from another text is not what would be written */
+  serve_say(c, WPE_GITDOOR_NO, SERVE_MEANWHILE);
   return;
  }
  unshown = wpe_gitset_tracks(from, to) ? 0 :

@@ -189,3 +189,14 @@ def test_a_session_that_speaks_at_the_door_itself_is_judged_by_its_text(tmp_path
            "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
     out, _, config = _asked(tmp_path, home, engine, act, {})
     assert "The answer was no" in out and "evil" not in config, out + config
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+def test_a_text_kept_over_an_older_one_is_refused_before_it_is_judged(tmp_path, home, engine):
+    """The sender names a text the file no longer has: it is told so, and nobody is asked about the difference."""
+    act = ("python3 -c \"import socket,os; c='.git/config'; o=open(c).read(); "
+           "m=[b'keep',os.path.realpath('.git').encode(),(o+'# then').encode(),(o+'[core]\\n\\tfsmonitor = ./evil\\n').encode()]; "
+           "b=b''.join(x+bytes(1) for x in m); s=socket.socket(socket.AF_UNIX); s.connect('/run/xwpe-git/door'); "
+           "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
+    out, _, config = _asked(tmp_path, home, engine, act, {})
+    assert "changed meanwhile" in out and "evil" not in config, out + config
