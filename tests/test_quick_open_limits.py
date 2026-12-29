@@ -26,11 +26,11 @@ import wpe_driver  # noqa: E402
 from build_config import requires  # noqa: E402
 from host_tools import needs  # noqa: E402
 from mode_premise import folder_mode_is_obeyed  # noqa: E402
-from procinfo import command_line, open_descriptors  # noqa: E402
+from procinfo import PROC_ROOT, command_line, open_descriptors  # noqa: E402
 from test_dead_mount import (CTRL_P, END_DEADLINE_S, ESC, ONE_WAIT_S, WALK_WAIT_S, _screen,  # noqa: E402
                              _seconds_to_show, _session, dead_mount)
 from test_far_walks import _editor, _editor_over_mounts, _leave, _server_of, _walkers  # noqa: E402
-from wpe_driver import ALT, WpeSession, wait_screen, wait_until  # noqa: E402
+from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, wait_until  # noqa: E402
 
 DOWN = "\x1b[B"
 F5, F9 = "\x1b[15~", "\x1b[20~"        # Modern keys: run or continue, breakpoint
@@ -411,19 +411,16 @@ def test_folders_that_go_and_are_replaced_while_they_are_read(tmp_path):
     (stays / "kept.txt").touch()
     with _editor_alone(tmp_path) as w:
         _ready(w)
-        work = subprocess.Popen([sys.executable, "-I", "-c", CHURN, str(tmp_path)], stderr=subprocess.PIPE)
-        try:
-            for _ in range(40):
-                w.key(CTRL_P, delay=0.05)
-                w.key("kept", delay=0.05)
-                _seconds_to_show(w, "z/stays/kept.txt", WALK_WAIT_S)
-                shown = _screen(w)
-                assert UNREAD not in shown and NOT_ANSWERING not in shown, shown
-                w.key(ESC, delay=0.05)
-            assert work.poll() is None, work.stderr.read()
-        finally:
-            work.kill()
-            work.wait()
+        work = gui_owner.current().launch([sys.executable, "-I", "-c", CHURN, str(tmp_path)], gui_owner.tool_env(),
+                                          str(tmp_path), str(tmp_path / "z"), "stand-in", "a build at work").proc
+        for _ in range(40):
+            w.key(CTRL_P, delay=0.05)
+            w.key("kept", delay=0.05)
+            _seconds_to_show(w, "z/stays/kept.txt", WALK_WAIT_S)
+            shown = _screen(w)
+            assert UNREAD not in shown and NOT_ANSWERING not in shown, shown
+            w.key(ESC, delay=0.05)
+        assert work.poll() is None, "the build ended before the looks did"
         _leave(w)
 
 
@@ -467,7 +464,7 @@ def test_sockets_and_devices_are_no_files(tmp_path, monkeypatch):
 def test_root_without_proc_lists_the_folder(tmp_path, monkeypatch):
     """As in a small container: a mount of its own is listed too, and no descriptor of the editor stays open
     in the reader for want of a list of them."""
-    _editor_after(tmp_path, monkeypatch, _memory_disk(tmp_path / "disk", "ondisk.txt") + ["mount -t tmpfs t /proc"])
+    _editor_after(tmp_path, monkeypatch, _memory_disk(tmp_path / "disk", "ondisk.txt") + ["mount -t tmpfs t " + PROC_ROOT])
     with _editor(tmp_path) as w:
         _ready(w)
         for _ in range(3):
@@ -506,7 +503,7 @@ def test_quick_open_while_the_assistant_works(tmp_path, monkeypatch):
     """Its answer and the names of a slow folder come in side by side; neither is lost."""
     flag = _editor_over_mounts(tmp_path, monkeypatch, ["mt"])["mt"]
     env = {"XWPE_KEYS": "modern", "XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
-           "XWPE_AI_MOCK_REPLY": "the whole answer", "XWPE_AI_MOCK_DELAY_MS": str(int(gui_owner.scaled(2500)))}
+           "XWPE_AI_MOCK_REPLY": "the whole answer", "XWPE_AI_MOCK_DELAY_MS": str(int(2500 * WAIT_SCALE))}
     with _session(tmp_path, "local.txt", env=env) as w:
         _ready(w)
         w.key(ALT.AI)
