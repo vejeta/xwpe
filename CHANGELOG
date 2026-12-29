@@ -68,7 +68,14 @@ Bugs fixed in 1.6.x:
   tests/test_ai_revert_killed.py.
 * When the editor is killed just after c made its commit, the next start says
   that the commit is in your branch and no longer asks you to review the run
-  again.  Rows: tests/test_ai_revert_killed.py.
+  again.  It also brings your index after the commit when git was killed
+  before it did, and keeps what you had staged.  Rows:
+  tests/test_ai_revert_killed.py.
+* A git you started yourself keeps its lock on the index when the assistant's
+  watch looks at git's folder, also one started after the editor was killed.
+  The watch took every lock that was new since the command began.  A lock
+  that somebody may still be using stays, and one line names it and the
+  process.  Rows: tests/test_ai_revert_killed.py.
 * Pause pressed right after Run (or Go to cursor) stops the program where it starts,
   with the line marked and "Paused" on the status row, under every debugger.  Before,
   while the program was built or the debugger started, the key was lost ("No debug

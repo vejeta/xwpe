@@ -11,8 +11,10 @@ next start said.
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_revert_killed.py
 """
+import errno
 import os
 import re
+import select
 import signal
 
 import pytest
@@ -30,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai"), needs("fact:ld-preload"),
               pytest.mark.skipif(gui_owner.is_sanitizer_build(WPE_BIN), reason="a sanitizer wants to be the first library")]
 
-SPREAD = 8                                  # rows of the suite for each way to die
+SPREAD, FEW = 8, 4                          # rows of the suite for each way to die, and for the ways beside them
 BY_HAND = os.environ.get("XWPE_TEST_KILL_STEPS", "")
 ENDS = {"r": "changeset revert all failed=", "a": "changeset keep all", "c": "changeset commit end"}
 WAITS = "for your review"
@@ -44,12 +46,12 @@ COMMAND = ("printf \"the run's own line\\n\" > changed.txt; printf \"the run's n
            "mv from.txt to.txt; ln -sfn made.txt link; mv loose.txt over.txt")
 
 
-def _steps():
+def _steps(spread=SPREAD):
     if BY_HAND:
         steps, _, stride = BY_HAND.partition("/")
         first, _, last = steps.partition("-")
         return [pytest.param(n, id="step-%d" % n) for n in range(int(first), int(last or first) + 1, int(stride or 1))]
-    return [pytest.param((i, SPREAD), id="%d-of-%d" % (i + 1, SPREAD)) for i in range(SPREAD)]
+    return [pytest.param((i, spread), id="%d-of-%d" % (i + 1, spread)) for i in range(spread)]
 
 
 STEP = pytest.mark.parametrize("which", _steps())
@@ -80,6 +82,7 @@ class Dies:
         for name, text in (("changed.txt", HIS_CHANGED), ("gone.txt", HIS_GONE), ("over.txt", HIS_OVER), ("loose.txt", HIS_LOOSE)):
             (ws.dir / name).write_text(text)
         if home:
+            os.mkdir(home)
             ws.env["HOME"] = home
         self.basket = os.path.join(ws.env["HOME"], ".wastebasket")
         self.git = git
@@ -185,7 +188,40 @@ def test_r_killed_at_any_step_loses_no_text(tmp_path, shim, git, then, which):
     """Killed inside r, and the next start answers r or a."""
     make = lambda top: Dies(top, shim, git)
     at, kept = _place(which, "r-git" if git else "r-plain", tmp_path, make)
+    _killed_revert(make(tmp_path / "dies"), at, kept, then)
+
+
+# @scenario SC-ai-revert-killed-04
+@SECOND_DISK
+@pytest.mark.parametrize("which", _steps(FEW))
+@pytest.mark.parametrize("then", ["r", "a"])
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_r_killed_with_the_basket_on_another_disk_loses_no_text(tmp_path, shim, other_disk, git, then, which):
+    """What goes into the wastebasket is copied there and then deleted here: a kill between the two, and in the copy."""
+    make = lambda top: Dies(top, shim, git, os.path.join(other_disk, top.name))
+    at, kept = _place(which, "r-far-git" if git else "r-far-plain", tmp_path, make)
+    _killed_revert(make(tmp_path / "dies"), at, kept, then)
+
+
+# @scenario SC-ai-revert-killed-06
+@SECOND_DISK
+@pytest.mark.parametrize("then", ["r", "a"])
+@pytest.mark.parametrize("far", [False, True], ids=["one-disk", "two-disks"])
+def test_r_killed_between_the_basket_and_the_old_text(tmp_path, shim, other_disk, far, then):
+    """No git.  His loose file is in the wastebasket and over.txt has no text at all yet: it gets one, with r and with a."""
+    make = lambda top: Dies(top, shim, False, os.path.join(other_disk, top.name) if far else None)
+    whole = make(tmp_path / "whole")
+    steps = [line.split(" ", 2)[1:] for line in whole.answer("r")]
+    last_away = max(i for i, (what, at) in enumerate(steps) if at.endswith("/over.txt") and
+                    (at.startswith(whole.basket) or what.startswith("unlink")))
+    back = next(i for i in range(last_away + 1, len(steps)) if steps[i][1] == str(whole.ws.dir / "over.txt"))
     d = make(tmp_path / "dies")
+    disk = _killed_revert(d, back + 1, whole.texts(), then)
+    assert "over.txt" not in disk[0] and HIS_LOOSE in disk[1].values(), "not the place between the two: %s" % (disk,)
+
+
+def _killed_revert(d, at, kept, then):
+    """Die at step @at of r, look, and answer @then at the next start.  @kept: the texts a whole r keeps."""
     steps = d.answer("r", at)
     disk = d.project(), d.tree(d.basket)
     said = _next_answer(d, then)
@@ -202,6 +238,7 @@ def test_r_killed_at_any_step_loses_no_text(tmp_path, shim, git, then, which):
         left_out = {"loose.txt"}
         assert {n: after.get(n) for n in d.before if n not in left_out} == \
             {n: t for n, t in d.before.items() if n not in left_out}, "%s\n%s" % (steps[-1], said)
+    return disk
 
 
 STAGED, STAGED_LATER = "his staged text\n", "his text after he staged\n"
@@ -323,6 +360,166 @@ def test_c_killed_at_any_step_commits_whole_or_not_at_all(tmp_path, shim, stage,
         assert _commit_is_whole_or_not_there(whole[way], holds, "a whole answer"), whole[way].end
         _commits[way] = holds
     _killed_commit(make(tmp_path / "dies"), at, _commits[way])
+
+
+class InGit(Commits):
+    """The commit line stops at a pipe while it holds the index, and the editor is killed there."""
+
+    def __init__(self, top, shim, force):
+        super().__init__(top, shim, stage=True)
+        self.ws.env["XWPE_AI_CONTAIN_FORCE"] = force
+        self.at = 0
+        self.held = self.ws.dir / ".git" / "xwpe-test-held"
+        self.lock = self.ws.dir / ".git" / "index.lock"
+
+    def dies_at(self, point):
+        ws = self.ws
+        ws.env["XWPE_TEST_FAULT"] = {"held": "commit-wait-held:1", "moved": "commit-wait-moved:1"}[point]
+        os.mkfifo(self.held)
+        with ws.start() as s:
+            _review(ws)
+            self.press("c")
+            assert wait_until(s, self.git_reads, 60, what="git at the pipe"), shown(s) + ws.trace()[-1500:]
+            assert self.lock.exists(), "git does not hold the index there"
+            s.kill_editor(signal.SIGKILL)
+            assert s.ended_within(30) is not None
+        gui_owner.wait_for(self.nobody_reads, "git to end", 30)
+        os.close(self.pipe)
+        self.held.unlink()
+        del ws.env["XWPE_TEST_FAULT"]
+
+    def git_reads(self):
+        """Take the writing end as soon as somebody reads.  It stays open: an end that closes lets git go on."""
+        try:
+            self.pipe = os.open(str(self.held), os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            assert e.errno == errno.ENXIO, e
+            return False
+        return True
+
+    def nobody_reads(self):
+        watched = select.poll()
+        watched.register(self.pipe, 0)
+        return any(event & select.POLLERR for _, event in watched.poll(0))
+
+
+# @scenario SC-ai-revert-killed-05
+@pytest.mark.parametrize("force", ["auto", "no-bwrap", "none"])
+@pytest.mark.parametrize("point", ["held", "moved"])
+def test_c_killed_while_git_holds_the_index_leaves_no_lock(tmp_path, shim, point, force):
+    """Killed before the branch moved, and between the branch and the index: the next start frees the index, the commit is
+    whole or not there, and what he had staged is staged."""
+    whole = InGit(tmp_path / "whole", shim, force)
+    whole.answer("c")
+    holds = whole.last_commit()
+    d = InGit(tmp_path / "dies", shim, force)
+    d.dies_at(point)
+    disk = d.project()
+    said = _next_answer(d, "a")
+    made = _commit_is_whole_or_not_there(d, holds, point + "\n" + said)
+    assert made == (point == "moved"), said
+    assert said.startswith("NO REVIEW") == made, said
+    assert not _changed(disk, d.project()), said
+    d.ws.git("add", "--", "his.txt")              # git goes on for him
+
+
+# @scenario SC-ai-revert-killed-09
+@pytest.mark.parametrize("which", _steps(FEW))
+@pytest.mark.parametrize("then", ["r", "a"])
+def test_r_killed_leaves_what_the_user_staged(tmp_path, shim, then, which):
+    """The user staged a file the run then changed: the index holds that text after the kill, and after the next answer."""
+    def make(top):
+        d = Commits(top, shim, stage=True)
+        d.ws.git("add", "changed.txt")
+        return d
+
+    at, kept = _place(which, "r-staged", tmp_path, make)
+    d = make(tmp_path / "dies")
+    before = d.index()
+    _killed_revert(d, at, kept, then)
+    assert d.index() == before
+    assert not d.in_the_way()
+
+
+# @scenario SC-ai-revert-killed-08
+@pytest.mark.parametrize("point", ["held", "moved", "moved-staged-since"])
+def test_c_killed_over_a_file_the_user_staged_too_ends_as_a_whole_answer(tmp_path, shim, point):
+    """The user staged a text of a file the run then changed: after a kill between the branch and the index the index says
+    what it says after a c that came to its end, and before the branch moved it is as they left it.  A text they staged
+    after the kill stays staged."""
+    def index(d):
+        return [line for line in d.index().splitlines() if "engine.py" not in line]      # it names its own folder
+
+    def make(name):
+        d = InGit(tmp_path / name, shim, "auto")
+        d.ws.git("add", "changed.txt")
+        return d
+
+    whole = make("whole")
+    whole.answer("c")
+    d = make("dies")
+    before = index(d)
+    d.dies_at(point.split("-")[0])
+    since = ""
+    if point == "moved-staged-since":
+        d.lock.unlink(missing_ok=True)
+        (d.ws.dir / "changed.txt").write_text(STAGED_LATER)
+        d.ws.git("add", "changed.txt")
+        since = d.index("changed.txt")
+    said = _next_answer(d, "a")
+    if point == "held":
+        assert index(d) == before, said
+        return
+    assert d.said("log", "-1", "--format=%P").strip() == d.old_head.strip(), said
+    left = "%s\nthe commit left %s" % (said, d.said("status", "--short"))
+    assert not since or d.index("changed.txt") == since, left
+    want = [since.strip() if since and "changed.txt" in line else line for line in index(whole)]
+    assert index(d) == want, left
+
+
+class HisGit:
+    """A `git commit <file>` of the user's own that waits in their text editor and holds the index all that time."""
+
+    def __init__(self, d):
+        self.lock = d.lock
+        self.go = d.ws.dir.parent / "his-editor-goes-on"
+        os.mkfifo(self.go)
+        editor = d.ws.dir.parent / "his-editor"
+        editor.write_text("#!/bin/sh\nread -r x < '%s'\necho 'his commit' > \"$1\"\n" % self.go)
+        editor.chmod(0o755)
+        words = host_git.argv([*host_git.IDENTITY, "-c", "core.editor=%s" % editor, "commit", "his.txt"])
+        self.run = gui_owner.current().launch(words, host_git.environment(), str(d.ws.dir), str(d.ws.dir.parent),
+                                              "tool", "the user's own commit").proc
+        gui_owner.wait_for(self.lock.exists, "the user's git to hold the index", 30)
+        self.took = self.lock.stat().st_ino
+
+    def still_holds(self):
+        return self.run.poll() is None and self.lock.exists() and self.lock.stat().st_ino == self.took
+
+    def goes_on(self):
+        self.go.write_text("\n")
+        return self.run.wait(30)
+
+
+# @scenario SC-ai-revert-killed-07
+@pytest.mark.parametrize("force", ["auto", "no-bwrap", "none"])
+def test_a_git_the_user_started_after_the_kill_keeps_its_lock(tmp_path, shim, force):
+    """The user frees the index themselves after the kill and commits: the next start leaves the index with their git."""
+    d = InGit(tmp_path / "dies", shim, force)
+    d.dies_at("held")
+    d.lock.unlink(missing_ok=True)
+    his = HisGit(d)
+    try:
+        said = _next_answer(d, "a")
+        kept = his.still_holds()
+    finally:
+        status = his.goes_on()
+    assert kept, "the lock of the user's git was taken away\n" + said
+    line = d.ws.trace()
+    assert "left alone: %s, process %d may be using it" % (d.lock, his.run.pid) in line, line[-3000:]
+    assert status == 0 and not d.lock.exists(), said
+    assert d.said("log", "-1", "--format=%s").strip() == "his commit"
+    assert d.said("show", "HEAD:his.txt") == STAGED_LATER
 
 
 def _rows(screen):
