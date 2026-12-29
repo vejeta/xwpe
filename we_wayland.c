@@ -87,6 +87,7 @@ static int g_wl_keys_seen;        /* keys returned to the editor so far         
 #endif
 static int g_ptr_px, g_ptr_py;    /* last pointer position, pixels        */
 static int g_ptr_btn;             /* currently-held xwpe button mask      */
+static uint32_t g_ptr_press_heard; /* the server's time of the last press, 0 before any */
 /* The clicks and wheel steps heard and not yet taken, oldest first, as X11
    keeps its ButtonPress events in the order the server sent them.  A code is
    -bit for a press or WPE_SCROLL_UP / WPE_SCROLL_DOWN for a wheel step; the
@@ -1508,6 +1509,8 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
  if (state == WL_POINTER_BUTTON_STATE_PRESSED)
  {
   g_ptr_btn |= bit;
+  if (time != 0)
+   g_ptr_press_heard = time;
   /* A press the editor can act on in e_w_getch (the X11 ButtonPress path):
      it is queued with its cell and modifiers, and e_mouse is set only when
      the reader takes it. */
@@ -2473,26 +2476,12 @@ static void e_w_repaint_frame(void)
  *
  * What the user gets: a click made on a list that was still there never acts
  * on what the list covered.  After a round trip the compositor has the frame,
- * and every press made before that is in the queue.
+ * and every press made before that has been heard.
  */
 static void e_w_click_screen_shows(void)
 {
- int i;
- int queued = 0;
- uint32_t latest = 0;
-
  wl_conn_roundtrip();
- for (i = 0; i < g_ptr_fifo_count; i++)
- {
-  const WlPtrEvent *ev = &g_ptr_fifo[wl_ptr_fifo_slot(i)];
-
-  if (ev->code < 0 && ev->time != 0)
-  {
-   queued = 1;
-   latest = ev->time;
-  }
- }
- e_click_screen_shows(queued, latest);
+ e_click_screen_shows(g_ptr_press_heard != 0, g_ptr_press_heard);
 }
 
 static int e_w_refresh(void)

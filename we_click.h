@@ -22,14 +22,16 @@
   nothing, so there the time of the read decides.  A press that was already
   waiting when the click before had been handled belongs to its run too, on
   the console and for a double click on a Messages row; after a popup the
-  terminal asks instead whether the press was waiting when the popup went.
+  terminal asks instead whether the press was made before the user was shown
+  what the first click did.
 
-  And a click is aimed at what the screen showed when it was pressed: a press
-  made on a popup that was still there never acts on what the popup covered,
-  and a press made before a popup was there never answers it, however long the
-  editor takes to read the press.  Every display says which presses those are
-  each time it shows a screen on which popups have come or gone, in the order
-  its own presses have: the server's time of the press (X11, Wayland), or the
+  And a click is aimed at what the screen showed when it was pressed.  The
+  owner keeps the last screens, each with the boxes on it, and finds the one a
+  press was made on.  The press acts when its cell belongs to the same box, or
+  to none, on that screen and now, and no box is there now that was not there
+  then.  Each time a display shows a screen on which boxes have come, gone or
+  moved, it says which was the last press made before that, in the order its
+  own presses have: the server's time of the press (X11, Wayland), or the
   press's place in the bytes the terminal sent.
 \*-------------------------------------------------------------------------*/
 
@@ -126,16 +128,15 @@ void e_click_reader_waits(void);
     says so has no press waiting by this rule. */
 void e_click_reader_sleeps(void);
 
-/** A display just showed the screen: does the owner want to know which presses
-    it already holds?  Return: 1 when a popup has come or gone since the last
-    screen it was told of. */
+/** A display shows the screen: does the owner want to know which presses were
+    made before it?  Return: 1 when a box has come, gone or moved since the
+    last screen it was told of. */
 int e_click_screen_ask(void);
 
-/** The answer: @queued is set when presses may be waiting, none of them placed
-    after @upto in the display's order.  They were made before the user could
-    see the screen as it is now, as the clicks kept with the keys were; the
-    owner asks for those itself. */
-void e_click_screen_shows(int queued, uint32_t upto);
+/** The answer: every press made before the user could see the screen as it is
+    now, taken from the display already or not, is placed no later than @upto in
+    the display's order.  @dated: 0 when the display has had no press yet. */
+void e_click_screen_shows(int dated, uint32_t upto);
 
 /** Test seam frame-slow: time passes between the send of a frame and the
     display's word on what was pressed, as on a slow line. */

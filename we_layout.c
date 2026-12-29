@@ -22,11 +22,6 @@ static WpeBox       *layout_stack[WPE_LAYOUT_STACK_MAX];
 static int           layout_open;       /* boxes in the stack */
 static unsigned long layout_closed;     /* boxes closed since the editor started */
 static unsigned long layout_opened;     /* boxes opened since the editor started */
-/* Where the last boxes to leave the screen stood, the n-th closed at n modulo
-   the size.  A click closes one box, or the few a dropdown's row and its
-   dialog make. */
-#define WPE_LAYOUT_GONE_MAX 8
-static WpeBoxGone    layout_gone[WPE_LAYOUT_GONE_MAX];
 static unsigned      layout_generation = 1;
 static int           layout_pending;
 static int           layout_old_scol, layout_old_slns;
@@ -356,25 +351,6 @@ static void wpe_box_set_open(WpeBox *box, WpeBoxOpen state)
 }
 
 /**
- * wpe_box_count_gone - A box left the screen, or one already off it closed.
- * @box: the box; @was_shown: it was on the screen until now.
- *
- * The place is kept for the click owner: a press made there before the user
- * saw the box gone was aimed at the box.  The menu bar's highlight covers
- * nothing that was not there before, and keeps no place.
- */
-static void wpe_box_count_gone(const WpeBox *box, int was_shown)
-{
- WpeBoxGone *gone = &layout_gone[layout_closed % WPE_LAYOUT_GONE_MAX];
-
- wpe_box_set(&gone->at, 0, 0, -1, -1);
- gone->number = box->number;
- if (was_shown && box->place.anchor != WPE_BOX_BAR_ENTRY)
-  gone->at = box->at;
- layout_closed++;
-}
-
-/**
  * wpe_box_draw - Run a box's draw hook and keep its verdict.
  *
  * A draw reads no key and opens no box: when it is out of memory it says
@@ -479,8 +455,8 @@ void wpe_box_close(WpeBox *box)
   layout_stack[box->slot] = NULL;
   layout_open--;
  }
- wpe_box_count_gone(box, box->open == WPE_BOX_OPEN);
  box->open = WPE_BOX_CLOSED;
+ layout_closed++;
  wpe_paint_modal_leave();
  below = layout_top_box();
  if (below != NULL && below->uncovered != NULL)
@@ -530,54 +506,34 @@ void wpe_box_hide(WpeBox *box)
  if (box->open == WPE_BOX_OPEN)
  {
   wpe_box_set_open(box, WPE_BOX_HIDDEN_OPEN);
-  wpe_box_count_gone(box, 1);  /* off the screen: a click that runs its row is over with it */
+  layout_closed++;             /* off the screen: a click that runs its row is over with it */
   wpe_paint_flush();           /* as at a close: the click owner hears of it now */
  }
 }
 
 /**
- * wpe_box_closed_since - The boxes closed after the first @since that had a place.
- * @since: an earlier wpe_box_closed_count; @out: receives them; @max: room.
+ * wpe_box_shown - The boxes the user sees now, the undermost first.
+ * @out: receives them, WPE_BOX_SHOWN_MAX at most.
  *
- * Return: how many were written, the latest closed first.
+ * What the click owner reads, to tell a click on this screen from one on an
+ * earlier screen.  The menu bar's highlight is left out: it covers nothing
+ * that was not there before.
+ * Return: how many.
  */
-int wpe_box_closed_since(unsigned long since, WpeBoxGone *out, int max)
+int wpe_box_shown(WpeBoxShown *out)
 {
- unsigned long n;
- int found = 0;
-
- for (n = layout_closed; n > since && found < max &&
-      layout_closed - n < WPE_LAYOUT_GONE_MAX; n--)
- {
-  const WpeBoxGone *gone = &layout_gone[(n - 1) % WPE_LAYOUT_GONE_MAX];
-
-  if (gone->at.bx_left <= gone->at.bx_right)
-   out[found++] = *gone;
- }
- return found;
-}
-
-/**
- * wpe_box_opened_is_shown - Is one of some boxes on the screen now?
- * @since: an earlier wpe_box_opened_count; @last: a later one.
- *
- * What the click owner reads: a press made before a box was shown does not
- * answer it, and is the text's again once that box has gone by itself.
- * Return: 1 when a box opened after the first @since, up to the @last-th, is shown.
- */
-int wpe_box_opened_is_shown(unsigned long since, unsigned long last)
-{
- int i;
+ int i, n = 0;
 
  for (i = 0; i < WPE_LAYOUT_STACK_MAX; i++)
  {
   const WpeBox *box = layout_stack[i];
 
-  if (box != NULL && box->open == WPE_BOX_OPEN && box->number > since &&
-      box->number <= last)
-   return 1;
+  if (box == NULL || box->open != WPE_BOX_OPEN || box->place.anchor == WPE_BOX_BAR_ENTRY)
+   continue;
+  out[n].at = box->at;
+  out[n++].number = box->number;
  }
- return 0;
+ return n;
 }
 
 /**

@@ -1202,6 +1202,8 @@ typedef struct
  Time frame;
  Time latest;
 } EXPressesBefore;
+/* The server's time of the last press taken from the queue, 0 before any. */
+static Time s_x_press_taken;
 
 /** e_x_probe_latest_press - Note the time of a queued button press made before
     the frame; every event stays queued. */
@@ -1254,12 +1256,13 @@ static void e_x_mark_frame(void)
  * What the user gets: a click made on a list that was still there never acts
  * on what the list covered, and one made on the new screen acts, also when the
  * line to the display is slow.  After XSync every press made before the frame
- * was drawn is in the queue, and the frame's own time tells it from a later one.
+ * was drawn is in the queue or was taken from it, and the frame's own time
+ * tells it from a later one.
  */
 static void e_x_send_frame(void)
 {
  XEvent ev;
- EXPressesBefore before = { 0, 0 };
+ EXPressesBefore before = { 0, s_x_press_taken };
  int asked;
 
  if (!e_x_conn_usable("the frame's send"))
@@ -2145,6 +2148,8 @@ static void e_x_note_pointer_cell(const XButtonEvent *press)
  e_mouse.x = wpe_pixel_to_cell(press->x, WpeXInfo.font_width);
  e_mouse.y = wpe_pixel_to_cell(press->y, WpeXInfo.font_height);
  e_click_stamp(&e_mouse.when, press->time);   /* CurrentTime is 0: none given */
+ if (press->time != CurrentTime)
+  s_x_press_taken = press->time;
  wpe_ui_trace("x11 pointer %d,%d is cell %d,%d of %dx%d", press->x, press->y, e_mouse.x, e_mouse.y,
               MAXSCOL, MAXSLNS);
 }

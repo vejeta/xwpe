@@ -2528,8 +2528,8 @@ static uint32_t e_t_press_place_now(void)
 static void e_t_showing_end(int x, int y)
 {
 #if MOUSE
- int popups_changed = e_click_screen_ask();
- uint32_t before = popups_changed ? e_t_press_place_now() : 0;
+ int boxes_changed = e_click_screen_ask();
+ uint32_t before = boxes_changed ? e_t_press_place_now() : 0;
 #endif
 
  fk_cursor(1);
@@ -2537,7 +2537,7 @@ static void e_t_showing_end(int x, int y)
  s_t_showing = 0;
  term_refresh();
 #if MOUSE
- if (popups_changed)
+ if (boxes_changed)
  {
   e_click_frame_slow_test();
   e_click_screen_shows(1, before);
