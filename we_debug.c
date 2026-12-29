@@ -41408,6 +41408,29 @@ static int e_lsp_tip_width(void)
  return(w);
 }
 
+/**
+ * e_lsp_tip_word_head - The bytes of a long word that fit on one line of a tip.
+ * @word, @len: the word; @wrap: the cells of a line.
+ *
+ * What the user gets: a word too wide for the box goes on on the next line
+ * at a whole letter, its accents with it.
+ * Return: the bytes, at least one letter's.
+ */
+static int e_lsp_tip_word_head(const char *word, int len, int wrap)
+{
+ const unsigned char *s = (const unsigned char *)word;
+ int at = e_utf8_place_end(s, 0, len), next;
+
+ while (at < len)
+ {
+  next = e_utf8_place_end(s, at, len);
+  if (next <= at || wpe_fit_span_cells(word, next) > wrap)
+   break;
+  at = next;
+ }
+ return(at);
+}
+
 /* e_lsp_tip_split - lay TEXT out as display lines: split on '\n', then WORD-WRAP
    each source line to `wrap` columns (breaking at spaces; one over-long word is
    hard-split).  Up to `max` lines, copied into the reused static buffer (so the
@@ -41428,7 +41451,7 @@ static int e_lsp_tip_split(const char *text, char **tln, int max, int wrap, int 
   while (*p && *p != '\n')
   {
    const char *ws = p, *we;
-   int wlen, sep;
+   int wlen, sep, cells;
    while (*ws == ' ' || *ws == '\t')           /* collapse runs of whitespace    */
     ws++;
    if (*ws == '\0' || *ws == '\n')
@@ -41437,18 +41460,23 @@ static int e_lsp_tip_split(const char *text, char **tln, int max, int wrap, int 
    while (*we && *we != ' ' && *we != '\t' && *we != '\n')
     we++;
    wlen = (int)(we - ws);
+   cells = wpe_fit_span_cells(ws, wlen);
    sep = (col > 0) ? 1 : 0;
-   if (col > 0 && col + sep + wlen > wrap)      /* word won't fit -> next line    */
+   if (col > 0 && col + sep + cells > wrap)     /* word won't fit -> next line    */
     break;
-   if (col == 0 && wlen > wrap)                 /* a lone word wider than the box */
-   {  wlen = wrap;  we = ws + wrap;  }
+   if (col == 0 && cells > wrap)                /* a lone word wider than the box */
+   {
+    wlen = e_lsp_tip_word_head(ws, wlen, wrap);
+    we = ws + wlen;
+    cells = wpe_fit_span_cells(ws, wlen);
+   }
    if (wp + sep + wlen >= (int)sizeof(wbuf) - 2)
     break;
    if (sep)
     wbuf[wp++] = ' ';
    memcpy(wbuf + wp, ws, (size_t)wlen);
    wp += wlen;
-   col += sep + wlen;
+   col += sep + cells;
    p = we;
   }
   wbuf[wp++] = '\0';
