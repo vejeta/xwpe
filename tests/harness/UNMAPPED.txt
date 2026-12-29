@@ -24,5 +24,7 @@ tests/test_ai_git_door.py
 tests/test_ai_git_everyday.py
 tests/test_ai_git_front.py
 tests/test_ai_git_hands.py
+tests/test_ai_git_lock.py
+tests/test_ai_git_after_no.py
 tests/x11/test_ai_git_settings_box.py
 tests/wayland/test_ai_git_settings_box.py

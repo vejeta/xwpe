@@ -13,11 +13,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
 #include "../we_gitlock.h"
 #include "test_watchdog.h"
+
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
 
 #define HANG_SECONDS 30
 #define OLD   "[core]\n\tbare = false\n"
@@ -130,6 +136,89 @@ static void test_given_back(void)
  chk("no folder: the reason is told", !wpe_gitlock_take("none/config", OLD, NEW, &err) && err == ENOENT);
 }
 
+/** What the holder says of itself as it starts, before it touches the folder. */
+static struct {
+ pid_t pid;
+ int stop;                                  /* it stands still there, as in a folder that does not answer */
+} *born;
+
+/** holder_born - In every child this program forks, first of all. */
+static void holder_born(void)
+{
+ born->pid = getpid();
+ if (born->stop)
+  raise(SIGSTOP);
+}
+
+/** end_and_reap - The holder is killed, and its end is taken by somebody else, as the editor's signal handler does. */
+static void end_and_reap(void)
+{
+ kill(born->pid, SIGKILL);
+ chk("the holder is killed", waitpid(born->pid, NULL, 0) == born->pid);
+}
+
+/** test_holder_killed - The holder itself is killed: the lock goes with the editor's own hand. */
+static void test_holder_killed(void)
+{
+ int err = 0;
+ WpeGitlock *l;
+
+ put(PATH, OLD);
+ l = wpe_gitlock_take(PATH, OLD, NEW, &err);
+ end_and_reap();
+ chk("the lock still stands", l && access(LOCK, F_OK) == 0);
+ if (l)
+  wpe_gitlock_free(l);
+ chk("the holder killed: the lock is gone", access(LOCK, F_OK) != 0);
+ chk("the holder killed: the settings are untouched", holds(PATH, OLD));
+}
+
+/** test_his_lock_stays - Our lock was taken away by hand and another git made its own: that one is not ours to
+ *  remove, whether the holder lives (@killed 0) or not. */
+static void test_his_lock_stays(int killed)
+{
+ int err = 0;
+ WpeGitlock *l = wpe_gitlock_take(PATH, OLD, NEW, &err);
+
+ if (killed)
+  end_and_reap();
+ unlink(LOCK);
+ put(LOCK, "his");
+ if (l)
+  wpe_gitlock_free(l);
+ chk(killed ? "holder killed: his git's lock stays" : "his git's lock stays", l && holds(LOCK, "his"));
+ unlink(LOCK);
+}
+
+/** test_silent_at_the_start - The folder does not answer when the lock is asked for: the editor goes on, and a lock
+ *  that is made late is taken away by who made it. */
+static void test_silent_at_the_start(void)
+{
+ int err = 0, status = 0;
+
+ born->stop = 1;
+ chk("a silent folder: told so", !wpe_gitlock_take(PATH, OLD, NEW, &err) && err == ETIMEDOUT);
+ born->stop = 0;
+ kill(born->pid, SIGCONT);
+ chk("a silent folder: the holder ends when it answers", waitpid(born->pid, &status, 0) == born->pid);
+ chk("a silent folder: no late lock stays", access(LOCK, F_OK) != 0 && holds(PATH, OLD));
+}
+
+/** test_silent_at_the_end - The folder stops answering before the lock is given back: the same. */
+static void test_silent_at_the_end(void)
+{
+ int err = 0, status = 0;
+ WpeGitlock *l = wpe_gitlock_take(PATH, OLD, NEW, &err);
+
+ kill(born->pid, SIGSTOP);
+ waitpid(born->pid, &status, WUNTRACED);
+ if (l)
+  wpe_gitlock_free(l);
+ kill(born->pid, SIGCONT);
+ waitpid(born->pid, &status, 0);
+ chk("silent at the end: the lock goes when the folder answers", l && access(LOCK, F_OK) != 0);
+}
+
 int main(void)
 {
  char dir[] = "test_gitlock.XXXXXX";
@@ -139,8 +228,17 @@ int main(void)
   perror(dir);
   return 2;
  }
+ born = mmap(NULL, sizeof *born, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+ if (born == MAP_FAILED || pthread_atfork(NULL, NULL, holder_born) != 0)
+  return 2;
  test_given_back();
  test_killed();
+ test_holder_killed();
+ test_his_lock_stays(0);
+ test_his_lock_stays(1);
+ fflush(stdout);
+ test_silent_at_the_start();
+ test_silent_at_the_end();
  unlink(PATH);
  if (chdir("..") != 0 || rmdir(dir) != 0)
   chk("nothing is left in the folder", 0);

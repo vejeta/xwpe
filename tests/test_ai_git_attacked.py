@@ -21,9 +21,10 @@ MORE = ("git init -q other && git worktree add -q wt -b wt && "
         "git -c user.name=r -c user.email=r@x commit -qm sub")
 
 
-def _played(run, s, key="n", turn=1):
-    """Answer every box of the @turn-th task with @key until its command is over: the boxes, and its output."""
-    boxes, had = [], _boxes(run) if turn > 1 else 0
+def _played(run, s, key="n", turn=1, had=0):
+    """Answer every box of the @turn-th task with @key until its command is over: the boxes, and its output.  The
+    tasks before it had @had boxes."""
+    boxes = []
     while True:
         seen = had + len(boxes)
         assert wait_until(s, lambda: _boxes(run) > seen or (run.ws / ("out.%d" % turn)).exists(), WAIT_S,

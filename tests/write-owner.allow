@@ -16,9 +16,11 @@
 we_gitcopy.c|r2:copy_hush|1|keep|the null device, opened as the input and the error output of a question put to git: nothing is kept
 we_gitcopy.c|r8:copy_point|1|keep|the names in a folder made for one run of git, leading to the repository's own entries and to this program as its hooks; no text of the user's
 we_gitcopy.c|r9:copy_take|1|keep|what a git answers to a question of the front, gathered in memory (open_memstream); no file is written
-we_gitlock.c|r2:gitlock_holder|1|keep|git's own lock beside the settings, made exclusively, never through a link, held over the write and taken away after it; no text goes into it
-we_gitlock.c|r8:gitlock_holder|3|keep|the lock it made itself, and the side file of a write whose editor is gone, taken away by the process that runs after a fork and can call no owner
-we_gitlock.c|r8:wpe_gitlock_free|1|keep|the same lock, when that process was ended before it could take it away
+we_gitlock.c|r2:gitlock_make|1|keep|git's own lock beside the settings, made exclusively, never through a link, held over the write and taken away after it; no text goes into it
+we_gitlock.c|r8:gitlock_holder|1|keep|the side file of a write whose editor is gone, taken away by the process that runs after a fork and can call no owner
+we_gitlock.c|r8:gitlock_make|1|keep|the lock it made a moment ago and cannot look at, taken away again by the same process
+we_gitlock.c|r8:gitlock_drop|1|keep|the lock it made itself and holds open, when the name is still that file, taken away by the same process
+we_gitlock.c|r8:gitlock_drop_left|1|keep|the same lock, when that process was ended before it could take it away
 we_gitlock.c|r2:gitlock_finish|1|keep|the settings file whose write the editor began and did not live to end, brought to the whole new text by the process that holds the lock; it runs after a fork and can call no owner
 we_testseam.c|r2:wpe_test_hold_open|1|keep|the one hold on a fifo a test named in its own environment, opened for reading and then for writing so it is never at end of file; nothing is written to it and no text of the user's
 we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held folder, made exclusively, never through a link

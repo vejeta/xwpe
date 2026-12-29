@@ -7,11 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "we_ai.h"
 #include "we_ai_path.h"
 #include "we_contain.h"
+#include "we_far.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_gitdoor.h"
@@ -48,6 +50,7 @@
                          "The repository's settings are as they were."
 #define SERVE_BOX_MAX    (32u * 1024u)      /* the most text of a question: some thirty pages of a small screen */
 #define SERVE_LOCKED     "git: Another git writes the repository's settings now. Run the command again."
+#define SERVE_SILENT     "git: The repository's folder is not answering. Its settings were not written."
 #define SERVE_NO_LOCK_FMT "git: The repository's settings could not be locked: %s. They are as they were."
 
 /** One front at the door. */
@@ -57,6 +60,7 @@ typedef struct {
  int put;                         /* its question is before the user */
  WpeGitdoorMsg now;               /* the message that arrives, or waits for its answer */
  char *changes;                   /* what its text changes, a line for each, or NULL */
+ char linked[WPE_PATH_SIZE];      /* the file its settings are in, when their own name is a link to it, else "" */
 } ServeCaller;
 
 static ServeCaller *serve_callers[SERVE_CALLERS];
@@ -212,22 +216,66 @@ static void serve_tell(const char *from, const char *to)
  serve_tell_line(line);
 }
 
+/** serve_is_silent - Does the folder of @c's repository not answer?  Then @c is told so, and the editor does not
+ *  go to sleep on it. */
+static int serve_is_silent(ServeCaller *c)
+{
+ if (wpe_far_answers(c->now.text[1], WPE_FAR_ANSWER_MS))
+  return 0;
+ serve_say(c, WPE_GITDOOR_NO, SERVE_SILENT);
+ return 1;
+}
+
+/**
+ * serve_file - The file the settings of @c's repository are in, as git finds it: a name `config` that is a link
+ *  leads to it, and git writes, and locks, the file behind the link.
+ * @path: receives it; @linked: receives it too when there is a link, else "".  Both hold WPE_PATH_SIZE bytes.
+ * Return: 0, or -1.
+ */
+static int serve_file(const ServeCaller *c, char *path, char *linked)
+{
+ struct stat st;
+ char *real;
+ int bad;
+
+ linked[0] = '\0';
+ if (wpe_git_config_path(c->now.text[1], path, WPE_PATH_SIZE) != 0)
+  return -1;
+ if (lstat(path, &st) != 0 || !S_ISLNK(st.st_mode))
+  return 0;
+ real = realpath(path, NULL);
+ if (!real)
+  return -1;
+ bad = wpe_fmt_whole(path, WPE_PATH_SIZE, "%s", real) != WPE_FMT_OK ||
+       wpe_fmt_whole(linked, WPE_PATH_SIZE, "%s", real) != WPE_FMT_OK;
+ free(real);
+ return bad ? -1 : 0;
+}
+
 /** serve_keep - Write the text the caller @c left, under git's own lock, and answer it. */
 static void serve_keep(ServeCaller *c)
 {
- char path[WPE_PATH_SIZE], said[WPE_WRITE_SENTENCE_MAX];
+ char path[WPE_PATH_SIZE], linked[WPE_PATH_SIZE], said[WPE_WRITE_SENTENCE_MAX];
  const char *why = SERVE_LOCKED;
  WpeGitlock *lock;
  int err = 0;
 
- if (wpe_git_config_path(c->now.text[1], path, sizeof path) != 0) {
+ if (serve_is_silent(c))
+  return;
+ if (serve_file(c, path, linked) != 0) {
   serve_say(c, WPE_GITDOOR_NO, SERVE_NOT_HELD);
+  return;
+ }
+ if (strcmp(linked, c->linked) != 0) {      /* another file than the one he was shown */
+  serve_say(c, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
   return;
  }
  lock = wpe_gitlock_take(path, c->now.text[2], c->now.text[3], &err);
  if (lock) {
   why = serve_write(lock, path, c->now.text[2], c->now.text[3], said, sizeof said);
   wpe_gitlock_free(lock);
+ } else if (err == ETIMEDOUT) {
+  why = SERVE_SILENT;
  } else if (err != EEXIST) {
   WPE_FMT_SHOWN(said, SERVE_NO_LOCK_FMT, strerror(err));
   why = said;
@@ -275,6 +323,19 @@ static void serve_change_line(const char *name, const char *value, int gone, int
  free(set);
 }
 
+/** serve_linked_line - Say in @rows which file a yes writes, when the settings of @c are a link to it: it may be
+ *  one that more than this repository reads. */
+static void serve_linked_line(const ServeCaller *c, ServeRows *rows)
+{
+ char *file = serve_printable(c->linked);
+
+ if (file)
+  fprintf(rows->f, WPE_GITSERVE_LINKED_FMT "\n", file);
+ else
+  rows->lost = 1;
+ free(file);
+}
+
 /** serve_find_changes - Put every change of @c's text in @c->changes.
  *  Return: NULL, or why they cannot be shown to the user. */
 static const char *serve_find_changes(ServeCaller *c)
@@ -288,6 +349,8 @@ static const char *serve_find_changes(ServeCaller *c)
  if (!rows.f)
   return SERVE_NOT_SHOWN;
  rows.lost = wpe_gitset_changes(c->now.text[2], c->now.text[3], serve_change_line, &rows) != 0;
+ if (fflush(rows.f) == 0 && len && c->linked[0])
+  serve_linked_line(c, &rows);
  rows.lost |= ferror(rows.f) != 0;
  rows.lost |= fclose(rows.f) != 0;
  if (rows.lost)
@@ -298,9 +361,9 @@ static const char *serve_find_changes(ServeCaller *c)
 /** serve_is_stale - Has the repository of @c other settings by now than those its git started from? */
 static int serve_is_stale(const ServeCaller *c)
 {
- char path[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE], linked[WPE_PATH_SIZE];
 
- return wpe_git_config_path(c->now.text[1], path, sizeof path) != 0 || !serve_still(path, c->now.text[2]);
+ return serve_file(c, path, linked) != 0 || !serve_still(path, c->now.text[2]);
 }
 
 /** serve_names_git - Has the message of @c the words of a git command, or none at all? */
@@ -313,6 +376,7 @@ static int serve_names_git(const ServeCaller *c)
 /** serve_hear - One whole message of @c: is its text written at once, asked with all it changes, or refused? */
 static void serve_hear(ServeCaller *c)
 {
+ char path[WPE_PATH_SIZE];
  const char *why = NULL;
 
  if (strcmp(c->now.text[0], WPE_GITDOOR_KEEP) != 0 || c->now.count < WPE_GITDOOR_BARE ||
@@ -324,14 +388,16 @@ static void serve_hear(ServeCaller *c)
   serve_say(c, WPE_GITDOOR_NO, SERVE_NO_GIT);
   return;
  }
- if (serve_is_stale(c)) {         /* the difference from another text is not what would be written */
+ if (serve_is_silent(c))
+  return;
+ if (serve_file(c, path, c->linked) != 0 || serve_is_stale(c)) {         /* the difference from another text is not what would be written */
   serve_say(c, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
   return;
  }
  why = serve_find_changes(c);
  if (!why && !c->changes[0])      /* other blanks, or an empty section: for git the text as it is says the same */
   serve_say(c, WPE_GITDOOR_YES, "");
- else if (wpe_gitset_tracks(c->now.text[2], c->now.text[3]))
+ else if (!c->linked[0] && wpe_gitset_tracks(c->now.text[2], c->now.text[3]))
   serve_keep(c);
  else if (why)                       /* what cannot be shown is not asked, and not written */
   serve_say(c, WPE_GITDOOR_NO, why);
@@ -370,7 +436,7 @@ static void serve_question(ServeCaller *c)
  q.argc = has_line ? c->now.count - WPE_GITDOOR_HEAD : 1;
  q.argv = has_line ? c->now.text + WPE_GITDOOR_HEAD : nameless;
  q.changes = c->changes;
- q.said = wpe_gitset_is_said(c->now.text[2], c->now.text[3], q.argc, q.argv);
+ q.said = !c->linked[0] && wpe_gitset_is_said(c->now.text[2], c->now.text[3], q.argc, q.argv);
  c->put = 1;
  serve_asker(&q);
 }
@@ -393,7 +459,9 @@ static void serve_ask_next(void)
  }
  if (!oldest)
   return;
- if (serve_is_stale(oldest)) {    /* the answer before this one wrote them: git starts again from that text */
+ if (serve_is_silent(oldest)) {
+  serve_ask_next();
+ } else if (serve_is_stale(oldest)) {    /* the answer before this one wrote them: git starts again from that text */
   serve_say(oldest, WPE_GITDOOR_AGAIN, SERVE_MEANWHILE);
   serve_ask_next();
  } else if (wpe_test_fault_count(WPE_TEST_FAULT_GIT_ASKED_YES) != 0)

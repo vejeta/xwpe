@@ -2791,6 +2791,8 @@ EXTRA_DIST = \
   tests/test_ai_git_everyday.py \
   tests/test_ai_git_front.py \
   tests/test_ai_git_hands.py \
+  tests/test_ai_git_lock.py \
+  tests/test_ai_git_after_no.py \
   tests/test_ai_contain_host_names.py \
   tests/test_ai_contain_host_script.py \
   tests/test_ai_contain_host_note.py \

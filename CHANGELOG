@@ -172,7 +172,8 @@ Bugs fixed in 1.6.x:
   your yes writes exactly these.  A
   setting that names a program is marked Careful, after two noes in a turn it
   is not asked again, and the pane names each setting that was changed.  The box
-  names the repository, and your yes counts for that one only.  A plain git
+  names the repository, and your yes counts for that one only; settings
+  that are a link are written in the file behind it, which the box names.  A plain git
   config NAME VALUE you have just allowed and a branch's tracking need no box.
   Over 32 KB of changes or a settings file of some 256 KB or more is refused
   with a sentence.  It

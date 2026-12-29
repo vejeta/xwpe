@@ -28,6 +28,9 @@ void wpe_gitserve_asker_set(WpeGitserveAsker ask);
 /** The row of the box that warns of a setting by its name. */
 #define WPE_GITSERVE_CAREFUL_FMT "Careful: %s names a program that your own git will run."
 
+/** The row that names the file a yes writes, when the repository's settings are a link to it. */
+#define WPE_GITSERVE_LINKED_FMT "These settings are a link. A yes writes the file\n| %s"
+
 /** How a line begins that says which setting was written: it is news, and the pane shows it as such. */
 #define WPE_GITSERVE_TOLD_HEAD "git config: "
 

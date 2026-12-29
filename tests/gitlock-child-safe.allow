@@ -9,6 +9,9 @@ wpe_child_close_from|SAFE|the owner of child starts closing descriptors: its one
 dup2|SAFE|in the list
 open|SAFE|in the list
 close|SAFE|in the list
+fstat|SAFE|in the list
+lstat|SAFE|in the list
+wpe_seen_same_now|SAFE|the owner of a file's identity compares numbers of two looks: it calls nothing
 read|SAFE|in the list
 write|SAFE|in the list
 pread|SYSCALL|one system call: reads the file at a place, takes no lock and allocates nothing
