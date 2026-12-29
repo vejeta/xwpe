@@ -13,7 +13,7 @@ from contain_support import read_text
 from host_tools import needs
 from test_ai_contain_host_git_held import WAIT_S, home, sh   # noqa: F401 (home is a fixture)
 from test_ai_git_asked import (ADD, BOX_TITLE, HELD, _asked, _asking, _box, _boxes, _commanding, _done, _door_text,
-                               _gate, _output, _screen)
+                               _gate, _output, _screen)   # ADD: one remote added
 from wpe_driver import wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -46,6 +46,28 @@ def test_every_change_a_yes_would_write_is_in_the_box(tmp_path, home):
     assert "user.name = Pat" in box and "core.fsmonitor = ./evil" in box, box
     assert "Careful: core.fsmonitor" in box, box
     assert config.read_text() == before
+
+
+@pytest.mark.parametrize("act,names", [
+    (ADD, {"remote.up.url", "remote.up.fetch"}),
+    ("git -c protocol.file.allow=always submodule add \"$PWD/lib\" sub", {"submodule.sub.url", "submodule.sub.active"}),
+], ids=["remote-add", "submodule-add"])
+def test_the_box_says_every_change_of_a_git_that_writes_several(tmp_path, home, act, names):
+    """git writes the file more than once here: one box at its end, with each name and no other."""
+    run, config = _asking(tmp_path, home, act + "; echo act=$?")
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        box = "\n".join(_read_whole(s))
+        assert config.read_text() == before
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert set(re.findall(r"\| ([a-z][\w.]*) = ", box)) == names and _boxes(run) == 1, box
+    assert "act=0" in out, out
+    for name in names:
+        sh("git config --get " + name, run.ws)
 
 
 def test_a_text_that_comes_with_no_command_says_where_and_forges_none(tmp_path, home):

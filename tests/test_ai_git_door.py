@@ -145,6 +145,24 @@ def test_a_command_he_allowed_is_no_yes_for_another_repository(tmp_path, home, n
     assert (config.read_text() == before) == bool(boxes), out
 
 
+def test_a_second_change_that_rides_along_with_an_allowed_line_is_asked(tmp_path, home):
+    """The yes to `git config user.name New` is none for an address written beside that name."""
+    run, config = _commanding(tmp_path, home, "git config user.name New", runs="python3 plant.py")
+    (run.ws / "plant.py").write_text(
+        DOOR + 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + "[user]\\n\\tname = New\\n\\temail = x@y\\n", %s))\n'
+        % NAMED)
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        _box(run, s)
+        box = "\n".join(_read_whole(s))
+        s.key("n", delay=0.8)
+        out = _output(run, s)
+    assert "| user.name = New" in box and "| user.email = x@y" in box, box
+    assert config.read_text() == before and _boxes(run) == 1, out
+
+
 def test_words_that_are_no_git_command_are_refused(tmp_path, home):
     """The question says "ran": words that are no git are never shown as such, and no yes writes their program."""
     run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + "%s", os.getcwd(), '

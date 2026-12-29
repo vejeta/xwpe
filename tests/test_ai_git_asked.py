@@ -317,6 +317,94 @@ def test_no_in_the_box_changes_nothing_and_is_recorded(tmp_path, home, key):
     assert config.read_text() == before
 
 
+#: act, what stands in the box's way of undoing it, what git has done beside the settings, the command that
+#: mends it, and what stands again once it has run.
+BESIDE = {
+    "remote-rename": ("git remote rename origin org", "'git fetch --all' brings the old ones back",
+                      "git for-each-ref refs/remotes/org", "git fetch -q --all", "git for-each-ref refs/remotes/origin",
+                      "refs/remotes/origin/dev"),
+    "remote-remove": ("git remote remove origin", "'git fetch --all' brings them back",
+                      "git for-each-ref refs/remotes/origin | grep -c . || :", "git fetch -q --all",
+                      "git for-each-ref refs/remotes/origin", "refs/remotes/origin/dev"),
+    "submodule-add": ("git -c protocol.file.allow=always submodule add \"$PWD/lib\" sub",
+                      "'git submodule init' puts it in use", "cat .gitmodules; ls sub", "git submodule init",
+                      "git config --get submodule.sub.url", "/lib"),
+}
+
+
+@pytest.mark.parametrize("name", BESIDE)
+def test_a_no_names_what_git_did_beside_the_settings_and_how_it_is_mended(tmp_path, home, name):
+    act, sentence, done, mend, after, stands = BESIDE[name]
+    run, config = _asking(tmp_path, home, act + "; echo act=$?")
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("n", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=1" in out and SETTINGS_KEPT in out and sentence in out, out
+    assert config.read_text() == before
+    left = sh(done, run.ws).strip()                  # git's own work beside the settings is there
+    assert left == "0" if name == "remote-remove" else left, left
+    sh("git status --porcelain", run.ws)             # ... the repository is sound
+    sh(mend, run.ws)
+    assert stands in sh(after, run.ws), sh(after, run.ws)
+
+
+#: What he writes into his settings, in his own editor, while the box is up.
+HIS = "[user]\n\temail = his%d@example.org\n"
+
+
+def _he_writes(config, n=1):
+    with config.open("a") as f:
+        f.write(HIS % n)
+
+
+@pytest.mark.parametrize("act,written", [("git config user.name New", "name = New"), (ADD, '[remote "up"]')],
+                         ids=["config", "remote"])
+def test_settings_he_changes_under_the_box_are_asked_again_from_the_new_text(tmp_path, home, act, written):
+    run, config = _asking(tmp_path, home, act + "; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        _he_writes(config)
+        s.key("y", delay=0.8)
+        _box(run, s, count=2)
+        assert written not in config.read_text(), config.read_text()
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=0" in out and written in config.read_text() and "his1@" in config.read_text(), out
+
+
+def test_settings_he_changes_under_every_box_end_in_a_sentence(tmp_path, home):
+    run, config = _asking(tmp_path, home, "git config user.name New; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        for n in range(1, 6):
+            _box(run, s, count=n)
+            _he_writes(config, n)
+            s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=1" in out and "changed meanwhile" in out and _boxes(run) == 5, out
+    assert "name = New" not in config.read_text() and "his5@" in config.read_text()
+
+
+def test_a_command_that_cannot_run_twice_is_refused_when_he_changes_the_settings(tmp_path, home):
+    run, config = _asking(tmp_path, home, BESIDE["submodule-add"][0] + "; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        _he_writes(config)
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=1" in out and "changed meanwhile" in out and _boxes(run) == 1, out
+    assert "submodule" not in config.read_text() and "his1@" in config.read_text(), config.read_text()
+
+
 def test_a_question_asked_while_the_user_types_waits_for_its_key(tmp_path, home):
     run, config = _asking(tmp_path, home, HELD + ADD + "; echo act=$?")
     go = _gate(run)
