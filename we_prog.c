@@ -2885,16 +2885,31 @@ static void e_args_plan_words(WpeStartPlan *plan, const char *args, int role)
 }
 
 /* The words of the user's Arguments, asked of the shell Run hands them to: it
-   prints each word between two marks and an end mark, past any redirection or
-   pipe of his text.  An existing file such a text names is left as it is. */
+   prints each word between two marks and an end mark.  They stand in the word
+   list of a "for", where the shell's own grammar takes words and nothing else:
+   a redirection, a pipe or a second command there is a syntax error, found
+   before anything runs.  A $(command) of his that writes a file does not
+   overwrite one. */
 #define E_ARGS_WORD_BEGIN '\001'
 #define E_ARGS_WORD_END   '\002'
 #define E_ARGS_ALL_SAID   '\003'
 #define E_ARGS_LINE_FMT \
  "set -C; exec 3>&1 >/dev/null\n" \
- "w() { if [ $# -gt 0 ]; then printf '\\001%%s\\002' \"$@\" >&3; fi; printf '\\003' >&3; }\n" \
- "w %s\n"
+ "for a in %s\n" \
+ "do printf '\\001%%s\\002' \"$a\" >&3\n" \
+ "done\n" \
+ "printf '\\003' >&3\n"
+/* Whether a piece of the text is words alone: read, never run (set -n). */
+#define E_ARGS_PARSE_FMT   "set -n\nfor a in %.*s\ndo :\ndone\n"
+#define E_ARGS_NOT_WORDS   "; | & ( ) or an open quote"
+#define E_ARGS_REDIRECTS   "<>"
+#define E_ARGS_OPERATOR    "<>&|"                  /* what an operator goes on with */
+#define E_ARGS_WORD_ENDS   " \t<>;&|)"             /* where a word may end */
+#define E_ARGS_BLANKS      " \t"
+#define E_ARGS_DIGITS      "0123456789"
+#define E_ARGS_CUT_FMT     "%s%s\"%.*s\""
 #define E_ARGS_SAID_MAX    (1024 * 1024)
+#define E_ARGS_PARSE_SAID_MAX 256           /* the verdict is the exit status */
 #define E_ARGS_DEADLINE_MS 5000L
 #define E_ARGS_NAME        "Arguments"
 #define E_ARGS_NO_MEMORY   "out of memory"
@@ -2910,8 +2925,10 @@ void e_args_words_free(e_args_words *words)
  for (i = 0; i < words->n; i++)
   free(words->word[i]);
  free(words->word);
+ free(words->redirected);
  words->word = NULL;
- words->n = 0;
+ words->redirected = NULL;
+ words->n = words->reads = words->writes = 0;
 }
 
 /**
@@ -2976,29 +2993,173 @@ static int e_args_words_read(const char *said, e_args_words *words, char *why, s
 }
 
 /**
+ * e_args_shell - Give the shell a script about the user's Arguments.
+ * @line: the script; @cwd: the program's folder, or NULL; @said, @size:
+ * receive what it printed; @status: receives how it ended.
+ * Return: 0 once it has ended, -1 when it did not.
+ */
+static int e_args_shell(const char *line, const char *cwd, char *said, size_t size,
+                        int *status)
+{
+ WpeStartPlan *plan = wpe_startplan_new(WPE_START_RUN, E_ARGS_NAME);
+ int rc = -1;
+
+ if (!plan)
+  return(-1);
+ wpe_startplan_set_cwd(plan, cwd ? cwd : E_RUN_HERE);
+ wpe_startplan_shell(plan, line, WPE_FROM_USER, NULL);
+ plan->honest = 1;
+ wpe_startplan_judge(plan);
+ if (wpe_startplan_capture(plan, said, size, E_ARGS_DEADLINE_MS, status,
+                           E_ARGS_NAME) == WPE_CAPTURE_ENDED)
+  rc = 0;
+ wpe_startplan_free(plan);
+ return(rc);
+}
+
+/**
+ * e_args_words_only - Are these bytes of the Arguments whole words to the
+ * shell, with no operator and nothing left open?  Nothing of them runs.
+ * Return: 1 yes, 0 no or the shell could not be asked.
+ */
+static int e_args_words_only(const char *text, size_t len, const char *cwd)
+{
+ size_t size = strlen(E_ARGS_PARSE_FMT) + len + 1;
+ char *line = malloc(size), said[E_ARGS_PARSE_SAID_MAX];
+ int status = 0, yes = 0;
+
+ if (line && wpe_fmt_whole(line, size, E_ARGS_PARSE_FMT, (int)len, text) == WPE_FMT_OK)
+  yes = e_args_shell(line, cwd, said, sizeof said, &status) == 0 && status == 0;
+ free(line);
+ return(yes);
+}
+
+/**
+ * e_args_operator_from - Where the redirection with its < or > at @at begins:
+ * at the number of the stream when digits make a word of their own there.
+ */
+static size_t e_args_operator_from(const char *text, size_t at)
+{
+ size_t from = at;
+
+ while (from > 0 && strchr(E_ARGS_DIGITS, text[from - 1]))
+  from--;
+ if (from > 0 && !strchr(E_ARGS_BLANKS, text[from - 1]))
+  return(at);
+ return(from);
+}
+
+/**
+ * e_args_target_end - Where the word behind a redirection's operator ends, as
+ * the shell reads it: quotes and a $(command) are part of it.
+ * @at: the operator's < or >.
+ * Return: the offset behind the word, or 0 when there is none.
+ */
+static size_t e_args_target_end(const char *text, size_t at, const char *cwd)
+{
+ size_t from = at + strspn(text + at, E_ARGS_OPERATOR), end;
+
+ from += strspn(text + from, E_ARGS_BLANKS);
+ if (!text[from] || text[from] == '#')
+  return(0);
+ for (end = from + 1; ; end++)
+ {
+  if ((!text[end] || strchr(E_ARGS_WORD_ENDS, text[end])) &&
+      e_args_words_only(text + from, end - from, cwd))
+   return(end);
+  if (!text[end])
+   return(0);
+ }
+}
+
+/**
+ * e_args_redirected_add - Name one redirection that is left out.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_args_redirected_add(e_args_words *words, const char *text, size_t len)
+{
+ const char *had = words->redirected ? words->redirected : "";
+ size_t size = strlen(had) + strlen(E_ARGS_CUT_FMT) + len + 1;
+ char *grown = malloc(size);
+
+ if (!grown || wpe_fmt_whole(grown, size, E_ARGS_CUT_FMT, had, *had ? " " : "",
+                             (int)len, text) != WPE_FMT_OK)
+ {
+  free(grown);
+  return(-1);
+ }
+ free(words->redirected);
+ words->redirected = grown;
+ return(0);
+}
+
+/**
+ * e_args_redirect_cut - Blank the first redirection of @text and name it.
+ *
+ * Which < or > is an operator the shell says: the one with nothing but whole
+ * words before it.  A quoted one, or one inside a $(command), has not.
+ * Return: 1 one was cut, 0 there is none to cut, -1 out of memory.
+ */
+static int e_args_redirect_cut(char *text, const char *cwd, e_args_words *words)
+{
+ size_t at, from, end;
+
+ for (at = strcspn(text, E_ARGS_REDIRECTS); text[at];
+      at += 1 + strcspn(text + at + 1, E_ARGS_REDIRECTS))
+ {
+  from = e_args_operator_from(text, at);
+  if (!e_args_words_only(text, from, cwd) || !(end = e_args_target_end(text, at, cwd)))
+   continue;
+  if (e_args_redirected_add(words, text + from, end - from))
+   return(-1);
+  if (text[at] == '<')
+   words->reads = 1;
+  else
+   words->writes = 1;
+  memset(text + from, ' ', end - from);
+  return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_args_words_alone - Leave @text with the words of the Arguments only.
+ * @words: receives the names of what was left out.
+ * Return: 0, or -1 with @why said.
+ */
+static int e_args_words_alone(char *text, const char *cwd, e_args_words *words,
+                              char *why, size_t n)
+{
+ int cut = 1;
+
+ while (cut > 0 && !e_args_words_only(text, strlen(text), cwd))
+  cut = e_args_redirect_cut(text, cwd, words);
+ if (cut > 0)
+  return(0);
+ (void)wpe_fmt_shown(why, n, "%s", cut ? E_ARGS_NO_MEMORY : E_ARGS_NOT_WORDS);
+ return(-1);
+}
+
+/**
  * e_args_words_of_user - The user's own Arguments, cut by the shell.
+ *
+ * No redirection of his is carried out, so no file of his is made or changed
+ * by a start that hands the program words.
  * Return: 0, or -1 with @why said.
  */
 static int e_args_words_of_user(const char *args, const char *cwd, e_args_words *words,
                                 char *why, size_t n)
 {
- WpeStartPlan *plan = wpe_startplan_new(WPE_START_RUN, E_ARGS_NAME);
  size_t size = strlen(E_ARGS_LINE_FMT) + strlen(args) + 1;
- char *line = malloc(size), *said = malloc(E_ARGS_SAID_MAX);
+ char *line = malloc(size), *said = malloc(E_ARGS_SAID_MAX), *text = strdup(args);
  int status = 0, rc = -1;
 
  (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_ANSWER);
- if (plan && line && said && wpe_fmt_whole(line, size, E_ARGS_LINE_FMT, args) == WPE_FMT_OK)
- {
-  wpe_startplan_set_cwd(plan, cwd ? cwd : E_RUN_HERE);
-  wpe_startplan_shell(plan, line, WPE_FROM_USER, NULL);
-  plan->honest = 1;
-  wpe_startplan_judge(plan);
-  if (wpe_startplan_capture(plan, said, E_ARGS_SAID_MAX, E_ARGS_DEADLINE_MS, &status,
-                            E_ARGS_NAME) == WPE_CAPTURE_ENDED)
-   rc = e_args_words_read(said, words, why, n);
- }
- wpe_startplan_free(plan);
+ if (line && said && text && e_args_words_alone(text, cwd, words, why, n) == 0 &&
+     wpe_fmt_whole(line, size, E_ARGS_LINE_FMT, text) == WPE_FMT_OK &&
+     e_args_shell(line, cwd, said, E_ARGS_SAID_MAX, &status) == 0)
+  rc = e_args_words_read(said, words, why, n);
+ free(text);
  free(line);
  free(said);
  return(rc);
@@ -3020,8 +3181,7 @@ int e_args_words_make(const char *args, int from, const char *cwd, e_args_words 
 {
  int rc;
 
- words->word = NULL;
- words->n = 0;
+ memset(words, 0, sizeof *words);
  if (from != WPE_FROM_FOLDER)
   rc = e_args_words_of_user(args, cwd, words, why, n);
  else if ((rc = e_args_words_of_folder(args, words)) != 0)

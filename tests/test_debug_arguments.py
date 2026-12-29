@@ -6,7 +6,7 @@ cut at their blanks.
 """
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, wait_screen
+from wpe_driver import WpeSession, pane_rows_drawn, wait_screen
 from test_startplan import Folder, _screen, _wait
 
 CTRL_G = "\x07"
@@ -88,6 +88,7 @@ class Program:
     def __init__(self, tmp_path, debugger):
         self.name, _tools, seed = PROGRAMS[debugger]
         self.env = ENV.get(debugger, {})
+        self.debugger = debugger
         self.folder = Folder(tmp_path)
         self.out = tmp_path / "words.out"
         self.seed = seed % self.out
@@ -96,10 +97,15 @@ class Program:
         if debugger == "dlv":
             (self.folder.ws / "go.mod").write_text("module t\n\ngo 1.21\n")
 
-    def session(self):
+    def session(self, **size):
         env = {"HOME": str(self.folder.home), "XWPE_UI_TRACE": str(self.folder.trace)}
         env.update(self.env)
-        return WpeSession(str(self.folder.ws), self.seed, filename=self.name, env_extra=env)
+        return WpeSession(str(self.folder.ws), self.seed, filename=self.name, env_extra=env,
+                          **size)
+
+    def label(self):
+        """The debugger's name as the editor says it."""
+        return {"rust": "gdb", "rust-lldb": "lldb-dap"}.get(self.debugger, self.debugger)
 
     def words(self):
         """What the program wrote, or None until it has written it whole."""
@@ -353,6 +359,90 @@ def test_the_users_redirection_reaches_the_program_under_gdb(tmp_path):
         got = p.run_on(s)
         screen = _screen(s)
     assert got == "[one two][a.txt][b.txt][in.txt]<given>", "%s\n%s" % (got, screen)
+
+
+HANDED_WORDS = [d for d in DEBUGGERS if not d.values[0].startswith("gdb")]
+# His text, the words that are left, what Messages says of the redirections.
+WRITES, READS = "the program writes to Messages", "the program reads what you type"
+REDIRECTED = "one > new.txt two", ["one", "two"], '"> new.txt"; ' + WRITES
+REDIRECTIONS = {
+    "append": ("one >> old.txt two", ["one", "two"], '">> old.txt"; ' + WRITES),
+    "errors-unblanked": ("one 2>old.txt two", ["one", "two"], '"2>old.txt"; ' + WRITES),
+    "errors": ("2> old.txt one 2>&1", ["one"], '"2> old.txt" "2>&1"; ' + WRITES),
+    "read": ("one <gone.txt two", ["one", "two"], '"<gone.txt"; ' + READS),
+    "both": ('one < old.txt > "new file.txt" two', ["one", "two"],
+             '"< old.txt" "> "new file.txt""; the program reads what you type '
+             'and writes to Messages'),
+    "command-as-name": ("one > $(echo x >> old.txt).txt two", ["one", "two"],
+                        '"> $(echo x >> old.txt).txt"; ' + WRITES),
+    "comment": ("one > new.txt # two > old.txt", ["one"], '"> new.txt"; ' + WRITES),
+    "quoted": ("one \">\" 'a<b' \\> $((2>1))", ["one", ">", "a<b", ">", "1"], None),
+}
+SAID = "does not carry out"
+WIDE = 160
+
+
+def _messages_text(s):
+    """What Messages shows, blanks aside."""
+    return "".join("".join(pane_rows_drawn(s, "Messages")).split())
+
+
+def _two_starts(tmp_path, debugger, case):
+    args, words, said = case
+    p = Program(tmp_path, debugger)
+    old = p.folder.ws / "old.txt"
+    old.write_text("kept\n")
+    p.folder.own_config("[Programming]\nArguments : %s\n" % args)
+    before = sorted(f.name for f in p.folder.ws.glob("*.txt"))
+    want = "".join("[%s]" % w for w in words)
+    with p.session(cols=WIDE) as s:       # Messages' line is read whole
+        for start in (1, 2):
+            got = p.run_on(s)
+            assert got == want, "start %d: %s\n%s" % (start, got, _screen(s))
+            s._drain(2.0)
+            p.out.unlink()
+            assert sorted(f.name for f in p.folder.ws.glob("*.txt")) == before
+            assert old.read_text() == "kept\n"
+            _said_once(s, p, said)
+
+
+def _said_once(s, p, said):
+    """This start's Messages name the redirections once, or nothing."""
+    text, screen = _messages_text(s), _screen(s)
+    if said is None:
+        assert SAID.replace(" ", "") not in text, screen
+        return
+    line = "Arguments: %s %s %s" % (p.label(), SAID, said)
+    assert text.count("".join(line.split())) == 1, "%s\n%s" % (line, screen)
+
+
+@pytest.mark.parametrize("debugger", HANDED_WORDS)
+def test_the_users_redirection_is_not_carried_out_and_is_said(tmp_path, debugger):
+    """No file is made or changed, at the first start or the second."""
+    _two_starts(tmp_path, debugger, REDIRECTED)
+
+
+@pytest.mark.parametrize("case", list(REDIRECTIONS))
+@pytest.mark.parametrize("debugger", [d for d in HANDED_WORDS if d.values[0] in ("pdb", "dlv")])
+def test_every_redirection_is_left_out(tmp_path, debugger, case):
+    _two_starts(tmp_path, debugger, REDIRECTIONS[case])
+
+
+@pytest.mark.parametrize("args", ["one; echo x > new.txt", "one | tee new.txt",
+                                  "one & touch new.txt", "one 'two > new.txt"],
+                         ids=["list", "pipe", "background", "open-quote"])
+@pytest.mark.parametrize("debugger", [d for d in HANDED_WORDS if d.values[0] == "pdb"])
+def test_more_than_words_starts_nothing_and_makes_nothing(tmp_path, debugger, args):
+    """The refusal is said before anything of the line has run."""
+    p = Program(tmp_path, debugger)
+    p.folder.own_config("[Programming]\nArguments : %s\n" % args)
+    with p.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_screen(s, "cannot be read (; | & ( )", tmo=START_WAIT), _screen(s)
+        s._drain(1.0)
+        screen = _screen(s)
+    assert p.words() is None, screen
+    assert not (p.folder.ws / "new.txt").exists(), screen
 
 
 PROJECT = "CMP=\tgcc\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\tt.c\nARGUMENTS=\tprj\n"
