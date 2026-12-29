@@ -15,6 +15,7 @@
 #include <sys/types.h>
 
 #include "we_ai_ownnames.h"
+#include "we_ai_path.h"
 #include "we_fmt.h"
 #include "we_gitscan.h"
 #include "we_gitwatch.h"
@@ -111,6 +112,24 @@ typedef struct {
  int old_fd1;        /* a hosted session: the .git folder held open, plus one; 0 when not held */
 } GwSnap;
 
+/* Files of the project that the user's git runs or reads (a hooks folder of core.hooksPath, an included file):
+   the places git named, and what each file of them was when the assistant's last turn ended. */
+#define GW_RUN_PLACES 256     /* places of the session the editor runs in */
+#define GW_RUN_FILES  600     /* files followed in all of them */
+#define GW_RUN_KEY    (WPE_RUNHASH_HEX + 1)   /* "x" or "-" (may be run or not), then the digest; "" for no file */
+
+typedef struct {
+ char *path;
+ char *end;                 /* where it really was at the last look, links followed; NULL when nothing was there */
+ WpeSeen seen;              /* the file at the last look that found it as he knows it */
+ WpeSeen after;             /* the file when the turn ended, while @owed */
+ int owed;                  /* the turn changed it, and its text of then is not read yet */
+ unsigned noted;            /* the turn after which it was last found there */
+ unsigned named;            /* the turn after which it was last named */
+ char was[GW_RUN_KEY];      /* as he knows it */
+ char pending[GW_RUN_KEY];  /* a difference one look has seen: the next one has to agree */
+} GwRunFile;
+
 /* How the index of a git folder was read at the start. */
 #define GW_INDEX_NONE    0   /* there was none */
 #define GW_INDEX_WALKED  1   /* the watch read it itself */
@@ -164,12 +183,25 @@ struct WpeGitWatch {
  GwAnchor anchors[GW_ANCHOR_MAX];  size_t nanchors;     /* [0] is the workspace */
  WpeGitSayFn say;
  void *say_data;
+ GwRunFile *run; size_t nrun;                 /* hosted: the files of the places git runs or reads */
+ unsigned run_done[GW_RUN_PLACES];            /* the turn after which each place's files were taken; 0 never */
+ WpeGitDirStack run_silent;                   /* the mounts that gave no answer since the last turn: not asked again */
+ size_t run_next;                             /* the place the next part of the look takes */
+ long long run_until;                         /* when this part of the look has to end; 0: it reads everything */
+ int run_reads;                               /* the files whose text this part has read */
+ int run_short_said;                          /* the user was told that not every file is followed */
+ WpeGitSayFn hear; void *hear_data;           /* who heard the last look, for a line said between two */
+ int said;                                    /* the lines said since the last look ended */
+ unsigned run_more;                           /* the changes that had no line of their own, not said yet */
+ int run_more_said;                           /* their number was said while the session went on */
+ WpeGitWatch *next_hosted;
 };
 
 /* What was set aside in place because the held folder is on another disk:
    kept for the session, so a later command cannot put it back unseen. */
 static GwId gw_session[GW_SESSION_MAX];
 static size_t gw_nsession;
+static WpeGitWatch *gw_hosted;           /* the watches of the hosted sessions that go on */
 static int gw_inplace_seq;
 
 /* ---- small helpers -------------------------------------------------------- */
@@ -186,8 +218,10 @@ static char gw_type_of(mode_t m)
 /** gw_tell - Say one line of the watch. */
 static void gw_tell(WpeGitWatch *w, const char *line)
 {
- if (w->say)
-  w->say(line, w->say_data);
+ if (!w->say)
+  return;
+ w->say(line, w->say_data);
+ w->said++;
 }
 
 /** gw_one_line - Show the control bytes of a name as "?": a line break in one would begin a line of its own. */
@@ -2840,6 +2874,8 @@ int wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n)
  size_t i;
 
  w->hosted = 1;
+ w->next_hosted = gw_hosted;
+ gw_hosted = w;
  for (i = 0; i < w->nsnaps; i++)
   if (gw_host_note(w, &w->snaps[i]) != 0)
    return -1;
@@ -3156,21 +3192,491 @@ static void gw_host_new_when_due(WpeGitWatch *w)
   w->scan_due_ms = gw_now_ms() + GW_SCAN_EVERY_MS;
 }
 
+/* ---- files of the project that the user's git runs or reads -------------------------------------------
+   A hooks folder or an included file can lie among the project's own files, which the command writes.  The
+   review shows what a turn changed; a program it left can change one later, and the user's git runs it then.
+   Each such change is named once.  Nothing is moved or put back: the user may be the one who wrote. */
+
+#define GW_RUN_PART_MS    10   /* how long one part of the look may keep the editor from the user's keys */
+#define GW_RUN_EXEC_BITS  0111
+#define GW_RUN_TEXT_MAX   (1024 * 1024)   /* a larger file is known by its size and times: reading it stops the keys */
+#define GW_RUN_ENTRIES    5000 /* names read in one hooks folder */
+#define GW_RUN_NOTE       0   /* a turn has ended: what the files are now is what he knows */
+#define GW_RUN_LOOK       1    /* a difference is named when a second look finds it too */
+#define GW_RUN_LAST       2    /* no other look follows: a difference is named now */
+
+typedef struct { char *path; int folder; } GwRunPlace;
+
+static GwRunPlace gw_run_places[GW_RUN_PLACES];
+static size_t gw_run_nplaces;
+static int gw_run_places_full;         /* git named more places than are kept */
+static unsigned gw_run_turn = 1;       /* one more after each turn */
+static int gw_turn_on;                 /* a turn is running: what changes is the review's to show */
+
+/** wpe_gitwatch_run_place - See we_gitwatch.h. */
+void wpe_gitwatch_run_place(const char *path, int folder)
+{
+ size_t i;
+
+ for (i = 0; i < gw_run_nplaces; i++)
+  if (gw_run_places[i].folder == folder && strcmp(gw_run_places[i].path, path) == 0)
+   return;
+ if (gw_run_nplaces >= GW_RUN_PLACES)
+  gw_run_places_full = 1;
+ else if ((gw_run_places[gw_run_nplaces].path = strdup(path)) != NULL)
+  gw_run_places[gw_run_nplaces++].folder = folder;
+}
+
+/** gw_below - The rest of @path below the folder @dir, or NULL when it does not lie below it. */
+static const char *gw_below(const char *path, const char *dir)
+{
+ size_t n = strlen(dir);
+
+ return n > 1 && strncmp(path, dir, n) == 0 && path[n] == '/' ? path + n + 1 : NULL;
+}
+
+/** gw_run_is_of_name - Is @rest, a name in a git folder, @name or below it? */
+static int gw_run_is_of_name(const char *rest, const char *name)
+{
+ size_t n = strlen(name);
+
+ return strncmp(rest, name, n) == 0 && (rest[n] == '\0' || rest[n] == '/');
+}
+
+/** gw_run_is_peeked - Is @path one the look at the git folders names already: their hooks and settings? */
+static int gw_run_is_peeked(const WpeGitWatch *w, const char *path)
+{
+ static const char *const looked_at[] = { "hooks", "config", GW_OWN_CONFIG, GW_WORKTREE_FOLDERS };
+ size_t i, k;
+
+ for (i = 0; i < w->mains.n; i++) {
+  const char *rest = gw_below(path, w->mains.v[i]);
+
+  for (k = 0; rest && k < sizeof looked_at / sizeof *looked_at; k++)
+   if (gw_run_is_of_name(rest, looked_at[k]))
+    return 1;
+ }
+ return 0;
+}
+
+/** gw_run_top - The folder the session may write that @path lies in, or NULL. */
+static const char *gw_run_top(const WpeGitWatch *w, const char *path)
+{
+ size_t i;
+
+ if (gw_below(path, w->root))
+  return w->root;
+ for (i = 0; i < w->places.n; i++)
+  if (gw_below(path, w->places.v[i]))
+   return w->places.v[i];
+ return NULL;
+}
+
+/**
+ * gw_run_mount_silent - Is @path a mount that does not answer (WpePathSilent; @data: the watch)?
+ * One that gave no answer is not asked again before the next turn has ended, so the user waits for it once.
+ */
+static int gw_run_mount_silent(void *data, const char *path)
+{
+ WpeGitWatch *w = data;
+
+ if (strcmp(path, w->root) == 0 || gw_below(w->root, path))
+  return 0;
+ if (gw_stack_has(&w->run_silent, path))
+  return 1;
+ if (!wpe_read_mount_silent(path))
+  return 0;
+ (void)wpe_git_dirs_push(&w->run_silent, path);
+ return 1;
+}
+
+/**
+ * gw_run_see - Look at the file @spot names, whose folder has its links followed already.
+ * @end: receives where it really is, "" when no file is there; @seen: the look at it.
+ * Return: 0, or -1 when a mount on the way does not answer and nothing is known.
+ */
+static int gw_run_see(WpeGitWatch *w, const char *spot, char end[WPE_PATH_SIZE], WpeSeen *seen)
+{
+ int way;
+
+ end[0] = '\0';
+ wpe_seen_forget(seen);
+ if (gw_run_mount_silent(w, spot))
+  return -1;
+ if (wpe_seen_look_name(spot, 0, seen) != 0 || wpe_path_copy(end, WPE_PATH_SIZE, spot) != 0) {
+  wpe_seen_forget(seen);
+  return 0;
+ }
+ if (S_ISLNK(wpe_seen_kind(seen))) {
+  way = wpe_path_resolve_asking(spot, end, WPE_PATH_SIZE, gw_run_mount_silent, w);
+  if (way == WPE_PATH_SILENT)
+   return -1;
+  if (way != WPE_PATH_RESOLVED || wpe_seen_look_name(end, 0, seen) != 0)
+   wpe_seen_forget(seen);
+ }
+ if (!wpe_seen_known(seen) || !S_ISREG(wpe_seen_kind(seen))) {
+  wpe_seen_forget(seen);
+  end[0] = '\0';
+ }
+ return 0;
+}
+
+/** gw_run_same - Are two looks the same file with the same size and times, or both no file? */
+static int gw_run_same(const WpeSeen *a, const WpeSeen *b)
+{
+ return wpe_seen_fold(0, a) == wpe_seen_fold(0, b);
+}
+
+/** gw_run_key - What the file at @end, looked at as @seen, is to git: whether it can be run, and its text. */
+static void gw_run_key(const char *end, const WpeSeen *seen, char key[GW_RUN_KEY])
+{
+ WpeRunHashes h;
+ char bit;
+
+ key[0] = '\0';
+ if (!end[0])
+  return;
+ bit = (wpe_seen_mode(seen) & GW_RUN_EXEC_BITS) ? 'x' : '-';
+ wpe_fmt_shown(key, GW_RUN_KEY, "%c as %lx", bit, wpe_seen_fold(0, seen));
+ if (wpe_seen_size(seen) > GW_RUN_TEXT_MAX)
+  return;
+ wpe_runhash_init(&h);
+ if (wpe_runhash_note(&h, end, WPE_RUNHASH_MARKED) == 0 && h.n == 1 && h.v[0].state == WPE_RUNHASH_FILE)
+  wpe_fmt_shown(key, GW_RUN_KEY, "%c%s", bit, h.v[0].hex);
+ wpe_runhash_free(&h);
+}
+
+/** gw_run_may_read - Is there time in this part of the look to read one more text?  Each part reads one at least. */
+static int gw_run_may_read(WpeGitWatch *w)
+{
+ return w->run_reads++ == 0 || !w->run_until || gw_now_ms() < w->run_until;
+}
+
+/**
+ * gw_run_take - Take the text at @end for what the user knows, when the file is still the one looked at as @seen.
+ * When somebody wrote it meanwhile nothing is taken, and the looks then find the change.
+ */
+static void gw_run_take(GwRunFile *f, const char *end, const WpeSeen *seen)
+{
+ char key[GW_RUN_KEY];
+ WpeSeen now;
+
+ gw_run_key(end, seen, key);
+ if (end[0] && (wpe_seen_look_name(end, 0, &now) != 0 || !gw_run_same(&now, seen)))
+  return;
+ memcpy(f->was, key, sizeof key);
+ f->seen = *seen;
+ f->pending[0] = '\0';
+ f->owed = 0;
+}
+
+/** gw_run_say_short - Say once that a later change of some files is not named. */
+static void gw_run_say_short(WpeGitWatch *w)
+{
+ if (w->run_short_said || !w->say)
+  return;
+ w->run_short_said = 1;
+ gw_tell(w, "[AI] the hooks folders and settings of your git here hold more files than the editor follows: a change "
+            "of the others after the assistant's turn is not named.");
+}
+
+/** gw_run_file - The record of the file at @path, a new one that says "no file" when there is none; or NULL. */
+static GwRunFile *gw_run_file(WpeGitWatch *w, const char *path)
+{
+ GwRunFile *more;
+ size_t i;
+
+ for (i = 0; i < w->nrun; i++)
+  if (strcmp(w->run[i].path, path) == 0)
+   return &w->run[i];
+ if (w->nrun >= GW_RUN_FILES) {
+  gw_run_say_short(w);
+  return NULL;
+ }
+ more = realloc(w->run, (w->nrun + 1) * sizeof *more);
+ if (!more)
+  return NULL;
+ w->run = more;
+ memset(&more[w->nrun], 0, sizeof *more);
+ more[w->nrun].path = strdup(path);
+ return more[w->nrun].path ? &more[w->nrun++] : NULL;
+}
+
+/** gw_run_is_named - Was this very text of the file of @f named already, under another name that leads to it? */
+static int gw_run_is_named(const WpeGitWatch *w, const GwRunFile *f)
+{
+ size_t i;
+
+ for (i = 0; f->end && i < w->nrun; i++) {
+  const GwRunFile *o = &w->run[i];
+
+  if (o != f && o->end && o->named == gw_run_turn && strcmp(o->end, f->end) == 0 && strcmp(o->was, f->was) == 0)
+   return 1;
+ }
+ return 0;
+}
+
+/** gw_run_name - Say that the file of @f is not what it was, or count it when no more lines may be said. */
+static void gw_run_name(WpeGitWatch *w, GwRunFile *f)
+{
+ int last;
+
+ if (gw_run_is_named(w, f))
+  return;
+ f->named = gw_run_turn;
+ if (!gw_host_may_tell(w, f->path, &last)) {
+  w->run_more += w->told.n >= GW_ALL_LINES;
+  return;
+ }
+ gw_tellf(w, "[AI] %s was added or changed after the assistant's turn, by you or by the command, and your git runs "
+             "or reads it. Look at it before you run git there.%s", f->path, last ? GW_MORE_LINES : "");
+}
+
+/**
+ * gw_run_note - A turn has ended with the file of @f as @seen: what it is now is what the user knows.
+ * Only the look is taken, so that no file changed after the turn is taken for one of the turn while others are
+ * read; the text is read by the looks that follow.
+ */
+static void gw_run_note(GwRunFile *f, const WpeSeen *seen)
+{
+ f->pending[0] = '\0';
+ f->owed = 0;
+ if (!wpe_seen_known(seen)) {
+  f->was[0] = '\0';
+  f->seen = *seen;
+ } else if (!f->was[0] || !gw_run_same(seen, &f->seen)) {
+  f->after = *seen;
+  f->owed = 1;
+ }
+}
+
+/**
+ * gw_run_compare - Name the file of @f, now @seen at @end, when two looks find the same difference, or when @how
+ * says that no other look follows.  A file that is gone, and one written anew with the same text, make no line.
+ */
+static void gw_run_compare(WpeGitWatch *w, GwRunFile *f, const char *end, const WpeSeen *seen, int how)
+{
+ char key[GW_RUN_KEY];
+
+ if (f->owed && gw_run_same(seen, &f->after)) {
+  if (how != GW_RUN_LAST && gw_run_may_read(w))
+   gw_run_take(f, end, seen);
+  return;
+ }
+ if ((!f->owed && !f->pending[0] && gw_run_same(seen, &f->seen)) || !gw_run_may_read(w))
+  return;
+ f->owed = 0;                                 /* it changed after the turn, before its text was read */
+ gw_run_key(end, seen, key);
+ if (!key[0] || strcmp(key, f->was) == 0) {
+  f->seen = *seen;
+  f->pending[0] = '\0';
+  return;
+ }
+ if (how != GW_RUN_LAST && strcmp(key, f->pending) != 0) {
+  memcpy(f->pending, key, sizeof key);
+  return;
+ }
+ f->seen = *seen;
+ memcpy(f->was, key, sizeof key);
+ f->pending[0] = '\0';
+ gw_run_name(w, f);
+}
+
+/** gw_run_end_keep - Remember where the file of @f really is ("" for nowhere). */
+static void gw_run_end_keep(GwRunFile *f, const char *end)
+{
+ if (f->end && strcmp(f->end, end) == 0)
+  return;
+ free(f->end);
+ f->end = end[0] ? strdup(end) : NULL;
+}
+
+/** gw_run_one - Look at one file of a place: @path its name, @spot the same with the links of its folder followed. */
+static void gw_run_one(WpeGitWatch *w, const char *path, const char *spot, int how)
+{
+ char end[WPE_PATH_SIZE];
+ WpeSeen seen;
+ GwRunFile *f;
+
+ if (!(f = gw_run_file(w, path)) || gw_run_see(w, spot, end, &seen) != 0)
+  return;
+ gw_run_end_keep(f, end);
+ f->noted = gw_run_turn;
+ if (how == GW_RUN_NOTE)
+  gw_run_note(f, &seen);
+ else
+  gw_run_compare(w, f, end, &seen, how);
+}
+
+/** gw_run_is_in - Is the file @path one directly in the folder @dir? */
+static int gw_run_is_in(const char *path, const char *dir)
+{
+ const char *rest = gw_below(path, dir);
+
+ return rest && !strchr(rest, '/');
+}
+
+/** gw_run_is_no_hook - Is @name one git runs nothing from: the folder itself, a sample, a copy of the editor's own? */
+static int gw_run_is_no_hook(const char *name)
+{
+ static const char *const ends[] = { ".sample", ".ASV", ".ESV" };
+ size_t i, len = strlen(name);
+
+ if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+  return 1;
+ for (i = 0; i < sizeof ends / sizeof *ends; i++) {
+  size_t end = strlen(ends[i]);
+
+  if (len > end && strcmp(name + len - end, ends[i]) == 0)
+   return 1;
+ }
+ return 0;
+}
+
+/** gw_run_forget_gone - One of @dir that was not there when the turn ended is new when it comes back. */
+static void gw_run_forget_gone(WpeGitWatch *w, const char *dir)
+{
+ WpeSeen none;
+ size_t i;
+
+ wpe_seen_forget(&none);
+ for (i = 0; i < w->nrun; i++)
+  if (w->run[i].noted != gw_run_turn && gw_run_is_in(w->run[i].path, dir))
+   gw_run_note(&w->run[i], &none);
+}
+
+/** gw_run_folder - Look at the files directly in a folder git runs hooks from; @real: it, its links followed. */
+static void gw_run_folder(WpeGitWatch *w, const char *dir, const char *real, int how)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("a hooks folder");
+ WpeReadOutcome outcome;
+ char one[WPE_PATH_SIZE], spot[WPE_PATH_SIZE];
+ struct dirent *e;
+ int left = GW_RUN_ENTRIES;
+ DIR *d = wpe_read_folder(real, &ask, &outcome);
+
+ while (d && left-- > 0 && (e = readdir(d)) != NULL)
+  if (!gw_run_is_no_hook(e->d_name) && wpe_path_join(one, sizeof one, dir, e->d_name) == 0 &&
+      wpe_path_join(spot, sizeof spot, real, e->d_name) == 0)
+   gw_run_one(w, one, spot, how);
+ if (d)
+  closedir(d);
+ if (how == GW_RUN_NOTE)
+  gw_run_forget_gone(w, dir);
+}
+
+/** gw_run_place - Look at the place @i, its links followed first, when the session may write it. */
+static void gw_run_place(WpeGitWatch *w, size_t i, int how)
+{
+ const char *path = gw_run_places[i].path;
+ char real[WPE_PATH_SIZE];
+
+ if (!gw_run_top(w, path) || gw_run_is_peeked(w, path))
+  return;
+ if (w->run_done[i] != gw_run_turn)
+  how = GW_RUN_NOTE;
+ w->run_done[i] = gw_run_turn;
+ if (wpe_path_resolve_asking(path, real, sizeof real, gw_run_mount_silent, w) != WPE_PATH_RESOLVED)
+  return;
+ if (gw_run_places[i].folder)
+  gw_run_folder(w, path, real, how);
+ else
+  gw_run_one(w, path, real, how);
+}
+
+/**
+ * gw_run_say_more - Say how many changes had no line of their own: once when a look finds no other change to read,
+ * and again when @how says that no other look follows.
+ */
+static void gw_run_say_more(WpeGitWatch *w, int how)
+{
+ if (!w->run_more || !w->say || (how != GW_RUN_LAST && (w->run_reads || w->run_more_said)))
+  return;
+ gw_tellf(w, "[AI] %u more changes of files your git runs or reads were not named.", w->run_more);
+ w->run_more = 0;
+ w->run_more_said = 1;
+}
+
+/** gw_run_look - Go on with the places for @ms milliseconds (0: every one of them). */
+static void gw_run_look(WpeGitWatch *w, long ms, int how)
+{
+ size_t n;
+
+ w->run_until = ms ? gw_now_ms() + ms : 0;
+ w->run_reads = 0;
+ for (n = 0; !gw_turn_on && n < gw_run_nplaces && (!ms || gw_now_ms() < w->run_until); n++) {
+  size_t i = w->run_next % gw_run_nplaces;
+
+  w->run_next = i + 1;
+  gw_run_place(w, i, how);
+ }
+ if (gw_run_places_full)
+  gw_run_say_short(w);
+ gw_run_say_more(w, how);
+}
+
+/** wpe_gitwatch_turn - See we_gitwatch.h. */
+void wpe_gitwatch_turn(int running)
+{
+ WpeGitWatch *w;
+
+ if (running == gw_turn_on)
+  return;
+ if (running) {               /* what one look saw just before the turn is not left to the turn */
+  for (w = gw_hosted; w; w = w->next_hosted) {
+   w->say = w->hear;
+   w->say_data = w->hear_data;
+   if (w->say)
+    gw_run_look(w, 0, GW_RUN_LAST);
+   w->say = NULL;
+  }
+  gw_turn_on = 1;
+  return;
+ }
+ gw_turn_on = 0;
+ gw_run_turn++;
+ for (w = gw_hosted; w; w = w->next_hosted) {
+  wpe_git_dirs_free(&w->run_silent);
+  w->run_next = 0;
+  gw_run_look(w, 0, GW_RUN_NOTE);
+ }
+}
+
+/** wpe_gitwatch_own_write - See we_gitwatch.h. */
+void wpe_gitwatch_own_write(const char *path, const WpeSeen *written)
+{
+ WpeGitWatch *w;
+ size_t i;
+
+ for (w = gw_hosted; w; w = w->next_hosted) {
+  for (i = 0; i < gw_run_nplaces; i++)          /* a file he made in a hooks folder has no record yet */
+   if (gw_run_places[i].folder && gw_run_is_in(path, gw_run_places[i].path))
+    (void)gw_run_file(w, path);
+  for (i = 0; i < w->nrun; i++) {
+   GwRunFile *f = &w->run[i];
+
+   if (strcmp(f->path, path) == 0 || (f->end && strcmp(f->end, path) == 0))
+    gw_run_take(f, path, written);
+  }
+ }
+}
+
 /** wpe_gitwatch_peek - See we_gitwatch.h. */
 int wpe_gitwatch_peek(WpeGitWatch *w, WpeGitSayFn say, void *data)
 {
- size_t before, after;
+ int said;
 
  if (!w->hosted || !gw_anchor_ok(w, 0))
   return 0;
- before = (size_t)w->nheld + w->told.n + w->stuck.n + (size_t)w->short_said;
- w->say = say;
- w->say_data = data;
+ w->say = w->hear = say;
+ w->say_data = w->hear_data = data;
  gw_host_sweep(w, 0);
  gw_host_new_when_due(w);
+ gw_run_look(w, GW_RUN_PART_MS, GW_RUN_LOOK);
  w->say = NULL;
- after = (size_t)w->nheld + w->told.n + w->stuck.n + (size_t)w->short_said;
- return (int)(after - before);
+ said = w->said;
+ w->said = 0;
+ return said;
 }
 
 /** gw_host_inner - Name a .git made inside a git folder: git run there takes it, and the scan does not look. */
@@ -3195,6 +3701,7 @@ static void gw_host_end(WpeGitWatch *w)
  gw_host_sweep(w, 1);
  gw_host_new(w);
  gw_host_inner(w);
+ gw_run_look(w, 0, GW_RUN_LAST);
  gw_made_others(w, &others);
  for (i = 0; i < w->made.n; i++)
   if (!gw_stack_has(&others, w->made.v[i]))
@@ -3258,12 +3765,24 @@ static void gw_dir_free(GwDir *d)
 /** wpe_gitwatch_free - See we_gitwatch.h. */
 void wpe_gitwatch_free(WpeGitWatch *w)
 {
+ WpeGitWatch **at;
  size_t i;
 
  if (!w)
   return;
  if (w->began)
   gw_running--;
+ for (at = &gw_hosted; *at; at = &(*at)->next_hosted)
+  if (*at == w) {
+   *at = w->next_hosted;
+   break;
+  }
+ for (i = 0; i < w->nrun; i++) {
+  free(w->run[i].path);
+  free(w->run[i].end);
+ }
+ free(w->run);
+ wpe_git_dirs_free(&w->run_silent);
  for (i = 0; i < w->ndirs; i++)
   gw_dir_free(&w->dirs[i]);
  free(w->dirs);

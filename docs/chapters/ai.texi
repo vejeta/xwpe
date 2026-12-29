@@ -2425,8 +2425,11 @@ while the session goes on and at its end, since no @command{git} of yours makes
 one.  A @file{.git} folder that became a file or a link is set aside only when
 the old folder was deleted; otherwise it is kept and said.  A repository that
 was not there at the start and whose hooks or settings could run a program is
-named in the pane and kept.  What a quit or a kill left unsaid, the next editor
-says.
+named in the pane and kept.  While the session goes on, a project file your git
+runs or reads (a hook in the folder @code{core.hooksPath} names, an included
+config) that changes after a turn has ended is named in the pane too, whoever
+changed it, and stays as it is.  What a quit or a kill left unsaid, the next
+editor says.
 
 Two limits.  The read-only hold is on the file or folder that was there at the
 start: when your own @command{git} replaces one during the session

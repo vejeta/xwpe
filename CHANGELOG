@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A program the assistant left running could change a hook in a folder like
+  .husky, or a config file your git includes, after you had seen its review,
+  and nothing told you before your next commit ran it.  The pane names it now.
 * A file the assistant changed and you then saved yourself was missing from the
   review, and r said that all changes were reverted.  It is now listed as saved
   by you, r leaves it, and the last line says how many you saved.

@@ -31,6 +31,10 @@
 /* wpe_path_resolve results. */
 #define WPE_PATH_RESOLVED     0
 #define WPE_PATH_UNRESOLVABLE (-1)   /* a loop, too long, or not absolute */
+#define WPE_PATH_SILENT       (-2)   /* it leads through a mount that does not answer (wpe_path_resolve_asking) */
+
+/* Is @path a mount that does not answer?  Nonzero: the walk touches nothing there. */
+typedef int (*WpePathSilent)(void *data, const char *path);
 
 /* What a tool does with a path: the scope is the same for both, but only a
    read can be widened by a grant. */
@@ -62,6 +66,7 @@
 #define WPE_SCAN_ALL_LEVELS (-1)
 
 int wpe_path_resolve(const char *path, char *out, size_t sz);
+int wpe_path_resolve_asking(const char *path, char *out, size_t sz, WpePathSilent silent, void *data);
 int wpe_scope_classify(const char *root, const char *const *grants, int ngrants,
                        const char *path, int access, char *real, size_t sz);
 int wpe_path_lands_outside(const char *root, const char *path, char *real, size_t sz);
