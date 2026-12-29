@@ -563,6 +563,30 @@ def test_a68g_f7_into_a_file_it_reads_shows_that_file(tmp_path):
 
 
 @needs("a68g")
+@pytest.mark.parametrize("key", ["f8", "finish"])
+def test_a68g_a_step_passes_the_same_line_inside_the_call(tmp_path, key):
+    """main.a68:4 is marked, and util.a68:4 is not: F8 on the call in
+    main.a68:4 passes it, and Finish from util.a68:3 too.  Both end on
+    main.a68:5."""
+    with _a68_session(tmp_path) as w:
+        if key == "finish":
+            _down(w, BREAK_LINE - 1)
+            w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_W, delay=0.8)
+        _down(w, 3)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        _marks(w, A68_CALL, START_S)
+        if key == "finish":
+            w.key(CTRL_G, "r", delay=1.0)
+            _marks(w, "INT r := n * 2", STEP_S, "PROC twice")
+            w.key(CTRL_G, "f", delay=0.5)
+        else:
+            w.key(F8, delay=0.5)
+        _marks(w, "b is", STEP_S)
+
+
+@needs("a68g")
 def test_a68g_go_to_cursor_passes_the_same_line_of_the_program(tmp_path):
     """At the stop in main.a68:3, Go to cursor on main.a68:5 passes
     util.a68:5, which runs before it."""

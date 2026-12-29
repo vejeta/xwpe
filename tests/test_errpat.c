@@ -105,10 +105,12 @@ typedef struct
 
 #define PC_TEXT "${?0:e}${?0:w}${?0:s}*:*:* * ${FILE}:\n\n* ${LINE}  ${CMPTEXT}\n*-------${COLUMN=PREVIOUS?^+14}\n[EWew] * line*"
 
+#define A68G_TEXT "${?*:: warning: }${LINE} *\n *\na68g: [a-z]*\na68g: ${FILE}: *"
+
 static const Builtin builtins[] = {
   {"gnu_intstr", "${?*:warning:}${FILE}:${LINE}:${COLUMN}:*", 1, 1, 1},
   {"cc_intstr", "${?*:warning:}\"${FILE}\", line ${LINE}:* at or near * \"${COLUMN=AFTER}\"", 1, 1, 1},
-  {"A68G_INTSTR", "${LINE} *", 1, 0, 0},
+  {"A68G_INTSTR", A68G_TEXT, 4, 1, 1},
   {"fpc", "${?*:Warning:}${FILE}(${LINE},${COLUMN})*", 1, 1, 1},
   {"javac/scalac", "${?*:warning:}${FILE}:${LINE}:*", 1, 1, 1},
   {"python", "*${FILE}, line ${LINE}", 1, 0, 1},
@@ -873,8 +875,26 @@ static const Golden golden[] = {
    {{"t.cob", 3, 0, 1, 1, 0, 0, NULL}}},
   {"rust", "*--> ${FILE}:${LINE}:${COLUMN}*", {" --> t.rs:2:5"}, 1, NULL, 0, 0, 0, 1,
    {{"t.rs", 2, 0, 0, 1, 0, 0, NULL}}},
-  {"a68g takes the source", "${LINE} *", {"12 x := y"}, 1, "t.a68", 0, 0, 0, 1,
+  {"one row takes the source", "${LINE} *", {"12 x := y"}, 1, "t.a68", 0, 0, 0, 1,
    {{"t.a68", 12, 0, 0, 1, 0, 0, NULL}}},
+  {"a68g error", A68G_TEXT,
+   {"4   x := y;", "         1 ", "a68g: error: 1: tag \"y\" has not"}, 3, "t.a68", 0, 0, 2, 1,
+   {{"t.a68", 4, 0, 0, 1, 0, 2, NULL}}},
+  {"a68g warning", A68G_TEXT,
+   {"2   INT u = 3;", "        1 ", "a68g: warning: 1: tag \"u\" is not"}, 3, "t.a68", 0, 0, 2, 1,
+   {{"t.a68", 2, 0, 1, 0, 0, 2, NULL}}},
+  {"a68g syntax error", A68G_TEXT,
+   {"3   x := (1;", "         1 ", "a68g: syntax error: 1: encountered"}, 3, "t.a68", 0, 0, 2, 1,
+   {{"t.a68", 3, 0, 0, 1, 0, 2, NULL}}},
+  {"a68g warning and error of one line", A68G_TEXT,
+   {"2   INT u = y;", "        1  2", "a68g: warning: 1: tag \"u\"", "a68g: error: 2: tag \"y\""},
+   4, "t.a68", 0, 0, 3, 2,
+   {{"t.a68", 2, 0, 1, 0, 0, 2, NULL}, {"t.a68", 2, 0, 0, 1, 0, 3, NULL}}},
+  {"a68g names the file it reads", A68G_TEXT,
+   {"3   INT u = 3;", "        1 ", "a68g: /w/sub.a68: warning: 1: tag \"u\""}, 3, "t.a68", 0, 0, 2, 1,
+   {{"/w/sub.a68", 3, 0, 1, 0, 0, 2, NULL}}},
+  {"a68g's numbered line alone is no message", A68G_TEXT,
+   {"3 apples", "and pears", "for sale"}, 3, "t.a68", 0, 0, 0, 0, {{0}}},
   {"pc two entries", PC_TEXT,
    {"e a:b:c d t.p:", "x 12  CMP", "zz-------^", "E foo line 12"}, 4, NULL, 0, 0, 3, 2,
    {{"t.p", 12, 8, 0, 1, 0, 2, "PCMP\n"}, {"t.p", 12, 2, 0, 1, 0, 3, "PCMP\n"}}},
