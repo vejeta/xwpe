@@ -17,12 +17,14 @@ from test_project_hold import (KEY_ADD, THIS_PROJECT, _add_member, _open_project
                                _wait_member_written)
 from test_project_objects import (ASKS, BUILD_WAIT, ENDED, F9, INCLUDES, KINDS, LIB, UP_TO_DATE,
                                   Project, _main, _one, _wait_for)
+from wpe_driver import WpeSession
 
 pytestmark = needs("gcc")
 
 ALT_P = "\033p"
 ALT_W = "\033w"
 ALT_N = "\033n"
+ALT_1 = "\0331"
 LONG_AGO = 1000000000           # a date before anything a row builds
 
 
@@ -148,6 +150,21 @@ def test_two_names_typed_as_one_are_two_files_unless_one_has_that_name(tmp_path,
 
 
 # @scenario SC-compile-50
+def test_a_name_typed_behind_one_the_project_has_is_added(tmp_path):
+    p = Project(tmp_path, {"a.c": _main("one"), "b.c": _one("one", 1)}, "a.c")
+    with p.folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as s:
+        _add_item_box(s, ALT_P, "a")
+        s.key(ALT_N, "a.c b.c", "\r", delay=0.6)
+        _wait_for(s, re.compile("already in project"), BUILD_WAIT)
+        s.key("\r", delay=0.6)
+        _wait_for(s, re.compile("Added to project"), BUILD_WAIT)
+        s.key("\r", delay=0.6)
+        _wait_member_written(s, p.ws / "demo.prj", "b.c")
+    assert "FILES=\ta.c b.c " in (p.ws / "demo.prj").read_text()
+    assert p.returns() == 1
+
+
+# @scenario SC-compile-50
 def test_the_variables_of_an_option_stay_when_the_project_is_written(tmp_path):
     """Add Item wrote what they stood for, so a later change of them was lost."""
     lines = ["CMPFLAGS=\t-g $(INCLUDES)", "LDFLAGS=\t$(LIBS)", "LIBNAME=\t$(NAME).a"]
@@ -224,6 +241,45 @@ def test_a_header_that_got_another_name_is_an_error_until_the_source_says_so(tmp
     p.write("b.c", INCLUDES.replace("h.h", "k.h"))
     assert p.returns() == 1
     _nothing_to_build(p)
+
+
+# A compiler that writes h.h while it compiles a.c, once, as a generator does.
+CC_THAT_WRITES_A_HEADER = ("#!/bin/sh\ncase \"$*\" in *\"-c a.c\"*) [ -s other ] && cp other h.h && "
+                           ": > other;; esac\nexec gcc \"$@\"\n")
+
+
+# @scenario SC-compile-51
+def test_a_header_a_step_of_the_build_writes_is_compiled_in_that_build(tmp_path):
+    """b.c was looked at with a.c, before the step; its object was current then."""
+    p = Project(tmp_path, {"a.c": "#include \"h.h\"\n" + _main("one"), "b.c": INCLUDES,
+                           "h.h": "#define H 1\n", "cc": CC_THAT_WRITES_A_HEADER}, "a.c b.c")
+    (p.ws / "cc").chmod(0o755)
+    project = p.ws / "demo.prj"
+    project.write_text(project.read_text().replace("CMP=\tgcc", "CMP=\t./cc"))
+    assert p.returns() == 1
+    p.write("a.c", (p.ws / "a.c").read_text() + "/* again */\n")
+    p.write("other", "#define H 3\n")
+    assert p.returns() == 3
+    assert (p.ws / "other").read_text() == ""
+
+
+# @scenario SC-compile-51
+def test_a_header_that_is_another_name_of_an_edited_source_is_compiled(tmp_path):
+    """gen.h leads to b.c, which is saved after a.c was looked at."""
+    main = ("#include \"gen.h\"\n#ifdef TWO\nint main(void) { return 2; }\n#else\n"
+            "int main(void) { return 1; }\n#endif\n")
+    p = Project(tmp_path, {"a.c": main, "b.c": "enum { B };\n"}, "a.c b.c")
+    os.symlink("b.c", str(p.ws / "gen.h"))
+    assert p.returns() == 1
+    env = {"HOME": str(p.folder.home), "LC_ALL": "C.UTF-8"}
+    with WpeSession(str(p.ws), "int t;\n", filename="t.c", args=("b.c",), env_extra=env) as s:
+        s.key(ALT_1, delay=0.6)
+        s.key("#define TWO", "\r", delay=0.4)
+        s.key(F9, delay=1.0)
+        _wait_for(s, ENDED, BUILD_WAIT)
+        s._drain(0.5)
+    assert (p.ws / "b.c").read_text().startswith("#define TWO\n")
+    assert _returns(p.ws / "demo") == 2
 
 
 # @scenario SC-compile-51

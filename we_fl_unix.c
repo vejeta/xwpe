@@ -1440,7 +1440,7 @@ int e_prj_add_file_unique(FLWND *fw, char *ftmp, FENSTER *f)
     {
       e_error("File already in project", 0, f->fb);
       FREE(ftmp);
-      return -1;
+      return 1;
     }
   }
   row = wpe_listsel_insert(fw->df, fw->nf, ftmp);
@@ -1473,7 +1473,8 @@ int e_prj_add_file_unique(FLWND *fw, char *ftmp, FENSTER *f)
  * @fw: the project's list; @named: the text, freed here; @f: the manager.
  *
  * What the user gets: "b.c c.c" typed there adds both, unless one file has
- * that whole name.
+ * that whole name.  One that is in the project already is said, and the ones
+ * behind it are added.
  */
 static void e_prj_add_named(FLWND *fw, char *named, FENSTER *f)
 {
@@ -1483,7 +1484,7 @@ static void e_prj_add_named(FLWND *fw, char *named, FENSTER *f)
 
   FREE(named);
   for (k = 0; files && k < files->anz; k++)
-    if ((one = WpeStrdup(files->name[k])) == NULL || e_prj_add_file_unique(fw, one, f))
+    if ((one = WpeStrdup(files->name[k])) == NULL || e_prj_add_file_unique(fw, one, f) < 0)
       break;
   if (files)
     freedf(files);

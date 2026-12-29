@@ -395,6 +395,11 @@ Bugs fixed in 1.6.x:
   A header is read once for the whole project, so F9 in a project of thousands
   of files with nothing to build answers at once, and a header on a network
   folder that does not answer no longer stops the editor.
+  A header counts also when its folder is given to -I and to -isystem, where the
+  compiler takes the later place, and when it is a link to a source of the
+  project that F9 saves.
+* "a.c b.c" typed in Add Item added nothing when a.c was in the project
+  already.  Now b.c is added.
 * A project could not hold a name with a blank: "my file.c" was two files, and
   a project "my app.prj" built "my".  The blank is written "\ " in the project
   file, by the project window too; EXENAME and LIBNAME need no "\".

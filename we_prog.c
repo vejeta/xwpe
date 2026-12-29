@@ -12067,9 +12067,20 @@ static int e_prj_object_current(int k)
  return(!unread && e_build_object_current(g_prj.ofile, mark, &g_prj.obuf));
 }
 
+/** e_prj_headers_forget - A file is written, a step runs or the user has the keys: a header may change. */
+static void e_prj_headers_forget(void)
+{
+#ifdef CHECKHEADER
+ wpe_headers_forget(&g_prj_headers);
+#endif
+}
+
 /**
  * e_prj_save_file - Save the window of project file @k when it has edits,
  * so the compile sees what the user typed.
+ *
+ * A header may be another name of the file, and the save may have asked and
+ * waited for the answer: what was read of the headers is read again.
  * Return: 0 when a window could not be saved (the status row said why), else 1.
  */
 static int e_prj_save_file(int k)
@@ -12078,9 +12089,13 @@ static int e_prj_save_file(int k)
  int j;
 
  for (j = cn->mxedt; j > 0; j--)
-  if (cn->f[j]->save && e_build_window_holds(cn->f[j], g_prj.df->name[k]) &&
-      !e_build_saved(cn->f[j]))
+ {
+  if (!cn->f[j]->save || !e_build_window_holds(cn->f[j], g_prj.df->name[k]))
+   continue;
+  if (!e_build_saved(cn->f[j]))
    return(0);
+  e_prj_headers_forget();
+ }
  return(1);
 }
 
@@ -12431,14 +12446,6 @@ static int e_prj_finish(void)
  }
  e_build_continue(done, e_prj_top(), 0, data);
  return(E_PRJ_WAIT);
-}
-
-/** e_prj_headers_forget - A step runs or the user has the keys: a header may change from here on. */
-static void e_prj_headers_forget(void)
-{
-#ifdef CHECKHEADER
- wpe_headers_forget(&g_prj_headers);
-#endif
 }
 
 /**
