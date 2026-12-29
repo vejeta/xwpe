@@ -3003,6 +3003,9 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
 #define E_D_PAUSED_IN_PREEMPTION_LINE \
  " Paused in Go's own interrupt: the program may be past the line marked"
 static int g_dap_pause_preempted;  /* Pause met Go's preemption: the line marked is not exact */
+#define E_D_PAUSED_IN_HIDDEN_CALL_LINE \
+ " Paused in a call of the line marked: Go's own interrupt hides where"
+static int g_dap_pause_hidden_call; /* ... and dlv lost the function it interrupted */
 #define E_D_PAUSED_OTHER_GOROUTINE_LINE \
  " Paused: shows another goroutine than the one you stepped"
 static int g_dap_pause_other_goroutine; /* shown after a step: not the goroutine stepped */
@@ -3166,6 +3169,8 @@ static const char *e_d_pause_words(int pause)
   return(E_D_PAUSED_OTHER_THREAD_LINE);
  if (g_dap_pause_no_user)
   return(E_D_PAUSED_NO_USER_LINE);
+ if (g_dap_pause_hidden_call)
+  return(E_D_PAUSED_IN_HIDDEN_CALL_LINE);
  if (g_dap_pause_preempted)
   return(E_D_PAUSED_IN_PREEMPTION_LINE);
  return(E_D_PAUSED_LINE);
@@ -5757,6 +5762,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
  g_dap_pause_other_thread = 0;     /* whichever debugger starts */
  g_dap_pause_preempted = 0;
+ g_dap_pause_hidden_call = 0;
  g_dap_pause_other_goroutine = 0;
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
@@ -27196,6 +27202,25 @@ static int e_d_dap_pause_met_preemption(void)
  return(0);
 }
 
+/* What dlv calls a frame whose address belongs to no function. */
+#define E_D_DAP_DLV_NO_FUNC "???"
+
+/**
+ * e_d_dap_pause_hides_call - Did dlv lose the function Go's interrupt met?
+ *
+ * On the way into the handler dlv reads a wrong address for it, so the first
+ * frame of his is the one that called it.
+ * What the user gets: the row says the program is inside a call of the line
+ * marked, not past it.
+ * Return: 1 when a frame without a function lies right above his.
+ */
+static int e_d_dap_pause_hides_call(void)
+{
+ int own = e_d_dap_first_his_frame();
+
+ return(own > 0 && !strcmp(e_d_frames[own - 1].func, E_D_DAP_DLV_NO_FUNC));
+}
+
 /**
  * e_d_dc_line_cmd - Ask which line the instruction his function was
  * interrupted at belongs to.
@@ -27501,6 +27526,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  g_dap_pause_preempted = st->pause && !st->line_exact &&
                          !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
                          e_d_dap_pause_met_preemption();
+ g_dap_pause_hidden_call = g_dap_pause_preempted && e_d_dap_pause_hides_call();
  e_d_dap_leave_pauses = e_d_dap_pause_goes_on(st);
  if (e_d_dap_leave_pauses)
   st->leave_verb = E_D_DAP_VERB_ON;

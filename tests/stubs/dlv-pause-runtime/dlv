@@ -14,7 +14,9 @@ trusted.
 
 With XWPE_STUB_HIS_LINE set, the innermost frame of package main in those stacks
 has that line, the one before his that dlv gives there.  With
-XWPE_STUB_NO_DISASSEMBLE set, a disassemble is refused.
+XWPE_STUB_NO_DISASSEMBLE set, a disassemble is refused.  With
+XWPE_STUB_LOST_FUNCTION set, that frame has no function and no line, as the real
+dlv gives it when the interrupt met the first instruction of Go's handler.
 
 With XWPE_STUB_BLIND_STEPPED set, the stacks of the goroutine the last step was
 sent to hold no frame of package main at a Pause's stop: it is in the runtime,
@@ -46,6 +48,7 @@ PREEMPTED = os.environ.get("XWPE_STUB_PREEMPTED", "")
 HANDLER = tuple(name for name in PREEMPTED.split(",") if name)
 HIS_LINE = int(os.environ.get("XWPE_STUB_HIS_LINE", "0"))
 NO_DISASSEMBLE = os.environ.get("XWPE_STUB_NO_DISASSEMBLE", "")
+LOST_FUNCTION = os.environ.get("XWPE_STUB_LOST_FUNCTION", "")
 BLIND_STEPPED = os.environ.get("XWPE_STUB_BLIND_STEPPED", "")
 STEPS = ("next", "stepIn", "stepOut")
 RUNS = ("continue", "next", "stepIn", "stepOut", "pause", "disconnect")
@@ -121,6 +124,8 @@ def without_his_frames(message, state):
         his = next((f for f in frames if f["name"].startswith("main.")), None)
         if HIS_LINE and his:
             his["line"] = HIS_LINE
+        if LOST_FUNCTION and his:
+            his.update(name="???", line=-1, source={"name": "?", "path": "?"}, instructionPointerReference="0x7")
         if PREEMPTED:
             kept = [{"id": 0, "name": name, "line": 0, "column": 0} for name in HANDLER] + frames
         else:
