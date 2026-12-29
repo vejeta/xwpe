@@ -256,13 +256,13 @@ int wpe_read_mount_silent(const char *path);
  */
 int wpe_read_path_silent(const char *path);
 
-/** wpe_read_link_silent - Is @path a link that leads through a mount that does
- * not answer?  A name that is no link costs one call.
+/** wpe_read_file_silent - Is @path a link into a mount that does not answer, or
+ * a single file mounted from one (a container's)?  Any other file costs two calls.
  *
  * What the user gets: a search opens each file of a folder and does not sleep
  * on the one that lies elsewhere.
  */
-int wpe_read_link_silent(const char *path);
+int wpe_read_file_silent(const char *path);
 
 /** wpe_read_silent_met - How many folders and links were left alone so far
  * because nobody answered there.

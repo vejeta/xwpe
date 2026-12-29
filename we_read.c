@@ -976,10 +976,11 @@ int wpe_read_mount_silent(const char *path)
 
 /** read_mount_silent_lately - wpe_read_mount_silent, asked once a second for one mount.
  *
+ * @path: the name; @again: 1 when a mount remembered as silent is asked again.
  * Many folders of one look lie on the same few mounts: a child is not sent to
  * the mount for each of them.
  */
-static int read_mount_silent_lately(const char *path)
+static int read_mount_silent_lately(const char *path, int again)
 {
  static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } kept[READ_MOUNTS_KEPT];
  static int next;
@@ -991,7 +992,7 @@ static int read_mount_silent_lately(const char *path)
  (void)clock_gettime(CLOCK_MONOTONIC, &now);
  for (i = 0; i < READ_MOUNTS_KEPT && strcmp(kept[i].path, path); i++)
   ;
- if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1)
+ if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && !(again && kept[i].silent))
   return(kept[i].silent);
  if (i == READ_MOUNTS_KEPT)
  {
@@ -1077,7 +1078,8 @@ static void read_above_note(char way[WPE_PATH_SIZE], size_t len, const struct ti
  read_above.when = *when;
 }
 
-int wpe_read_path_silent(const char *path)
+/** read_path_silent - wpe_read_path_silent; @again: 1 when a mount remembered as silent is asked again. */
+static int read_path_silent(const char *path, int again)
 {
  char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
  struct timespec since;
@@ -1112,12 +1114,17 @@ int wpe_read_path_silent(const char *path)
   if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
       wpe_path_cat(way, sizeof way, name))
    return(0);
-  if (read_mount_silent_lately(way))
+  if (read_mount_silent_lately(way, again))
    return(1);
   link = read_way_link(way, rest);
   if (link < 0 || (link && ++links > READ_LINKS_MAX))
    return(0);
  }
+}
+
+int wpe_read_path_silent(const char *path)
+{
+ return(read_path_silent(path, 0));
 }
 
 /** read_link_silent - Does the entry @name of the folder @dirfd lead through a
@@ -1144,11 +1151,12 @@ unsigned long wpe_read_silent_met(void)
  return(read_silent_met);
 }
 
-int wpe_read_link_silent(const char *path)
+int wpe_read_file_silent(const char *path)
 {
  char target[WPE_PATH_SIZE];
 
- if (read_folder_answers == NULL || read_link_target(AT_FDCWD, path, target) != 1 ||
+ if (read_folder_answers == NULL ||
+     (read_link_target(AT_FDCWD, path, target) != 1 && !wpe_seen_is_mount_point(AT_FDCWD, path)) ||
      !wpe_read_path_silent(path))
   return(0);
  read_silent_met++;
@@ -1158,6 +1166,8 @@ int wpe_read_link_silent(const char *path)
 /** read_folder_silent - Is the folder @path on a mount that does not answer?
  *
  * The working folder is asked for by its whole name: it may lie deep in a mount.
+ * A mount just found silent is asked again, which is a short question: a folder
+ * that came back between two walks is in the second one.
  */
 static int read_folder_silent(const char *path)
 {
@@ -1166,8 +1176,8 @@ static int read_folder_silent(const char *path)
  if (read_folder_answers == NULL)
   return(0);
  if (strcmp(path, ".") == 0 && getcwd(here, sizeof here) != NULL)
-  return(wpe_read_path_silent(here));
- return(wpe_read_path_silent(path));
+  return(read_path_silent(here, 1));
+ return(read_path_silent(path, 1));
 }
 
 /**

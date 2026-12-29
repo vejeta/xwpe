@@ -2760,7 +2760,7 @@ int WpeGrepFile(char *file, const FIND *fd)
   int             rc;
   unsigned long   lines = 0;
 
-  if(wpe_read_link_silent(file) || (fp = fopen(file, "r")) == NULL)
+  if(wpe_read_file_silent(file) || (fp = fopen(file, "r")) == NULL)
     return(0);
 
   while(e_grep_read_line(fp, &line, &cap, &len))
