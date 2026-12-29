@@ -30,6 +30,9 @@ Bugs fixed in 1.6.x:
   each a by itself.  It now finds the hits of each line as the line stood,
   whatever the direction, as VS Code and Vim do.  Prompt on Replace still asks
   about the text you see.  Rows: tests/test_change_all_table.py.
+* After a Change All that changed the text the autosave copy is written at once,
+  as after a paste or a block command.  Before, many changes in few lines could
+  leave it waiting.  Rows: tests/test_edit_model_followups.py.
 * Change All with "Regular expression" or "Whole words only" on a very long line
   with many occurrences took minutes; it now answers in about a second.  Rows:
   tests/test_replace_long_line.py.

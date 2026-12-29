@@ -1967,3 +1967,48 @@ def test_giving_a_file_crlf_breaks_drops_the_cr_its_lines_keep_before_the_break(
     assert got.save == want.save, "the modified count: the editor %d, the model %d" % (got.save, want.save)
     assert want.lines()[0][1] == b"a", "the model folds the CR of the first line"
     assert want.lines()[2][1] == b"x\ry", "and keeps the CR inside a line"
+
+
+# @scenario SC-edit-model-26
+def test_change_all_makes_the_mark_of_an_undo_no_block_of_the_users(tmp_path):
+    """Ctrl-U marks the letter it brings back until the cursor leaves it.  Change All on that line moves the cursor
+    away, so the mark ends: a block command after it must not take text nobody marked."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one x\nsix\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        w = _send_named(s, style, "file_start", "end", "left", "delete", "undo")
+        assert (w.lines[0][1], w.mb, w.me) == (b"one x", (0, 4), (0, 5)), (w.lines, w.mb, w.me)
+        s.send(keymap.keys_for(style, "replace_all", (b"one", b"1234")))
+        w = s.send(["\r"]).win          # the box that says how many
+    assert (w.lines[0][1], w.cursor) == (b"1234 x", (0, 4)), (w.lines, w.cursor)
+    assert w.mb == w.me, "the mark became a block: %r to %r" % (w.mb, w.me)
+
+
+# @scenario SC-edit-model-86
+@pytest.mark.parametrize("new,due", [(b"QQ", True), (b"a", False)], ids=["changed", "same-text"])
+def test_the_autosave_is_due_after_a_change_all_that_changed_the_text(tmp_path, new, due):
+    """Many hits in one line count as every block command does: the next autosave comes at once, however many lines
+    the hits stand in.  A Change All that puts the same text back leaves the window unmodified."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "a b " * 10 + "\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        most = model.Options.from_xwperc(keymap.xwperc_for(style)).maxchg
+        w = s.send(keymap.keys_for(style, "replace_all", (b"a", new))).win
+    assert (w.save, w.ud) == ((most + 1, 1) if due else (0, 0)), (w.save, w.ud, most)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("style,seed,queue", [
+    ("old", "one line\ntwo\n", [("down", None), ("block_begin", None), ("right", None), ("block_end", None),
+                                ("replace_all", (b"line", b"##")), ("undo", None), ("block_begin", None),
+                                ("right", None), ("block_end", None), ("redo", None), ("undo", None)]),
+    ("modern", "\ntwo\n", [("duplicate_line_up", None), ("undo", None), ("marker_set", 2), ("redo", None),
+                           ("undo", None)]),
+], ids=["block-of-a-change-all", "marker-on-a-duplicated-line"])
+def test_the_model_gives_back_the_places_of_a_step_of_one_record(tmp_path, style, seed, queue):
+    """Ctrl-R of a Change All gives the block the command left, not the one marked since; Ctrl-R of Duplicate Line Up
+    moves a marker set since on the line down with it."""
+    from edit_model import lockstep
+    w = lockstep.Walk(str(tmp_path), style, 1, len(queue), seed_text=seed)
+    w.drawer.queue = list(queue)
+    w.run()
+    assert w.steps_run == len(queue) and not w.lost, (w.steps_run, w.lost)
+    assert w.disagreements == [], [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in w.disagreements]

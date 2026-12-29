@@ -1220,6 +1220,7 @@ def _replace_all(st, action):
     before = Snapshot(st)
     rows = Rows(st)
     markers = list(st.pt)     # Change All works on a copy of the rows: the markers wait
+    counted = st.save
     st.y = st.x = 0
     found = 0
     sn = len(search)
@@ -1237,7 +1238,11 @@ def _replace_all(st, action):
         st.box = BOX_FOUND % (found, found)
     else:
         st.box = MSG_NOT_FOUND
-    _commit(st, before, action)
+    st.save = counted           # it counts as one block command, not by its hits; the same text again counts nothing
+    _commit(st, before, action, undo_marks=(before.mb, before.me))
+    if _made_a_step(st, before):
+        st.undo[-1].keeps_block = True      # Ctrl-U gives the block it found, Ctrl-R the one it left
+        st.save = st.options.maxchg + 1
 
 
 # -- the option dialog and the markers ------------------------------------------------------

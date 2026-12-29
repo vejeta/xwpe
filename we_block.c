@@ -4474,7 +4474,8 @@ static int e_line_put(ELinePass *p)
   if (p->pos[i] != E_LINE_NOWHERE)
   {
    e_buffer_line_point(b, first, p->pos[i] - from, &at);
-   e_buffer_mark_set(b, e_line_mark_id(i), at.y, at.x);
+   /* carried: the mark an Undo left on its text is no block of the user's for it */
+   e_buffer_mark_carry(b, e_line_mark_id(i), at.y, at.x);
   }
  e_buffer_line_point(b, first, p->cursor - from, &at);
  e_buffer_cursor_set(b, at.y, at.x);
@@ -4665,6 +4666,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
  {
   after = b->b;
   e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &before->cursor, &after);
+  f->save = b->cn->maxchg + 1;   /* the autosave is due, as after every block command */
  }
  e_buffer_step_end(b);
  e_work_end(&work);
