@@ -22,6 +22,7 @@
 #include "we_debkeys.h"
 #include "we_far.h"      /* a Java source's folder is asked before it is read */
 #include "we_javasrc.h"
+#include "we_a68src.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_read.h"
@@ -1907,6 +1908,7 @@ static int e_d_run_to_cursor_line(FENSTER *f, int line);   /* Go to cursor */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line);     /* pdb's, jdb's */
 static int e_d_cursor_brk_told(void);                      /* (below) */
 static int e_d_cursor_brk_pending(void);
+static int e_d_cursor_brk_is_at(const char *path, int line);
 static int e_d_jdb_run_started(FENSTER *f, int start_brk);
 static const char *e_d_jdb_continue_command(void);   /* cont or resume */
 
@@ -17155,6 +17157,7 @@ static int e_d_exe_origin(const char *exe)
 /* The full path of the source a68g was started on: its stops name no file,
    so a stop that finds the source's window closed opens this one again. */
 static char e_d_source_path[WPE_PATH_SIZE];
+static void e_d_a68g_files_forget(void);       /* a68g's (below) */
 
 /** e_d_source_path_keep - Remember the source the debugger was started on. */
 static void e_d_source_path_keep(const char *dir, const char *name)
@@ -17466,6 +17469,7 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
  char estr[WPE_PATH_SIZE];
 
  e_d_select_debugger(type);
+ e_d_a68g_files_forget();
  jdb_trace("e_start_debug: e_d_file='%s', e_deb_type=%d, comp_sw=%d\n",
            e_d_file, e_deb_type, e_s_prog.comp_sw);
  if (e__project)
@@ -20520,8 +20524,123 @@ static void e_d_a68g_wrote_line(const char *line, int len, int ended)
   e_d_program_wrote("\n", 1);
 }
 
-/* Scan a chunk of a68g monitor output line by line: hand every non-chatter,
-   non-numbered line to the door of the program's text -- it reaches the
+/* What a68g says before the source line when a breakpoint stopped it; a step
+   says "Temporary breakpoint", an interrupt and an error neither. */
+#define E_D_A68G_BREAK_BANNER "Breakpoint"
+
+/* The numbered line of an answer.  a68g writes a stop's source line and the
+   column marker under it; a numbered line with no marker under it is the
+   program's own text ("3 apples"). */
+static struct {
+ char *text;              /* the line as it came, its number too */
+ size_t len;
+ int ended;               /* its line end has come */
+ int held;                /* 1: the line after it says whose it is */
+ int cut;                 /* a68g had no room for the whole source line */
+ int after_banner;        /* the line before it was the breakpoint's */
+ int banner;              /* the last line read was that one */
+} e_d_a68g_row;
+
+/** e_d_a68g_row_forget - A new answer begins: no line was read of it. */
+static void e_d_a68g_row_forget(void)
+{
+ FREE(e_d_a68g_row.text);
+ memset(&e_d_a68g_row, 0, sizeof e_d_a68g_row);
+}
+
+/**
+ * e_d_a68g_row_add - Put the next @len bytes of the numbered line, @text, to
+ * what is kept of it.
+ * @ended: they end the line.
+ * Return: 0, or -1 without the memory for it.
+ */
+static int e_d_a68g_row_add(const char *text, int len, int ended)
+{
+ char *longer = REALLOC(e_d_a68g_row.text, e_d_a68g_row.len + len + 1);
+
+ if (longer == NULL)
+  return(-1);
+ memcpy(longer + e_d_a68g_row.len, text, len);
+ e_d_a68g_row.text = longer;
+ e_d_a68g_row.len += len;
+ longer[e_d_a68g_row.len] = '\0';
+ e_d_a68g_row.ended = ended;
+ return(0);
+}
+
+/**
+ * e_d_a68g_row_hold - A numbered line came: keep it until the next line says
+ * whether it is a stop's or the program's.
+ */
+static void e_d_a68g_row_hold(const char *line, int len, int ended)
+{
+ int after_banner = e_d_a68g_row.banner;
+
+ e_d_a68g_row_forget();
+ e_d_a68g_row.after_banner = after_banner;
+ e_d_a68g_row.held = !e_d_a68g_row_add(line, len, ended);
+}
+
+/**
+ * e_d_a68g_row_is_output - The numbered line kept was the program's own text:
+ * the user sees it in Messages as every other line.
+ */
+static void e_d_a68g_row_is_output(void)
+{
+ if (!e_d_a68g_row.held)
+  return;
+ e_d_a68g_wrote_line(e_d_a68g_row.text, e_d_a68g_row.len, e_d_a68g_row.ended);
+ e_d_a68g_row_forget();
+}
+
+/**
+ * e_d_a68g_take_rest - Take the rest of a line whose start was read before:
+ * the numbered line's, or the program's text, never a line number.
+ */
+static void e_d_a68g_take_rest(const char *line, int len, int ended)
+{
+ if (e_d_a68g_row.held)
+  (void)e_d_a68g_row_add(line, len, ended);
+ else
+  e_d_a68g_wrote_line(line, len, ended);
+}
+
+/**
+ * e_d_a68g_take_line - Take one line of a68g's answer for what it is: a part
+ * of a stop, a68g's chatter, or the program's text, which is shown.
+ * @line, @len: the line in the answer; @ended: it had a line end;
+ * @word: the same line, ended by a zero.
+ * Return: the source line number when this line made the numbered line before
+ * it a stop's, else -1.
+ */
+static int e_d_a68g_take_line(const char *line, int len, int ended,
+                              const char *word)
+{
+ int kind = e_ds_a68g_line_kind(line, len);
+
+ if (e_d_a68g_row.held && kind == E_D_A68G_LINE_MARKER)
+ {
+  e_d_a68g_row.held = 0;
+  e_ds_take_cli_stop_line(&e_d_session, DEB_A68G, e_d_a68g_row.text);
+  return(e_ds_a68g_parse_line(e_d_a68g_row.text));
+ }
+ e_d_a68g_row_is_output();
+ if (kind == E_D_A68G_LINE_SOURCE)
+ {
+  e_d_a68g_row_hold(line, len, ended);
+  return(-1);
+ }
+ e_d_a68g_row.banner = !strncmp(word, E_D_A68G_BREAK_BANNER,
+                                sizeof E_D_A68G_BREAK_BANNER - 1);
+ if (kind == E_D_A68G_LINE_CONTINUATION && e_d_a68g_row.text)
+  e_d_a68g_row.cut = 1;
+ else if (!e_d_a68g_is_metadata(word))
+  e_d_a68g_wrote_line(line, len, ended);
+ return(-1);
+}
+
+/* Scan a chunk of a68g monitor output line by line: hand every line that is
+   the program's to the door of the program's text -- it reaches the
    Messages window (Ctrl-G P, the path gdb reaches via its pty) and the
    User-Screen buffer (Alt-F5) -- and return the last reported source line
    number (or -1).  Shared by the step and continue paths so program output
@@ -20533,27 +20652,184 @@ static void e_d_a68g_wrote_line(const char *line, int len, int ended)
    program runs a closed Messages is neither opened nor painted. */
 static int e_d_a68g_scan(const char *buf, int mid_line)
 {
- char _ln[E_D_LINE_MAX];
- int _bi = 0, _line = -1;
+ char word[E_D_LINE_MAX];
+ int next = 0, from, len, ended, got, line = -1;
 
- while (buf[_bi])
+ while (buf[next])
  {
-  int _pl, _li, _from = _bi, _piece = (mid_line && _bi == 0);
-
-  e_d_text_next_line(buf, &_bi, _ln, sizeof _ln);
-  _li = e_d_a68g_line_length(buf, _from, _bi);
-  _pl = -1;
-  if (!_piece)
-   _pl = e_ds_a68g_parse_line(_ln);
-  if (_pl > 0)
+  from = next;
+  e_d_text_next_line(buf, &next, word, sizeof word);
+  len = e_d_a68g_line_length(buf, from, next);
+  ended = e_d_a68g_line_ended(buf, next);
+  if (mid_line && from == 0)
   {
-   _line = _pl;                          /* last numbered line wins */
-   e_ds_take_cli_stop_line(&e_d_session, DEB_A68G, _ln);
+   e_d_a68g_take_rest(buf, len, ended);
+   continue;
   }
-  else if (!e_d_a68g_is_metadata(_ln))
-   e_d_a68g_wrote_line(buf + _from, _li, e_d_a68g_line_ended(buf, _bi));
+  got = e_d_a68g_take_line(buf + from, len, ended, word);
+  if (got > 0)
+   line = got;                          /* the last stop's line wins */
  }
- return(_line);
+ return(line);
+}
+
+/* ---- which file an a68g stop is in ---- */
+
+/* The program's files as a68g read them at the start, and where it stands.
+   a68g names no file at a stop, so the text of the line tells it. */
+static struct {
+ WpeA68Files files;
+ int read;                /* the files are this program's */
+ int marked;              /* the stop's line carries a mark of the user's */
+ char path[WPE_PATH_SIZE]; /* the file the stop is in, "" when not known */
+} e_d_a68g_at;
+
+/** e_d_a68g_files_forget - Another program is started: read its files. */
+static void e_d_a68g_files_forget(void)
+{
+ e_d_source_path[0] = '\0';
+ e_d_a68g_at.read = 0;
+ e_d_a68g_at.marked = 0;
+ e_d_a68g_at.path[0] = '\0';
+}
+
+/** e_d_a68g_files_know - Read the program's files, once for a session. */
+static void e_d_a68g_files_know(void)
+{
+ if (e_d_a68g_at.read)
+  return;
+ e_d_a68g_at.read = 1;
+ wpe_a68_files_free(&e_d_a68g_at.files);
+ if (e_d_source_path[0])
+  wpe_a68_files_read(&e_d_a68g_at.files, e_d_source_path);
+}
+
+/**
+ * e_d_a68g_is_marked - Did the user ask to stop on @line of the file @path,
+ * by a breakpoint or by Go to cursor?
+ */
+static int e_d_a68g_is_marked(const char *path, int line)
+{
+ int i;
+
+ if (e_d_cursor_brk_is_at(path, line))
+  return(1);
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_lbrpts[i] != line)
+   continue;
+  if (e_d_brk_is_file(e_d_sbrpts[i], path) ||
+      (e_d_brk_is_start_entry(i) && !strcmp(path, e_d_source_path)))
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_d_a68g_is_program_file - Is @path the program's source or a file it
+ * reads?
+ */
+static int e_d_a68g_is_program_file(const char *path)
+{
+ int i;
+
+ for (i = 0; i < e_d_a68g_at.files.n; i++)
+  if (e_d_brk_is_file(path, e_d_a68g_at.files.file[i].path))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_a68g_marked_elsewhere - Is the line a68g shows a marked one of a file
+ * the program was not seen to read?
+ * @line, @row, @cut: as for e_d_a68g_file_with.
+ *
+ * Such a file is one whose name the program makes up; its mark is never run
+ * past.
+ * Return: the file, or NULL.
+ */
+static const char *e_d_a68g_marked_elsewhere(int line, const char *row, int cut)
+{
+ char *text;
+ int i, same;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_lbrpts[i] != line || e_d_brk_is_start_entry(i) ||
+      e_d_a68g_is_program_file(e_d_sbrpts[i]))
+   continue;
+  text = wpe_a68_text(e_d_sbrpts[i]);
+  same = text && wpe_a68_line_is(text, line, row, cut);
+  free(text);
+  if (same)
+   return(e_d_sbrpts[i]);
+ }
+ return(NULL);
+}
+
+/**
+ * e_d_a68g_file_with - The file of the program that holds the line a68g
+ * shows.
+ * @line: its number; @row: its text; @cut: a68g showed only its beginning;
+ * @marked: receives whether the user marked that line of the file.
+ *
+ * With the same text in several files the marked one is meant, else the one
+ * the program stood in, else the first the program reads.
+ * Return: its path, or NULL when no file has it.
+ */
+static const char *e_d_a68g_file_with(int line, const char *row, int cut,
+                                      int *marked)
+{
+ const WpeA68Files *s = &e_d_a68g_at.files;
+ const char *found = NULL;
+ int i;
+
+ *marked = 0;
+ for (i = 0; i < s->n; i++)
+ {
+  if (!wpe_a68_line_is(s->file[i].text, line, row, cut))
+   continue;
+  if (e_d_a68g_is_marked(s->file[i].path, line))
+  {
+   *marked = 1;
+   return(s->file[i].path);
+  }
+  if (found == NULL || !strcmp(s->file[i].path, e_d_a68g_at.path))
+   found = s->file[i].path;
+ }
+ return(found);
+}
+
+/** e_d_a68g_row_source - The text after the number of a line a68g shows. */
+static const char *e_d_a68g_row_source(const char *row)
+{
+ while (isdigit((unsigned char)*row))
+  row++;
+ return(row);
+}
+
+/**
+ * e_d_a68g_note_place - a68g stopped on @line: find out in which file, and
+ * whether the user marked the line there.
+ */
+static void e_d_a68g_note_place(int line)
+{
+ const char *row, *file, *other;
+
+ if (line <= 0 || e_d_a68g_row.text == NULL)
+  return;
+ e_d_a68g_files_know();
+ row = e_d_a68g_row_source(e_d_a68g_row.text);
+ file = e_d_a68g_file_with(line, row, e_d_a68g_row.cut, &e_d_a68g_at.marked);
+ if (!e_d_a68g_at.marked)
+ {
+  other = e_d_a68g_marked_elsewhere(line, row, e_d_a68g_row.cut);
+  e_d_a68g_at.marked = (other != NULL);
+  if (file == NULL)
+   file = other;
+ }
+ if (file == NULL || wpe_path_copy(e_d_a68g_at.path, sizeof e_d_a68g_at.path, file))
+  e_d_a68g_at.path[0] = '\0';
 }
 
 /**
@@ -20577,19 +20853,27 @@ static int e_d_a68g_window(ECNT *cn)
  return(0);
 }
 
-/* Move the editor cursor to LINE in the Algol 68 source window.  a68g debugs a
-   single source file but does NOT name it in its stop output, so -- unlike gdb
-   -- there is no filename to match an open window against.  Locate the .a68 /
-   .alg window directly (by extension, so the working directory and how the file
-   was opened, e.g. "docs/examples/x.a68", do not matter), switch to it, and set
-   the cursor.  This is the single-file analogue of e_d_goto_break. */
+/**
+ * e_d_a68g_goto - Show LINE of the file a68g stopped in.
+ *
+ * a68g names no file; e_d_a68g_note_place told it from the line's text.  A
+ * stop whose text is in none of the program's files is shown in the .a68 or
+ * .alg window on top, or in the program's source when none is open.
+ */
 static void e_d_a68g_goto(FENSTER *f, int line)
 {
  ECNT *cn = f->ed;
  BUFFER *b;
  SCHIRM *s;
- int i = e_d_a68g_window(cn);
+ int i;
 
+ if (e_d_a68g_at.path[0])
+ {
+  e_d_swtch = 3;
+  e_d_goto_break(e_d_a68g_at.path, line, f);
+  return;
+ }
+ i = e_d_a68g_window(cn);
  if (i <= 0)
  {
   /* The source's window was closed: open it again, as every other backend's
@@ -20683,6 +20967,7 @@ typedef struct {
  int shown[E_D_A68G_STOP_LINES]; /* last lines shown, newest first */
  int step_over;                 /* Step Over: go on while the line stays */
  int from_line;                 /* the line Step Over started from */
+ char from_path[WPE_PATH_SIZE]; /* and its file */
  int same_line_steps;           /* "next" sent again for the same line */
  int kept_running;              /* the terminate question was answered "no" */
 } E_D_A68G_RUN;
@@ -20714,6 +20999,7 @@ static void e_d_a68g_answer_reset(void)
  e_d_a68g_run.spill.finished = 0;
  e_d_a68g_run.ended = 0;
  e_d_a68g_run.kept_running = 0;
+ e_d_a68g_row_forget();
  e_d_a68g_forget_shown(&e_d_a68g_run);
 }
 
@@ -20741,6 +21027,7 @@ static void e_d_a68g_begin(void)
  e_d_a68g_answer_reset();
  e_d_a68g_run.step_over = e_d_a68g_run_steps_over();
  e_d_a68g_run.from_line = e_d_a68g_cur_line;
+ memcpy(e_d_a68g_run.from_path, e_d_a68g_at.path, sizeof e_d_a68g_at.path);
  e_d_a68g_run.same_line_steps = 0;
 }
 
@@ -20985,7 +21272,8 @@ static int e_d_a68g_steps_on(int line)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
 
- if (!r->step_over || e_d_swtch < 3 || line <= 0 || line != r->from_line)
+ if (!r->step_over || e_d_swtch < 3 || line <= 0 || line != r->from_line ||
+     strcmp(r->from_path, e_d_a68g_at.path))
   return(0);
  return(r->same_line_steps < E_D_A68G_SAME_LINE_MAX - 1);
 }
@@ -21004,6 +21292,36 @@ static void e_d_a68g_step_again(void)
 }
 
 /**
+ * e_d_a68g_runs_past - Is this stop one the user did not ask for?
+ * @r: the run.
+ *
+ * a68g is told a line and no file, so it stops on that line of every file
+ * the program reads.  A Run, a Continue or a Go to cursor goes on from a
+ * breakpoint's stop on a line that is not marked in its own file.  A stop by
+ * a step, a Pause or an error is shown, and so is one whose file is not
+ * known.
+ */
+static int e_d_a68g_runs_past(const E_D_A68G_RUN *r)
+{
+ return(e_d_a68g_row.after_banner && !r->kept_running &&
+        e_d_run.pause == E_D_PAUSE_NONE && e_d_a68g_at.path[0] &&
+        !e_d_a68g_at.marked &&
+        !strcmp(e_d_run.again, e_d_run_continue_command()));
+}
+
+/**
+ * e_d_a68g_run_on - Let the program run on from a stop the user is not
+ * shown; the editor keeps its keys meanwhile.
+ */
+static void e_d_a68g_run_on(void)
+{
+ e_d_a68g_answer_reset();
+ e_d_nstack = 0;
+ e_d_send_cmd(e_d_run_continue_command());
+ e_d_run_resume();
+}
+
+/**
  * e_d_a68g_stopped - What a68g's run does when its prompt comes: show the
  * program's output, then say the end, step on, or mark the stop.
  * @f: the window on top.
@@ -21017,16 +21335,24 @@ static void e_d_a68g_step_again(void)
 static void e_d_a68g_stopped(FENSTER *f)
 {
  E_D_A68G_RUN *r = &e_d_a68g_run;
- int line;
+ int line, over = r->ended || e_d_a68g_said_finished(r), past;
 
  line = e_d_a68g_scan(r->reply.buf, r->reply.mid_line);
- e_d_output_catch_up(1);
  if (line <= 0)
   line = r->spill.line;
+ e_d_a68g_row_is_output();
+ e_d_a68g_note_place(line);
+ past = !over && e_d_a68g_runs_past(r);
+ e_d_output_catch_up(!past);   /* a stop the user never sees opens nothing */
  e_d_a68g_cur_line = line;   /* drives line-granular stepping */
- if (r->ended || e_d_a68g_said_finished(r))
+ if (over)
  {
   e_d_a68g_say_end(f);
+  return;
+ }
+ if (past)
+ {
+  e_d_a68g_run_on();
   return;
  }
  if (e_d_a68g_steps_on(line))
@@ -21068,7 +21394,10 @@ static int e_d_a68g_sync_stop(FENSTER *f)
  int line = e_d_a68g_scan(r->reply.buf, r->reply.mid_line);
 
  (void)f;
+ if (line <= 0)
+  line = r->spill.line;
  e_d_output_catch_up(0);      /* a stop the user never sees opens nothing */
+ e_d_a68g_note_place(line);
  if (line > 0)
   e_d_a68g_cur_line = line;    /* where a Pause pressed meanwhile marks */
  return(E_D_SYNC_READY);
@@ -21612,11 +21941,14 @@ static void e_d_a68g_take_frames(ECNT *cn, const char *reply)
 {
  char row[E_D_FRAME_ROW_MAX], name[E_D_FRAME_NAME_MAX], path[E_D_STOP_PATH_MAX];
  const char *p = reply ? reply : "", *text;
- int iw = e_d_a68g_window(cn), line;
+ const char *file;
+ int iw = e_d_a68g_window(cn), line, marked;
 
  e_d_nframes = 0;
  path[0] = '\0';
- if (iw > 0)
+ if (wpe_path_copy(path, sizeof path, e_d_source_path))
+  path[0] = '\0';
+ if (path[0] == '\0' && iw > 0)
   e_d_window_path_of(cn, cn->f[iw]->datnam, path, sizeof path);
  while (e_d_frames_next_row(&p, row, sizeof row))
  {
@@ -21624,15 +21956,20 @@ static void e_d_a68g_take_frames(ECNT *cn, const char *reply)
   line = e_ds_a68g_parse_line(text);
   if (line <= 0)
    continue;
-  while (isdigit((unsigned char)*text))
-   text++;
+  text = e_d_a68g_row_source(text);
   e_ds_a68g_proc_name(text, name, sizeof name);
+  file = e_d_a68g_file_with(line, text, 1, &marked);
   if (e_d_nframes == 0)
+  {
    line = e_d_a68g_cur_line;
-  e_d_frame_add(name, path, line, 1);
+   file = e_d_a68g_at.path[0] ? e_d_a68g_at.path : file;
+  }
+  e_d_frame_add(name, file ? file : path, line, 1);
  }
  if (e_d_nframes == 0)
-  e_d_frame_add(E_D_A68G_MAIN_FRAME, path, e_d_a68g_cur_line, 1);
+  e_d_frame_add(E_D_A68G_MAIN_FRAME,
+                e_d_a68g_at.path[0] ? e_d_a68g_at.path : path,
+                e_d_a68g_cur_line, 1);
  else
   e_d_frame_add(E_D_A68G_MAIN_FRAME, path, E_D_FRAME_NO_LINE, 1);
 }
@@ -22533,6 +22870,16 @@ static struct {
  char file[WPE_PATH_SIZE];          /* the window's file name, as breakpoints   */
  char path[WPE_PATH_SIZE];          /* the full path the debugger is given      */
 } e_d_cursor_brk;
+
+/**
+ * e_d_cursor_brk_is_at - Does Go to cursor run to @line of the file @path?
+ */
+static int e_d_cursor_brk_is_at(const char *path, int line)
+{
+ return((e_d_cursor_brk.set || e_d_cursor_brk.wanted) &&
+        e_d_cursor_brk.line == line &&
+        e_d_brk_is_file(e_d_cursor_brk.path, path));
+}
 
 /**
  * e_d_cursor_brk_reset - Forget Go to cursor's breakpoint: no session holds
@@ -34026,8 +34373,9 @@ static const E_D_STEP e_d_jdb_go_steps[] =
 /* ---- a breakpoint, as a68g is told it ---- */
 
 /**
- * e_d_a68g_brk_add_cmd - a68g's "breakpoint N" for list entry @i: a68g
- * debugs one source, so the line is all it is told.
+ * e_d_a68g_brk_add_cmd - a68g's "breakpoint N" for list entry @i: the line
+ * is all a68g can be told.  It stops on that line of every file the program
+ * reads, and the run goes on from those not marked (e_d_a68g_runs_past).
  * @cmd, @n: the command.
  * Return: 1 (it is told no file, so there is no name to refuse).
  */
