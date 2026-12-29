@@ -3110,9 +3110,10 @@ static char *e_d_pause_signal_line(char *line)
  return(e_d_pause_no_report);
 }
 
-/* Set when the debugger's refusal of a breakpoint went to the status row
- * during the stop being handled, so the Pause report does not wipe it. */
-static int e_d_refusal_said;
+/* Set when the stop being handled has words of its own for him (the
+ * debugger's refusal of a breakpoint, a crash, an uncaught exception), so the
+ * Pause report does not wipe them. */
+static int e_d_stop_has_words;
 
 /* The keys that would have run the program on behind a Pause, named: the
  * row of that Pause says that they were not applied. */
@@ -3177,6 +3178,19 @@ static const char *e_d_pause_words(int pause)
 }
 
 /**
+ * e_d_stop_error - The program crashed: say with what, in a box.
+ * @words: the debugger's words for the crash.
+ *
+ * What the user gets: a Pause he pressed meanwhile does not say "Paused"
+ * under a program that a signal stopped.
+ */
+static void e_d_stop_error(char *words)
+{
+ e_d_stop_has_words = 1;
+ e_d_error(words);
+}
+
+/**
  * e_d_pause_report - Say on the status row how Pause ended, once the
  * program has stopped.
  * @cn: the editor.
@@ -3185,16 +3199,16 @@ static const char *e_d_pause_words(int pause)
  * when the stop that came first is his step's own (he pressed Pause during
  * the step and is stopped); that the interrupt missed when the stop was
  * another one (the program handles SIGINT itself).  A session the stop ended
- * says nothing.  When the debugger refused a breakpoint at this same stop its
- * words stay on the row: the pause shows in the marked line, the refusal
- * shows nowhere else.
+ * says nothing.  When the debugger refused a breakpoint at this same stop, or
+ * the stop is a crash or an uncaught exception, its words stay: the pause
+ * shows in the marked line, the reason shows nowhere else.
  */
 static void e_d_pause_report(ECNT *cn)
 {
  int pause = e_d_run.pause;
 
  e_d_run.pause = E_D_PAUSE_NONE;
- if (pause != E_D_PAUSE_NONE && e_d_session_runs() && !e_d_refusal_said)
+ if (pause != E_D_PAUSE_NONE && e_d_session_runs() && !e_d_stop_has_words)
   e_d_pause_say(e_d_run_window(cn), e_d_pause_words(pause));
  e_d_pause_took_back[0] = '\0';
 }
@@ -3638,7 +3652,7 @@ static void e_d_run_say_own_sigint(ECNT *cn)
  if (!e_d_run.say_own_sigint || !e_d_session_runs())
   return;
  e_d_run.say_own_sigint = 0;
- e_d_refusal_said = 1;
+ e_d_stop_has_words = 1;
  e_status_say_until_key(e_d_run_window(cn), E_D_OWN_SIGINT_LINE);
 }
 
@@ -3777,7 +3791,7 @@ static void e_d_run_on_stop(void)
  ECNT *cn = e_d_run.cn;
 
  e_d_run_unwatch();
- e_d_refusal_said = 0;
+ e_d_stop_has_words = 0;
  e_d_run.stop_on_loop = 0;
  e_d_run_take_kept_pause();
  if (e_d_run_interrupt_handled(cn))
@@ -3836,18 +3850,23 @@ static void e_d_run_deliver_held_stop(void *data);
 static unsigned long e_d_run_stop_serial = 0;
 
 static void e_d_run_hold_lifted(void);
-/* The test hold ($XWPE_UI_HOLD="debug-step-stop-quiet=<fifo>", with a trace on) that keeps a stop
-   read inside one of his steps, before it is judged or shown, until a test writes to the fifo. */
+/* The test holds ($XWPE_UI_HOLD="debug-step-stop-quiet=<fifo>", with a trace on) that keep a stop
+   that was read, before it is judged or shown, until a test writes to the fifo: one for a stop
+   inside one of his steps, one for any other (Run, Continue, Finish, Go to cursor). */
 #define E_D_HOLD_STEP_STOP "debug-step-stop"
+#define E_D_HOLD_RUN_STOP  "debug-run-stop"
 
 static void e_d_run_hold_stop(void)
 {
+ const char *hold;
+
  wpe_fd_del(e_d_run.ops->answer_fd());
  e_d_run.stop_held = 1;
  e_d_run_stop_serial = e_d_session_serial;
- if (e_d_step_open && wpe_paint_hold_watch(E_D_HOLD_STEP_STOP, e_d_run_hold_lifted))
+ hold = e_d_step_open ? E_D_HOLD_STEP_STOP : E_D_HOLD_RUN_STOP;
+ if (wpe_paint_hold_watch(hold, e_d_run_hold_lifted))
  {
-  wpe_ui_trace("hold " E_D_HOLD_STEP_STOP);
+  wpe_ui_trace("hold %s", hold);
   return;
  }
  e_d_run_hold_lifted();
@@ -3856,8 +3875,8 @@ static void e_d_run_hold_stop(void)
 /**
  * e_d_run_hold_lifted - Hand the stop that was read to the screen's owner.
  *
- * Called at once for every stop, and, for a stop inside one of his steps,
- * when a test that holds it lets it go.
+ * Called at once for every stop, and when a test that holds a stop lets it
+ * go.
  */
 static void e_d_run_hold_lifted(void)
 {
@@ -4111,6 +4130,22 @@ static void e_d_run_new_command(void)
 }
 
 /**
+ * e_d_pause_facts_forget - The program runs again: what was particular about
+ * the line the last Pause marked is not said of the next stop.
+ *
+ * What the user gets: a Pause that becomes a breakpoint's says "Paused", and
+ * not that no line of his is running because an earlier Pause met none.
+ */
+static void e_d_pause_facts_forget(void)
+{
+ g_dap_pause_no_user = 0;
+ g_dap_pause_other_thread = 0;
+ g_dap_pause_preempted = 0;
+ g_dap_pause_hidden_call = 0;
+ g_dap_pause_other_goroutine = 0;
+}
+
+/**
  * e_d_run_begin - Hand a run, a continue or a step the debugger was just
  * told about to the fd loop, and give the editor back its keys.
  * @f: the source window; @ops: the backend's table;
@@ -4141,6 +4176,7 @@ static int e_d_run_begin(FENSTER *f, const E_D_RUN_OPS *ops, int start_brk)
  e_d_run.stop_on_loop = 0;       /* a run that goes is no stop being judged: the interrupt reaches it */
  e_d_run.stop_held = 0;
  e_d_run_new_command();
+ e_d_pause_facts_forget();
  e_d_pause_below = E_D_NO_FRAME;
  e_d_pause_follow = NULL;
  jdb_trace("e_d_run_begin: the program runs under %s\n", ops->name);
@@ -5778,11 +5814,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  if (e_d_end_show.kept)
   wpe_paint_show(e_d_session_end_show, NULL, E_D_END_SHOW_WHAT);
  e_d_session_serial++;
- g_dap_pause_no_user = 0;          /* what the last session's Pause said is not this one's, */
- g_dap_pause_other_thread = 0;     /* whichever debugger starts */
- g_dap_pause_preempted = 0;
- g_dap_pause_hidden_call = 0;
- g_dap_pause_other_goroutine = 0;
+ e_d_pause_facts_forget();         /* the last session's Pause, whichever debugger starts */
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
  e_d_leave_steps = 0;
@@ -8710,7 +8742,7 @@ static void e_d_brk_say_refusal(FENSTER *f, int i)
            e_d_lbrpts[i], e_d_brk_msg[i]);
  else
   return;
- e_d_refusal_said = 1;
+ e_d_stop_has_words = 1;
  wpe_ui_trace("breakpoint said%s", line);   /* the whole sentence: the row crops it */
  e_status_say_until_key(f, line);
 }
@@ -14713,12 +14745,14 @@ static void e_d_dap_run_on(FENSTER *f, const char *verb)
  * An entry stop is passed when the user has breakpoints, or Go to cursor
  * its own, further on (gdb's temporary breakpoint at main does the same);
  * without them it is the stop the user is shown.  Any other first stop is
- * a breakpoint the user asked for.
+ * a breakpoint the user asked for.  Pause pressed while the entry stop was
+ * read and not judged makes it the Pause's: no request ran then, so nothing
+ * would stop the program further on.
  * Return: 1 to continue.
  */
 static int e_d_dap_runs_on_from_start(void)
 {
- if (g_dap_run.kind != E_D_DAP_ON_STOP_CONTINUE)
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_CONTINUE || e_d_pause_kept)
   return(0);
  if (!e_d_dap_stopped_at_entry())
   return(0);
@@ -19303,6 +19337,7 @@ static void e_d_jdb_say_exception(FENSTER *f, const char *stop)
  if (!e_d_jdb_exception_name(stop, name, sizeof name))
   return;
  snprintf(line, sizeof line, E_D_JDB_EXCEPTION_FMT, name);
+ e_d_stop_has_words = 1;
  e_status_say_until_key(cn->f[cn->mxedt], line);
 }
 
@@ -20461,6 +20496,7 @@ static void e_d_pdb_say_uncaught(FENSTER *f)
  e_d_p_message(g_pdb_uncaught_words, f, 0);
  for (i = 0; i < g_pdb_uncaught_n_more; i++)
   e_d_p_message(g_pdb_uncaught_more[i], f, 0);
+ e_d_stop_has_words = 1;
  e_status_say_until_key(f, g_pdb_uncaught_words);
 }
 
@@ -27647,7 +27683,7 @@ static void e_d_dc_stop_show(void *data)
  if (!e_d_stop_take(E_D_STOP_KEPT_DAP, &cn))
   return;
  if (st->words[0])
-  e_d_error(st->words);          /* the stop's own words, before the mark */
+  e_d_stop_error(st->words);     /* before the mark */
  e_d_dap_show_stop(cn->f[cn->mxedt], st->values, st->nvalues);
  if (st->pause || st->signal)
   e_d_nstack = st->pause_frame;
@@ -29853,7 +29889,7 @@ static void e_d_gdb_stop_place(E_D_GA_CTX *st)
    char *said = e_d_pause_signal_line(e_d_sp[i]);
 
    if (said[0])
-    e_d_error(said);
+    e_d_stop_error(said);
    e_d_stop_signalled = 1;
    st->need_where = 1;
    return;
@@ -36324,7 +36360,7 @@ static int e_d_gc_t_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static int e_d_gc_ask_where(E_D_GA_CTX *st, char *said)
 {
  if (said && said[0])
-  e_d_error(said);
+  e_d_stop_error(said);
  st->need_where = 1;
  return(E_D_GC_PLACED);
 }
@@ -38184,7 +38220,7 @@ static void e_d_gm_say_signal(void)
  e_d_stop_signalled = 1;
  snprintf(line, sizeof line, E_D_GDBMI_SIGNAL_FMT, e_d_session.signal,
           e_d_gm.meaning);
- e_d_error(line);
+ e_d_stop_error(line);
 }
 
 static void e_d_gdbmi_show_stop(FENSTER *f);   /* (below) */

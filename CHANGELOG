@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Pause pressed just as the program stops, after Run, Continue or Finish, is
+  that stop's: the row says "Paused".  It said that there was nothing to pause.
+  Under dlv, lldb-dap and gdb's adapter a program that stood at its start does
+  not run on to the breakpoint behind it.  When the stop is a crash or an
+  uncaught exception, its words stay and "Paused" is not written over them.
+  Rows: tests/test_pause_at_a_held_stop.py.
 * Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
   ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
   was stopping, and the step went on.  One F8 is no longer cut off after some
