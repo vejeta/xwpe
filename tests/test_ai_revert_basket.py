@@ -13,7 +13,6 @@ import shutil
 import signal
 import stat
 import tempfile
-import time
 
 import pytest
 
@@ -624,16 +623,17 @@ def test_many_files_of_another_branch_with_old_dates_come_back_at_once(tmp_path)
     ws.git("checkout", "-q", "-")
     with ws.start() as s:
         _review(ws)
-        start = time.time()
+        sent = tmp_path / "r-sent"
+        sent.touch()                 # its date and the trace's are of one clock
         s.key("r", delay=0)
         assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
-        took = ws.ai.stat().st_mtime - start
+        took = ws.ai.stat().st_mtime - sent.stat().st_mtime
         print("r on %d files took %.2f s" % (MANY, took))
         assert took < MANY_R_BOUND_S, "r took %.1f s" % took
         assert wait_until(s, lambda: ALL in shown(s), 30, what="the line of the revert"), shown(s)
         screen = shown(s)            # Messages has half the width here, and cuts the line after "wastebask"
         assert ALL in screen and "%d older files in the wastebask" % MANY in screen, screen
-        said = " ".join("\n".join(pane_text_with_history(s, ["and %d more had dates" % (MANY - 5)])).split())
+        said = " ".join("\n".join(pane_text_with_history(s, ["and 195 more had dates"])).split())
         assert said.count("from before the run") == 1, said
         assert {(ws.dir / n).read_text() for n in names} == {OLD_ONE}, screen
         assert len(_in_basket(ws)) == MANY, sorted(_in_basket(ws))[:5]
