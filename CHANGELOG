@@ -23,6 +23,9 @@ Bugs fixed in 1.6.x:
 * A file the assistant changed and you then saved yourself was missing from the
   review, and r said that all changes were reverted.  It is now listed as saved
   by you, r leaves it, and the last line says how many you saved.
+* On OpenBSD, and on any file system that keeps no birth time, a file the
+  assistant removed could be missing from the review, told as moved to a new
+  file that had nothing to do with it.  It is told as removed now.
 * On FreeBSD, Pause close behind a step in a C program could bring a box about
   signal SIGTRAP and leave the bar where it was.  You are paused on your line.
 * A second Pause in a C program could stay without effect: when F8 after the

@@ -487,8 +487,23 @@ static void row_replaced_then_moved(void)
 
 /* ---- row 3: nothing depends on the order the system listed ------------------- */
 
-/** One workspace made in the order of @perm, judged, as one string. */
-static void order_text(const int *perm, char *out, size_t n)
+/**
+ * order_kind_name - How a verdict is spelled in the text two orders are compared by.
+ * @v: the verdict; @doubt: births prove nothing here, so a new file can be in doubt.
+ *
+ * Without a birth that proves, the one new file that took a removed file's
+ * number is "new, or that file renamed and changed" and the others are new.
+ * Which file that is, is the system's choice: r keeps it, and no other answer
+ * may change with it, so the doubt is read as "new" here.
+ */
+static const char *order_kind_name(const WpeCkVerdict *v, int doubt)
+{
+ if (doubt && v->kind == WPE_CK_MAYBE_COPY && v->number_came_back) return kind_name(WPE_CK_CREATED);
+ return kind_name((int)v->kind);
+}
+
+/** One workspace made in the order of @perm, judged, as one string; @doubt as in order_kind_name. */
+static void order_text(const int *perm, int doubt, char *out, size_t n)
 {
  static const char *names[] = { "a.c", "b.c", "c.c", "d.c" };
  char w[NAME_MAX_TEST];
@@ -514,21 +529,27 @@ static void order_text(const int *perm, char *out, size_t n)
  out[0] = '\0';
  for (i = 0; i < nv; i++) {
   size_t len = strlen(out);
-  snprintf(out + len, n - len, "%s=%s;", strrchr(all[i].path, '/') + 1, kind_name((int)all[i].kind));
+  snprintf(out + len, n - len, "%s=%s;", strrchr(all[i].path, '/') + 1, order_kind_name(&all[i], doubt));
  }
  wpe_ckrec_free(r);
 }
 
-static void row_order(void)
+/** The same run in three orders gives one text; @doubt as in order_kind_name. */
+static void expect_one_text_in_every_order(const char *row, int doubt)
 {
  static const int p1[] = { 0, 1, 2, 3 }, p2[] = { 3, 2, 1, 0 }, p3[] = { 2, 0, 3, 1 };
  char a[1024], b[1024], c[1024];
- order_text(p1, a, sizeof a);
- order_text(p2, b, sizeof b);
- order_text(p3, c, sizeof c);
+ order_text(p1, doubt, a, sizeof a);
+ order_text(p2, doubt, b, sizeof b);
+ order_text(p3, doubt, c, sizeof c);
  rows++;
  if (strcmp(a, b) != 0 || strcmp(a, c) != 0)
-  say_fail("order", "the verdicts depend on the creation order:\n  %s\n  %s\n  %s", a, b, c);
+  say_fail(row, "the verdicts depend on the creation order:\n  %s\n  %s\n  %s", a, b, c);
+}
+
+static void row_order(void)
+{
+ expect_one_text_in_every_order("order", seen_rows_birth_fact(dir) != SEEN_BIRTH_TRUSTED);
 }
 
 /* ---- row 4 and 5: the bound ------------------------------------------------- */
@@ -656,8 +677,8 @@ static void play_back_only_system(void)
  * BSDs and macOS, and any file system that keeps no birth), lets the new name
  * claim the removed one.  The review was cut, so nobody can tell a move from a
  * number that came back: the removed name reads CANNOT_SAY with the bound's
- * cause instead of going silent, and the new name still reads MOVED.  The row
- * plays that system with the identity owner's own hook, and skips by name on a
+ * cause instead of going silent, and the new name, whose bytes are others, is
+ * kept as one that may be the removed file.  The row plays that system with the identity owner's own hook, and skips by name on a
  * file system that never gives a number back.
  */
 static void row_claimed_removal_under_a_cut(void)
@@ -705,7 +726,7 @@ static void row_claimed_removal_under_a_cut(void)
  clear_seen_hook();
  expect_kind(row, r, w, "gone", WPE_CK_CANNOT_SAY);
  expect_why(row, r, w, "gone", WPE_CK_WHY_BOUND);
- expect_kind(row, r, w, "a/taken", WPE_CK_MOVED);
+ expect_kind(row, r, w, "a/taken", WPE_CK_MAYBE_COPY);
  wpe_ckrec_free(r);
 }
 
@@ -927,7 +948,7 @@ static void row_order_on_a_back_only_system(void)
  const char *row = "order on a back-only system";
  char story[1024], w[NAME_MAX_TEST];
  play_back_only_system();
- row_order();
+ expect_one_text_in_every_order(row, seen_rows_birth_fact(dir) != SEEN_BIRTH_TRUSTED);
  /* The true story needs a birth that can only go back: where the play
     cannot give one (NetBSD, OpenBSD, a file system with no birth) the
     orders agreeing is all this row can ask. */
@@ -936,12 +957,34 @@ static void row_order_on_a_back_only_system(void)
   clear_seen_hook();
   return;
  }
- order_text(first, story, sizeof story);
+ order_text(first, 0, story, sizeof story);
  rows++;
  if (strcmp(story, ORDER_TRUE_STORY) != 0)
   say_fail("order on a back-only system", "the run's story is not the true one:\n  got  %s\n  want %s",
            story, ORDER_TRUE_STORY);
  clear_seen_hook();
+}
+
+/**
+ * row_order_with_no_birth - Every removed file is told as removed where the file system keeps no birth time.
+ *
+ * What the user gets: on OpenBSD a file the run removed is not answered by a
+ * new file that took its number.  It used to be told as "moved by the run",
+ * for one file or another by the order the files were made in, and the file
+ * itself was missing from the review.
+ */
+static void row_order_with_no_birth(void)
+{
+ static const int first[] = { 0, 1, 2, 3 };
+ const char *row = "order with no birth time";
+ char story[1024];
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
+ expect_one_text_in_every_order(row, 1);
+ order_text(first, 1, story, sizeof story);
+ clear_seen_hook();
+ rows++;
+ if (strcmp(story, ORDER_TRUE_STORY) != 0)
+  say_fail(row, "the run's story is not the true one:\n  got  %s\n  want %s", story, ORDER_TRUE_STORY);
 }
 
 /**
@@ -1784,6 +1827,39 @@ static void row_no_birth(void)
  expect_kind("a rename on a system with no birth time", r, w, "b.c", WPE_CK_MOVED);
  /* the review was read to its end, so a claim it could not prove still answers for the old name */
  expect_kind("a rename on a system with no birth time", r, w, "a.c", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_no_birth_renamed_and_changed - A file the run renamed and then changed, with no birth time.
+ *
+ * What the user gets: nothing proves whether the new name holds his file or a
+ * new one, so r keeps it, the sentence names the file it may be, and that
+ * file's own name is told as removed.
+ */
+static void row_no_birth_renamed_and_changed(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const char *row = "renamed and changed with no birth time";
+ WpeCkVerdict v;
+ row_folder(w, sizeof w);
+ put_file(w, "a.c", "USER\n");
+ (void)test_seam_arm(SEAM_PROGRAM, TEST_SEAM_SEEN_NO_BIRTH);
+ walk_side(r, WPE_CK_THEN, w);
+ rename_to(w, "a.c", "b.c");
+ put_file(w, "b.c", "USER, AND MORE\n");
+ walk_side(r, WPE_CK_NOW, w);
+ clear_seen_hook();
+ expect_kind(row, r, w, "b.c", WPE_CK_MAYBE_COPY);
+ expect_kind(row, r, w, "a.c", WPE_CK_REMOVED_NO_COPY);
+ path_of(p, sizeof p, w, "b.c");
+ rows++;
+ if (wpe_ckrec_may_remove(r, p, &v)) say_fail(row, "may_remove said yes");
+ rows++;
+ if (!wpe_ckrec_verdict_of(r, p, &v) || v.from == NULL || wpe_ckrec_sentence(line, sizeof line, &v) <= 0
+     || !strstr(line, v.from) || strstr(line, "as large as"))
+  say_fail(row, "the sentence does not say which file it may be");
  wpe_ckrec_free(r);
 }
 
@@ -3288,11 +3364,13 @@ int main(void)
  row_replaced_then_moved();
  row_order();
  row_order_on_a_back_only_system();
+ row_order_with_no_birth();
  row_then_bound();
  row_now_bound_counts_only_new_names();
  row_refusals();
  row_absent_is_not_unreached();
  row_no_birth();
+ row_no_birth_renamed_and_changed();
  row_maybe_copy();
  row_may_remove_looks_again();
  row_spelling();

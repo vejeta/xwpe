@@ -1213,7 +1213,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   renamed is `moved here` and `r` keeps it, a file the run removed is
   `removed` (`r` writes the checkpoint's copy back) or `removed, no copy`, a
   file made unreadable is `not readable now`, a file as large as one the run
-  removed is `new, kept`, and the pane says which file each sentence is about.
+  removed is `new, kept` (so is one that may be yours, renamed and changed,
+  where the file system does not tell), and the pane says which file each sentence is about.
   What the review could not see (a folder the run closed or the checkpoint
   could not read, a replaced workspace folder, a git that did not answer after
   the run or a sandbox that holds git that could not be started then, the

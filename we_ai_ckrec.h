@@ -77,7 +77,8 @@ typedef enum {
  WPE_CK_MOVED,             /* an object the checkpoint saw, under another name now */
  WPE_CK_MOVED_HIDDEN,      /* the path is where it was; the object is under a hidden name now (from) */
  WPE_CK_LINKED,            /* an object the checkpoint saw, and its old name still holds it */
- WPE_CK_MAYBE_COPY,        /* new object as large as a name the run removed with no copy */
+ WPE_CK_MAYBE_COPY,        /* new object as large as a name the run removed with no copy, or
+                              an object that is new or that name's, changed: number_came_back */
  WPE_CK_REPLACED,          /* listed then, another object under the name now */
  WPE_CK_CHANGED_NO_COPY,   /* listed then, the same object now, written since; no copy to put back */
  WPE_CK_NOT_READABLE_NOW,  /* held then, refused now: r puts the image back */
@@ -112,6 +113,8 @@ typedef struct {
  int              under_folder; /* MOVED: its folder moved too, and that verdict acts for it */
  WpeCkVerdictKind object;       /* REPLACED: what the object now at the name is (CREATED,
                                    MOVED, LINKED, MAYBE_COPY or CANNOT_SAY) */
+ int              number_came_back; /* MAYBE_COPY: it has the number of from and other bytes, and no birth
+                                   time proves whether it is that file changed or a new one */
  WpeCkFolderNow   folder_now;   /* REMOVED: where its folder stands */
  WpeReadOutcome   read;         /* the read owner's refusal, for the reason */
 } WpeCkVerdict;
