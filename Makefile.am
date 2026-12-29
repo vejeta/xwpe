@@ -86,6 +86,7 @@ we_SOURCES = \
   we_lineend.c \
   we_write.c \
   we_far.c \
+  we_walk.c \
   we_runhash.c \
   we_fileop.c \
   we_fl_fkt.c \
@@ -419,6 +420,7 @@ noinst_HEADERS = \
   we_lineend.h \
   we_write.h \
   we_far.h \
+  we_walk.h \
   we_fileop.h \
   we_rowfind.h \
   we_rowfind_dialect.h \
@@ -3189,6 +3191,7 @@ EXTRA_DIST = \
   tests/child-exec-safe.allow \
   tests/far-child-safe.allow \
   tests/gitlock-child-safe.allow \
+  tests/walk-child-safe.allow \
   tests/check-child-wait.sh \
   tests/check-child-rest.sh \
   tests/check-sh-idiom.sh \
@@ -3364,6 +3367,9 @@ EXTRA_DIST = \
   tests/test_utf8_border.py \
   tests/test_cluster_marks.py \
   tests/test_cluster_steps.py \
+  tests/test_cluster_lsp.py \
+  tests/test_cluster_places.py \
+  tests/test_cluster_surfaces.py \
   tests/test_messages_cluster.py \
   tests/test_mouse_sgr_raw.py \
   tests/test_truecolor_console.py \
@@ -4046,6 +4052,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_cursor_keys_over_a_wrap.py \
   tests/test_dead_mount.py \
   tests/test_far_walks.py \
+  tests/test_quick_open_limits.py \
   tests/test_slow_folder_end.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
@@ -4437,6 +4444,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_border_cells.py \
   tests/wayland/test_cluster_marks.py \
+  tests/wayland/test_cluster_pixels.py \
   tests/wayland/test_cluster_steps.py \
   tests/wayland/test_body_shown_form.py \
   tests/wayland/test_shown_bidi.py \
@@ -4623,6 +4631,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_typed_text_is_text.py \
   tests/x11/test_utf8_border_cells.py \
   tests/x11/test_cluster_marks.py \
+  tests/x11/test_cluster_pixels.py \
   tests/x11/test_cluster_steps.py \
   tests/x11/test_body_shown_form.py \
   tests/x11/test_shown_bidi.py \

@@ -12,6 +12,7 @@
 #include "we_fmt.h"
 #include "we_read.h"
 #include "we_shown.h"
+#include "we_utf8.h"
 
 /* The noun of a refusal; a store that cannot be read is a store with no
    answers in it, and nothing is said of it. */
@@ -1375,7 +1376,7 @@ int wpe_startcmd_built_save(WpeBuiltSet *set)
  */
 static int startcmd_has_no_column(unsigned long cp)
 {
- return cp == STARTCMD_SOFT_HYPHEN || wcwidth((wchar_t)cp) == 0;
+ return cp == STARTCMD_SOFT_HYPHEN || e_utf8_scalar_cols((int)cp) == 0;
 }
 
 static const char *startcmd_escape_of(unsigned char c);
