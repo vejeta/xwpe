@@ -319,16 +319,27 @@ static int progrow_erase_changes_row(void)
 }
 
 /**
+ * progrow_last_char_at - Where the character the program printed last starts.
+ * Return: the byte its lead byte is at, -1 when the line is empty.
+ */
+static int progrow_last_char_at(void)
+{
+ int at = g_progrow.len - 1;
+
+ while (at > 0 && ((unsigned char)g_progrow.text[at] & PROGROW_CONT_MASK) == PROGROW_CONT)
+  at--;
+ return(at);
+}
+
+/**
  * progrow_open_at - Where a character starts whose bytes have not all come.
  * Return: the byte its lead byte is at, or the line's length when the last
  * character is whole.
  */
 static int progrow_open_at(void)
 {
- int at = g_progrow.len - 1;
+ int at = progrow_last_char_at();
 
- while (at > 0 && ((unsigned char)g_progrow.text[at] & PROGROW_CONT_MASK) == PROGROW_CONT)
-  at--;
  if (at >= 0 && at + progrow_char_need((unsigned char)g_progrow.text[at]) > g_progrow.len)
   return(at);
  return(g_progrow.len);
@@ -356,9 +367,7 @@ static int progrow_cut_at(int limit)
  else
   cut = e_utf8_place_floor(text, g_progrow.len, limit);
  if (cut <= 0)
-  cut = e_utf8_glyph_floor(text, g_progrow.len, limit);
- if (cut <= 0 && progrow_char_need(text[0]) < g_progrow.len)
-  cut = progrow_char_need(text[0]);
+  cut = progrow_last_char_at();
  return(cut);
 }
 
