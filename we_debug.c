@@ -3213,6 +3213,45 @@ static void e_d_pause_report(ECNT *cn)
  e_d_pause_took_back[0] = '\0';
 }
 
+/* The stop shown is in a source that is not on this disk: the mark stands on
+   the innermost frame whose file is here, and the row names the place. */
+#define E_D_STOPPED_NOT_HERE_FMT " Stopped in %s:%d, which is not on this disk"
+static const char *e_d_dap_basename(const char *path);  /* (below) */
+static struct
+{
+ int on;                     /* this is such a stop */
+ int line;                   /* where the program stands */
+ char name[E_D_LINE_MAX];    /* ... and the file's name, without its folder */
+} e_d_no_source;
+
+/**
+ * e_d_no_source_note - The stop about to be shown is at @line of @file, which
+ * is not on this disk: the row says so once the stop is on the screen.
+ */
+static void e_d_no_source_note(const char *file, int line)
+{
+ e_d_no_source.on = 1;
+ e_d_no_source.line = line;
+ (void)WPE_FMT_SHOWN(e_d_no_source.name, "%s", e_d_dap_basename(file));
+}
+
+/**
+ * e_d_no_source_say - Name the place of a stop whose source is not here.
+ * @cn: the editor.
+ *
+ * What the user gets: no box in his way.  Words about a crash, a refused
+ * breakpoint or his Pause stand before it.
+ */
+static void e_d_no_source_say(ECNT *cn)
+{
+ char row[E_D_LINE_MAX + sizeof E_D_STOPPED_NOT_HERE_FMT];
+
+ if (!e_d_no_source.on || e_d_stop_has_words || e_d_run.pause != E_D_PAUSE_NONE || !e_d_session_runs())
+  return;
+ (void)WPE_FMT_SHOWN(row, E_D_STOPPED_NOT_HERE_FMT, e_d_no_source.name, e_d_no_source.line);
+ e_status_say_until_key(e_d_run_window(cn), row);
+}
+
 #define E_D_OWN_SIGINT_LINE \
  " The program handles SIGURG itself: breakpoint changes wait for its stops"
 
@@ -3672,6 +3711,7 @@ static void e_d_run_stop_tail(ECNT *cn, const E_D_RUN_OPS *ops)
   return;
  e_d_run_say_own_sigint(cn);
  e_d_pause_kept_is_taken();
+ e_d_no_source_say(cn);
  e_d_pause_report(cn);
  e_d_step_close();
 }
@@ -4143,10 +4183,11 @@ static void e_d_pause_facts_forget(void)
  g_dap_pause_preempted = 0;
  g_dap_pause_hidden_call = 0;
  g_dap_pause_other_goroutine = 0;
+ e_d_no_source.on = 0;
 }
 
 /**
- * e_d_run_begin - Hand a run, a continue or a step the debugger was just
+ * e_d_run_begin- Hand a run, a continue or a step the debugger was just
  * told about to the fd loop, and give the editor back its keys.
  * @f: the source window; @ops: the backend's table;
  * @start_brk: the editor's start breakpoint to take out at the stop, or 0.
@@ -20184,6 +20225,22 @@ static void e_d_pdb_note_return(E_D_PDB_RUN *r)
 
 static int e_d_pdb_file_is_library(const char *file);   /* (below) */
 static int e_d_gp_leave_library(ECNT *cn);               /* (below) */
+static int e_d_source_is_here(ECNT *cn, const char *file);  /* (below) */
+static int e_d_source_is_users(const char *file);        /* (below) */
+
+/**
+ * e_d_pdb_place_is_not_his - Is a stop in @file one the user is not shown: a file
+ * of a library's, or one that is not on this disk and was never in his folder?
+ * @cn: the editor.
+ */
+static int e_d_pdb_place_is_not_his(ECNT *cn, const char *file)
+{
+ if (!file[0])
+  return(0);
+ if (e_d_pdb_file_is_library(file))
+  return(1);
+ return(!e_d_source_is_here(cn, file) && !e_d_source_is_users(file));
+}
 
 /**
  * e_d_pdb_library_stop_is_wanted - Did the user ask to stand in this file of
@@ -20233,7 +20290,7 @@ static void e_d_pdb_stop_shown(FENSTER *f)
  }
  r->finish_up = 0;
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
- if (file[0] && e_d_pdb_file_is_library(file) &&
+ if (e_d_pdb_place_is_not_his(f->ed, file) &&
      !e_d_pdb_library_stop_is_wanted(f->ed, file, line) &&
      e_d_gp_leave_library(f->ed))
   return;
@@ -20520,7 +20577,7 @@ static int e_d_pdb_stop_is_left(ECNT *cn)
  if (e_d_pdb_stop_is_internal(r->reply.buf, &r->spill))
   return(1);
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
- return(file[0] && e_d_pdb_file_is_library(file) &&
+ return(e_d_pdb_place_is_not_his(cn, file) &&
         !e_d_pdb_library_stop_is_wanted(cn, file, line));
 }
 
@@ -22929,7 +22986,7 @@ static int e_d_gdb_step_go(FENSTER *f, const char *cmd)
 static int e_d_pdb_step_go(FENSTER *f, int sw)
 {
  e_d_nstack = 0;
- if (sw)
+ if (sw || e_d_no_source.on)      /* pdb stands on the caller's frame: its next line is out of the call */
   return(e_d_ga_go_step(f, E_D_PDB_NEXT, NULL));
  return(e_d_ga_go_step(f, E_D_PDB_STEP, NULL));
 }
@@ -22950,6 +23007,8 @@ static int e_d_pdb_step_go(FENSTER *f, int sw)
 static int e_d_jdb_step_go(FENSTER *f, int sw)
 {
  e_d_nstack = 0;
+ if (e_d_no_source.on)            /* jdb steps the innermost frame, whose source he does not see */
+  return(e_d_ga_go_step(f, E_D_JDB_FINISH, NULL));
  if (sw)
   return(e_d_ga_go_step(f, E_D_JDB_NEXT, NULL));
  return(e_d_ga_go_step(f, E_D_JDB_STEP, NULL));
@@ -24753,6 +24812,49 @@ static int e_d_source_is_users(const char *file)
  return(!strncmp(there, here, n) && (there[n] == DIRC || !there[n]));
 }
 
+/**
+ * e_d_source_is_open - Does a window of the editor hold the source @file?
+ * @cn: the editor.
+ */
+static int e_d_source_is_open(ECNT *cn, const char *file)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_d_brk_window_shows(cn->f[i], file))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_source_is_here - Can the editor show the source a debugger names: a file
+ * on this disk, or one a window still holds?
+ * @cn: the editor; @file: the debugger's name for it.
+ *
+ * Asked of a stop before it is shown, under every debugger that names a file:
+ * a stop whose source is not here is gone on from, or marked on the caller.
+ */
+static int e_d_source_is_here(ECNT *cn, const char *file)
+{
+ char name[WPE_PATH_SIZE], room[WPE_PATH_SIZE];
+ const char *full;
+
+ if (wpe_path_copy(name, sizeof name, file))
+  return(0);
+ full = e_d_named_source(name, room, sizeof room);
+ return(access(full, F_OK) == 0 || e_d_source_is_open(cn, full));
+}
+
+/**
+ * e_d_source_of_his_is_gone - Is @file a source of the user's own folder that
+ * is not on the disk any more?  A stop there is shown, on its caller.
+ * @cn: the editor.
+ */
+static int e_d_source_of_his_is_gone(ECNT *cn, const char *file)
+{
+ return(!e_d_source_is_here(cn, file) && e_d_source_is_users(file));
+}
+
 #define E_D_STOPPED_IN_LINE " Stopped at the mark. Your line to the program goes on here, Enter ends it"
 
 /**
@@ -24803,6 +24905,30 @@ static void e_d_note_his_code_shown(int asked, FENSTER *f)
 }
 
 /**
+ * e_d_source_not_here - The source to show is not on this disk.
+ * @f: the window on top; @file, @line, @asked: as e_d_show_source.
+ * Return: 0 when the program was sent on out of a library, else not 0.
+ *
+ * Under gdb a stop in a library is left for the user's code; looking at a
+ * frame never runs the program.  Any other stop is named on the status row,
+ * and a source the user picked himself is refused in a box.
+ */
+static int e_d_source_not_here(FENSTER *f, char *file, int line, int asked)
+{
+ char str[WPE_PATH_SIZE + 64];
+
+ if (asked == E_D_SOURCE_STOP && e_deb_type == DEB_GDB && !e_d_source_is_users(file))
+  return(e_d_ga_leave_unknown_source(f->ed));
+ if (asked == E_D_SOURCE_STOP)
+ {
+  e_d_no_source_note(file, line);
+  return(1);
+ }
+ WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
+ return(e_error_around(str, file, 0, f->fb));
+}
+
+/**
  * e_d_show_source - Show a source line of the program: the window of the
  * file on top, the cursor and the debugger's mark on the line.
  * @file, @line: the place; @f: the window the command came from;
@@ -24818,7 +24944,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  FENSTER ftmp;
  int i;
  WpeReadOutcome open_why;
- char str[WPE_PATH_SIZE + 64], shown[WPE_PATH_SIZE];
+ char shown[WPE_PATH_SIZE];
 
 /*   if(schirm != e_d_save_schirm) e_d_switch_out(0);  */
  e_d_switch_out(0);
@@ -24840,15 +24966,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  if (i <= 0)
  {
   if (access(file, 0))
-  {
-   /* Source file not found -- stepped into system/library code.
-      Set a temporary breakpoint at the next user function (main)
-      and continue, skipping all libc frames. */
-   if (asked == E_D_SOURCE_STOP && e_deb_type == DEB_GDB && !e_d_source_is_users(file))
-    return(e_d_ga_leave_unknown_source(cn));   /* looking at a frame never runs the program */
-   WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
-   return(e_error_around(str, file, 0, f->fb));
-  }
+   return(e_d_source_not_here(f, file, line, asked));
   if (e_edit_outcome(cn, file, &open_why))
   {
    e_d_say_source_refused(f, file, &open_why, asked);
@@ -26807,10 +26925,12 @@ static int e_d_dap_panic_entry_in_his_function(void)
         e_d_dap_frame_is_users(&e_d_frames[0]));
 }
 
-/* What a stop after a step means (F8, over, and Finish function): the one
- * place that says it.  Finish has one row more, before (b): while the function
+/* What a stop after a step means (F7, into, F8, over, and Finish function): the
+ * one place that says it.  Finish has one row more, before (b): while the function
  * it was asked in has not returned, the stop is left by a STEP OUT, wherever
- * it stands; and at (d) it is SHOWN.
+ * it stands; and at (d) it is SHOWN.  F7 went in on purpose: its end is SHOWN
+ * in any file that is here and in one of his that has gone; a library's source
+ * that is not on this disk is left by (c) and (d) as F8 leaves it.
  *
  *   the stop is        | frame 0     | a frame of his below | it is
  *   -------------------+-------------+----------------------+------------------
@@ -26957,6 +27077,20 @@ static int e_d_dap_stop_ends_step(void)
 }
 
 /**
+ * e_d_dap_into_a_source_not_here - Did F7 end in a library whose source is not
+ * on this disk (Rust's /rustc/<hash>/library, Go's without its source)?
+ * Return: 1 when it did.
+ */
+static int e_d_dap_into_a_source_not_here(void)
+{
+ const e_d_frame *fr = &e_d_frames[0];
+
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_INTO || e_d_nframes == 0 || !fr->file[0] || fr->user)
+  return(0);
+ return(!e_d_source_is_here(WpeEditor, fr->file));
+}
+
+/**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
  * Return: E_D_AFTER_STEP_SHOW, _OUT, _GO_ON or _OVER.
@@ -26965,7 +27099,8 @@ static int e_d_dap_after_step(void)
 {
  int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || !e_d_dap_stop_ends_step())
+ if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish && !e_d_dap_into_a_source_not_here()) ||
+     !e_d_dap_stop_ends_step())
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
@@ -27116,11 +27251,11 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
   return(0);
  if (!fr->user && !e_d_dap_file_entered(fr->file))
   return(0);
- return(access(fr->file, R_OK) == 0);
+ return(access(fr->file, R_OK) == 0 || e_d_source_is_open(WpeEditor, fr->file));
 }
 
 /**
- * e_d_dap_stack_has_users_frame - Is a frame of the stack just read the
+ * e_d_dap_stack_has_users_frame- Is a frame of the stack just read the
  * user's own code?
  * Return: 1 when one is.
  */
@@ -27214,7 +27349,7 @@ static int e_d_dap_pause_pick(int by_pause)
 
  g_dap_pause_no_user = 0;
  g_dap_pause_other_thread = 0;
- if (e_d_dap_in_user_code() && g_dap_stop_file[0])
+ if (e_d_dap_in_user_code() && g_dap_stop_file[0] && e_d_source_is_here(WpeEditor, g_dap_stop_file))
   return(0);
  i = e_d_dap_first_his_frame();
  if (i >= 0)
@@ -27303,6 +27438,11 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
   {
    st->leave_verb = e_d_dap_verb_after_step(how);
    return(E_D_STEP_STOP);          /* the stop is left, not shown */
+  }
+  if (e_d_dap_stop_has_place() && !e_d_source_is_here(WpeEditor, g_dap_stop_file))
+  {
+   e_d_no_source_note(g_dap_stop_file, g_dap_stop_line);
+   st->pause_frame = e_d_dap_pause_pick(0);       /* before the watches: they read that frame */
   }
  }
  return(E_D_STEP_NEXT);
@@ -27686,7 +27826,7 @@ static void e_d_dc_stop_show(void *data)
  if (st->words[0])
   e_d_stop_error(st->words);     /* before the mark */
  e_d_dap_show_stop(cn->f[cn->mxedt], st->values, st->nvalues);
- if (st->pause || st->signal)
+ if (st->pause || st->signal || e_d_no_source.on)
   e_d_nstack = st->pause_frame;
  e_d_dc_free(st);
  e_d_dap_stop_tail(cn, 1);
@@ -29134,6 +29274,64 @@ static int e_d_gs_source_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* steps: a source of his that has gone from the disk.  gdb's listing is read
+   for the innermost frame whose source is here; that one is marked and
+   selected, so the watches read its variables and the next F8 or F7 finishes
+   out of the frames inside it, as after a Pause in a library. */
+
+static int e_d_gs_gone_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->line <= 0 || !e_d_source_of_his_is_gone(st->cn, st->file))
+  return(E_D_STEP_CMD_NONE);
+ e_d_no_source_note(st->file, st->line);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GDB_WHERE) == WPE_FMT_OK ? E_D_STEP_CMD_SEND : E_D_STEP_CMD_NONE);
+}
+
+/**
+ * e_d_gs_gone_row - Take @row of the listing as the frame to mark, when it is
+ * a caller whose source is here.
+ * Return: 1 when it is.
+ */
+static int e_d_gs_gone_row(E_D_GA_CTX *st, char *row)
+{
+ char file[E_D_LINE_MAX];
+ int line = e_make_line_num(row, file);
+ int frame = e_ds_where_row_frame(row);
+
+ if (line <= 0 || frame == E_DS_NOT_FOUND || frame <= 0 || !e_d_source_is_here(st->cn, file))
+  return(0);
+ if (wpe_path_copy(st->file, sizeof st->file, file))
+  return(0);
+ st->pause_frame = frame;
+ st->line = line;
+ return(1);
+}
+
+static int e_d_gs_gone_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ const char *p = ans->text ? ans->text : "";
+ char *row;
+ int found = 0;
+
+ (void)how;
+ while (!found && *p && (row = e_d_text_take_row(&p)) != NULL)
+ {
+  found = e_d_gs_gone_row(st, row);
+  FREE(row);
+ }
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_gs_gone_frame_cmd(char *cmd, size_t n, void *ctx)
+{
+ if (!e_d_no_source.on)
+  return(E_D_STEP_CMD_NONE);
+ return(e_d_gs_frame_cmd(cmd, n, ctx));
+}
+
 /* step: the Stack window's rows, when it is open */
 
 static int e_d_gs_stack_cmd(char *cmd, size_t n, void *ctx)
@@ -29740,6 +29938,8 @@ static const E_D_STEP e_d_gdb_stop_steps[] =
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
  { e_d_gs_source_cmd, e_d_gs_source_answered },
+ { e_d_gs_gone_where_cmd, e_d_gs_gone_where_answered },
+ { e_d_gs_gone_frame_cmd, e_d_gs_frame_answered },
  { e_d_gs_stack_cmd,  e_d_gs_stack_answered },
  { e_d_gs_watch_cmd,  e_d_gs_watch_answered },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
@@ -32681,11 +32881,63 @@ static int e_d_gp_cursor_clear_cmd(char *cmd, size_t n, void *ctx)
  return(e_d_pdb_cursor_brk_cmd(0, cmd, n));
 }
 
+/* steps: a source of his that has gone from the disk: pdb goes up to the
+   innermost frame whose source is here, which is marked and watched */
+
+static int e_d_gp_first_users_frame(int from);            /* (below) */
+static void e_d_gp_place_from_frame(E_D_GA_CTX *st, const e_d_frame *fr);  /* (below) */
+
+static int e_d_gp_gone_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->line <= 0 || e_d_source_is_here(st->cn, st->file))
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GP_WHERE) == WPE_FMT_OK);
+}
+
+static int e_d_gp_gone_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ int his;
+
+ (void)how;
+ e_d_no_source_note(st->file, st->line);
+ e_d_pdb_take_frames(ans->text);
+ his = e_d_gp_first_users_frame(1);
+ if (his < 0)
+  return(E_D_STEP_NEXT);
+ st->up = his;
+ e_d_gp_place_from_frame(st, &e_d_frames[his]);
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_gp_gone_up_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->up <= 0)
+  return(0);
+ return(wpe_fmt_whole(cmd, n, E_D_GP_UP_FMT, st->up) == WPE_FMT_OK);
+}
+
+static int e_d_gp_gone_up_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ (void)how;
+ (void)ans;
+ e_d_nstack = st->up;
+ return(E_D_STEP_NEXT);
+}
+
 /* The answers of a stop the user is shown: the Stack window and the watches,
    then the breakpoints changed while the program ran and Go to cursor's
    own. */
 static const E_D_STEP e_d_pdb_stop_steps[] =
 {
+ { e_d_gp_gone_where_cmd,   e_d_gp_gone_where_answered },
+ { e_d_gp_gone_up_cmd,      e_d_gp_gone_up_answered },
  { e_d_gp_frames_cmd,       e_d_gp_frames_answered },
  { e_d_gp_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
@@ -34551,11 +34803,42 @@ static const E_D_STEP e_d_jdb_settle_steps[] =
  { NULL, NULL }
 };
 
+/* steps: a stop in a class whose source is not found: jdb goes up to the
+   innermost frame whose source is, which is marked and watched */
+
+static int e_d_gj_up_cmd(char *cmd, size_t n, void *ctx);                       /* (below) */
+static int e_d_gj_up_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx);     /* (below) */
+
+static int e_d_gj_gone_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ char cls[E_D_STOP_PATH_MAX], path[E_D_STOP_PATH_MAX];
+
+ if (st->line <= 0 || !st->stop || !e_ds_jdb_stop_class(st->stop, cls, sizeof cls) ||
+     e_d_jdb_find_source(st->cn, cls, path, sizeof path))
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GJ_WHERE) == WPE_FMT_OK);
+}
+
+static int e_d_gj_gone_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ (void)how;
+ e_d_jdb_take_frames(st->cn, ans->text);
+ st->user_frame = e_d_jdb_user_frame();
+ if (st->user_frame > 0 && e_d_frames[0].file[0])
+  e_d_no_source_note(e_d_frames[0].file, st->line);
+ return(E_D_STEP_NEXT);
+}
+
 /* The answers of a stop the user is shown: the Stack window and the watches,
    then the breakpoints changed while the program ran and the editor's own
    two. */
 static const E_D_STEP e_d_jdb_stop_steps[] =
 {
+ { e_d_gj_gone_where_cmd,   e_d_gj_gone_where_answered },
+ { e_d_gj_up_cmd,           e_d_gj_up_answered },
  { e_d_gj_frames_cmd,       e_d_gj_frames_answered },
  { e_d_gj_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
@@ -34575,10 +34858,18 @@ static const E_D_STEP e_d_jdb_stop_steps[] =
 static void e_d_gj_show_stop(ECNT *cn, const char *stop)
 {
  FENSTER *f = e_d_ga_window();
+ char file[E_D_STOP_PATH_MAX];
 
  if (stop)
  {
-  e_d_jdb_mark_stop(f, stop);
+  if (e_d_no_source.on)
+  {
+   e_ds_take_cli_stop_line(&e_d_session, DEB_JDB, stop);
+   (void)WPE_FMT_SHOWN(file, "%s", e_d_frames[e_d_nstack].file);
+   e_d_goto_break(file, e_d_frames[e_d_nstack].line, f);
+  }
+  else
+   e_d_jdb_mark_stop(f, stop);
   e_d_switch_out(0);
   e_d_jdb_say_exception(e_d_ga_window(), stop);
  }
@@ -37654,14 +37945,15 @@ static int e_d_gm_stop_in_his_gone_source(void)
 
  if (e_d_session.nframes < 1 || fr->line <= 0 || !fr->file[0])
   return(0);
- return(access(fr->file, F_OK) != 0 && e_d_source_is_users(fr->file));
+ return(e_d_source_of_his_is_gone(WpeEditor, fr->file));
 }
 
 /**
  * e_d_gm_mark_from_session - Mark the stop on the innermost frame the
  * session holds whose source is here, and after Pause make that frame gdb's
- * selected one, so the watches read the user's locals.  A source of the
- * user's that has gone takes the mark all the same, so he is told of it.
+ * selected one, so the watches read the user's locals.  At a stop in a source
+ * of the user's that has gone the row names it, and with no caller to mark the
+ * place itself is taken.
  * @st: the stop's context.
  */
 static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
@@ -37673,7 +37965,11 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
  e_d_where_frame = 0;
  m = e_d_session.marked_frame;
  if (e_d_gm_stop_in_his_gone_source())
-  m = 0;
+ {
+  e_d_no_source_note(e_d_session.frames[0].file, e_d_session.frames[0].line);
+  if (m < 0)
+   m = 0;
+ }
  if (m < 0 || m >= e_d_session.nframes)
  {
   st->line = -1;
