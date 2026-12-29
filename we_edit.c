@@ -3869,7 +3869,7 @@ void e_text_keys_write(FENSTER *f, int (*writes)(int))
  WpeTypedKey k;
  int n = 0;
 
- if (e->f[e->mxedt] != f)
+ if (e_window_top(e) != f)
   return;
  while (wpe_paint_question_text_next(f, writes, &k))
  {
