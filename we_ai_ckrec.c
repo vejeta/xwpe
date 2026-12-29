@@ -3845,14 +3845,15 @@ int wpe_ckrec_last_line_closed(char *out, size_t n, const char *folder, int fail
 }
 
 /**
- * wpe_ckrec_snapshot_line - What a run in a workspace without git can bring back, in one short line.
+ * wpe_ckrec_snapshot_line - What a run without a checkpoint of git can bring back, in one short line.
  *
  * What the user gets: as the run starts, in the assistant's pane, they read that a file a command
- * changes is not copied, so they do not believe that r brings everything back.  It fits 60 columns.
+ * changes is not copied, so they do not believe that r brings everything back.  It is true in a folder
+ * without git and in a repository whose git failed to make the checkpoint.  It fits 60 columns.
  */
 int wpe_ckrec_snapshot_line(char *out, size_t n)
 {
- return ck_say(out, n,"No git here: files a command changes are not copied.");
+ return ck_say(out, n,"No git checkpoint: files a command changes are not copied.");
 }
 
 /**
