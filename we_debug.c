@@ -31938,7 +31938,7 @@ static void e_d_gg_first_run(E_D_GA_GO *go)
 {
  if (!e_d_gg_first_place_is_the_stop(go))
   return;
- snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_WHERE_CMD);
+ (void)WPE_FMT_WHOLE(go->cmd, "%s\n", E_D_WHERE_CMD);
  go->stops_at_start = e_d_pause_kept;
 }
 
