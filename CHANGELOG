@@ -24,8 +24,9 @@ Bugs fixed in 1.6.x:
   old text over a file of yours that a command had moved in its place, and only
   the way back still had yours.  Your file goes into the wastebasket first, or
   stays when it cannot go there.  On OpenBSD r could put no file into the
-  wastebasket at all and left the new files where they were.
-  Rows: tests/test_ai_revert_basket.py.
+  wastebasket at all and left the new files where they were.  A file you moved, or
+  copied with its date, over a tracked one, from another disk too, goes into the
+  wastebasket and is named.  Rows: tests/test_ai_revert_basket.py.
 * A program the assistant left running could change a hook in a folder like
   .husky, or a config file your git includes, after you had seen its review,
   and nothing told you before your next commit ran it.  The pane names it now.
