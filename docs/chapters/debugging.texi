@@ -56,6 +56,14 @@ shown.  This holds for gdb (both of its interfaces) and for the debug
 adapters, with or without the debug symbols of the library.
 
 @item
+A source that is not on this disk opens no box.  @key{F7} into a library
+whose source is not here comes back to your line.  When the program stops in
+a file of your folder that has gone, the status row names the place
+(@samp{Stopped in helper.c:12, which is not on this disk}); the mark, the
+Watches and the Stack window stand on the line that called it, and @key{F8}
+goes on from there.
+
+@item
 Press @kbd{Ctrl-G W} (Modern: @kbd{Ctrl-F7}), type a variable name, press @key{Return}.
 The Watch Window shows its value, updated after each step, or at the
 next stop when the program is running.  Watches
@@ -1502,7 +1510,8 @@ package's directory, below the folder your packages lie in, the folder
 of the file you debug or the current directory (@file{com/x/Q.java} for
 @code{com.x.Q}).  A second class written in another class's file is found
 in the file you debug and in files with breakpoints.  When no source is
-found (a library class, say), the status row says
+found (a library class, say) and a line of yours called it, that line is
+marked and the status row names the place; with none of yours below it says
 @samp{R: source not found} the first time and the session goes on.
 
 @item

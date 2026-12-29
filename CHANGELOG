@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A debugged program that stops in a source which is not on this disk opens no
+  box "Can't find file" any more.  F7 into a library built elsewhere (Rust's
+  own, a Go or Python file that is not here) comes back to your line.  A stop
+  in a file of your folder that has gone is named on the status row ("Stopped
+  in helper.c:12, which is not on this disk"), and the mark, the Watches and
+  the Stack window stand on the line that called it.  The same under gdb, its
+  MI interface, the debug adapters, pdb and jdb.
+  Rows: tests/test_stop_without_source.py.
 * Pause pressed just as the program stops, after Run, Continue or Finish, is
   that stop's: the row says "Paused".  It said that there was nothing to pause.
   Under dlv, lldb-dap and gdb's adapter a program that stood at its start does

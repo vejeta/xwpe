@@ -4845,11 +4845,10 @@ def test_a_stop_with_no_window_open_is_shown_under_the_line_debuggers(
 @pytest.mark.parametrize("cols", [80, 40])
 def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path, cols):
     """Every window is closed and the program's source is taken from the
-    disk while the program runs towards its next stop: the stop says it can
-    not find the file, as under every other debugger, and the session goes
-    on (it used to skip the file as a library's and run on).  On a screen
-    of 40 columns the folders of the path give way and the file's name
-    stays."""
+    disk while the program runs towards its next stop: the row names the file
+    and the line and says it is not on this disk, no box opens, and the session
+    goes on (it used to skip the file as a library's and run on), on a screen of
+    40 columns too."""
     _need("gcc", "gdb")
     gate = program_gate.ProgramGate(tmp_path)
     with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
@@ -4866,12 +4865,10 @@ def test_a_source_gone_from_the_disk_is_said_under_gdb(tmp_path, cols):
         _close_every_window(w)
         os.remove(str(tmp_path / "p.c"))
         gate.open(1)
-        assert _wait_for(w, lambda: "nd file" in _screen(w),   # Can't find file
-                         START_TIMEOUT_S), \
+        assert _wait_for(w, lambda: "in p.c:%d, which is not on this disk" % GATED_AFTER_LINE in _bottom_row(w)
+                         and "Can't find" not in _screen(w), START_TIMEOUT_S), \
             _wait_failed(w, "the stop in a source gone from the disk should "
                          "say so")
-        assert _wait_for(w, lambda: "p.c" in _screen(w), START_TIMEOUT_S), \
-            _wait_failed(w, "the box should end with the file's name")
         assert _children(w, "gdb"), "gdb should still run the session"
 
 
@@ -6844,7 +6841,7 @@ JAVA_PKG_CALL_LINE = 5      # int y = Q.sq(x);
 JAVA_PKG_CALLEE_TEXT = "return v * v;"   # line 4 of com/x/Q.java
 JAVA_SECOND_CALL_LINE = 6   # int z = R.one();
 JAVA_SECOND_TEXT = "return 1;"            # line 12 of P.java
-JAVA_NO_SOURCE_NOTE = "Q: source not found"
+JAVA_NOT_HERE_NOTE = "Q.java:4, which is not on this disk"
 
 
 def _marked_text(w):
@@ -6912,13 +6909,13 @@ def test_jdb_stop_in_a_second_class_of_the_file_marks_its_line(tmp_path):
 
 # @scenario SC-debug-20
 def test_jdb_stop_without_source_says_so_once_and_runs_on(tmp_path):
-    """F7 into Q, whose source is not there: the status row says
-    "Q: source not found", no dialog opens at this or the next stop, and
-    the session goes on."""
+    """F7 into Q, whose source is not there: the status row names the place
+    in Q.java, no dialog opens at this or the next stop, and the session goes
+    on."""
     _need("jdb", "javac")
     with _java_package_session(tmp_path, JAVA_PKG_CALL_LINE, with_source=False) as w:
         w.key(F7, delay=0.3)
-        assert _wait_for(w, lambda: JAVA_NO_SOURCE_NOTE in
+        assert _wait_for(w, lambda: JAVA_NOT_HERE_NOTE in
                          w.display(drain=0)[-1], STEP_TIMEOUT_S), \
             "the status row should say the source is missing:\n%s" % _screen(w)
         assert "Can't find" not in _screen(w), _screen(w)
@@ -7344,6 +7341,13 @@ def test_gdb_shows_a_projects_stop_after_a_file_of_a_subfolder_was_opened(
                          START_TIMEOUT_S), _screen(w)
 
 
+def _says_the_header_is_gone(w):
+    """The row names the place in twice.h, no box opens, and the mark is on the line that called it."""
+    assert _wait_for(w, lambda: re.search(r"Stopped in twice\.h:\d+, which is not on this disk", _bottom_row(w))
+                     and "Can't find file" not in _screen(w)
+                     and "twice(3)" in (_marked_text(w) or ""), STEP_TIMEOUT_S), _screen(w)
+
+
 # @scenario SC-debug-05
 def test_gdb_says_a_source_of_his_is_gone_after_a_file_elsewhere_was_opened(
         tmp_path, gdb_interface):
@@ -7360,8 +7364,7 @@ def test_gdb_says_a_source_of_his_is_gone_after_a_file_elsewhere_was_opened(
         _open_source_in_folder(w, "sub", "other.c")
         (tmp_path / "twice.h").unlink()
         w.key(F7, delay=1.0)
-        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
-                         STEP_TIMEOUT_S), _screen(w)
+        _says_the_header_is_gone(w)
 
 
 # @scenario SC-debug-09
@@ -19130,8 +19133,7 @@ def test_gdb_says_a_projects_removed_header_is_gone(tmp_path, folder, gdb_interf
             w, lambda: "twice(3)" in (_marked_text(w) or ""))
         (tmp_path / folder / "twice.h").unlink()
         w.key(F7, delay=1.0)
-        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
-                         STEP_TIMEOUT_S), _screen(w)
+        _says_the_header_is_gone(w)
 
 
 def _listed_windows(w, name):
@@ -19243,8 +19245,7 @@ def test_gdb_says_a_source_is_gone_in_a_folder_reached_through_a_link(tmp_path):
             w, lambda: "twice(3)" in (_marked_text(w) or ""))
         (tmp_path / "real" / "twice.h").unlink()
         w.key(F7, delay=1.0)
-        assert _wait_for(w, lambda: "Can't find file" in _screen(w),
-                         STEP_TIMEOUT_S), _screen(w)
+        _says_the_header_is_gone(w)
 
 
 LIBRARY_SOURCE = "int helper(int v)\n{\n    return v + 1;\n}\n"
