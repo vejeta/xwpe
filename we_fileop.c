@@ -1742,6 +1742,20 @@ static int fileop_heap_is_judged(int fd, const char *name, const WpeSeen *judged
         wpe_seen_same_text_stamps(judged, &now));
 }
 
+/**
+ * fileop_heap_got_the_judged - After the rename: is what went into the heap the object the caller judged?
+ *
+ * The rename moved its change time, and where no birth time is kept (OpenBSD) nothing but the editor's own step
+ * explains that: asked as a file changed since, no file would ever go in there.
+ */
+static int fileop_heap_got_the_judged(int fd, const char *name, const WpeSeen *judged)
+{
+ WpeSeen now;
+
+ return(wpe_seen_look_at(fd, name, 0, &now) == 0 && wpe_seen_judge_after_own_change(judged, &now) == WPE_SEEN_SAME &&
+        wpe_seen_same_text_stamps(judged, &now));
+}
+
 int wpe_fileop_heap_take(WpeFileOpHeap *h, int fromfd, const char *leaf, const char *rel,
                          const WpeSeen *judged, WpeFileOpOutcome *o)
 {
@@ -1776,7 +1790,7 @@ int wpe_fileop_heap_take(WpeFileOpHeap *h, int fromfd, const char *leaf, const c
  }
  fileop_job_aim(&j, fromfd, leaf, tofd, name);
  rc = fileop_entry_move(&j);
- if (rc == 0 && copied == 0 && !fileop_heap_is_judged(tofd, name, judged))
+ if (rc == 0 && copied == 0 && !fileop_heap_got_the_judged(tofd, name, judged))
  {       /* a rename takes whatever has the name at that moment */
   if (fileop_rename_noreplace_at(tofd, name, fromfd, leaf) == 0)
    o->dst[0] = '\0';

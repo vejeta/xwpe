@@ -2414,6 +2414,10 @@ TESTS += tests/check-one-x-stack.sh
 # configure honours the user's PKG_CONFIG_PATH and keeps a second font stack
 # out: tests/check-configure-font-stack.sh runs its decision on stand-in .pc files.
 TESTS += tests/check-configure-font-stack.sh
+# The sync layers are linked into the tests alone.  tests/check-one-owner.sh reads one object of each, so
+# they are asked for by name: a make check with check_PROGRAMS of its own does not build the programs they are from.
+CHILD_WAIT_OBJECTS = test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)
+check_DATA = $(CHILD_WAIT_OBJECTS)
 # No test's go fetches a module or a toolchain (tests/gui_owner.py says the same to a row's).
 AM_TESTS_ENVIRONMENT = GOPROXY=off; export GOPROXY; GOTOOLCHAIN=local; export GOTOOLCHAIN; \
   NM='$(NM)'; export NM; \
@@ -2421,7 +2425,7 @@ AM_TESTS_ENVIRONMENT = GOPROXY=off; export GOPROXY; GOTOOLCHAIN=local; export GO
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
   ONE_OWNER_OBJECTS='$(we_OBJECTS)'; export ONE_OWNER_OBJECTS; \
   WINDOW_CLOSED_OBJECTS='$(we_OBJECTS)'; export WINDOW_CLOSED_OBJECTS; \
-  CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_doctor-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
+  CHILD_WAIT_OBJECTS='$(CHILD_WAIT_OBJECTS)'; export CHILD_WAIT_OBJECTS; \
   MAINT_CC='$(CC)'; export MAINT_CC; \
   MAINT_FLAGS='$(DEFS) $(DEFAULT_INCLUDES) -I$(srcdir) $(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS)'; export MAINT_FLAGS; \
   MAINT_SOURCES='$(we_SOURCES)'; export MAINT_SOURCES; \

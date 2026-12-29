@@ -22,6 +22,11 @@ import wpe_driver
 
 HOOK_VARIABLE = "XWPE_TEST_FAULT"
 HOOK_NO_BIRTH = "seen-no-birth"
+HOOK_BIRTH_CAN_BE_SET = "seen-birth-back-only"
+# What a system says of the time a file was made: this one's own word, a time the file's owner can set (macOS, the
+# BSDs), and none (OpenBSD).  For the rows whose outcome must be one and the same on all three.
+BIRTHS = {"as-here": {}, "can-be-set": {HOOK_VARIABLE: HOOK_BIRTH_CAN_BE_SET + ":1"},
+          "none": {HOOK_VARIABLE: HOOK_NO_BIRTH + ":1"}}
 CONFIG_NAME = "config.h"
 # stat -c %W prints the birth as seconds since the epoch, 0 or -1 where the
 # system has none, and "-" in older tools.
@@ -73,6 +78,15 @@ def _folder_gives_birth(folder, route):
         return getattr(os.stat(probe), "st_birthtime", 0) not in (0, -1)
     finally:
         os.unlink(probe)
+
+
+def proves_age(folder, env_extra=None):
+    """True when a file's birth time proves here that it is older than a run: one that only the kernel sets.  macOS and
+    the BSDs report a birth time (reports_birth_time) that the owner of the file can move, so there an old file with
+    a new name may still be the run's own, and the review calls it new."""
+    hook = wpe_driver.session_env_extra(env_extra).get(HOOK_VARIABLE) or ""
+    return (HOOK_BIRTH_CAN_BE_SET not in hook and _build_route(_config_text()) == "statx"
+            and reports_birth_time(folder, env_extra))
 
 
 def reports_birth_time(folder, env_extra=None):

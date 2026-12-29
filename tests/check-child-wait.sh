@@ -295,7 +295,7 @@ alarm_scope() {
 # unlisted_layers - the sync layers whose object CHILD_WAIT_OBJECTS in
 # Makefile.am does not name, so check-one-owner.sh would not read it.
 unlisted_layers() {
-  line=$(grep 'CHILD_WAIT_OBJECTS=' "$SRCDIR/Makefile.am" 2>/dev/null)
+  line=$(grep 'CHILD_WAIT_OBJECTS *=' "$SRCDIR/Makefile.am" 2>/dev/null)
   if [ -z "$line" ]; then
     echo "Makefile.am has no CHILD_WAIT_OBJECTS: no sync layer's object is read by check-one-owner.sh"
     return
