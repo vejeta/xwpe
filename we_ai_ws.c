@@ -13145,6 +13145,7 @@ static int ws_hookcmt_git(const char *folder, const char *tpl, const WsRoomInput
 static int ws_added_take_back(const char *dir, const char *names, size_t nlen, const char *gone, size_t glen);
 static WsHookCommit *ws_hookcmt_pending_in(const char *dir);
 #define WS_BEGUN_LEAF "commit"           /* the commit that is about to be made: see ws_commit_begun */
+#define WS_BEGUN_ENTRIES_LEAF "commit-entries"   /* what the index held of its files: see ws_commit_begun_entries */
 
 /**
  * ws_hookcmt_reset - Put the index right after the line: his own staged files stay, ours are as git left them.
@@ -13259,6 +13260,25 @@ static void ws_added_settle(FENSTER *f)
    that commit is there. */
 
 /**
+ * ws_commit_begun_entries - Write down what the index holds of the files of a commit that is about to be made.
+ * @top/@n: the files, from the repository's top.
+ *
+ * What the user gets: after a kill in the middle, what they had staged of these files before the commit is told
+ * from what they staged after it.  Not written: only the entries of the old head are brought along then.
+ */
+static void ws_commit_begun_entries(char *const *top, int n)
+{
+ size_t len = 0;
+ char *entries = ws_hookcmt_index_of(ck_dir, top, n, &len);
+ WpeWriteOutcome o;
+
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_BEGUN_ENTRIES_LEAF);      /* an earlier try's */
+ if (entries && len && wpe_write_own_bytes(WPE_OWN_STATE, ck_leaf, WS_BEGUN_ENTRIES_LEAF, entries, len, &o) != 0)
+  wpe_ai_trace("changeset commit begun entries not written");
+ free(entries);
+}
+
+/**
  * ws_commit_begun - Write down the commit that is about to be made.
  * @s: the stage; @head: the head it is made on, "" when there is none; @msg: its message.
  *
@@ -13277,6 +13297,7 @@ static void ws_commit_begun(const WsStage *s, const char *head, const char *msg)
  paths = n > 0 && ws_review_unsettled(NULL) == 0 ? ws_hookcmt_nul_list(top, n, NULL, 0, &plen) : NULL;
  all = paths ? malloc(hlen + mlen + plen) : NULL;
  if (all) {
+  ws_commit_begun_entries(top, n);
   memcpy(all, head, hlen);
   memcpy(all + hlen, msg, mlen);
   memcpy(all + hlen + mlen, paths, plen);
@@ -13311,30 +13332,45 @@ static void ws_commit_not_begun(void)
  * @head: the head before that commit; @paths/@len: what it committed, each ended by a NUL.
  *
  * What the user gets: a git that was killed after it moved the branch leaves an index of before the commit, which
- * reads as if he had staged the way back of all of it.  Only an entry that is still the old head's goes on, and only
- * while that commit is the last one: anything else he staged himself.
+ * reads as if he had staged the way back of all of it.  An entry goes on when it is still the old head's, or what it
+ * was when c began (a commit that came to its end takes that one too), and only while that commit is the last one:
+ * anything else he staged since.  The files are asked one by one only when one of them is not the old head's.
  */
 static void ws_commit_begun_index(const char *head, const char *paths, size_t len)
 {
  static const char follow[] =
   "cd %s && T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && O=$(cat \"$" WS_ROOM_IN_VAR "/head\") && "
   "{ [ \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD^)\" = \"$O\" ] || exit 0; } && "
-  "{ [ -n \"$O\" ] || O=$(" WS_GIT_WORD " hash-object -t tree /dev/null); } && export O && "
-  "xargs -0 " WS_GIT_WORD " diff-tree -r -z --no-renames --name-only \"$O\" HEAD -- < \"$" WS_ROOM_IN_VAR "/names\" "
-  "> \"$" WS_ROOM_OUT_VAR "/made\" && : > \"$" WS_ROOM_OUT_VAR "/behind\" && { [ -s \"$" WS_ROOM_OUT_VAR "/made\" ] || exit 0; } && "
+  "{ [ -n \"$O\" ] || O=$(" WS_GIT_WORD " hash-object -t tree /dev/null); } && "
+  "M=\"$" WS_ROOM_OUT_VAR "/made\" && B=\"$" WS_ROOM_OUT_VAR "/behind\" && N=\"$" WS_ROOM_OUT_VAR "/own\" && "
+  "E=\"$" WS_ROOM_IN_VAR "/entries\" && X=\"$" WS_ROOM_OUT_VAR "/began\" && export O E X && "
+  "xargs -0 " WS_GIT_WORD " diff-index --cached -z --no-renames --name-only HEAD -- < \"$" WS_ROOM_IN_VAR "/names\" > \"$M\" && "
+  "{ [ -s \"$M\" ] || exit 0; } && "
+  "xargs -0 " WS_GIT_WORD " --literal-pathspecs diff-index --cached -z --no-renames --name-only \"$O\" -- < \"$M\" > \"$N\" && "
+  "if [ -s \"$N\" ]; then "
+  "{ [ ! -s \"$E\" ] || GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " update-index -z --index-info < \"$E\"; } && "
   "xargs -0 -n 1 sh -c '" WS_GIT_WORD " --literal-pathspecs diff-index --cached --quiet \"$O\" -- \"$1\"; "
-  "case $? in 0) printf \"%%s\\0\" \"$1\";; 1) ;; *) exit 255;; esac' sh < \"$" WS_ROOM_OUT_VAR "/made\" "
-  ">> \"$" WS_ROOM_OUT_VAR "/behind\" && { [ -s \"$" WS_ROOM_OUT_VAR "/behind\" ] || exit 0; } && "
-  "GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$" WS_ROOM_OUT_VAR "/behind\" --pathspec-file-nul 2>&1";
- char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE];
- WsRoomInput in[2];
+  "case $? in 0) printf \"%%s\\0\" \"$1\"; exit 0;; 1) ;; *) exit 255;; esac; [ -s \"$E\" ] || exit 0; "
+  WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.now\" && "
+  "GIT_INDEX_FILE=\"$X\" " WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- \"$1\" > \"$X.then\" || exit 255; "
+  "if cmp -s \"$X.now\" \"$X.then\"; then printf \"%%s\\0\" \"$1\"; fi' sh < \"$M\" > \"$B\"; "
+  "else cp \"$M\" \"$B\"; fi && { [ -s \"$B\" ] || exit 0; } && "
+  "GIT_LITERAL_PATHSPECS=1 " WS_GIT_WORD " reset -q --pathspec-from-file=\"$B\" --pathspec-file-nul 2>&1";
+ char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], began[WPE_PATH_SIZE], *entries = NULL;
+ WpeReadOutcome o;
+ WsRoomInput in[3];
  WsGitRoom use;
  int rc = -1;
 
  memset(in, 0, sizeof in);
  memset(&use, 0, sizeof use);
  use.in = in;
- use.nin = 2;
+ use.nin = 3;
+ if (ws_open_path(WS_BEGUN_ENTRIES_LEAF, began, sizeof began) == 0 && access(began, F_OK) == 0)
+  entries = ws_read_before_image(began, &in[2].len, &o);
+ in[2].leaf = "entries";
+ in[2].bytes = entries ? entries : "";
+ if (!entries) in[2].len = 0;                  /* not written down: the old head's entries alone go on */
  in[0].leaf = "head";
  in[0].bytes = head;
  in[0].len = strlen(head);
@@ -13344,10 +13380,12 @@ static void ws_commit_begun_index(const char *head, const char *paths, size_t le
  /* The form of a commit: it writes git's own folder also where a hook's git would write into a copy. */
  if (ws_quote_whole(q, sizeof q, ck_dir) == 0 && ws_git_fmt(cmd, sizeof cmd, follow, q) == WPE_FMT_OK)
   free(ws_git_run_with(WS_GITQ_MARKS, cmd, &rc, WS_GIT_KIND_COMMIT, WPE_CONTAIN_SIGN_NONE, &use));
+ free(entries);
  wpe_ai_trace("changeset commit begun index status=%d", rc);
  if (ws_git_reply_of_done(rc) != WS_GIT_YES)
   wpe_ai_message("[AI] your index may still be the one of before that commit: git did not bring it along. "
-                 "`git reset` does, and leaves your files as they are", WpeEditor->f[WpeEditor->mxedt]);
+                 "`git reset` does: it leaves your files as they are, and what you had staged is no longer staged",
+                 WpeEditor->f[WpeEditor->mxedt]);
 }
 
 /**
