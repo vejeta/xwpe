@@ -166,6 +166,8 @@ typedef struct {
 } WpeJavaPlace;
 int e_java_place(WpeJavaPlace *place, const char *source, const char *name,
                  const char *executable, const char *options);
+int e_java_debug_place(WpeJavaPlace *place, const char *source,
+                       const char *name);
 char *e_java_class_path(const char *folder, const char *options);
 char *e_java_debug_class_path(const char *folder);
 int e_java_out_from(void);

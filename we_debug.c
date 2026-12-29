@@ -10764,7 +10764,7 @@ static void e_d_jdb_vm_place(FENSTER *f, const char *built)
 
  if (e__project || wpe_path_join(source, sizeof source, f->dirct, f->datnam) != 0)
   file = NULL;
- if (e_java_place(&place, file, built, e_s_prog.exe_name, e_s_prog.comp_str))
+ if (e_java_debug_place(&place, file, built))
  {
   memset(&place, 0, sizeof place);
   (void)WPE_FMT_SHOWN(place.cls, "%s", built);

@@ -2262,6 +2262,25 @@ static void e_run_values_of(e_run_values *v, const struct e_s_prog *p,
 }
 
 /**
+ * e_run_values_in_force - The values of a Run with the options in force, as
+ * Run plans them and the debugger asks about them.
+ * @v: filled in; @base: receives the user's own entry, which the caller
+ * frees with e_prog_entry_free.
+ * Return: 1 when the user has an own entry for the language, else 0.
+ */
+static int e_run_values_in_force(e_run_values *v, struct e_s_prog *base)
+{
+ int has_base = 0;
+
+ memset(base, 0, sizeof *base);
+ if (e_opt_start_folder() && e_s_prog.language)
+  has_base = e_opt_own_language_for(e_s_prog.language, &e_s_prog, base) == 0;
+ e_run_values_of(v, &e_s_prog, has_base ? base : NULL, e_prog.exedir,
+                 e_prog.arguments, 0);
+ return(has_base);
+}
+
+/**
  * e_run_program_placed - The program the build made, as the build names it.
  * @f: the source window; @v: the values; @out/@sz: receive it.
  *
@@ -2521,20 +2540,23 @@ static char *e_run_class_path(const e_run_values *v, const char *folder)
 }
 
 /**
- * e_java_values_in_force - The values of a Run with the options in force, as
- * the debugger asks about them.
- * @v: filled in; @base: receives the user's own entry, which the caller
- * frees with e_prog_entry_free.
+ * e_java_debug_place - Where the debugger's VM finds the class of a Java
+ * program: the place Run takes, with the Executable and the options in force.
+ * @place: filled in; @source: the source's full name, or NULL; @name: the
+ * class as the build names it.
+ * Return: that of e_java_place.
  */
-static void e_java_values_in_force(e_run_values *v, struct e_s_prog *base)
+int e_java_debug_place(WpeJavaPlace *place, const char *source,
+                       const char *name)
 {
- int has_base = 0;
+ struct e_s_prog base;
+ e_run_values v;
+ int refused;
 
- memset(base, 0, sizeof *base);
- if (e_opt_start_folder() && e_s_prog.language)
-  has_base = e_opt_own_language_for(e_s_prog.language, &e_s_prog, base) == 0;
- e_run_values_of(v, &e_s_prog, has_base ? base : NULL, e_prog.exedir,
-                 e_prog.arguments, 0);
+ (void)e_run_values_in_force(&v, &base);
+ refused = e_java_place(place, source, name, v.exe_name, v.entry->comp_str);
+ e_prog_entry_free(&base);
+ return(refused);
 }
 
 /**
@@ -2547,7 +2569,7 @@ int e_java_out_from(void)
  e_run_values v;
  int from;
 
- e_java_values_in_force(&v, &base);
+ (void)e_run_values_in_force(&v, &base);
  from = e_run_java_out_from(&v);
  e_prog_entry_free(&base);
  return(from);
@@ -2565,7 +2587,7 @@ char *e_java_debug_class_path(const char *folder)
  e_run_values v;
  char *path;
 
- e_java_values_in_force(&v, &base);
+ (void)e_run_values_in_force(&v, &base);
  path = e_run_class_path(&v, folder);
  e_prog_entry_free(&base);
  return(path);
@@ -2622,7 +2644,7 @@ void e_java_out_choice(WpeStartPlan *plan)
  struct e_s_prog base;
  e_run_values v;
 
- e_java_values_in_force(&v, &base);
+ (void)e_run_values_in_force(&v, &base);
  if (e_run_java_out_from(&v) == WPE_FROM_FOLDER)
   e_run_note_choice(plan, E_JAVA_OPTIONS_KEY, v.entry->comp_str);
  e_prog_entry_free(&base);
@@ -2978,12 +3000,9 @@ static WpeStartPlan *e_run_plan_approve(FENSTER *f, int *nothing)
  E_STARTPLAN_SHOW show;
  e_run_values v;
  WpeStartPlan *plan;
- int verdict, has_base = 0;
+ int verdict, has_base;
 
- memset(&base, 0, sizeof base);
- if (e_opt_start_folder() && e_s_prog.language)
-  has_base = e_opt_own_language_for(e_s_prog.language, &e_s_prog, &base) == 0;
- e_run_values_of(&v, &e_s_prog, has_base ? &base : NULL, e_prog.exedir, e_prog.arguments, 0);
+ has_base = e_run_values_in_force(&v, &base);
  if (v.kind == E_RUN_NONE)
  {
   if (nothing)
