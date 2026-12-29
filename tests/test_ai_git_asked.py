@@ -122,6 +122,9 @@ PLANT = ("; (echo '[core]' >> .git/config) 2>/dev/null && echo WROTE append"
 HEARD = "n=int.from_bytes(s.recv(4,socket.MSG_WAITALL),'little'); print(s.recv(n,socket.MSG_WAITALL))"
 
 
+#: What a git's answer says after a no, whatever else it did.
+SETTINGS_KEPT = "The repository's settings are as they were"
+
 #: What the user does at the box of a row in which nothing may change: his no, or no answer at all.
 NOBODY_ALLOWED = pytest.mark.parametrize("answer", ["n", ""], ids=["no", "unanswered"])
 
@@ -203,10 +206,15 @@ def test_a_push_is_tracked_and_its_hook_plants_nothing(tmp_path, home, engine):
                                  "git config core.fsmonitor ./evil"])
 @NOBODY_ALLOWED
 def test_a_line_nobody_allowed_changes_nothing(tmp_path, home, engine, act, answer):
+    """A remote's branches are git's own to take away: they are gone under a no too, and the answer says how
+    they come back."""
     refs = "git for-each-ref"
+    removes = act.startswith("git remote remove")
     out, ws, config = _asked(tmp_path, home, engine, refs + "; " + act, {}, answer=answer)
-    assert not answer or "act=1" in out and "Nothing was changed" in out, out
-    assert "refs/remotes/origin/dev" in sh(refs, ws) and "evil" not in config and '"up"' not in config
+    assert not answer or "act=1" in out and SETTINGS_KEPT in out, out
+    assert not (answer and removes) or "'git fetch --all' brings them back" in out, out
+    assert ("refs/remotes/origin/dev" in sh(refs, ws)) != removes, sh(refs, ws)
+    assert "evil" not in config and '"up"' not in config and '[remote "origin"]' in config
 
 
 @pytest.mark.parametrize("engine", ["own-command", "built-in"])
@@ -304,7 +312,7 @@ def test_no_in_the_box_changes_nothing_and_is_recorded(tmp_path, home, key):
         out = _done(run, s)
         said = _pane(s, "denied")
         run.end_engine(s)
-    assert "act=1" in out and "Nothing was changed" in out, out
+    assert "act=1" in out and SETTINGS_KEPT in out, out
     assert "denied: git remote add up" in said, said
     assert config.read_text() == before
 
@@ -390,15 +398,19 @@ def _boxes(run):
 
 ADD_AND_SAY = ADD + " && echo DONE"
 
+#: The one line whose yes needs no second box: one setting by its name and value.
+NAMES = "git config user.name New"
+NAMES_AND_SAY = NAMES + " && echo DONE"
+
 
 def test_a_command_the_user_allowed_is_not_asked_about_again(tmp_path, home):
-    run, config = _commanding(tmp_path, home, ADD_AND_SAY)
+    run, config = _commanding(tmp_path, home, NAMES_AND_SAY)
     with run.editor() as s:
         run.ask(s)
         _allow_the_command(run, s)
         out = _output(run, s)
     assert "DONE" in out and _boxes(run) == 0, out + run.trace()[-900:]
-    assert '[remote "up"]' in config.read_text()
+    assert "name = New" in config.read_text()
 
 
 def test_a_git_call_the_command_did_not_say_is_asked_about(tmp_path, home):
@@ -413,8 +425,8 @@ def test_a_git_call_the_command_did_not_say_is_asked_about(tmp_path, home):
 
 
 def test_a_part_of_the_command_answers_git_once(tmp_path, home):
-    runs = ADD + "; git remote remove up; " + ADD + "; echo again=$?"
-    run, config = _commanding(tmp_path, home, ADD_AND_SAY, runs=runs)
+    runs = NAMES + "; git config --unset user.name; " + NAMES + "; echo again=$?"
+    run, config = _commanding(tmp_path, home, NAMES_AND_SAY, runs=runs)
     with run.editor() as s:
         run.ask(s)
         _allow_the_command(run, s)
@@ -423,8 +435,9 @@ def test_a_part_of_the_command_answers_git_once(tmp_path, home):
         second = _box(run, s, count=2)
         s.key("n", delay=0.8)
         out = _output(run, s)
-    assert "git remote remove up" in first and "| " + ADD in second, first + second
-    assert "again=1" in out and '"up"' not in config.read_text(), out
+    assert "| taken away: user.name = New" in first and "| user.name = New" in second, first + second
+    assert "| taken away" not in second and _boxes(run) == 2, second   # the pane's news has no bar
+    assert "again=1" in out and "name = New" not in config.read_text(), out
 
 
 def test_a_program_named_is_asked_about_though_the_command_was_allowed(tmp_path, home):
@@ -565,7 +578,7 @@ def test_stopping_the_turn_answers_a_waiting_question_no(tmp_path, home):
         s.key("\033", delay=1.0)
         assert wait_until(s, lambda: (run.ws / "plant.out").exists(), WAIT_S, what="the answer"), _screen(s)
         out = read_text(run.ws / "plant.out")
-    assert "act=1" in out and "Nothing was changed" in out, out
+    assert "act=1" in out and SETTINGS_KEPT in out, out
     assert '"up"' not in config.read_text()
 
 
