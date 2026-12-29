@@ -12,6 +12,11 @@ from wpe_driver import CURRENT_LINE_BG, WpeSession, wait_until
 pytestmark = needs("jdb", "javac")
 
 CTRL_G = "\x07"         # debugger command prefix
+RUN_IT = "\033r"        # the box's answer "Run it"
+FOLDER_BOX = "Command from ./xwperc"
+# what each box before a start of a folder's "-d" sets, in turn
+BOXES = {"run": ("the Java compiler to", "the program to run to"),
+         "debug": ("the Java compiler to", "jdb")}
 CTRL_F9 = "\033[20;5~"  # Run
 DOWN = "\033OB"
 HOME_KEY = "\033OH"
@@ -277,6 +282,38 @@ def test_a_package_typed_and_not_saved_is_the_one_debugged(tmp_path):
         w.key(CTRL_G, "r", delay=1.0)
         _wait_marked(w, "int seen = 6 * 7")
         assert (tmp_path / "app" / "Main.java").read_text() == MAIN
+
+
+@pytest.mark.parametrize("start", ("run", "debug"))
+def test_a_folders_classes_folder_is_asked_about_once_and_works(tmp_path,
+                                                               start):
+    """The start folder's xwperc holds "-d out": asked before javac and before
+    what runs its classes, once each, and after the yes it works.  The build
+    runs in the file's folder, so the classes are below app/out."""
+    out = tmp_path / "app" / "out"
+    out.mkdir(parents=True)
+    _put(tmp_path, "xwperc",
+         "[Language/Java]\nCompiler : javac\nCompilerOptions : -g -d out\n")
+    with _main_session(tmp_path, "from-the-root") as w:
+        if start == "debug":
+            _break_on(w, MAIN_BREAK)
+        keys = (CTRL_F9,) if start == "run" else (CTRL_G, "r")
+        arrived = (lambda: "ans=42" in _shown(w)) if start == "run" \
+            else (lambda: "int seen = 6 * 7" in _marked(w))
+        w.key(*keys, delay=1.0)
+        boxes = []
+        while True:
+            assert wait_until(w, lambda: FOLDER_BOX in _shown(w) or arrived(),
+                              START_S), _shown(w)
+            if FOLDER_BOX not in _shown(w):
+                break
+            boxes.append(_shown(w))
+            assert len(boxes) <= len(BOXES[start]), "\n".join(boxes)
+            w.key(RUN_IT, delay=2.0)
+        assert len(boxes) == len(BOXES[start]), "\n".join(boxes)
+        for box, words in zip(boxes, BOXES[start]):
+            assert words in box and "CompilerOptions = -g -d out" in box, box
+        assert (out / "app" / "Main.class").exists()
 
 
 def test_a_package_that_does_not_match_its_folder_still_runs(tmp_path):

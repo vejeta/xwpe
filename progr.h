@@ -169,6 +169,7 @@ int e_java_place(WpeJavaPlace *place, const char *source, const char *name,
 char *e_java_class_path(const char *folder, const char *options);
 char *e_java_debug_class_path(const char *folder);
 int e_java_out_from(void);
+void e_java_out_choice(struct WpeStartPlan *p);
 /* A language's compile and link line as the question shows it (malloc'd). */
 char *e_prog_command_text(const struct e_s_prog *p);
 /* How a box and a plan name a language's compiler, and the window's own file

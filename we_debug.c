@@ -10235,7 +10235,10 @@ static void e_d_plan_contain(FENSTER *f, WpeStartPlan *p, int type, const char *
  e_d_program_folder_keep(dir);
  wpe_startplan_program_origin(p, e_d_prog_origin, E_D_PLAN_SOURCE_PROG);
  if (type == DEB_JDB)
+ {
+  e_java_out_choice(p);
   wpe_startplan_contain(p, e_deb_type_name(type), e_d_variant_of(type), dir, NULL);
+ }
  else
   wpe_startplan_contain(p, e_deb_type_name(type), e_d_variant_of(type), dir, operand);
  if (dir)

@@ -2612,6 +2612,25 @@ static void e_run_note_choice(WpeStartPlan *plan, const char *key, const char *v
  wpe_startplan_folder_chose(plan, what);
 }
 
+/**
+ * e_java_out_choice - Have the debugger's start ask when a folder's "-d"
+ * says where its VM looks for classes, as Run asks.
+ * @plan: the debugger's plan.
+ *
+ * The VM is started once jdb listens, too late for a question, so the box
+ * before jdb names the key.
+ */
+void e_java_out_choice(WpeStartPlan *plan)
+{
+ struct e_s_prog base;
+ e_run_values v;
+
+ e_java_values_in_force(&v, &base);
+ if (e_run_java_out_from(&v) == WPE_FROM_FOLDER)
+  e_run_note_choice(plan, E_JAVA_OPTIONS_KEY, v.entry->comp_str);
+ e_prog_entry_free(&base);
+}
+
 /** A project's compiler style, as its file writes it. */
 #define E_RUN_KEY_PRJ_SWITCH "CMPSWTCH"
 #define E_RUN_PRJ_OTHER      "other"
