@@ -828,9 +828,10 @@ def test_the_model_replaces_a_selected_last_line_with_no_break(tmp_path, last):
 def test_the_model_deletes_and_gives_back_a_whole_selection(tmp_path, row_name, seed, steps, fields):
     """Editor chapter, Blocks: Ctrl-U of a key over a selection marks the whole selection again, from its first byte,
     also where it began at a line's end or on an empty line."""
-    from edit_model import covering, lockstep
+    from edit_model import covering, lockstep, walk
     row = next(r for r in covering.load() if r.name == row_name)
-    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
+    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row,
+                           weights=walk.WEIGHTS_BEFORE_HELP_AND_WINDOW_KEYS).run()
     assert walked.steps_run >= steps, "the walk did not run to its end: %d" % walked.steps_run
     bad = [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in walked.disagreements
            if d["field"] in fields]
@@ -862,9 +863,10 @@ def test_the_model_follows_the_editor_where_the_text_alone_names_two_places(tmp_
     row went, or behind what a Copy put in; the block a replay gives back; the CR that goes with a new line break
     style, also out of what Ctrl-U gives; a blank typed over a blank, which is no unused indent any more; the
     breakpoint of the line below a deleted one; the markers when a change has more than one place."""
-    from edit_model import covering, lockstep
+    from edit_model import covering, lockstep, walk
     row = next(r for r in covering.load() if r.name == row_name)
-    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row).run()
+    walked = lockstep.Walk(str(tmp_path), None, seed, steps, row=row,
+                           weights=walk.WEIGHTS_BEFORE_HELP_AND_WINDOW_KEYS).run()
     assert walked.steps_run >= steps, "the walk did not run to its end: %d" % walked.steps_run
     bad = [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in walked.disagreements
            if d["field"] in fields]

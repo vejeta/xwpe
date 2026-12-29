@@ -65,7 +65,8 @@ WEIGHTS = {
     "block_goto_begin": 1, "block_goto_end": 1,
     "block_copy": 2, "block_move": 2, "block_delete": 2, "block_indent": 1,
     "block_unindent": 1, "edit_copy": 1, "edit_cut": 1, "edit_paste": 2,
-    "help_button": 1, "help_highlight": 1, "help_header": 1, "help_end": 1,
+    "help_button": 1, "help_highlight": 1, "help_header": 1, "help_end": 1, "help_strip": 1,
+    "window_top": 1, "window_bottom": 1,
     "undo_run": 6, "redo": 3,
     "save": 2, "insert_toggle": 1, "literal_toggle": 1,
     "eol_toggle": 1,
@@ -76,6 +77,10 @@ WEIGHTS = {
     "duplicate_line": 1, "duplicate_line_up": 1, "unindent": 1,
     ROWS_BLOCK: 4,
 }
+# Without these the weights draw the walks a seed gave before they were added:
+# a row that names a step of such a walk asks for those.
+HELP_AND_WINDOW_KEYS = ("help_strip", "window_top", "window_bottom")
+WEIGHTS_BEFORE_HELP_AND_WINDOW_KEYS = {k: n for k, n in WEIGHTS.items() if k not in HELP_AND_WINDOW_KEYS}
 # What "type" draws: letters, a blank and a dash (the wrap points), braces
 # and a hash (auto-indent's quirks), a multibyte letter.
 TYPED = [b"x", b"q", b"a", b"Z", b" ", b" ", b"-", b"{", b"}", b"#", "é".encode()]

@@ -23,8 +23,8 @@ BLOCK_MARKS = ("block_begin", "block_end", "block_hide", "block_goto_begin",
                "block_goto_end", "block_line", "block_all")
 BLOCK_EDITS = ("block_copy", "block_move", "block_delete", "block_indent",
                "block_unindent", "help_button", "help_highlight", "help_header",
-               "help_end")
-CLIPBOARD = ("edit_copy", "edit_cut", "edit_paste")
+               "help_end", "help_strip")
+CLIPBOARD =("edit_copy", "edit_cut", "edit_paste")
 MARKERS = ("marker_set", "marker_goto")
 DIALOGS = ("replace_all", "option_set")
 BLOCK_ACTIONS = BLOCK_MARKS + BLOCK_EDITS + CLIPBOARD + MARKERS + DIALOGS
@@ -39,6 +39,8 @@ HELP_BUTTON = 0x01
 HELP_HIGHLIGHT = 0x0F
 HELP_HEADER = 0x02
 HELP_PAGE_END = 0x06
+# every byte Ctrl-O L takes for a help mark; 0x07 starts a button of a man page
+HELP_MARKS = frozenset((HELP_END, HELP_BUTTON, HELP_HIGHLIGHT, HELP_HEADER, HELP_PAGE_END, 0x07))
 
 # Where Ctrl-K B puts the block's start when the mode keeps its end.
 POINT_AT_START = 0
@@ -1128,6 +1130,33 @@ def _help_end(st, action):
     st.undo[-1].redo_cursor = (st.y, st.x)      # Ctrl-R leaves the cursor behind the mark, as the key did
 
 
+def _help_strip(st, action):
+    """Ctrl-O L: the help file's marks go from the cursor's line, on however many rows it stands; the cursor stays on
+    its character."""
+    if model._locked(st):
+        _say_read_only(st)
+        return
+    first, last = _first_and_last_row(st, st.y)
+    before = Snapshot(st)
+    off = _point_offset(st, st.y, st.x)
+    start = _point_offset(st, first, 0)
+    gone = sum(c in HELP_MARKS for c in b"".join(r.data for r in st.rows[first:last + 1])[:off - start])
+    if not any(c in HELP_MARKS for r in st.rows[first:last + 1] for c in r.data):
+        return
+    rows = Rows(st)
+    for y in range(first, last + 1):
+        x = 0
+        while x < len(st.rows[y].data):
+            if st.rows[y].data[x] in HELP_MARKS:
+                rows.del_nchar(x, y, 1)
+                rows.commit()
+                rows = Rows(st)
+            else:
+                x += 1
+    st.y, st.x = _offset_point(st, off - gone, POINT_AT_START)
+    _commit(st, before, action)
+
+
 # -- Search > Replace > Change All---------------------------------------------------------
 
 def _upper(c):
@@ -1271,6 +1300,8 @@ def apply_action(st, action):
         _help_marker(st, action, HELP_HEADER)
     elif name == "help_end":
         _help_end(st, action)
+    elif name == "help_strip":
+        _help_strip(st, action)
     elif name == "edit_copy":
         _clip_copy(st)
     elif name == "edit_cut":

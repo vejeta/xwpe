@@ -73,6 +73,16 @@ def test_move_block_to_its_own_end_at_a_wrap_makes_no_step(tmp_path, to_the_end)
                                   ["block_begin", "end", "block_end"] + to_the_end + ["block_move", "undo"], WRAP_RC)
 
 
+# @scenario SC-edit-model-33
+@pytest.mark.parametrize("actions", [
+    ["down", "block_line", "help_highlight", "help_strip", "undo", "redo"],
+    ["window_bottom", "window_top"],
+], ids=["help-marks-taken-off", "window-ends"])
+def test_the_model_knows_the_help_marks_and_the_window_ends(tmp_path, actions):
+    """Keys the walks draw from the editor's table: each gives the text, the cursor and the count the editor gives."""
+    _hold_the_model_to_the_editor(tmp_path, TEXT, actions)
+
+
 # @scenario SC-edit-model-26
 def test_move_block_to_its_own_end_behind_text_undo_brought_back(tmp_path):
     """The same place, with the block an Undo marked: the text it gave back ends where the second row starts."""
