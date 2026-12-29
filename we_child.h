@@ -118,6 +118,8 @@ typedef struct WpeChildContain {
  const char *refusal;            /* not NULL: the start is refused and this is said */
  char *const *argv;              /* not NULL: what the exec is given instead of the
                                     spec's argv, the sandbox's wrapper around it */
+ int own_pids;                   /* the sandbox gives it a process namespace of its own, so
+                                    everything it starts ends with it */
  int supervised;                 /* the child runs under the sandbox's helper: its
                                     standard input is a socket pair the editor holds
                                     the other end of (we_contain_proto.h), so a polite
