@@ -119,10 +119,14 @@ Search.
 @cindex Go to cursor
 Go to cursor works with every debugger.  gdb runs @code{advance} to
 the line of the file you pressed it in, also when it is in a function
-the program calls or in another source file.  Once gdb has taken a
-breakpoint of yours by its file's whole path, so is this line; before
-that, a file in the program's own folder goes by its name alone, and gdb
-may stop first in a file of that name in another directory.
+the program calls or in another source file.  gdb is told the file by
+its whole path, so a file of the same name in another directory does not
+stop it.  When gdb does not know that path (the program was built in
+another place), it is asked once more by the shorter name.  When gdb does
+not know the file by either, knows only another file of that name, or
+finds no code at the line or after it, the program stays where it is and
+the status row says why, as @samp{Not run: gdb does not know the file
+util.c}.
 pdb, jdb, a68g and the debug adapters get a breakpoint on the line that
 is removed at the next stop, wherever the program stops; a breakpoint
 of your own on that line stays.  Pressed before a session runs, with no

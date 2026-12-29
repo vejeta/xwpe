@@ -549,24 +549,67 @@ int e_d_req_pending(const E_D_REQ_QUEUE *rq)
 	return rq->n > 0 || rq->resync;
 }
 
+/* ---- a command as the status row names it ---- */
+
+#define ROW_CMD_WHOLE   32        /* a command this short is named as it was sent */
+#define ROW_COLS        78        /* what a sentence has of a row of 80 columns */
+
+/**
+ * path_name_at - Where the last name of the path at @p begins.
+ * @p: a slash in a command; @quoted: it stands behind a quote, so its blanks
+ * are the folder's.
+ */
+static const char *path_name_at(const char *p, int quoted)
+{
+	const char *name = p;
+
+	for (; *p && *p != '"' && (quoted || *p != ' '); p++)
+		if (*p == '/')
+			name = p + 1;
+	return name;
+}
+
+/**
+ * cmd_for_row - A command for the status row: a long one names each file by
+ * its last name, so a long folder does not push the sentence off the row.
+ * @cmd: as it was sent; @out, @n: receives it.
+ */
+static void cmd_for_row(const char *cmd, char *out, size_t n)
+{
+	int whole = strlen(cmd) <= ROW_CMD_WHOLE;
+	char before = ' ';
+	size_t len = 0;
+
+	while (*cmd && len + 1 < n) {
+		if (!whole && *cmd == '/' && (before == ' ' || before == '"') &&
+		    cmd[1] != ' ')
+			cmd = path_name_at(cmd, before == '"');
+		before = *cmd;
+		if (*cmd)
+			out[len++] = *cmd++;
+	}
+	out[len] = '\0';
+}
+
 void e_d_req_busy_message(const E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
                           char *out, size_t n)
 {
-	const char *cmd;
+	char cmd[E_D_REQ_CMD_MAX];
 
 	if (n == 0)
 		return;
 	out[0] = '\0';
 	if (rq->stranded || rq->at_prompt) {
+		cmd_for_row(rq->owed_cmd, cmd, sizeof cmd);
 		snprintf(out, n, E_D_REQ_AT_PROMPT_FMT E_D_REQ_QUIT_TAIL,
 		         world_name(io), rq->at_prompt ? rq->at_prompt->name : "another",
-		         rq->owed_cmd);
+		         cmd);
 		return;
 	}
 	if (rq->resync)
-		cmd = rq->owed_cmd;
+		cmd_for_row(rq->owed_cmd, cmd, sizeof cmd);
 	else if (rq->n > 0)
-		cmd = rq->q[rq->head].cmd;
+		cmd_for_row(rq->q[rq->head].cmd, cmd, sizeof cmd);
 	else
 		return;
 	snprintf(out, n, E_D_REQ_BUSY_FMT E_D_REQ_QUIT_TAIL, world_name(io), cmd);
@@ -1225,8 +1268,11 @@ static long elapsed_s(const E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 /** waiting_show - Show the user what the editor is waiting for, and count. */
 static void waiting_show(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 {
+	char cmd[E_D_REQ_CMD_MAX];
+
+	cmd_for_row(queue_head(rq)->cmd, cmd, sizeof cmd);
 	if (io->waiting)
-		io->waiting(queue_head(rq)->cmd, elapsed_s(rq, io), io->io);
+		io->waiting(cmd, elapsed_s(rq, io), io->io);
 	rq->waiting_shown = 1;
 	world_arm(io, E_D_TIMER_SECOND, E_D_REQ_SECOND_MS);
 }
@@ -1363,19 +1409,27 @@ void e_d_req_timer(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io, int which)
 /**
  * cancel_say - The sentence the status row shows for the request given up.
  * A deadline names the wait and how to leave; a cancel names the command.
+ * A row cut to fit loses its first words, which are the news: a sentence too
+ * long for it is said in fewer.
  */
 static void cancel_say(const E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
-                       E_D_REQ_END why, const char *cmd)
+                       E_D_REQ_END why, const char *sent)
 {
-	char msg[E_D_REQ_MSG_MAX];
+	char row[ROW_COLS + 1], msg[E_D_REQ_MSG_MAX], cmd[E_D_REQ_CMD_MAX];
+	int fits;
 
+	cmd_for_row(sent, cmd, sizeof cmd);
 	if (why == E_D_REQ_TIMED_OUT)
-		snprintf(msg, sizeof msg, TIMEOUT_FMT, world_name(io), cmd,
-		         rq->deadline_s);
+		fits = WPE_FMT_WHOLE(row, TIMEOUT_FMT, world_name(io), cmd, rq->deadline_s);
 	else if (why == E_D_REQ_CANCELLED)
-		snprintf(msg, sizeof msg, CANCEL_FMT, world_name(io), cmd);
+		fits = WPE_FMT_WHOLE(row, CANCEL_FMT, world_name(io), cmd);
 	else
 		return;
+	if (fits == WPE_FMT_OK) {
+		world_notice(io, row);
+		return;
+	}
+	WPE_FMT_SHOWN(msg, E_D_REQ_SHORT_FMT, world_name(io), cmd);
 	world_notice(io, msg);
 }
 
