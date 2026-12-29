@@ -298,13 +298,15 @@ def _killed_commit(d, at, holds):
     assert not lost, "%s\nlost %s\n%s" % (where, lost, said)
 
 
-_commits = {}                               # what a whole commit holds, for each way
+# The suite takes the first and the last of them, a sweep by hand all four.
+COMMIT_WAYS = [pytest.param(stage, hook, id=way) for way, stage, hook in
+               (("plain", False, False), ("staged", True, False), ("hook", False, True), ("staged-hook", True, True))]
+_commits = {}                              # what a whole commit holds, for each way
 
 
 # @scenario SC-ai-revert-killed-02
 @STEP
-@pytest.mark.parametrize("stage,hook", [(False, False), (True, False), (False, True), (True, True)],
-                         ids=["plain", "staged", "hook", "staged-hook"])
+@pytest.mark.parametrize("stage,hook", COMMIT_WAYS if BY_HAND else COMMIT_WAYS[::3])
 def test_c_killed_at_any_step_commits_whole_or_not_at_all(tmp_path, shim, stage, hook, which):
     """Killed inside c: the next start offers the run when it is not committed, and says nothing of it when it is."""
     way = "c-%d%d" % (stage, hook)
