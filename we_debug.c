@@ -15330,14 +15330,19 @@ static int e_d_session_on_its_way(void)
  * e_d_way_begins - A key that may start a session was pressed: a Pause kept
  * for an earlier start, which was given up (a compile error, a refused start,
  * Esc), is not this one's.
+ * @cmd: the command of the key.
  *
+ * Run pressed while the session is on its way takes back the Pause pressed
+ * before it: the last key says what the user wants, and the program runs on.
  * The same command run again by the editor, its build done, is no new key.
  */
-static void e_d_way_begins(void)
+static void e_d_way_begins(e_d_resume_fn cmd)
 {
- if (e_d_key_applying || e_d_session_on_its_way())
+ if (e_d_key_applying)
   return;
- e_d_way_pause = 0;
+ if (e_d_session_on_its_way() && cmd != e_deb_run_again)
+  return;
+ e_d_way_given_up();
 }
 
 /**
@@ -17135,7 +17140,7 @@ static int e_d_deferred(int ret)
  */
 static void e_d_resume_after_build(e_d_resume_fn cmd, int arg)
 {
- e_d_way_begins();
+ e_d_way_begins(cmd);
  e_d_resume_after_start(cmd, arg);
  if (e_d_swtch || e_build_busy())
   return;                 /* already debugging, or a build owns the resume */
@@ -17153,14 +17158,18 @@ static const char *e_d_pending_status;
  * Said once the debugger's bar is up and kept on the row until the next
  * key: the start goes on by itself (breakpoints, Watches, the first stop)
  * and each of those repaints would put the key hints back before the user
- * could read which debugger runs.
+ * could read which debugger runs.  A Pause pressed while the program was
+ * built is still kept: the row goes on saying so instead.
  */
 static void e_d_say_pending_status(FENSTER *f)
 {
- if (!e_d_pending_status)
-  return;
- e_status_say_until_key(f, e_d_pending_status);
+ const char *line = e_d_pending_status;
+
  e_d_pending_status = NULL;
+ if (e_d_way_pause)
+  line = E_D_PAUSE_AT_START_LINE;
+ if (line)
+  e_status_say_until_key(f, line);
 }
 
 /**
@@ -21086,9 +21095,15 @@ typedef struct {
  char from_path[WPE_PATH_SIZE]; /* and its file */
  int same_line_steps;           /* "next" sent again for the same line */
  int kept_running;              /* the terminate question was answered "no" */
+ int place_only;                /* "where" was sent: the program does not run */
 } E_D_A68G_RUN;
 
 static E_D_A68G_RUN e_d_a68g_run;
+
+/* pdb's and a68g's words for "show where you stand" (the stop's line marked),
+   which is also what the first run says when the program stands on its first
+   statement and that is the stop. */
+#define E_D_WHERE_CMD "where"
 
 /**
  * e_d_a68g_forget_shown - Forget the lines shown of the answer before.
@@ -21145,6 +21160,7 @@ static void e_d_a68g_begin(void)
  e_d_a68g_run.from_line = e_d_a68g_cur_line;
  memcpy(e_d_a68g_run.from_path, e_d_a68g_at.path, sizeof e_d_a68g_at.path);
  e_d_a68g_run.same_line_steps = 0;
+ e_d_a68g_run.place_only = !strcmp(e_d_last_cmd, E_D_WHERE_CMD "\n");
 }
 
 /**
@@ -21209,7 +21225,8 @@ static void e_d_a68g_recent_kinds(const E_D_A68G_RUN *r, int upto, int *kinds)
  * so does one that also prints "This is the main thread" before it.  Only
  * a real stop puts the numbered source line, the column marker and the
  * thread line before it, so the user's debugger keys stay refused until
- * the program really stops.
+ * the program really stops.  The answer to "where" has no thread line, and no
+ * program runs that could write one like it.
  * Return: 1 when a68g stopped.
  */
 static int e_d_a68g_prompt_ends_answer(const E_D_A68G_RUN *r)
@@ -21226,6 +21243,8 @@ static int e_d_a68g_prompt_ends_answer(const E_D_A68G_RUN *r)
  if (tail == 0 && rep->mid_line)
   return(0);
  e_d_a68g_recent_kinds(r, tail, kinds);
+ if (r->place_only)
+  return(kinds[0] == E_D_A68G_LINE_MARKER && kinds[1] == E_D_A68G_LINE_SOURCE);
  return(e_ds_a68g_lines_make_a_stop(kinds));
 }
 
@@ -22939,7 +22958,7 @@ int e_d_step_next(FENSTER *f, int sw)
   /* If the user has breakpoints set, use those instead of adding
      a temporary breakpoint at main(). This way the first F8/F7
      stops at the user's breakpoint, not at main's entry point.
-     a68g auto-breaks at line 1, so it skips e_mk_brk_main entirely. */
+     a68g stands at line 1 already and is asked for it (e_d_gg_first_run). */
   if (e_d_nbrpts <= 0 && e_deb_type != DEB_A68G)
   {
    jdb_trace("e_d_step_next: no breakpoints, calling e_mk_brk_main\n");
@@ -30518,7 +30537,7 @@ struct e_d_ga_go
  int place_line;             /* Go to cursor: the line gdb is asked about, or 0 */
  int place_noted;            /* its file was told by the shorter name just now */
  char place_why[E_D_BRK_MSG_MAX]; /* why the program does not run there, or "" */
- int first_step;             /* pdb's first run was asked by a step key */
+ int first_step;             /* the first run (pdb, a68g) was asked by a step key */
  int stops_at_start;         /* the first run ends where the program starts, for a Pause */
  const char *follow;         /* the step that follows a finish out of a Pause */
  e_d_resume_fn pressed;      /* the set-up: the key that started the session */
@@ -31562,19 +31581,16 @@ static const E_D_STEP e_d_gdb_go_steps[] =
  { NULL, NULL }
 };
 
-/* pdb's own words for "show where you stand" (its stack, the stop's line
-   marked), which is also what the first run says when the script stands on
-   its first statement and that is the stop. */
-#define E_D_GP_WHERE_CMD "where"
-
 /**
- * e_d_gg_is_first_run_of_pdb - Is this the first run of a pdb session, which
- * stands on the script's first statement before anything is sent?
+ * e_d_gg_first_run_from_start - Is this the first run of a debugger that
+ * stands on the program's first statement before anything is sent (pdb, a68g)?
  * @go: the context.
  */
-static int e_d_gg_is_first_run_of_pdb(const E_D_GA_GO *go)
+static int e_d_gg_first_run_from_start(const E_D_GA_GO *go)
 {
- return(go->how == E_D_GO_CONTINUE && e_deb_type == DEB_PDB && e_d_swtch < 3);
+ if (e_deb_type != DEB_PDB && e_deb_type != DEB_A68G)
+  return(0);
+ return(go->how == E_D_GO_CONTINUE && e_d_swtch < 3);
 }
 
 /**
@@ -31716,15 +31732,30 @@ static int e_d_gg_go_on_now(E_D_GA_GO *go)
 static int e_d_gg_launch(E_D_GA_GO *go);
 
 /**
- * e_d_gg_pdb_first_run - pdb stands on the script's first statement: the first
- * Run asks for that place instead of going on when it is the stop.
+ * e_d_gg_first_place_is_the_stop - Does the first run end where the debugger
+ * stands already?
+ * @go: the context.
+ *
+ * a68g tells no place at its start, but it stops by itself at a breakpoint on
+ * the first line: only a step or a Pause pressed before asks for the place.
+ */
+static int e_d_gg_first_place_is_the_stop(const E_D_GA_GO *go)
+{
+ if (e_deb_type == DEB_A68G)
+  return(e_d_pause_kept || go->first_step);
+ return(e_d_pdb_first_place_is_the_stop(go->first_step));
+}
+
+/**
+ * e_d_gg_first_run - The debugger stands on the program's first statement: the
+ * first Run asks for that place instead of going on when it is the stop.
  * @go: the context.
  */
-static void e_d_gg_pdb_first_run(E_D_GA_GO *go)
+static void e_d_gg_first_run(E_D_GA_GO *go)
 {
- if (!e_d_pdb_first_place_is_the_stop(go->first_step))
+ if (!e_d_gg_first_place_is_the_stop(go))
   return;
- snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_GP_WHERE_CMD);
+ snprintf(go->cmd, sizeof go->cmd, "%s\n", E_D_WHERE_CMD);
  go->stops_at_start = e_d_pause_kept;
 }
 
@@ -31764,8 +31795,8 @@ static int e_d_gg_hand_over(E_D_GA_GO *go)
 {
  if (go->how == E_D_GO_START && e_d_gg_start_brk_owed(go))
   return(e_d_gg_launch(go));
- if (e_d_gg_is_first_run_of_pdb(go))
-  e_d_gg_pdb_first_run(go);
+ if (e_d_gg_first_run_from_start(go))
+  e_d_gg_first_run(go);
  if (go->how != E_D_GO_START && !go->stops_at_start && e_d_gdb_pause_kept_instead(go->cn))
   return(0);                     /* Pause came before the command went out: it does not go */
  if (go->how == E_D_GO_ON)
@@ -32074,7 +32105,7 @@ static void e_d_gdb_remove_all(ECNT *cn)
 #define E_D_PDB_SETTLE_MARK  "xwpe-interrupts-settled"
 #define E_D_PDB_SETTLE_CMD   "p '" E_D_PDB_SETTLE_MARK "'"
 #define E_D_PDB_SETTLE_FMT   "p '%s'"   /* the same, for a numbered marker */
-#define E_D_GP_WHERE         E_D_GP_WHERE_CMD
+#define E_D_GP_WHERE         E_D_WHERE_CMD
 #define E_D_GP_UP_FMT        "up %d"
 #define E_D_GP_BREAK_FMT     "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GP_CLEAR_FMT     "clear %s"      /* every breakpoint on a line */
