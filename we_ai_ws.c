@@ -1894,6 +1894,15 @@ static void ws_git_trace_reply(WsGitQ q, int status, const char *out)
  wpe_ai_trace("git question %s reply=%s status=%d said=%s", ws_gitq_name[q], ws_git_reply_trace_word(reply), status, said);
 }
 
+/** Could the last start of git not be made because the disk had no block, or he no quota, for its room? */
+static int ws_git_last_disk_full;
+
+/** ws_git_note_disk_full - The room of a start could not be made or filled, and the system said @err. */
+static void ws_git_note_disk_full(int err)
+{
+ ws_git_last_disk_full = err == ENOSPC || err == EDQUOT;
+}
+
 /**
  * ws_git_run_with - Run one line built by ws_git_fmt in a room of its own, held as its kind says.
  * @q: the question the line asks; @cmd: the line; @status: receives how the start ended (never NULL);
@@ -1917,6 +1926,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  int remembered, st = WS_GIT_ROOM_REFUSED, seam = ws_git_seam_status(q, &remembered);
 
  *status = st;
+ ws_git_last_disk_full = 0;
  if (seam != WS_GIT_SEAM_NONE) {
   *status = seam;
   if (remembered) ws_git_refused_in_run[ws_git_side_of(kind, signing)] = 1;   /* as the end of a real start does */
@@ -1933,11 +1943,14 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   return ws_strdup("");
  }
  if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) {
+  ws_git_note_disk_full(errno);
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
+ errno = 0;
  line = ws_git_room_prepare(&room, use, with_store) == 0 ? ws_git_line_make(&room, held, cmd, with_store) : NULL;
  if (!line) {
+  ws_git_note_disk_full(errno);
   ws_git_room_finish(&room, NULL, 0);
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
@@ -21283,24 +21296,11 @@ static WsCutStore ws_cut_pack_refused(const WpeReadOutcome *ro)
  return WS_CUT_STORE_NOT_NOW;
 }
 
-/** ws_cut_pack_fits - Can the pack be written once more into a room for git, as each start of git needs it? */
-static int ws_cut_pack_fits(const WsRoomInput *pack)
-{
- WpeContainRoom room;
- int fits;
-
- if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) return 0;
- fits = wpe_contain_room_write_in(&room, pack->leaf, pack->bytes, pack->len) == 0;
- wpe_contain_room_drop(&room);
- return fits;
-}
-
 /** ws_cut_had_no_room - Did the take-up end with @status for want of room?  A whole pack that git could not unpack says so, not git's words. */
 static int ws_cut_had_no_room(int status, const WsRoomInput *pack)
 {
  if (status == WS_TAKE_UP_NOT_UNPACKED) return wpe_gitwatch_pack_is_whole(pack->bytes, pack->len);
- if (status == WS_GIT_ROOM_REFUSED) return !ws_cut_pack_fits(pack);
- return status == WS_TAKE_UP_NOT_WRITTEN;
+ return ws_git_last_disk_full || status == WS_TAKE_UP_NOT_WRITTEN;
 }
 
 /** ws_cut_git_failed - The take-up line ended with @status and not well.  Return: GONE when what git needs is lost, else NOT_NOW. */
