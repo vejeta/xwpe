@@ -3133,6 +3133,7 @@ EXTRA_DIST = \
   tests/test_test_crashes.py \
   tests/x11/test_test_seams.py \
   tests/test_refused_terminal.py \
+  tests/test_mouse_buttons.py \
   tests/test_mouse_order.py \
   tests/test_paste_end_lost.py \
   tests/test_paste_limit_words.py \
@@ -4419,6 +4420,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
   tests/wayland/test_palette_symbols.py \
+  tests/wayland/test_mouse_buttons.py \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
@@ -4596,6 +4598,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
   tests/x11/test_palette_symbols.py \
+  tests/x11/test_mouse_buttons.py \
   tests/x11/test_mouse_menu.py \
   tests/x11/test_mouse_scroll.py \
   tests/x11/test_option_reader.py \

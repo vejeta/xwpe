@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a terminal and on the Linux console the middle and the right mouse button do
+  what they do on X11 and Wayland: the right button copies the marked text (with
+  Shift it cuts it), the middle button pastes it where you click, in a file and in
+  a field of a box, also beside a question of the assistant.  They acted as the
+  left button before.  Shift with the left button extends the mark there too, when
+  your terminal hands that click on.  Row: tests/test_mouse_buttons.py.
 * With a question of the assistant open in the pane, Alt-1 to Alt-9, F6, Alt-N
   and the other keys that go to another window bring you to your file: the
   question waits, the bottom row names the key that opens it, and what you type

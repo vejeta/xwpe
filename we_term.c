@@ -16,6 +16,7 @@
 #ifdef UNIX
 
 #include <errno.h>
+#include <limits.h>
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <fcntl.h>
@@ -170,12 +171,15 @@ static char e_t_release_str[E_T_RELEASE_MAX];
 static volatile sig_atomic_t e_t_release_len = 0;
 
 int g_mouse_buttons = 0;
+/* Is a held button's hold running: the pointer reads inside it must not wait,
+   because the hold's own wait is the one sleep of its turn. */
+static int s_t_hold_on = 0;
 /* A key ended a hold while the button was down: the motion and the release
    that follow belong to that hold and are not read as a click, until the
    release comes or a new press (e_t_report_is_owed). */
 static int s_t_release_owed = 0;
-/* The decoder dropped the mouse report it just applied: the key read turns
-   the sentinel into "no key". */
+/* The mouse report just applied was dropped: it gives no key
+   (e_t_mouse_take). */
 static int s_t_mouse_report_dropped = 0;
 /* Clicks curses folded into one report (a double or a triple click) that the
    reader has still to hand out after the first one: how many, with which
@@ -189,8 +193,12 @@ static int s_t_owed_mods = 0;
    they came (e_t_mouse_queue_rest); handed out one by one, before the next
    key is read, by e_t_replay_owed_click. */
 #define E_T_MOUSE_QUEUE_MAX 64
-/* What the take of a queued report says when the oldest is the editor's. */
-#define E_T_MOUSE_DEFERRED (-2)
+/* What a mouse report comes to when it is no press of a button: the oldest
+   queued one is the editor's, or a pointer read took a move or a release.
+   A press is its negative button mask (-1, -2, -4) as on X11 and Wayland, so
+   these two lie far from every mask. */
+#define E_T_MOUSE_DEFERRED INT_MIN
+#define E_T_MOUSE_MOVED    (INT_MIN + 1)
 #if MOUSE
 static MEVENT s_t_mouse_queue[E_T_MOUSE_QUEUE_MAX];
 static int s_t_mouse_queue_mods[E_T_MOUSE_QUEUE_MAX];   /* a raw report's modifiers */
@@ -582,8 +590,9 @@ static int e_t_paste_ended(void)
 }
 /* CLICKED events carry no following RELEASED; the press bit accumulated into
    g_mouse_buttons would stay set and any held-button loop in
-   we_mouse.c / we_menue.c would wait for ever.  Set when a CLICKED is observed and
-   consumed in fk_t_mouse's no-event branch to synthesize the release. */
+   we_mouse.c / we_menue.c would wait for ever.  The mask of the button of a
+   CLICKED just observed, taken off in fk_t_mouse's no-event branch to
+   synthesize the release; 0 when none is owed. */
 static int s_t_pending_click_release = 0;
 int e_t_initscr(void);
 int e_t_kbhit(void);
@@ -3256,10 +3265,13 @@ void e_t_wait_for_enter_on_raw_terminal(void)
  */
 static int e_t_key_take(int want)
 {
+ int key;
+
  if (want != WPE_PAINT_ANY_KEY)
   return 0;
 #ifdef NCURSES
- return e_t_read_key(E_T_READ_NO_WAIT);
+ key = e_t_read_key(E_T_READ_NO_WAIT);
+ return key == E_T_MOUSE_MOVED ? 0 : key;
 #else
  return e_t_kbhit();
 #endif
@@ -3457,26 +3469,23 @@ static int e_t_mouse_queue_push(const MEVENT *mev, int mods);
 static int e_t_mouse_queue_curses(void);
 static void e_t_mouse_queue_place_run(int run);
 static int e_t_mouse_take(int for_a_hold);
+static int e_t_mouse_key_of(mmask_t bstate);
 static int e_t_mouse_head_begins_click(void);
 static int e_t_replay_owed_click(void);
 #endif
 
 /**
  * e_t_press_counts - Did the key just decoded come from a key or button press?
- * @key: what e_t_event_key returned; @held_before: g_mouse_buttons before it.
+ * @key: what e_t_event_key returned.
  *
  * Motion, a release, a wheel step, a resize and a code of the editor's own
  * are not something the user pressed, so they are not counted among the keys
  * a question ignored.
  * Return: non-zero for a press.
  */
-static int e_t_press_counts(int key, int held_before)
+static int e_t_press_counts(int key)
 {
- extern int g_mouse_buttons;
-
- if (key == -1)
-  return (g_mouse_buttons & ~held_before) != 0;
- if (key == 0)
+ if (key == 0 || key == E_T_MOUSE_MOVED)
   return 0;
  if (wpe_key_is_notice(key))
   return 0;
@@ -3545,8 +3554,6 @@ static int e_t_next_typed_event(WpeKeyDecEvent *ev, int drops)
  */
 static int e_t_drop_one_event(const WpeKeyDecEvent *ev, int *pasted, int *resized)
 {
- extern int g_mouse_buttons;
- int held_before = g_mouse_buttons;
  int key = e_t_event_key(ev);
 
  if (key == WPE_RESIZE)
@@ -3559,7 +3566,7 @@ static int e_t_drop_one_event(const WpeKeyDecEvent *ev, int *pasted, int *resize
   *pasted = 1;
   return 0;
  }
- return e_t_press_counts(key, held_before);
+ return e_t_press_counts(key);
 }
 
 /**
@@ -3609,12 +3616,11 @@ static int e_t_decoded_is_wheel(int decoded)
 
 /**
  * e_t_typed_kind - What a key the decoder gave is, for the screen owner.
- * @decoded: what e_t_event_key returned; @held_before: g_mouse_buttons before it;
- * @key: receives the key for a press.
+ * @decoded: what e_t_event_key returned; @key: receives the key for a press.
  * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, WHEEL for a
  * wheel step, else OTHER.
  */
-static int e_t_typed_kind(int decoded, int held_before, int *key)
+static int e_t_typed_kind(int decoded, int *key)
 {
  if (decoded == WPE_RESIZE)
   return WPE_TYPED_RESIZED;
@@ -3623,7 +3629,7 @@ static int e_t_typed_kind(int decoded, int held_before, int *key)
   *key = decoded;
   return WPE_TYPED_WHEEL;
  }
- if (!e_t_press_counts(decoded, held_before))
+ if (!e_t_press_counts(decoded))
   return WPE_TYPED_OTHER;
  *key = decoded;
  return WPE_TYPED_KEY;
@@ -3645,15 +3651,13 @@ static unsigned long e_t_key_hold(int key)
  * e_t_kept_click_released - A click kept for later is let go already.
  *
  * What the user gets: a click curses folded brings its release with it; kept
- * with the keys, no hold takes that release, and with the button said to be
- * down the next click would not count as a press.
+ * with the keys, no hold takes that release, and the button would be said to
+ * be down after it.
  */
 static void e_t_kept_click_released(void)
 {
- if (!s_t_pending_click_release)
-  return;
+ g_mouse_buttons &= ~s_t_pending_click_release;
  s_t_pending_click_release = 0;
- g_mouse_buttons = 0;
 }
 
 /**
@@ -3666,13 +3670,11 @@ static void e_t_kept_click_released(void)
  */
 static int e_t_typed_report(int *key)
 {
- int is_press = s_t_clicks_owed > 0 || e_t_mouse_head_begins_click();
-
  *key = e_t_replay_owed_click();
  e_t_kept_click_released();
  if (e_t_decoded_is_wheel(*key))
   return WPE_TYPED_WHEEL;
- return is_press && *key != 0 ? WPE_TYPED_KEY : WPE_TYPED_OTHER;
+ return e_t_press_counts(*key) ? WPE_TYPED_KEY : WPE_TYPED_OTHER;
 }
 #endif
 
@@ -3689,8 +3691,7 @@ static int e_t_typed_report(int *key)
  */
 static int e_t_typed_one(int *key)
 {
- extern int g_mouse_buttons;
- int held_before = g_mouse_buttons, decoded, kind;
+ int decoded, kind;
  WpeKeyDecEvent ev;
 
 #if MOUSE
@@ -3705,7 +3706,7 @@ static int e_t_typed_one(int *key)
   return WPE_TYPED_PASTE_END;
  }
  decoded = e_t_event_key(&ev);
- kind = e_t_typed_kind(decoded, held_before, key);
+ kind = e_t_typed_kind(decoded, key);
 #if MOUSE
  e_t_kept_click_released();
 #endif
@@ -4030,8 +4031,8 @@ static int e_t_key_sleep(WpeKeyDecEvent *ev)
 #ifdef HAVE_LIBGPM
  if (g_gpm_click_pending)
  {
+  e_t_given_event(ev, -g_gpm_click_pending);
   g_gpm_click_pending = 0;   /* e_mouse already filled by WpeGpmHandler */
-  e_t_given_event(ev, -1);
   return(E_T_TURN_EVENT);
  }
 #endif
@@ -4619,7 +4620,7 @@ static int e_t_curses_event_key(const WpeKeyDecEvent *ev)
  *
  * The report joins the ordered queue as the report curses folds into
  * KEY_MOUSE does, so the two are one path (e_t_mouse_report_key).
- * Return: the pointer's -1, or a wheel step's scroll key.
+ * Return: as e_t_mouse_report_key.
  */
 static int e_t_mouse_event_key(const WpeKeyDecEvent *ev)
 {
@@ -4694,7 +4695,6 @@ static int e_t_event_key(const WpeKeyDecEvent *ev)
 {
  int key;
 
- s_t_mouse_report_dropped = 0;
  if (e_t_event_leaves_paste(ev))
   return(e_t_paste_ended());
  switch (ev->kind)
@@ -4728,8 +4728,6 @@ static int e_t_event_key(const WpeKeyDecEvent *ev)
    key = 0;
    break;
  }
- if (key == -1 && s_t_mouse_report_dropped)
-  key = 0;                    /* a report the ended hold owned: no key */
  return(key);
 }
 
@@ -4932,15 +4930,22 @@ static int e_t_mouse_queue_curses(void)
  * click is not its: once the button is up (read, or made up for a click
  * curses folded) it stops there and the editor takes that click, in its
  * place, at its next read for a key.
- * Return: the mouse sentinel -1, a wheel step's scroll key, 0 when none was
- * queued, E_T_MOUSE_DEFERRED when the oldest is left for the editor.
+ *
+ * What the user gets: the middle and the right button do what they do on X11
+ * and Wayland, because a press gives the same value there and here, and a
+ * button let go does nothing by itself: the editor's read skips a release and
+ * a move, which only a hold has a use for.
+ * Return: a press as its negative button mask (-1 left, -2 middle, -4 right),
+ * a wheel step's scroll key, E_T_MOUSE_MOVED for a move or a release a hold
+ * reads, 0 when none was queued, E_T_MOUSE_DEFERRED when the oldest is left
+ * for the editor.
  */
 static int e_t_mouse_take(int for_a_hold)
 {
  while (s_t_mouse_queue_n > 0)
  {
   MEVENT mev;
-  int wheel;
+  int key;
 
   if (for_a_hold && (s_t_pending_click_release || g_mouse_buttons == 0) &&
       e_t_mouse_head_begins_click())
@@ -4950,16 +4955,34 @@ static int e_t_mouse_take(int for_a_hold)
   s_t_apply_place = s_t_mouse_queue_place[s_t_mouse_queue_head];
   s_t_mouse_queue_head = (s_t_mouse_queue_head + 1) % E_T_MOUSE_QUEUE_MAX;
   s_t_mouse_queue_n--;
+  s_t_mouse_report_dropped = 0;
   e_t_mouse_apply_event(&mev);
   s_t_raw_mods = 0;
   if (s_t_mouse_report_dropped)
    continue;                 /* a report the ended hold owned: no key */
   e_t_owe_clicks(&mev);
   e_t_sequence_closed = 1;
-  wheel = e_t_mouse_wheel_key(mev.bstate);
-  return wheel != 0 ? wheel : -1;
+  key = e_t_mouse_key_of(mev.bstate);
+  if (key != E_T_MOUSE_MOVED || for_a_hold)
+   return key;
  }
  return 0;
+}
+
+/**
+ * e_t_mouse_key_of - What an applied report is to a reader of keys.
+ * @bstate: the ncurses button state of the report.
+ * Return: a wheel step's scroll key, a press as its negative button mask, or
+ * E_T_MOUSE_MOVED for a move or a release.
+ */
+static int e_t_mouse_key_of(mmask_t bstate)
+{
+ int wheel = e_t_mouse_wheel_key(bstate);
+ int button = e_t_mouse_decode_button(bstate);
+
+ if (wheel != 0)
+  return wheel;
+ return button > 0 ? -button : E_T_MOUSE_MOVED;
 }
 
 /**
@@ -4992,8 +5015,8 @@ static void e_t_owe_clicks(const MEVENT *mev)
  * never takes the second as its own and every click reaches the handler of
  * the place it was made on.  The click is a press with its release owed, as
  * a click curses folded is.
- * Return: the key a report handed out stands for (the mouse sentinel -1, or
- * a wheel step's scroll key), 0 when none is owed.
+ * Return: the key a report handed out stands for (a press as its negative
+ * button mask, or a wheel step's scroll key), 0 when none is owed.
  */
 static int e_t_replay_owed_click(void)
 {
@@ -5008,9 +5031,9 @@ static int e_t_replay_owed_click(void)
   e_mouse.k = s_t_owed_mods;
   e_mouse.b = g_mouse_buttons;
   e_click_stamp_place(&e_mouse.when, s_t_owed_place);
-  s_t_pending_click_release = 1;
+  s_t_pending_click_release = s_t_owed_button;
   e_t_sequence_closed = 1;
-  return -1;
+  return -s_t_owed_button;
  }
  return e_t_mouse_take(0);
 }
@@ -5066,8 +5089,10 @@ static void e_t_unread_key(int key)
  * no reader takes the bytes of a report apart or leaves its end behind as
  * text.  An event that is no key (a terminal's answer, a sequence that is
  * bound to nothing, a paste's marker, the LF of a CR LF pair) is taken in and
- * the read goes on.  The answer is a key, a sentinel (the mouse is -1, a
- * wheel step and a resize are keys.h's) or 0 for nothing.
+ * the read goes on.  The answer is a key, a sentinel (a mouse button is its
+ * negative mask, a wheel step and a resize are keys.h's, a move of the pointer
+ * is E_T_MOUSE_MOVED and only the two reads without a wait give it) or 0 for
+ * nothing.
  * Return: the key, or 0 when none came (never in WAIT mode, which waits; in
  * BLOCK mode also when the read ended with no byte, for the caller to ask
  * again).
@@ -5367,9 +5392,43 @@ static int e_t_mouse_decode_button(mmask_t bstate)
  return -1;
 }
 
+/**
+ * e_t_mouse_released_buttons - The buttons a report says were let go.
+ * @bstate: the ncurses button state of the report.
+ *
+ * What the user gets: a right click made while the left button drags does not
+ * end the drag, as on X11: each button comes up by its own release.
+ * Return: their mask (1 left, 2 middle, 4 right), 0 for none.
+ */
+static int e_t_mouse_released_buttons(mmask_t bstate)
+{
+ int released = 0;
+
+ if (bstate & BUTTON1_RELEASED) released |= 1;
+ if (bstate & BUTTON2_RELEASED) released |= 2;
+ if (bstate & BUTTON3_RELEASED) released |= 4;
+ return released;
+}
+
 static int e_t_mouse_is_released(mmask_t bstate)
 {
- return (bstate & (BUTTON1_RELEASED|BUTTON2_RELEASED|BUTTON3_RELEASED)) != 0;
+ return e_t_mouse_released_buttons(bstate) != 0;
+}
+
+/**
+ * e_t_mouse_button_down - Count a pressed button to those that are down.
+ * @button: its mask.
+ *
+ * Outside a hold nobody follows a button that went down before, so the new
+ * one is alone: a release the terminal never sent cannot keep a later click's
+ * hold waiting.  In a hold it joins the held one, and a click curses folded
+ * before it is over.
+ */
+static void e_t_mouse_button_down(int button)
+{
+ g_mouse_buttons &= s_t_hold_on ? ~s_t_pending_click_release : 0;
+ g_mouse_buttons |= button;
+ s_t_pending_click_release = 0;
 }
 
 /**
@@ -5455,7 +5514,6 @@ static int e_t_mouse_apply_event(MEVENT *mev)
  mmask_t press_mask = BUTTON1_PRESSED | BUTTON2_PRESSED | BUTTON3_PRESSED;
  int is_click   = (mev->bstate & click_mask) != 0;
  int is_press   = (mev->bstate & press_mask) != 0;
- int is_release = e_t_mouse_is_released(mev->bstate);
  int btn = e_t_mouse_decode_button(mev->bstate);
 
  if (e_t_report_is_owed(mev))
@@ -5464,9 +5522,9 @@ static int e_t_mouse_apply_event(MEVENT *mev)
   return g_mouse_buttons;
  }
  if (btn >= 0)
-  g_mouse_buttons |= btn;
- else if (is_release)
-  g_mouse_buttons = 0;
+  e_t_mouse_button_down(btn);
+ else
+  g_mouse_buttons &= ~e_t_mouse_released_buttons(mev->bstate);
  e_mouse.x = mev->x;
  e_mouse.y = mev->y;
  e_mouse.k = e_t_mouse_modifiers(mev);
@@ -5476,9 +5534,7 @@ static int e_t_mouse_apply_event(MEVENT *mev)
  if (is_click || is_press)
   e_click_stamp_place(&e_mouse.when, s_t_apply_place);
  if (is_click)
-  s_t_pending_click_release = 1;
- else if (is_press || is_release)
-  s_t_pending_click_release = 0;
+  s_t_pending_click_release = btn;
  return g_mouse_buttons;
 }
 
@@ -5501,18 +5557,15 @@ static void e_t_mouse_publish(int *g)
  * The decoder applies a mouse report (ncurses' KEY_MOUSE, or the raw SGR
  * report of a terminal whose terminfo lacks an SGR-capable kmous: FreeBSD's
  * termcap console, OpenBSD's base curses) to the button state and returns
- * the mouse sentinel, or the scroll key of a wheel step; a drag ignores the
- * wheel as it always did.
+ * the pressed button, the pointer's move, or the scroll key of a wheel step; a
+ * drag ignores the wheel as it always did.  No key of the keyboard is
+ * negative.
  * Return: 1 for a mouse report, 0 for a key or nothing.
  */
 static int e_t_key_is_mouse_event(int key)
 {
- return(key == -1 || e_t_key_is_wheel(key));
+ return(key < 0 || e_t_key_is_wheel(key));
 }
-
-/* Is a held button's hold running: the pointer reads inside it must not wait,
-   because the hold's own wait is the one sleep of its turn. */
-static int s_t_hold_on = 0;
 
 /* A resize the decoder laid out inside a read the hold made for its level
    (not for its wait): told to the hold at its next wait. */
@@ -5568,9 +5621,8 @@ static EHoldWake e_t_pointer_fold_key(int key)
  }
  if (s_t_pending_click_release)
  {
-  g_mouse_buttons = 0;
-  e_mouse.b = 0;
-  s_t_pending_click_release = 0;
+  e_t_kept_click_released();
+  e_mouse.b = g_mouse_buttons;
   if (key != 0)
    e_t_unread_key(key);
   return(E_HOLD_WAKE_POINTER);

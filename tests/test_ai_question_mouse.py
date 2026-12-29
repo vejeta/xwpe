@@ -9,7 +9,7 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_question_mouse.py
 import pytest
 from build_config import requires
 from test_ai_box_clicks import cell_of, click, press, release
-from test_ai_box_clicks_aim import ARMED, WHEEL_UP, report
+from test_ai_box_clicks_aim import ARMED, MIDDLE, WHEEL_UP, report
 from test_ai_pane_clicks import ANSWER_S, quiet
 from test_ai_pane_clicks_aim import CLICKED, WEB_ON, web, web_asked
 from test_ai_question_in_view import LONG, in_view
@@ -93,8 +93,9 @@ def test_the_scroll_bar_of_the_pane_shows_what_stands_above_the_question(tmp_pat
 
 
 # @scenario SC-ai-question-mouse-02
+@pytest.mark.parametrize("by", ["key", "middle"])
 @pytest.mark.parametrize("opened", [True, False], ids=["open", "waiting"])
-def test_he_copies_words_of_the_question_into_his_file(tmp_path, monkeypatch, opened):
+def test_he_copies_words_of_the_question_into_his_file(tmp_path, monkeypatch, opened, by):
     r = web(tmp_path, monkeypatch)
     with r.s as s:
         if opened:
@@ -105,8 +106,13 @@ def test_he_copies_words_of_the_question_into_his_file(tmp_path, monkeypatch, op
         drag(s, *over(s, ASKED))
         unanswered(r)
         s.key(COPY)
-        click(s, (cell_of(s, SEED.strip())[0], cell_of(s, SEED.strip())[1]))
-        s.key(PASTE)
+        at = cell_of(s, SEED.strip())
+        click(s, at)
+        if by == "key":
+            s.key(PASTE)
+        else:
+            report(s, MIDDLE, at)
+            report(s, MIDDLE, at, "m")
         file_says(r, ASKED + SEED.strip())
         s.key("yn")
         file_says(r, ASKED + "yn" + SEED.strip())
