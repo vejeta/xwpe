@@ -200,3 +200,12 @@ def test_a_text_kept_over_an_older_one_is_refused_before_it_is_judged(tmp_path, 
            "s.sendall(len(b).to_bytes(4,'little')+b); print(s.recv(999))\"")
     out, _, config = _asked(tmp_path, home, engine, act, {})
     assert "changed meanwhile" in out and "evil" not in config, out + config
+
+
+@pytest.mark.parametrize("engine", ["own-command", "built-in"])
+def test_a_bare_repository_of_the_session_is_asked_about_and_changed(tmp_path, home, engine):
+    """A repository with no work tree: an allowed change of its settings is made, not refused."""
+    before = SEED + " && git init -q --bare bare.git"
+    out, ws, _ = _asked(tmp_path, home, engine, "git -C bare.git config user.name New", YES, before)
+    assert "act=0" in out, out
+    assert sh("git -C bare.git config --get user.name", ws).strip() == "New"

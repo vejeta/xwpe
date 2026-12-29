@@ -241,11 +241,24 @@ static int copy_place(WpeGitcopy *c)
  return 0;
 }
 
+/** copy_work_tree - The work tree of the repository git works in; a bare one has none, and @c->top stays
+ *  empty.  Return: 0, or -1 for a place with no work tree in a repository that is not bare. */
+static int copy_work_tree(WpeGitcopy *c, const WpeGitAsk *ask)
+{
+ static const char *const bare[] = { "rev-parse", "--is-bare-repository", NULL };
+ char said[sizeof "false"];
+
+ if (copy_answer(ask, "--show-toplevel", NULL, c->top) == 0)
+  return 0;
+ c->top[0] = '\0';
+ return ask->git(ask->data, bare, said, sizeof said) == 0 && strcmp(said, "true") == 0 ? 0 : -1;
+}
+
 int wpe_gitcopy_make(WpeGitcopy *c, const WpeGitAsk *ask)
 {
  memset(c, 0, sizeof *c);
  if (copy_answer(ask, "--git-common-dir", NULL, c->common) != 0 || !copy_is_held(c->common) ||
-     copy_answer(ask, "--git-dir", NULL, c->gitdir) != 0 || copy_answer(ask, "--show-toplevel", NULL, c->top) != 0 ||
+     copy_answer(ask, "--git-dir", NULL, c->gitdir) != 0 || copy_work_tree(c, ask) != 0 ||
      copy_answer(ask, "--git-path", COPY_HOOKS, c->hooks) != 0 || !(c->from = copy_read(c->common)))
   return -1;
  if (copy_place(c) == 0 && copy_fill(c) == 0)
@@ -260,7 +273,7 @@ static int copy_surround(const WpeGitcopy *c)
  char hooks[WPE_PATH_SIZE];
 
  return wpe_path_join(hooks, sizeof hooks, c->folder, COPY_HOOKS) || setenv("GIT_DIR", c->gitdir, 1) ||
-        setenv("GIT_WORK_TREE", c->top, 1) || setenv("GIT_COMMON_DIR", c->folder, 1) ||
+        (c->top[0] && setenv("GIT_WORK_TREE", c->top, 1)) || setenv("GIT_COMMON_DIR", c->folder, 1) ||
         setenv(COPY_ENV_FOLDER, c->folder, 1) || setenv(COPY_ENV_HOOKS, c->hooks, 1) ||
         wpe_contain_git_copy_settings(hooks) ? -1 : 0;
 }
