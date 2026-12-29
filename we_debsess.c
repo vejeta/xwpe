@@ -950,18 +950,18 @@ static int e_ds_starts_with(const char *text, const char *lead)
 
 size_t e_ds_jdb_prompt_len(const char *p)
 {
- const char *open, *q;
+ const char *bracket, *q;
 
  if (e_ds_starts_with(p, E_D_JDB_BARE_PROMPT))
   return(strlen(E_D_JDB_BARE_PROMPT));
  if (!*p || isspace((unsigned char)*p))
   return(0);
- open = p + strcspn(p, "[\n");
- if (*open != E_DS_JDB_PROMPT_OPEN)
+ bracket = p + strcspn(p, "[\n");
+ if (*bracket != E_DS_JDB_PROMPT_OPEN)
   return(0);
- for (q = open + 1; isdigit((unsigned char)*q); q++)
+ for (q = bracket + 1; isdigit((unsigned char)*q); q++)
   ;
- if (q == open + 1 || !e_ds_starts_with(q, E_D_JDB_PROMPT_TAIL))
+ if (q == bracket + 1 || !e_ds_starts_with(q, E_D_JDB_PROMPT_TAIL))
   return(0);
  return((size_t)(q - p) + strlen(E_D_JDB_PROMPT_TAIL));
 }

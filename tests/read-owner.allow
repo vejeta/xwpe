@@ -92,7 +92,6 @@ we_debsess.c|r22z:e_ds_pdb_stop_at_number|4|keep|a variable called open
 we_debsess.c|r22z:e_ds_pdb_stop_parse|6|keep|a variable called open
 we_debug.c|r22z:e_d_gj_answer_in_string|4|keep|a variable called open
 we_debug.c|r22z:e_d_gj_string_open_after|2|keep|a variable called open
-we_debug.c|r22z:e_d_jdb_prompt_len|6|keep|a variable called open
 we_gdbmi.c|r22z:e_gdbmi_line_is_async|4|keep|a variable called open
 we_gdbmi.c|r22z:e_gdbmi_line_is_result_of|4|keep|a variable called open
 we_gdbmi.c|r22z:e_gdbmi_line_token|3|keep|a variable called open
