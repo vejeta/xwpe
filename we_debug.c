@@ -10601,19 +10601,116 @@ static const char *e_d_run_line_arguments(void)
  return(args);
 }
 
+/* pdb takes a -c, -m or -h behind the script for its own from Python 3.13 on,
+   and only some versions know a mark that ends its options.  Every version runs
+   a -c in front of the script before its first line. */
+#define E_D_PDB_COMMAND_OPT   "-c"
+#define E_D_PDB_ARGV_BEGIN    "!__import__(\"sys\").argv.extend(__import__(\"os\").fsdecode(w) for w in ["
+#define E_D_PDB_ARGV_END      "])"
+/* The bytes that mean nothing to pdb or in a Python string. */
+#define E_D_PDB_PLAIN \
+ "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./=:,-"
+
+/**
+ * e_d_args_like_options - Does one of the program's words look like an option?
+ */
+static int e_d_args_like_options(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_args_words.n; i++)
+  if (e_d_args_words.word[i][0] == '-')
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_pdb_argv_command - The pdb command that hands the program its words.
+ * Each byte that could end a string or a command is written as its number.
+ * Return: the malloc'd command, or NULL out of memory.
+ */
+static char *e_d_pdb_argv_command(void)
+{
+ WpeFmtText text;
+ const char *byte;
+ int i;
+
+ wpe_fmt_begin_heap(&text);
+ wpe_fmt_add(&text, "%s", E_D_PDB_ARGV_BEGIN);
+ for (i = 0; i < e_d_args_words.n; i++)
+ {
+  wpe_fmt_add(&text, "%s", "b\"");
+  for (byte = e_d_args_words.word[i]; *byte; byte++)
+   if (strchr(E_D_PDB_PLAIN, *byte))
+    wpe_fmt_add(&text, "%c", *byte);
+   else
+    wpe_fmt_add(&text, "\\x%02x", (unsigned char)*byte);
+  wpe_fmt_add(&text, "%s", "\",");
+ }
+ wpe_fmt_add(&text, "%s", E_D_PDB_ARGV_END);
+ return(wpe_fmt_end_heap(&text, NULL));
+}
+
+/**
+ * e_d_plan_ends_in_operand - Is the plan's last word what is debugged?
+ */
+static int e_d_plan_ends_in_operand(const WpeStartPlan *p)
+{
+ return(p && p->nword && p->word[p->nword - 1].role == WPE_WORD_OPERAND);
+}
+
+/**
+ * e_d_plan_word_before_operand - Add an option in front of the plan's last
+ * word, the script.  The box does not show it: it shows the words it carries.
+ */
+static void e_d_plan_word_before_operand(WpeStartPlan *p, const char *word, int role, int from)
+{
+ WpeStartWord operand;
+
+ if (wpe_startplan_word(p, word, role, from,
+                        from == WPE_FROM_FOLDER ? E_D_PLAN_SOURCE_ARGS : NULL))
+  return;
+ p->word[p->nword - 1].setting = 1;
+ operand = p->word[p->nword - 2];
+ p->word[p->nword - 2] = p->word[p->nword - 1];
+ p->word[p->nword - 1] = operand;
+}
+
+/**
+ * e_d_plan_args_command - Hand a Python program words pdb would take for its
+ * own options.
+ * @p: the plan, which ends in the script; @from: whose they are.
+ */
+static void e_d_plan_args_command(WpeStartPlan *p, int from)
+{
+ char *command = e_d_pdb_argv_command();
+
+ if (!command)
+  return;
+ e_d_plan_word_before_operand(p, E_D_PDB_COMMAND_OPT, WPE_WORD_OPTION, WPE_FROM_EDITOR);
+ e_d_plan_word_before_operand(p, command, WPE_WORD_TEXT, from);
+ FREE(command);
+}
+
 /**
  * e_d_plan_args_words - Put the program's words behind its name on the
  * debugger's command line (pdb, a68g).
  * @p: the plan; @from: whose they are.
  *
- * Python hands all that follows the script to it.  a68g reads options behind
- * the file too, up to a "--".
+ * Python hands all that follows the script to it, but for words that look like
+ * an option of pdb (e_d_plan_args_command).  a68g reads options behind the
+ * file too, up to a "--".
  */
 static void e_d_plan_args_words(WpeStartPlan *p, int from)
 {
  int i;
 
- if (e_deb_type == DEB_A68G && e_d_args_words.n && e_args_need_end_mark("a68g", e_d_args_words.word[0]))
+ if (e_deb_type == DEB_PDB && e_d_args_like_options())
+ {
+  e_d_plan_args_command(p, from);
+  return;
+ }
+ if (e_deb_type == DEB_A68G && e_d_args_words.n && strcmp(e_d_args_words.word[0], E_ARGS_END_MARK))
   e_d_plan_word(p, E_ARGS_END_MARK, WPE_WORD_OPTION, WPE_FROM_EDITOR);
  for (i = 0; i < e_d_args_words.n; i++)
   wpe_startplan_word(p, e_d_args_words.word[i], WPE_WORD_TEXT, from,
@@ -10666,8 +10763,12 @@ static int e_d_plan_arguments(WpeStartPlan *p)
   snprintf(line, sizeof line, E_D_RUN_LINE_FMT, e_d_run_word(), sent ? sent : args);
   wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
  }
- else if (p->nword && p->word[p->nword - 1].role == WPE_WORD_OPERAND)
-  e_d_plan_args_words(p, from);        /* never the first word after "-m pdb" */
+ else if (e_d_plan_ends_in_operand(p))  /* never the first word after "-m pdb" */
+ {
+  e_d_plan_args_words(p, from);
+  if (e_deb_type == DEB_PDB && e_d_args_like_options())
+   return(e_d_plan_args_told(p, p->word[p->nword - 1].text));
+ }
  if (from == WPE_FROM_FOLDER)
   wpe_startplan_value(p, E_STARTCMD_XWPERC, E_D_PLAN_KEY_ARGS, args, NULL);
  return(from);
