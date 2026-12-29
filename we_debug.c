@@ -31423,6 +31423,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      Any stop ends that wait (seen).  A repeat that lands in a stop all the
      same says nothing there, nor does the handler once it was itself the
      stop (late).
+   - a script that blocks the signal for a while keeps it pending: a stop that
+     comes first takes it (sigwait), or it stopped the script once more after
+     his Run.
    - nothing else of the handler is a stop (ours): F7 from a Pause in a call
      that waits went through the handler line by line, and through the next
      handler too, so no Pause after it was ever shown.
@@ -31545,6 +31548,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  here[:]=[p,me()]\\n" \
  "  p.left=0\\n" \
  "  seen()\\n" \
+ "  if s.SIGURG in s.sigpending(): asked[:]=[s.sigwait({s.SIGURG})]\\n" \
  "  return u(f,*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \
  "  f=frame or sys._getframe().f_back\\n" \

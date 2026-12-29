@@ -238,6 +238,36 @@ def test_pause_stops_a_script_that_f7_took_into_a_call_that_waits(tmp_path):
                           PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
 
 
+PY_BLOCKS_THE_SIGNAL = (
+    "import signal, time\n"                                          # 1
+    "U = {signal.SIGURG}\n"                                          # 2
+    "signal.pthread_sigmask(signal.SIG_BLOCK, U)\n"                  # 3
+    "time.sleep(%d)\n"                                               # 4
+    "n = 1\n"                                                        # 5
+    "signal.pthread_sigmask(signal.SIG_UNBLOCK, U)\n"                # 6
+    "print('R' + 'DY', flush=True)\n"
+    "time.sleep(3600)\n"
+)
+
+
+# @scenario SC-debug-172
+def test_a_pause_a_script_blocked_does_not_stop_it_again_after_run(tmp_path):
+    """The script blocks the signal of Pause while F8 is on its way to the next
+    line: that stop is the Pause's, and Run goes on past the unblocking."""
+    require("python3")
+    with WpeSession(str(tmp_path), PY_BLOCKS_THE_SIGNAL % _asleep_s(2), filename="p.py", wait=2.0) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        _step_to(w, F8, (4,))
+        w.key(F8, delay=0.3)
+        w.key(CTRL_G, "i", delay=0.3)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == 5,
+                          PAUSE_STOP_S, what="the stop of F8"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_STOP_S, what="the script's words after Run"), _text(w)
+        assert w.mark_line() is None, _text(w)
+
+
 def _script_waits(w):
     """Run the script on until it has said its first words and is in the call it waits in."""
     w.key(CTRL_G, "r", delay=1.0)
