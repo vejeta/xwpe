@@ -18825,12 +18825,11 @@ static int e_d_run_hand_over_continue(FENSTER *f, const E_D_RUN_OPS *ops,
 static int e_d_run_arguments(FENSTER *f, const char **args)
 {
  *args = e_d_run_line_arguments();
- if (*args && !e_d_sendable(f, *args, E_D_NOT_SENT_ARGS))
- {
-  *args = NULL;
-  return(-1);
- }
- return(0);
+ if (wpe_startplan_line_ok(*args))      /* ";;" is pdb's mark, and pdb is never sent them */
+  return(0);
+ (void)e_d_sendable(f, *args, E_D_NOT_SENT_ARGS);
+ *args = NULL;
+ return(-1);
 }
 
 /* What the status row says when the program's Arguments do not fit the
