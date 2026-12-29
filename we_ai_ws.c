@@ -2687,6 +2687,7 @@ static struct {
  int        shown;                   /* the review that is held is of such a run */
  int        by_name;                /* what git needs is gone: its files are those the run is known to have written */
  const char *unread;                 /* why it could not be read, in words of its own, or NULL */
+ int        lost;                    /* what git needs is gone and no file is known: there is nothing to show, ever */
  int        no_room;                 /* the disk had no room for what git needs: he makes some and opens it again */
 } ws_cut;
 
@@ -2695,7 +2696,7 @@ static void ws_cut_forget(void)
 {
  wpe_openrun_free(&ws_cut.run);
  wpe_kept_free(&ws_cut.seen);
- ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = ws_cut.no_room = 0;
+ ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = ws_cut.lost = ws_cut.no_room = 0;
  ws_cut.unread = NULL;
 }
 
@@ -20468,6 +20469,19 @@ static int ws_review_leaves_unsettled(FENSTER *f, const ws_change *c, int n)
  return ws_review_leaves(f);
 }
 
+/** ws_review_question_open - The review's rows are in Messages: from here on his keys answer them.  @is: what the question reads. */
+static void ws_review_question_open(FENSTER *f, WpeAsk *ask, const WpeAiQuestion *is)
+{
+ ask->series = wpe_ai_question_unasked();    /* what he typed before it was drawn is his task's: none is dropped */
+ ws_ask_settle(f, ask);
+ wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
+ wpe_ai_question_opens_in_messages(f);
+ wpe_ai_question_is(is);
+ wpe_ai_question_can_wait();
+ wpe_ai_question_rows_from(ws_review_first_row);
+ wpe_ai_question_show_rows();
+}
+
 /**
  * ws_review_answer - Wait for the user's answer to the review and carry it out.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @kept: receives how many were kept.
@@ -20478,14 +20492,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
  WpeAsk ask = WPE_ASK("review");
  WpeAiQuestion is = { .yes = ck_mode == WS_CK_GIT ? "ARFC" : "ARF", .say_keys = ws_review_say_keys, .self = f, .in_text = 1 };
  *kept = 0;
- ask.series = wpe_ai_question_unasked();     /* what he typed before it was drawn is his task's: none is dropped */
- ws_ask_settle(f, &ask);
- wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
- wpe_ai_question_opens_in_messages(f);
- wpe_ai_question_is(&is);
- wpe_ai_question_can_wait();
- wpe_ai_question_rows_from(ws_review_first_row);
- wpe_ai_question_show_rows();
+ ws_review_question_open(f, &ask, &is);
  for (;;) {
   int k = ws_review_key(&ask);
 
@@ -21647,7 +21654,7 @@ static int ws_cut_open(FENSTER *f)
 
  ck_unread_why = WPE_CK_WHY_NONE;
  ws_cut.unread = NULL;
- ws_cut.no_room = 0;
+ ws_cut.lost = ws_cut.no_room = 0;
  ws_git_run_forget();
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_ids_forget();
@@ -21658,6 +21665,7 @@ static int ws_cut_open(FENSTER *f)
  if (rc == 0 && ws_cut.by_name && ck_kept.n == 0) {      /* no file is known, and nobody said that none was changed */
   ck_unread_why = WPE_CK_WHY_TOOL;
   ws_cut.unread = "what git needs for this run is gone";
+  ws_cut.lost = 1;
   rc = -1;
  }
  ws_cut_store_close();
@@ -21974,6 +21982,61 @@ static void ws_review_over(void)
  ck_clear();
 }
 
+#define WS_CUT_LOST_WORDS \
+ "[AI] this review is lost: what git needs to tell what the run changed is gone. " \
+ "This look touched no file of your project. a = keep the files as they are, and it is not offered again."
+#define WS_CUT_LOST_KEYS_LINE "The lost review: a = keep the files as they are, Esc = later"
+
+/** ws_cut_lost_say_keys - A key the lost review does not know: the bottom row says the ones it does. */
+static void ws_cut_lost_say_keys(void *self)
+{
+ static const WpeRowKey keys[] = { { "a = keep", 'a', 0, 1 }, { "Esc = later", WPE_ESC, 0 } };
+
+ e_row_keys(WS_CUT_LOST_KEYS_LINE, keys, E_ROW_KEYS_N(keys));
+ wpe_ai_flash((FENSTER *)self, WS_CUT_LOST_KEYS_LINE);
+}
+
+/** ws_cut_lost_show - Say what is lost, and the two answers. */
+static void ws_cut_lost_show(FENSTER *f)
+{
+ wpe_ai_pane_error(f, WS_CUT_LOST_WORDS);      /* the pane shows a long line whole */
+ ws_review_first_row = wpe_ai_messages_rows();
+ wpe_ai_message("[AI] this review is lost", f);
+ wpe_ai_message(WS_REVIEW_KEYS_FIRST_ROW, f);
+ wpe_asktext_begin();
+ ws_say_answers(f, "   a = keep the files as they are", "A");
+ ws_say_answers(f, "   Esc = later", "");
+ wpe_ai_trace("changeset lost");
+}
+
+/**
+ * ws_cut_lost_answer - Of a run that was cut off nothing can be shown any more: his a ends its review.
+ * @f: any window of the editor.
+ *
+ * What the user gets: he is not asked at every start about a review that nobody can show him.  Only his a ends it;
+ * his Esc leaves it, for a pack he may put back from a copy of his own.
+ */
+static void ws_cut_lost_answer(FENSTER *f)
+{
+ WpeAsk ask = WPE_ASK("review");
+ WpeAiQuestion is = { .yes = "A", .say_keys = ws_cut_lost_say_keys, .self = f, .in_text = 1 };
+ int k;
+
+ ws_ck_unsettle();
+ ws_cut_lost_show(f);
+ ws_review_question_open(f, &ask, &is);
+ do k = ws_review_key(&ask);
+ while (k != 'A' && k != WPE_ESC && k != WPE_AI_KEY_ELSEWHERE);
+ if (k == WPE_ESC) (void)ws_review_leaves(f);
+ if (k != 'A') return;
+ ws_cut.waits = 0;                     /* nothing is owed any more */
+ ck_unread_why = WPE_CK_WHY_NONE;
+ wpe_ai_message("[AI] the files stay as they are, and this review is over", f);
+ wpe_ai_trace("changeset lost ended");
+ ws_ck_settle();
+ ws_review_over();
+}
+
 static int ws_changeset_review_rounds(FENSTER *f);
 
 /** wpe_ai_changeset_review - See we_ai.h.  Whatever way the review is left, the hooks he stopped are settled then. */
@@ -21995,7 +22058,8 @@ static int ws_changeset_review_rounds(FENSTER *f)
  if (ck_back_way) { ws_back_review(f); return 0; }
  ws_ways_settle(f);                   /* before the run's folders are looked at */
  if (ws_cut.waits && ws_cut_open(f) != 0) {
-  ws_review_stays(f);
+  if (ws_cut.lost) ws_cut_lost_answer(f);
+  else ws_review_stays(f);
   return 0;
  }
  ws_added_settle(f);

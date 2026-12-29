@@ -26,7 +26,7 @@ from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import says_to_each
 from test_ai_open_run_after import _another
 from test_ai_revert_full_disk import start_editors_inside
-from test_ai_review_kept import Ws
+from test_ai_review_kept import WAITS, Ws
 from wpe_driver import wait_answering_asks, wait_pane_words, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
@@ -719,20 +719,40 @@ def test_a_full_disk_while_git_unpacks_costs_no_review(tmp_path, mounts, monkeyp
 
 
 # @scenario SC-ai-open-run-40
-def test_what_git_needs_is_gone_and_no_file_is_known_is_not_called_empty(tmp_path):
-    """Only git could have told what the command changed, and its pack is damaged: the folder stays, and it is said."""
+@pytest.mark.parametrize("how", ["damaged", "missing"])
+def test_what_git_needs_is_gone_and_no_file_is_known_is_ended_by_his_a(tmp_path, how):
+    """Only git could have told what the command changed, and what it needs is gone: that is said, his Esc and a kill
+    leave the review, his a ends it with the files as they are, and the next start offers nothing."""
     ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD)
     _killed_while_the_last_holds(ws)
     base = next(ws.top.glob("state/xwpe/checkpoints/*/base"))
-    base.write_bytes(base.read_bytes()[:-30])
+    if how == "damaged":
+        base.write_bytes(base.read_bytes()[:-30])
+    else:
+        base.unlink()
     with ws.start() as s:
         _offered(ws, s)
         s.open_question_by_key()
-        assert wait_until(s, lambda: STAYS in ws.trace(), 60, what="the review to stay"), ws.trace()[-1500:] + shown(s)
-        for words in ("what git needs for this run is gone", "/runs names its folder"):
+        ws.opens()
+        for words in ("this review is lost", "touched no file of your project", "a = keep the files as they are"):
             assert wait_pane_words(s, words, 20), shown(s)
         assert "changeset empty" not in ws.trace()
-    assert base.exists()
+        ws.answer("\033")
+        assert wait_until(s, lambda: "changeset review left" in ws.trace(), 30, what="his Esc"), shown(s)
+        _kill(s)
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        ws.opens()
+        ws.answer("a")
+        assert wait_until(s, lambda: not list(base.parent.parent.glob("*/open")), 30, what="the review's end"), \
+            ws.trace()[-1500:] + shown(s)
+        assert _texts(ws, "a.txt", "b.txt") == {"a.txt": "run\n", "b.txt": _his("b.txt")}, shown(s)
+        _kill(s)
+    with ws.start() as s:
+        in_his_file(s)
+        s.key("x", delay=1.0)
+        assert CUT_OFF not in shown(s) and WAITS not in ws.trace(), shown(s)
 
 
 # @scenario SC-ai-open-run-35

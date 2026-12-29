@@ -1327,7 +1327,8 @@ When git cannot be started then (it is missing, the sandbox refuses it, a folder
 mounted over one of the project's), the review stays: the pane says why it cannot be
 shown, and @kbd{Alt-A O} shows it once git works again, now or at a later start.
 The same holds for a disk that is full at that moment: make room, then press
-@kbd{Alt-A O}.
+@kbd{Alt-A O}.  When what git needs is lost for good and no file is known, the pane
+says so, and @kbd{a} keeps the files as they are and ends that review.
 The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
