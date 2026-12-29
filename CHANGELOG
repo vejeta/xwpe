@@ -23,8 +23,10 @@ Bugs fixed in 1.6.x:
 * One press of Pause stops a Python script that waits in a call: a sleep, input(),
   a read, or the join of a thread that works on.  The bar stands on your line that
   made the call, and Run takes the wait up again.  Before, the script stopped when
-  the call was over, or at a second press.  Row:
-  test_one_pause_stops_a_script_inside_the_call_it_waits_in.
+  the call was over, or at a second press.  A Pause that comes just as the call
+  goes back to its wait is not lost either: the editor asks again.  Rows:
+  test_one_pause_stops_a_script_inside_the_call_it_waits_in,
+  test_one_pause_is_enough_when_the_wait_slept_through_its_signal.
 * Pause stops a Python script that F7 took into a call that waits, and works
   again after F7 from a Pause inside such a call.  Before, the script ran on until
   the call was over.  Row:
