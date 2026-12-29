@@ -217,6 +217,14 @@ pressed on its lower half does not jump to put its start under the pointer.
 The reason is that a scrollbar should show what the screen shows, and not
 move under the hand.
 
+@item The middle and the right button in the colour boxes
+@cindex colour boxes, mouse buttons in
+In the original a press of the middle or the right button anywhere closed
+the boxes of Options, Adjust Colors, and the box of one colour took your
+choice back.  Now they do nothing there: only Esc, Enter and the left button
+close them.  The reason is that these buttons choose nothing in any other
+box either.
+
 @item While a mouse button is held down
 @cindex mouse button held down
 @cindex end request, button held
