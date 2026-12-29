@@ -2545,7 +2545,7 @@ class StepHold:
                     XWPE_UI_HOLD="%s-quiet=%s" % (self.what, self.fifo))
 
     def held(self, w, count=1):
-        return wait_trace(w, self.trace, "hold " + self.what, PAUSE_STOP_S, count=count)
+        return wait_trace(w, self.trace, "hold debug-step-stop", PAUSE_STOP_S, count=count)
 
     def release(self):
         fd = os.open(self.fifo, os.O_RDWR)
