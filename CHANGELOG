@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* One press of Pause stops a Python script that waits in a call: a sleep, input(),
+  a read, or the join of a thread that works on.  The bar stands on your line that
+  made the call, and Run takes the wait up again.  Before, the script stopped when
+  the call was over, or at a second press.  Row:
+  test_one_pause_stops_a_script_inside_the_call_it_waits_in.
+* Python 3.9 and 3.12: Run after a Pause takes the script on when a breakpoint is
+  set.  Before, it stopped once more in the same place.
 * Pause stops a Python script that has a Ctrl-C handler of its own, and the
   handler is not run.  Before, the handler got the Pause and the script ran on.
   A breakpoint you set while such a script runs works at once too.  A Pause that

@@ -180,14 +180,14 @@ below it, which is made pdb's current frame.  When a breakpoint is set,
 pdb first stops in its own files (@file{bdb.py}, @file{pdb.py}); xwpe
 sends @code{return} until pdb is out of them, so the Stack window lists
 only your frames and one Continue runs the program on.  If pdb is still
-in its own code after 100 of these, the status row says so.  Python takes the
-interrupt only when a call such as @code{time.sleep(8)} has ended, and the bar
-goes where pdb says the script is then: the line of the call, or, under
-Python 3.12, the line after it, which has not run yet.  A call that
-never returns, such as a read nobody answers or @code{t.join()} of a
-thread that works on, has no next line: press Pause again, and the script
-stops inside the call, with the bar on your line that made it.  The status
-row also names @samp{^F2 Quit}, which ends the session.  a68g
+in its own code after 100 of these, the status row says so.  When the script
+waits in a call, such as @code{time.sleep(60)}, @code{input()}, a read nobody
+answers or @code{t.join()} of a thread that works on, the same one press stops
+it inside the call a moment later, with the bar on your line that made it.
+F8 or Run takes the wait up again.  Only a built-in function that computes
+for long, such as @code{sum(range(10**12))}, cannot be stopped before it ends:
+the status row then says what Python waits for and names @samp{^F2 Quit},
+which ends the session.  a68g
 prints the line and asks whether to terminate; xwpe answers no, and the
 bar goes to that line.
 Under pdb, a step off the end of a function of yours that a library

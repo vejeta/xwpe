@@ -31427,14 +31427,24 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      keeps the line it had then: the bar stood on line 1 and a breakpoint of
      that frame was not met.  The handler takes the trace off first, which
      makes Python work the line out again.
+     With a breakpoint set the script is traced while it runs, and pdb's
+     handler was traced with it: the Pause stopped inside bdb.py, half way
+     through set_trace, and a Run from there stopped once more.  The handler
+     ends the tracing before it calls pdb's, as Python 3.14's own does.
    - Python 3.14 ignores set_trace while pdb is still inside a stop, and
      the script has been told to go on there before it has left: the signal
      that lands then would be lost with one press.  From the command that
      sets it going (left) to the next stop (up), again lets set_trace
      through, so the script stops on its next line.
+   - a script that waits in a call (join, sleep, input) reaches no next line,
+     so the signal is repeated once the first has brought no stop (twice): the
+     handler's own call is then a stop, inside the call the script waits in.
+     Any stop ends that wait (seen).  A repeat that lands in a stop all the
+     same says nothing there (late).
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
+#define E_D_PDB_HAND_TWICE_S "0.3"     /* seconds a Pause waits for its stop before it asks again */
 #define E_D_PDB_HAND_FMT \
  "!exec(\"" \
  "import os,sys\\n" \
@@ -31481,13 +31491,32 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
- "ed,here,asked=[],[],[]\\n" \
- "me=__import__('_thread').get_ident\\n" \
+ "ed,here,asked,wait,late=[],[],[],[],[]\\n" \
+ "th=__import__('_thread')\\n" \
+ "me=th.get_ident\\n" \
+ "top=me()\\n" \
+ "def seen():\\n" \
+ " while wait: wait.pop().release()\\n" \
+ "def twice(k,n):\\n" \
+ " if not k.acquire(True," E_D_PDB_HAND_TWICE_S ") and k in wait:\\n" \
+ "  late[:]=[1]\\n" \
+ "  s.pthread_kill(top,n)\\n" \
  "def " E_D_PDB_HAND_HANDLER "_now(n,frame):\\n" \
+ " getattr(d,'stop_trace',lambda: sys.settrace(None))()\\n" \
  " g=frame\\n" \
  " while g and sys.version_info<(3,10): g.f_trace=None; g=g.f_back\\n" \
+ " seen()\\n" \
+ " k=th.allocate_lock()\\n" \
+ " k.acquire()\\n" \
+ " try:\\n" \
+ "  th.start_new_thread(twice,(k,n))\\n" \
+ "  wait.append(k)\\n" \
+ " except RuntimeError: pass\\n" \
  " d.sigint_handler(n,frame)\\n" \
  "def " E_D_PDB_HAND_HANDLER "(n,frame):\\n" \
+ " if late:\\n" \
+ "  late.clear()\\n" \
+ "  if here or not wait: return\\n" \
  " if not here: " E_D_PDB_HAND_HANDLER "_now(n,frame)\\n" \
  " elif len(here)>2 and here[0].allow_kbdint and here[1]==me(): raise KeyboardInterrupt\\n" \
  " else: asked[:]=[n]\\n" \
@@ -31505,6 +31534,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  tell()\\n" \
  " def line(frame):\\n" \
  "  here[:]=[p,me()]\\n" \
+ "  seen()\\n" \
  "  try: return v(frame)\\n" \
  "  finally:\\n" \
  "   here.clear()\\n" \
@@ -31514,6 +31544,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " def up(*a,**k):\\n" \
  "  here[:]=[p,me()]\\n" \
  "  p.left=0\\n" \
+ "  seen()\\n" \
  "  return u(*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \
  "  f=frame or sys._getframe().f_back\\n" \
