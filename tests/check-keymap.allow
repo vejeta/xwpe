@@ -237,6 +237,7 @@ we_ai_ui.c:ai_box_key_row_say:BDO 2 a key the line names, for a click on it
 we_ai_ui.c:ai_box_key_row_say:BUP 2 a key the line names, for a click on it
 we_ai_ui.c:ai_box_key_row_say:WPE_ESC 1 a key the line names, for a click on it
 we_ai_ui.c:ai_net_click:WPE_RESIZE 1 the screen owner reads for a loop
+we_ai_ui.c:ai_net_click_beside:WPE_ESC 1 the cancel key has its own owner
 we_ai_ui.c:ai_net_key:WPE_ESC 1 the cancel key has its own owner
 we_ai_ui.c:ai_net_key:WPE_RESIZE 1 the screen owner reads for a loop
 we_ai_ui.c:ai_net_take:WPE_ESC 1 the cancel key has its own owner

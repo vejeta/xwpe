@@ -21,15 +21,39 @@ def _pixel(trace, key):
     return col * CELL_W + CELL_W // 2, int(row) * CELL_H + CELL_H // 2
 
 
+def _asked(xwpe):
+    """The box of a write is open and its second is over."""
+    h = Held(xwpe)
+    _start(xwpe, "g")
+    wait_for(lambda: SETTLED in h.ai(), "the question to be settled", WAIT_S)
+    wait_for(lambda: QUIET in h.ai()[h.ai().rfind(SETTLED):], "its second to be over", WAIT_S)
+    return h
+
+
+# @scenario SC-ai-box-aim-12
+@requires_gui("enable-ai")
+@pytest.mark.parametrize("xwpe", [_env("TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok", "ask")],
+                         indirect=True, ids=["write-box"])
+def test_a_drag_that_ends_on_the_words_allows_nothing(xwpe):
+    """The button goes down in the box, or on the n, and comes up on the y, the pointer moving between."""
+    h = _asked(xwpe)
+    (x, y), (no_x, no_y) = _pixel(h.ai(), "y"), _pixel(h.ai(), "n")
+    for begin in ((x + 3 * CELL_W, y - CELL_H), (no_x, no_y), (x - 2 * CELL_W, y)):
+        xwpe.drag(begin[0], begin[1], x + CELL_W, y)
+        assert "answer=" not in h.ai() and not h.made("ONE"), h.ai()[-600:]
+    xwpe.click(x, y, button=2)
+    xwpe.click(x, y, button=3)
+    assert "answer=" not in h.ai() and not h.made("ONE"), h.ai()[-600:]
+    xwpe.click(x, y)
+    wait_for(lambda: h.made("ONE"), "the write", WAIT_S)
+
+
 # @scenario SC-ai-box-click-10
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env("TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok", "ask")],
                          indirect=True, ids=["write-box"])
 def test_a_click_on_the_words_allows_the_write(xwpe):
-    h = Held(xwpe)
-    _start(xwpe, "g")
-    wait_for(lambda: SETTLED in h.ai(), "the question to be settled", WAIT_S)
-    wait_for(lambda: QUIET in h.ai()[h.ai().rfind(SETTLED):], "its second to be over", WAIT_S)
+    h = _asked(xwpe)
     x, y = _pixel(h.ai(), "y")
     before = h.ai().count(QUIET)
     xwpe.click(x, y - CELL_H)

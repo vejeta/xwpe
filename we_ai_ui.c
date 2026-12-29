@@ -14612,6 +14612,34 @@ static int ai_net_take(WpeAsk *ask, int c)
 }
 
 /**
+ * ai_net_click_beside - A click in a box or beside it, on none of its answers.
+ * @c: what the reader returned.
+ *
+ * What the user gets: the click lasts until he lets the button go, so a drag that began beside an answer and
+ * ends on it is not a click on that answer, nor on the close mark.
+ * Return: WPE_ESC for the close mark; AI_CLICK_OPENS when it wakes a question that sleeps; 0 when it was cut
+ * short; else @c.
+ */
+static int ai_net_click_beside(int c)
+{
+#if MOUSE
+ extern struct mouse e_mouse;
+ int wakes = g_ai_net_state == WPE_NET_ASLEEP && ai_unasked_click(c), over;
+
+ if (g_ai_net_is.closes && g_ai_net_is.closes(g_ai_net_is.self)) {
+  g_ai_net_prefix = 0;                 /* a click ends Alt-A */
+  return WPE_ESC;
+ }
+ over = e_hold_until_release("a click beside the answers of the assistant's box");
+ e_mouse.b = 0;                        /* where it was let go is no click */
+ if (!over) return 0;
+ return wakes ? AI_CLICK_OPENS : c;
+#else
+ return c;
+#endif
+}
+
+/**
  * ai_net_click - A click on the words of an answer is the answer's key.
  * @c: what the reader returned.
  *
@@ -14634,8 +14662,8 @@ static int ai_net_click(int c)
  key = g_ai_net_is.place(g_ai_net_is.self);
  counts = wpe_net_click_counts(&g_ai_net_rest, x, y, key, wpe_paint_key_after_silence());
  if (key == 0)
-  return c;
- g_ai_net_prefix = 0;                  /* a click ends Alt-A */
+  return ai_net_click_beside(c);
+ g_ai_net_prefix = 0;                /* a click ends Alt-A */
  if (!e_hold_until_release("a click on an answer of the assistant's box") ||
      g_ai_net_is.place(g_ai_net_is.self) != key)
   return 0;

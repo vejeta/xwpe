@@ -268,6 +268,10 @@ static void the_click_at_rest(void)
  check("after a second it does", wpe_net_click_counts(&rest, 6, 9, 'Y', 1));
  check("another place counts at once", wpe_net_click_counts(&rest, 20, 9, 'N', 0));
  check("another row too", wpe_net_click_counts(&rest, 20, 8, 'Y', 0));
+ check("a click beside the words", wpe_net_click_counts(&rest, 30, 9, 0, 1));
+ check("then one on them counts", wpe_net_click_counts(&rest, 31, 9, 'Y', 1));
+ check("a click on no answer", wpe_net_click_counts(&rest, 40, 9, 0, 1));
+ check("and an answer that came to that very cell does not count", !wpe_net_click_counts(&rest, 40, 9, 'Y', 1));
 }
 
 int main(void)

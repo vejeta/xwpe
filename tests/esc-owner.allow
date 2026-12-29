@@ -281,6 +281,7 @@ K5|loop|we_unix.c|e_capture_cancel_asked|2|the short command wait takes the key 
 K5|loop|we_unix.c|e_frb_t_menue|3|a box of its own reads the key: Esc leaves it
 K5|result|we_ai_ui.c|ai_box_key_row_say|1|the table of the key names a box's row shows: a click on Esc is Esc
 K5|result|we_ai_ui.c|ai_net_key|1|Esc closes a question, asleep or awake, and is never held back by the second of silence
+K5|result|we_ai_ui.c|ai_net_click_beside|1|a click on the close mark reaches the owner of the question as Esc
 K5|result|we_ai_ui.c|ai_net_take|1|a click on the close mark reaches the owner of the question as Esc
 K5|result|we_ai_ws.c|ws_read_kept_file_key|1|the review file by file is left for later with Esc at a file it only names
 K5|result|we_wind.c|e_ed_zoom|1|returns the cancelled result code

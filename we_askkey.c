@@ -229,7 +229,8 @@ int wpe_net_row_places(const char *row, const char *letters, const WpeNetWord *w
 int wpe_net_click_counts(WpeNetRest *rest, int x, int y, int key, int quiet)
 {
  int same_cell = rest->known && rest->y == y && abs(rest->x - x) <= 1;
- int changed = same_cell && rest->key != key;
+ int missed = rest->known && rest->key == 0 && rest->x != x;      /* he clicked beside the words, and now on them */
+ int changed = same_cell && rest->key != key && !missed;
  int counts = !changed && !(same_cell && rest->told && !quiet);
 
  rest->told = !counts;
