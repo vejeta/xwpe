@@ -8,6 +8,7 @@ the rest.  When no frame is his, the status row says so and nothing is marked.
 """
 import os
 import pathlib
+import re
 import shutil
 import signal
 import sys
@@ -1535,6 +1536,168 @@ def test_a_breakpoint_another_thread_meets_during_a_step_is_shown(tmp_path, firs
             line = stop_after(CTRL_G, "r")
 
 
+
+
+# Each round the two threads wait for each other and come to the same line together.  `v` tells the
+# round and the thread apart: ten times the round, plus who.
+BOTH_MEET = """use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+static AT: AtomicU64 = AtomicU64::new(0);
+fn run(who: u64) {
+    let mut n = 0u64;
+    loop {
+        AT.fetch_add(1, SeqCst);
+        while AT.load(SeqCst) < 2 * (n + 1) { std::hint::spin_loop(); }
+        n += 1;
+        let v = std::hint::black_box(n * 10 + who);
+        std::hint::black_box(v);
+    }
+}
+fn main() {
+    let a = std::thread::spawn(|| run(0));
+    let b = std::thread::spawn(|| run(1));
+    a.join().unwrap();
+    b.join().unwrap();
+}
+"""
+BOTH_MEET_LINE = 10
+BOTH_MEET_RUNS = 9
+WATCHED_V = re.compile(r"^.v: (\d+)\b", re.M)    # a row of the Watches window, behind its frame
+
+
+# @scenario SC-debug-172
+def test_run_shows_the_hit_of_each_of_two_threads_that_meet_a_breakpoint_together(tmp_path):
+    """Two threads come to one breakpoint at the same moment: Run shows the stop
+    of one and then of the other, so no round of either is passed by."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), BOTH_MEET, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        _go_to_line(w, BOTH_MEET_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after_run():
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(CTRL_G, "r", delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+
+        def watched():
+            found = WATCHED_V.search(_text(w))
+            return int(found.group(1)) if found else None
+
+        stop_after_run()
+        w.key(CTRL_G, "w", delay=0.7)
+        w.key("v\r", delay=0.8)
+        seen = []
+        for _ in range(BOTH_MEET_RUNS):
+            assert wait_until(w, lambda: watched() is not None and watched() not in seen,
+                              PAUSE_STOP_S, what="v of a new stop"), "v after %s:\n%s" % (seen, _text(w))
+            seen.append(watched())
+            stop_after_run()
+        rounds = range(min(seen) // 10 + 1, max(seen) // 10)       # the ends may be half seen
+        passed_by = [r * 10 + who for r in rounds for who in (0, 1) if r * 10 + who not in seen]
+        assert rounds and not passed_by, "passed by %s, shown %s:\n%s" % (passed_by, seen, _text(w))
+
+
+# Three threads meet and come to the line in turn(), a function Finish can leave.
+THREE_MEET = """use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+static AT: AtomicU64 = AtomicU64::new(0);
+#[inline(never)]
+fn turn(n: u64, who: u64) -> u64 {
+    let v = std::hint::black_box(n * 10 + who);
+    std::hint::black_box(v)
+}
+fn run(who: u64) {
+    let mut n = 0u64;
+    loop {
+        AT.fetch_add(1, SeqCst);
+        while AT.load(SeqCst) < 3 * (n + 1) { std::hint::spin_loop(); }
+        n += 1;
+        let r = turn(n, who);
+        std::hint::black_box(r);
+    }
+}
+fn main() {
+    let all: Vec<_> = (0..3).map(|who| std::thread::spawn(move || run(who))).collect();
+    for one in all { one.join().unwrap(); }
+}
+"""
+THREE_MEET_LINE = 6
+THREE_MEET_KEYS = "frfffrfrffrrfrf"      # Finish and Run, in turn and in a row
+
+
+# @scenario SC-debug-181
+def test_finish_shows_the_hit_of_a_thread_that_met_the_breakpoint_together(tmp_path):
+    """Three threads come to one breakpoint at the same moment: Finish lets them all run, so it
+    shows the stop of the others first and no round of any thread is passed by."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), THREE_MEET, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        _go_to_line(w, THREE_MEET_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after(key):
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(CTRL_G, key, delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the mark"), _text(w)
+
+        def watched():
+            found = WATCHED_V.search(_text(w))
+            return int(found.group(1)) if found else None
+
+        stop_after("r")
+        w.key(CTRL_G, "w", delay=0.7)
+        w.key("v\r", delay=0.8)
+        seen = []
+        for key in THREE_MEET_KEYS:
+            if w.mark_line() == THREE_MEET_LINE:
+                assert wait_until(w, lambda: watched() is not None and watched() not in seen,
+                                  PAUSE_STOP_S, what="v of a new stop"), "v after %s:\n%s" % (seen, _text(w))
+                seen.append(watched())
+            stop_after(key)
+        rounds = range(min(seen) // 10 + 1, max(seen) // 10)       # the ends may be half seen
+        passed_by = [r * 10 + who for r in rounds for who in (0, 1, 2) if r * 10 + who not in seen]
+        assert rounds and not passed_by, "passed by %s, shown %s:\n%s" % (passed_by, seen, _text(w))
+
+
+HELD_FOR_HIT = "Not gone on yet: another thread is at a breakpoint too"
+HELD_TRIES = 9
+
+
+# @scenario SC-debug-181
+@pytest.mark.parametrize("step", [F8, F7], ids=["F8", "F7"])
+def test_a_step_shows_the_hit_of_a_thread_that_met_the_breakpoint_together(tmp_path, step):
+    """Three threads come to one breakpoint at the same moment: the step key shows the stop of the
+    next one, the row says that the program has not gone on, and the key steps once each was shown."""
+    require("rustc", "lldb-dap")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), THREE_MEET, filename="main.rs", wait=2.0, rows=50,
+                    env_extra={"XWPE_DAP_ADAPTER": "lldb", "XWPE_UI_TRACE": str(trace)}) as w:
+        _go_to_line(w, THREE_MEET_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+
+        def stop_after(*keys):
+            shown = trace.read_text().count(STOP_SHOWN) if trace.exists() else 0
+            w.key(*keys, delay=0.3)
+            assert wait_trace(w, str(trace), STOP_SHOWN, PAUSE_START_S, count=shown + 1), \
+                "no stop shown:\n" + _text(w)
+            assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_STOP_S, what="the mark"), _text(w)
+
+        stop_after(CTRL_G, "r")
+        held = 0
+        for _ in range(HELD_TRIES):          # until a stop had more than one hit
+            stop_after(step)
+            while w.mark_line() == THREE_MEET_LINE and HELD_FOR_HIT in _text(w):
+                held += 1
+                stop_after(step)
+            if held:
+                break
+            stop_after(CTRL_G, "r")
+        assert held, "no step showed another thread's hit and said so:\n" + _text(w)
+        assert HELD_FOR_HIT not in _text(w), "the row still says so after the step:\n" + _text(w)
 
 
 # @scenario SC-debug-172

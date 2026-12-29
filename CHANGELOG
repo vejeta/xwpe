@@ -32,6 +32,13 @@ Bugs fixed in 1.6.x:
   wastebasket at all and left the new files where they were.  A file you moved, or
   copied with its date, over a tracked one, from another disk too, goes into the
   wastebasket and is named.  Rows: tests/test_ai_revert_basket.py.
+* Rust under lldb-dap, a program with several threads: when two of them came to
+  breakpoints at the same moment, or one came to another breakpoint while you
+  stepped, a hit could be passed by.  The next Run, F7, F8, Finish or Go to
+  cursor now shows it before the program goes on, and the row says so.
+* Rust under lldb-dap: after a breakpoint cut F8, F7 or Finish short, Run, or a
+  step in another thread, could stop again where that step would have ended.
+  It goes to where you asked now.
 * A program the assistant left running could change a hook in a folder like
   .husky, or a config file your git includes, after you had seen its review,
   and nothing told you before your next commit ran it.  The pane names it now.
