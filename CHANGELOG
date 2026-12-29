@@ -22,11 +22,11 @@ Cannot reproduce:
 Bugs fixed in 1.6.x:
 * Rust under lldb-dap, a program with several threads: when two of them came to
   breakpoints at the same moment, or one came to another breakpoint while you
-  stepped, a hit could be passed by.  The next Run now shows it before the
-  program goes on, as under gdb.
-* Rust under lldb-dap: after a breakpoint cut F8, F7 or Finish short, Run could
-  stop again where that step would have ended.  It goes to the next breakpoint
-  or the program's end now.
+  stepped, a hit could be passed by.  The next Run or Finish now shows it
+  before the program goes on, as under gdb.
+* Rust under lldb-dap: after a breakpoint cut F8, F7 or Finish short, Run, or a
+  step in another thread, could stop again where that step would have ended.
+  It goes to where you asked now.
 * A program the assistant left running could change a hook in a folder like
   .husky, or a config file your git includes, after you had seen its review,
   and nothing told you before your next commit ran it.  The pane names it now.

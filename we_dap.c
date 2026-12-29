@@ -12,7 +12,6 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <arpa/inet.h>
 
 #include "we_child.h"
@@ -53,7 +52,7 @@
 #define DAP_NO_BP_ID        0
 #define DAP_FIRST_REALTIME_SIGNAL 32
 #define DAP_VERB_CONTINUE  "continue"
-#define DAP_AT_BRK_MAX     32  /* threads at a breakpoint remembered for one stop */
+#define DAP_VERB_OUT       "stepOut"
 #define DAP_HIT_IDS_MAX     4  /* breakpoints one thread's hit is told apart by */
 #define DAP_PANIC_IDS_MAX   4   /* names the panic entry goes by (see e_dap_set_panic_function) */
 
@@ -286,13 +285,16 @@ struct e_dap_session {
  int           n_panic_ids;
  int           stop_hit_panic; /* the last stopped event was a hit on one of them */
  int           stop_only_panic; /* and on none of the user's breakpoints */
- dap_hit       at_brk[DAP_AT_BRK_MAX];     /* lldb-dap: the hits told at this stop */
+ dap_hit      *at_brk;         /* lldb-dap: the hits told at this stop */
  int           n_at_brk;
- dap_hit       was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
+ int           at_brk_cap;
+ dap_hit      *was_at_brk;     /* and at the stop stepped from: told again, not met again */
  int           n_was_at_brk;
+ int           was_at_brk_cap;
  int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
- int           by_continue;    /* the program was last resumed by `continue`, no step */
+ int           step_of;        /* the thread the user steps; 0 while he runs the program */
  int           step_ended;     /* the stop taken is one the adapter calls a step's end */
+ int           own_step_beside; /* and the step he asked for has ended in the same stop */
  char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
@@ -360,20 +362,6 @@ static void dap_socket_nonblocking(int fd)
 
  if (fl >= 0)
   fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-}
-
-/**
- * dap_socket_send_at_once - A request leaves when it is written, also behind
- * one the adapter has not acknowledged yet, so a key's answer never waits for
- * the peer's delayed acknowledgement.  A system that refuses keeps its way of
- * sending and the session works the same.
- * @fd: the connected TCP socket.
- */
-static void dap_socket_send_at_once(int fd)
-{
- int on = 1;
-
- (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 }
 
 static int dap_start_fail(e_dap_session *s);
@@ -1309,6 +1297,21 @@ static struct json_object *dap_out_break(const char *at, const char *when)
  return args;
 }
 
+static const dap_hit *dap_hit_kept(e_dap_session *s);
+
+/**
+ * dap_locate_hit - The stop to show is a hit of this stop not shown yet.
+ * @s: the stopped session; @hit: the hit.
+ */
+static void dap_locate_hit(e_dap_session *s, const dap_hit *hit)
+{
+ s->thread_id = hit->thread;
+ s->stop_hit_panic = s->stop_only_panic = 0;
+ s->step_ended = 0;
+ (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_BREAKPOINT);
+ dap_locate(s);
+}
+
 /**
  * dap_out_end - The program is stopped, there or on the way: the breakpoint
  * goes, so no later run stops at a place he did not ask for.
@@ -1332,11 +1335,19 @@ static void dap_out_end(e_dap_session *s)
  */
 static void dap_leave_breakpoints(e_dap_session *s, const char *verb)
 {
- memcpy(s->was_at_brk, s->at_brk, sizeof s->was_at_brk);
- s->n_was_at_brk = strcmp(verb, DAP_VERB_CONTINUE) ? s->n_at_brk : 0;
+ int steps = strcmp(verb, DAP_VERB_CONTINUE) != 0;
+ dap_hit *old = s->was_at_brk;
+ int old_cap = s->was_at_brk_cap;
+
+ s->was_at_brk = s->at_brk;
+ s->was_at_brk_cap = s->at_brk_cap;
+ s->n_was_at_brk = steps ? s->n_at_brk : 0;
+ s->at_brk = old;
+ s->at_brk_cap = old_cap;
  s->n_at_brk = 0;
  s->brk_news = 0;
- s->by_continue = !strcmp(verb, DAP_VERB_CONTINUE);
+ s->step_of = steps ? s->thread_id : 0;
+ s->own_step_beside = 0;
 }
 
 /**
@@ -1573,20 +1584,51 @@ static const char *dap_frame_file(struct json_object *fr)
 }
 
 /**
- * dap_go_past_old_step - Is this stop the end of a step a breakpoint cut
- * short?  Then Run goes on, so it stops only where the user asked.
+ * dap_is_old_step - Is this stop the end of a step a breakpoint cut short,
+ * and not of the one the user made last?
+ * @s: the session, stopped and not told yet.
+ *
+ * lldb keeps such a step and ends it when the thread next runs, during a Run
+ * or while another thread is stepped; gdb drops it.
+ */
+static int dap_is_old_step(const e_dap_session *s)
+{
+ return s->lldb && s->step_ended && s->thread_id != s->step_of;
+}
+
+/**
+ * dap_go_past_old_step - Go on from the end of an old step, so the program
+ * stops only where the user asked.
  * @s: the session, its stop's events all read.
  *
- * lldb keeps such a step and ends it during the next continue; gdb drops it.
- * Return: 1 when the program was sent on.
+ * What he did ask for and is in the same stop is shown: his own step's end, or
+ * a breakpoint hit.  A step of his goes on under `continue`: lldb still ends it.
+ * Return: 1 when this stop is not to be told.
  */
 static int dap_go_past_old_step(e_dap_session *s)
 {
- if (!s->lldb || !s->by_continue || s->pause_pending || !s->step_ended ||
-     strcmp(s->stop_reason, DAP_REASON_STEP))
+ const dap_hit *kept;
+ int step_of = s->step_of;
+
+ if (!dap_is_old_step(s))
   return 0;
+ kept = dap_hit_kept(s);
+ if (kept)
+ {
+  dap_locate_hit(s, kept);
+  return 1;
+ }
+ if (s->own_step_beside)
+ {
+  s->thread_id = step_of;
+  dap_locate(s);
+  return 1;
+ }
  s->run = DAP_RUN_GOING;
- return dap_send_resume(s, DAP_VERB_CONTINUE) != DAP_NO_SEQ;
+ if (dap_send_resume(s, DAP_VERB_CONTINUE) == DAP_NO_SEQ)
+  return 0;
+ s->step_of = step_of;
+ return 1;
 }
 
 /**
@@ -1603,7 +1645,7 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
   return;
  if (dap_go_past_old_step(s))
   return;
- if (!frames|| !json_object_is_type(frames, json_type_array) ||
+ if (!frames || !json_object_is_type(frames, json_type_array) ||
      json_object_array_length(frames) == 0)
  {
   dap_tell_stopped(s, NULL, 0);
@@ -1880,16 +1922,48 @@ static int dap_met_breakpoint_beside(e_dap_session *s, struct json_object *body)
  was = dap_hit_told_before(s, &hit);
  if (was)
   hit.shown = was->shown;
- if (s->n_at_brk < DAP_AT_BRK_MAX)
+ if (dap_grow((void **)&s->at_brk, &s->at_brk_cap, s->n_at_brk + 1, sizeof *s->at_brk))
   s->at_brk[s->n_at_brk++] = hit;
  return !was && !s->brk_news && obj_bool(body, "preserveFocusHint");
+}
+
+/**
+ * dap_says_step - Does the adapter call this stop a step's end?
+ * @body: the `stopped` event's body.
+ */
+static int dap_says_step(struct json_object *body)
+{
+ const char *why = obj_str(body, "reason");
+
+ return why && !strcmp(why, DAP_REASON_STEP);
+}
+
+/**
+ * dap_note_step_end - Keep whether the stop taken is a step's end, for
+ * dap_go_past_old_step.
+ * @s: the session, the stop's reason noted; @body: the event's body;
+ * @paused: a Pause was asked for before this stop.
+ *
+ * A Pause that meets the end of an old step stops there: the program does not
+ * run on, and the stop is told as the Pause's.
+ */
+static void dap_note_step_end(e_dap_session *s, struct json_object *body, int paused)
+{
+ s->step_ended = dap_says_step(body);
+ if (!paused || !dap_is_old_step(s))
+  return;
+ s->step_ended = 0;
+ (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
 }
 
 static void dap_stop_event(e_dap_session *s, struct json_object *body)
 {
  int news = dap_met_breakpoint_beside(s, body);
+ int paused;
 
  s->launch_told = 1;
+ if (s->step_of && obj_int(body, "threadId", 0) == s->step_of && dap_says_step(body))
+  s->own_step_beside = 1;
  if (!news && (s->brk_news || dap_stop_is_beside_the_focus(s, body)))
   return;                      /* the focus event after a breakpoint taken is left too */
  if (news && s->run == DAP_RUN_LOCATING)
@@ -1906,9 +1980,9 @@ static void dap_stop_event(e_dap_session *s, struct json_object *body)
  }
  if (s->run != DAP_RUN_STARTING && s->run != DAP_RUN_GOING)
   return;
+ paused = s->pause_pending;
  dap_note_stop_reason(s, obj_str(body, "reason"));
- s->step_ended = !strcmp(s->stop_reason, DAP_REASON_STEP) &&
-                 obj_str(body, "reason") && !strcmp(obj_str(body, "reason"), DAP_REASON_STEP);
+ dap_note_step_end(s, body, paused);
  dap_note_entry_stop(s, body);
  dap_note_stop_words(s, body);
  if (s->run == DAP_RUN_STARTING)
@@ -4517,7 +4591,6 @@ static int dap_start_accept(e_dap_session *s)
  if (s->sock < 0)
   return dap_start_fail(s);
  dap_socket_nonblocking(s->sock);
- dap_socket_send_at_once(s->sock);
  dap_send_initialize(s);
  return dap_start_status(s);
 }
@@ -4937,7 +5010,6 @@ e_dap_session *e_dap_start_tcp(const char *host, int port, const char *program,
  {  close(fd);  e_dap_free(s);  return NULL;  }
  s->sock = fd;
  dap_socket_nonblocking(fd);
- dap_socket_send_at_once(fd);
  dap_send_initialize(s);
  return s;
 }
@@ -5121,17 +5193,23 @@ const char *e_dap_went_on_from(const e_dap_session *s)
 }
 
 /**
- * dap_show_kept_hit - Run finds a thread already at a breakpoint: that stop is
- * shown, and the program has not gone on.
- * @s: the stopped session; @hit: the one not shown yet.
+ * dap_shows_kept_hit - Run or Finish finds a thread already at a breakpoint:
+ * that stop is shown first, and the program has not gone on.
+ * @s: the stopped session.
+ *
+ * Both let every thread run, and lldb never tells a hit again that its thread
+ * has gone on from.
+ * Return: 1 when there was one.
  */
-static void dap_show_kept_hit(e_dap_session *s, const dap_hit *hit)
+static int dap_shows_kept_hit(e_dap_session *s)
 {
+ const dap_hit *kept = dap_hit_kept(s);
+
+ if (!kept)
+  return 0;
  dap_run_going(s);
- s->thread_id = hit->thread;
- s->stop_hit_panic = s->stop_only_panic = 0;
- (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_BREAKPOINT);
- dap_locate(s);
+ dap_locate_hit(s, kept);
+ return 1;
 }
 
 /**
@@ -5139,22 +5217,18 @@ static void dap_show_kept_hit(e_dap_session *s, const dap_hit *hit)
  * @s: the session; @verb: "continue", "next", "stepIn" or "stepOut".
  *
  * Returns at once; the stop or the end comes through e_dap_run_pump, so
- * the editor takes keys while the program runs.  A continue first shows a
- * breakpoint hit of this stop that the user has not seen.
+ * the editor takes keys while the program runs.  A continue and a step out
+ * first show a breakpoint hit of this stop that the user has not seen.
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 int e_dap_resume(e_dap_session *s, const char *verb)
 {
- const dap_hit *kept;
+ int all_run = !strcmp(verb, DAP_VERB_CONTINUE) || !strcmp(verb, DAP_VERB_OUT);
 
  if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
   return -1;
- kept = strcmp(verb, DAP_VERB_CONTINUE) ? NULL : dap_hit_kept(s);
- if (kept)
- {
-  dap_show_kept_hit(s, kept);
+ if (all_run && dap_shows_kept_hit(s))
   return 0;
- }
  if (dap_send_resume(s, verb) == DAP_NO_SEQ)
   return -1;
  dap_run_going(s);
@@ -5174,6 +5248,8 @@ int e_dap_run_out_to(e_dap_session *s, int frame, int here)
 {
  if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
   return -1;
+ if (dap_shows_kept_hit(s))
+  return 0;
  if (!dap_out_ask(s, frame, DAP_OUT_STACK, DAP_REQ_OUT_STACK))
   return -1;
  s->out_frame = frame;
@@ -5278,18 +5354,38 @@ int e_dap_running(const e_dap_session *s)
 }
 
 /**
+ * dap_pause_keeps_stop - Pause while a stop is looked at that the program
+ * would go on from (an old step's end, another thread at the end of a way
+ * out): that stop is the Pause's.
+ * @s: the session.
+ * Return: 1 when it is.
+ */
+static int dap_pause_keeps_stop(e_dap_session *s)
+{
+ if (s->run != DAP_RUN_LOCATING || !(s->out_looks || dap_is_old_step(s)))
+  return 0;
+ s->out_looks = 0;
+ s->step_ended = 0;
+ (void)WPE_FMT_SHOWN(s->stop_reason, "%s", DAP_REASON_PAUSE);
+ return 1;
+}
+
+/**
  * e_dap_pause - Ask the adapter to stop the running program.
  * @s: the session.
  *
  * The user pressed Pause: the stop that follows is told as "pause" whatever
  * reason the adapter gives, so the editor never takes it for a breakpoint
- * or an error.  A refused pause is forgotten.
- * Return: 0 when sent, -1 when the program is not running.
+ * or an error.  A refused pause is forgotten.  At a stop the program would go
+ * on from by itself nothing is sent: the program stays there.
+ * Return: 0 when the Pause's stop comes, -1 when the program is not running.
  */
 int e_dap_pause(e_dap_session *s)
 {
  struct json_object *args;
 
+ if (s && !s->ended && !s->eof && dap_pause_keeps_stop(s))
+  return 0;
  if (!s || s->ended || s->eof || s->run != DAP_RUN_GOING)
   return -1;
  dap_out_pause(s);
@@ -5314,7 +5410,8 @@ int e_dap_pause_again(e_dap_session *s)
 {
  if (e_dap_pause(s) != 0)
   return -1;
- s->pause_pending = DAP_PAUSE_AGAIN;
+ if (s->pause_pending)
+  s->pause_pending = DAP_PAUSE_AGAIN;
  return 0;
 }
 
@@ -5455,6 +5552,8 @@ static void dap_free_now(e_dap_session *s)
  free(s->program_tty);
  free(s->panic_func);
  free(s->exit_query);
+ free(s->at_brk);
+ free(s->was_at_brk);
  free(s);
 }
 
