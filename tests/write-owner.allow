@@ -126,6 +126,7 @@ we_debug.c|r8:e_d_quit_state|5|keep|the debugger's own pipes and scripts
 we_debug.c|r8:e_d_script_write|1|keep|the script handed to the debugger
 we_debug.c|r8:e_d_start_in_script|1|keep|the script handed to the debugger
 we_fl_fkt.c|r8:e_mkdir_path|1|keep|the folders of an unpacked help archive
+we_rundir.c|r8:wpe_run_folder_end_cut_short|1|keep|takes away the editor's own temporary folder when it is empty, before a child is asked for one that is not: no text of the user's is touched
 we_rundir.c|r8:wpe_run_folder_end_from_handler|1|keep|takes away the editor's own temporary folder when it is empty, from a signal handler: no text of the user's is touched
 we_fl_fkt.c|r8:e_unpack_to_file|1|keep|the editor's own help archive
 we_fl_unix.c|r8:e_ed_man|5|keep|the temporary output of the man command

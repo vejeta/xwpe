@@ -8662,6 +8662,38 @@ def test_a68g_last_output_is_shown_when_its_end_is_known_first(tmp_path):
             _wait_failed(w, "Messages should show the last line, say the program exited, and no more")
 
 
+# @scenario SC-debug-13
+def test_a68g_end_is_an_end_while_another_process_holds_its_output(tmp_path):
+    """a68g has gone and a process it left behind still holds its output, so
+    that output does not close: the program ran to its end all the same, and
+    Messages says so at once, never that a68g ended unexpectedly."""
+    _need("a68g")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    stand_in = tools / "a68g"
+    stand_in.write_text("#!/bin/sh\ncase \"$*\" in *--monitor*) sleep 300 & ;; esac\n"
+                        "exec %s \"$@\"\n" % shutil.which("a68g"))
+    stand_in.chmod(0o755)
+    env = {"PATH": "%s:%s" % (tools, os.environ["PATH"])}
+    with WpeSession(str(tmp_path), GOTO_A68, filename="p.a68", wait=1.5, env_extra=env) as w:
+        _stop_in_the_function(w, 3, START_TIMEOUT_S)
+        _go_to_line(w, 3)
+        w.key(CTRL_G, "b", delay=0.5)
+        pid, = _children(w, "a68g")
+        holder, = procinfo.descendants(pid)
+        w.key(CTRL_G, "r", delay=0.5)
+        try:
+            assert _wait_for(w, lambda: {"Program exited.", "End of Debugging"} <= set(_messages_lines(w))
+                             and "+81" in _screen(w) and "unexpectedly" not in _screen(w), GOTO_TIMEOUT_S), \
+                _wait_failed(w, "Messages should say the program exited, and no death")
+            assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+        finally:
+            try:
+                os.kill(holder, signal.SIGKILL)
+            except ProcessLookupError:
+                pass                      # it went with the session
+
+
 # @scenario SC-debug-14
 def test_dlv_end_is_one_line_with_the_exit_code(tmp_path):
     _need("dlv", "go")

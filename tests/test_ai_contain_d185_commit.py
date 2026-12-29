@@ -16,7 +16,7 @@ import stat
 import pytest
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, expect_trace, expect_until, wait_box_keys,
-                        wait_trace, wait_until, pane_rows_if_drawn)
+                        wait_screen, wait_trace, wait_until, pane_rows_if_drawn)
 from gui_owner import REVIEW_SETTLED
 from contain_support import SEED
 from build_config import requires
@@ -76,6 +76,12 @@ def _press_c(s, message=None):
     if message:
         s.key(message, delay=0.4)
     s.key("\r", delay=1.2)
+
+
+def _open_message(s):
+    """Press c and wait for the box of the commit message: the next key is the box's."""
+    s.key("c", delay=0)
+    assert wait_screen(s, "Commit message", 30), "\n".join(s.display(drain=0))
 
 
 def _screen(s):
@@ -569,8 +575,8 @@ def test_p_esc_at_the_commit_message_keeps_the_review_open(tmp_path):
     before = _head(ws, tmp_path)
 
     def esc_at_prompt(s, trace):
-        s.key("c", delay=1.2)
-        s.key("\033", delay=1.2)
+        _open_message(s)
+        s.key("\033", delay=0)
         _review_again(s, trace, 2)
 
     shown, trace = _session(tmp_path, ws, RUN_EDIT, esc_at_prompt)

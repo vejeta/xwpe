@@ -768,7 +768,9 @@ c8_object_scan() {
 # AWK_COMMON and the blanker): one line per fact, printed for the shell to
 # judge.  "exits FILE N": how many exit, _exit or _Exit calls the file has.
 # "end FILE FN LINE" and "handler FILE FN": a call of wpe_run_folder_end and
-# of wpe_run_folder_end_from_handler.  "teardown FILE FN LINE": a call of
+# of wpe_run_folder_end_from_handler or of wpe_run_folder_end_cut_short, which
+# has a child remove a folder with something in it (an end that was asked for;
+# a crash keeps to the first).  "teardown FILE FN LINE": a call of
 # e_exit_teardown.  "handlercall NAME": a call other than rmdir or getpid
 # inside wpe_run_folder_end_from_handler (we_rundir.c).
 C9_AWK='
@@ -784,7 +786,9 @@ BEGIN { blank_incom = 0; fn = ""; exits = 0 }
     scan_calls(line, "wpe_run_folder_end")
     if (call_n > 0) print "end " base_name " " fn " " FNR
     scan_calls(line, "wpe_run_folder_end_from_handler")
-    if (call_n > 0) print "handler " base_name " " fn
+    n = call_n
+    scan_calls(line, "wpe_run_folder_end_cut_short")
+    if (n + call_n > 0) print "handler " base_name " " fn
     scan_calls(line, "e_exit_teardown")
     if (call_n > 0) print "teardown " base_name " " fn " " FNR
   } else if (fn == "wpe_run_folder_end_from_handler") {

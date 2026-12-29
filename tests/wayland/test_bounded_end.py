@@ -30,6 +30,15 @@ def _wait_deaf(xwpe):
     path = os.path.join(os.path.dirname(xwpe.srcfile), TRACE_NAME)
     owner_api.wait_for(lambda: DEAF_LINE in owner_api.trace_text(path),
                        "the editor to enter the deaf loop", 30)
+    return _with_a_file(owner_api.run_folder_said(path))
+
+
+def _with_a_file(folder):
+    """@folder, the editor's temporary one, with a file in it: a copy such as
+    a command's room keeps there, which goes with the editor however it ends."""
+    with open(os.path.join(folder, "copy.c"), "w") as fh:
+        fh.write(TYPED)
+    return folder
 
 
 def _ended(xwpe, what):
@@ -43,11 +52,12 @@ def _ended(xwpe, what):
 def test_sigterm_ends_a_deaf_editor(xwpe):
     """SIGTERM to an editor whose loop never polls the end request: it ends by
     the signal within the bound."""
-    _wait_deaf(xwpe)
+    folder = _wait_deaf(xwpe)
     xwpe.proc.send_signal(signal.SIGTERM)
     assert _ended(xwpe, "a deaf editor to end after SIGTERM"), \
         "the editor was still running after SIGTERM"
     assert xwpe.proc.returncode == -signal.SIGTERM, xwpe.proc.returncode
+    assert not os.path.exists(folder), "the end left the temporary folder"
 
 
 # @scenario SC-bounded-end-8
@@ -57,7 +67,7 @@ def test_a_lost_compositor_ends_a_deaf_editor(xserver, xwpe):
     bound."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    _wait_deaf(xwpe)
+    folder = _wait_deaf(xwpe)
     xserver.compositor.end()
     assert _ended(xwpe, "a deaf editor to end after its compositor ended"), \
         "the editor was still running after its compositor ended"
@@ -65,6 +75,7 @@ def test_a_lost_compositor_ends_a_deaf_editor(xserver, xwpe):
     assert ("xwpe: connection to the Wayland compositor lost"
             in xwpe.owned.log_text()), \
         "the deadline's end did not say why the window went"
+    assert not os.path.exists(folder), "the end left the temporary folder"
 
 
 # @scenario SC-bounded-end-9

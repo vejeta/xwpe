@@ -3893,17 +3893,23 @@ static void e_d_run_on_answer(int fd, void *data)
  * reads them, and that the program exited.  Once the debugger has said the
  * program's end, nothing more of it is read: a run that then goes on waits
  * for the program's process alone (e_d_run_wait_for_process).
+ *
+ * The backend is asked once more when nothing is left: its last words may
+ * have been read before its end was known, and a process it left behind may
+ * hold its output open, so no end of file would tell the backend that these
+ * were the last (e_d_step_reply_read does).
  */
 static void e_d_run_read_rest(void)
 {
- int reads, fd;
+ int reads, fd, more = 1;
 
- for (reads = 0; reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
+ for (reads = 0; more && reads < E_D_RUN_REST_READS_MAX && e_d_run_going() &&
       !e_d_dbg.end_expected; reads++)
  {
   fd = e_d_run.ops->answer_fd();
-  if (fd < 0 || wpe_fd_readable_now(fd) != WPE_FD_READABLE)
+  if (fd < 0)
    return;
+  more = (wpe_fd_readable_now(fd) == WPE_FD_READABLE);
   e_d_run_on_answer(fd, NULL);
  }
 }
@@ -18121,6 +18127,11 @@ static void e_d_step_reply_make_room(E_D_STEP_REPLY *r, E_D_STEP_SPILL spill,
  * e_d_step_reply_make_room.
  * Return: what read() returned: the bytes added, 0 at the end of the stream
  * (and only then), -1 when nothing could be read.
+ *
+ * All a debugger that has ended wrote is in the pipe before its end is known,
+ * so an empty pipe is then the end of the stream, also while a process that
+ * outlives it still holds the pipe open: how the program ended is told from
+ * what the debugger said, not from who holds its output.
  */
 static int e_d_step_reply_read(int fd, E_D_STEP_REPLY *r, E_D_STEP_SPILL spill,
                                void *ctx)
@@ -18130,6 +18141,8 @@ static int e_d_step_reply_read(int fd, E_D_STEP_REPLY *r, E_D_STEP_SPILL spill,
  if (r->len >= (int)sizeof(r->buf) - 1)
   e_d_step_reply_make_room(r, spill, ctx);
  n = read(fd, r->buf + r->len, sizeof(r->buf) - r->len - 1);
+ if (n < 0 && e_d_dbg.ended && (errno == EAGAIN || errno == EWOULDBLOCK))
+  n = 0;
  if (n > 0)
   r->len += n;
  r->buf[r->len] = '\0';
