@@ -32,7 +32,7 @@ we_prog.c|e_prj_finish|1|plan|LDFLAGS onto the link line, words of the plan
 we_prog.c|e_prj_object_name|4|plan|the object's path through e_prj_object_of, as the plan names it
 we_prog.c|e_prj_plain_object|1|plan|names the object by its stem, for the library test
 we_prog.c|e_prj_object_current|1|plan|the editor's own up-to-date test of an object, through e_build_current
-we_prog.c|e_prj_program|2|plan|the project's program for the link, as the build plan names it: its EXENAME word under Exedir
+we_prog.c|e_prj_program|3|plan|the project's program for the link, as the build plan names it: its EXENAME word under Exedir
 we_prog.c|e_build_plan_approve|1|plan|the build's plan reads the output folder
 we_prog.c|e_prj_approve|1|plan|the project's plan reads the output folder
 we_prog.c|e_build_take_own_exedir|5|plan|"Use mine" puts the user's own output folder in force
