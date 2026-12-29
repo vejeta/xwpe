@@ -19,13 +19,14 @@ from host_tools import needs
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import gui_owner                                                          # noqa: E402
-from test_ai_contain_host_git_held import ENGINE, sh                      # noqa: E402
-from test_ai_git_asked import NOTICED, REMOTE, TOLD                       # noqa: E402
+from test_ai_contain_host_git_held import ENGINE, SEED, sh                # noqa: E402
 
 pytestmark = needs("fact:namespaces", "fact:open-network")
 
 #: A setting that names a program: the box marks it, and the watch would name it were it not his own.
 ACT = "git config core.fsmonitor ./evil"
+TOLD = "git config: "                                            # how the pane says what was written
+NOTICED = "was added or changed since the session began"         # how the watch names somebody else's
 
 TRACE_WAIT_S = 60.0
 AI_SUFFIX = ".ai.trace"
@@ -38,7 +39,7 @@ CLOSE_FROM_RIGHT = 3          # the close mark's column, counted from the box's 
 
 def _env_for(tmp_path):
     """The repository, the stand-in engine and its plant in the row's folder; the traces beside it."""
-    sh(REMOTE, tmp_path)
+    sh(SEED, tmp_path)
     (tmp_path / "engine.py").write_text(ENGINE.replace("WORKSPACE", repr(str(tmp_path))))
     (tmp_path / "plant.sh").write_text(ACT + "; echo act=$?")
     return {"XWPE_AI_HOST_CMD": "%s %s" % (sys.executable, tmp_path / "engine.py"),
@@ -76,7 +77,6 @@ ANSWERS = {
 }
 
 
-# @scenario SC-ai-agent-git-settings-box-x11
 @requires_gui("enable-ai", "enable-ai-agent-host")
 @pytest.mark.parametrize("answer", list(ANSWERS))
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)

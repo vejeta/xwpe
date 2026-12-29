@@ -31698,7 +31698,7 @@ static void git_question_refuse_all(void)
 static char *git_shown_part(const char *text)
 {
  char *shown = ai_approval_text(text), *cut;
- size_t len, head = AI_GIT_HEAD_BYTES, tail;
+ size_t len, head = AI_GIT_HEAD_BYTES, tail, start;
 
  if (!shown)
   return NULL;
@@ -31706,10 +31706,10 @@ static char *git_shown_part(const char *text)
  if (len <= AI_GIT_HEAD_BYTES + AI_GIT_TAIL_BYTES)
   return shown;
  tail = len - AI_GIT_TAIL_BYTES;
- while (head > 0 && ((unsigned char)shown[head] & 0xC0) == 0x80)
-  head--;
- while (tail < len && ((unsigned char)shown[tail] & 0xC0) == 0x80)
-  tail++;
+ head = (size_t)e_utf8_cluster_floor((const unsigned char *)shown, (int)len, (int)head);
+ start = (size_t)e_utf8_cluster_floor((const unsigned char *)shown, (int)len, (int)tail);
+ if (start < tail)
+  tail = (size_t)e_utf8_cluster_after((const unsigned char *)shown, (int)start, (int)len);
  cut = wpe_fmt_dup("%.*s [... %zu bytes not shown ...] %s", (int)head, shown, tail - head, shown + tail);
  free(shown);
  return cut;

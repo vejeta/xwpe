@@ -4250,6 +4250,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_contain_report.py \
   tests/wayland/test_ai_diff.py \
   tests/wayland/test_ai_git_question.py \
+  tests/wayland/test_ai_git_settings_box.py \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_contain_lookups.py \
   tests/wayland/test_ai_contain_taint.py \
@@ -4413,6 +4414,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_contain_report.py \
   tests/x11/test_ai_diff.py \
   tests/x11/test_ai_git_question.py \
+  tests/x11/test_ai_git_settings_box.py \
   tests/x11/test_ai_menu.py \
   tests/x11/test_ai_contain_lookups.py \
   tests/x11/test_ai_contain_taint.py \

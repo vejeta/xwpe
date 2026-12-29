@@ -3692,18 +3692,15 @@ static void gw_own_note(WpeGitWatch *w, const char *dir, const GwOwnSettings *ow
 void wpe_gitwatch_own_settings(const char *common, const char *from, const char *to)
 {
  GwOwnSettings own;
- struct stat written, held;
  WpeGitWatch *w;
  size_t i;
 
- if (stat(common, &written) != 0)
-  return;
  memset(&own, 0, sizeof own);
  (void)wpe_git_programs_of_settings(from, gw_own_before, &own);
  (void)wpe_git_programs_of_settings(to, gw_own_made, &own);
  for (w = gw_hosted; w; w = w->next_hosted)
   for (i = 0; i < w->mains.n; i++)
-   if (stat(w->mains.v[i], &held) == 0 && held.st_dev == written.st_dev && held.st_ino == written.st_ino)
+   if (wpe_seen_names_same_now(w->mains.v[i], common))
     gw_own_note(w, w->mains.v[i], &own);
  wpe_git_dirs_free(&own.before);
  wpe_git_dirs_free(&own.made);

@@ -186,7 +186,8 @@ static int ga_same_folder(const GaLine *l, const char *dir)
 
  for (i = 0; i < sizeof asked / sizeof *asked; i++) {
   words[4] = asked[i];
-  here[0] = there[0] = '\0';
+  here[0] = '\0';
+  there[0] = '\0';
   if (l->ask->git(l->ask->data, words + 2, here, sizeof here) != 0 ||
       l->ask->git(l->ask->data, words, there, sizeof there) != 0 || strcmp(here, there) != 0)
    return 0;
