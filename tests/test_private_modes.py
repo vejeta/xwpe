@@ -19,11 +19,10 @@ import os
 import signal
 
 import terminfo
-from crash_rows import assert_released_then_said
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
-from test_terminal_owner import release_string
+from test_terminal_owner import assert_released_then_said, release_string
 
 # What the editor writes, byte for byte (unixkeys.h).
 KEYS_ON = b"\x1b[>4;2m\x1b[>5u"

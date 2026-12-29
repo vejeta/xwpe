@@ -17,7 +17,7 @@ import stat
 import gui_owner
 import terminfo
 import program_gate
-from crash_rows import assert_released_then_said
+from crash_rows import CRASH_LINES
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_ENTRY
@@ -49,6 +49,17 @@ CTRL_F9 = "\x1b[20;5~"
 ALT_F5 = "\x1b[15;3~"
 RUN_S = 20
 SLEEP_MARK = b"SLEEPMARK"
+
+
+def assert_released_then_said(raw, release):
+    """@release (bytes) gives the terminal back, and behind it comes the one line about the crash: text on the
+    shell's own screen, no control sequence."""
+    _, released, said = raw.rpartition(release)
+    assert released, "the release string was not written:\n%r" % raw[-260:]
+    line = said.decode().replace("\r\n", "\n")
+    assert any(line.startswith(one.split("%s")[0]) for one in CRASH_LINES), "not the line about the crash:\n%r" % said
+    assert line.count("\n") == 1 and line.endswith("\n") and line[:-1].isprintable(), \
+        "more than one line of text behind the release string:\n%r" % said
 
 
 def release_string(database):
