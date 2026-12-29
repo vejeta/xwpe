@@ -2357,6 +2357,35 @@ static void e_err_save_one_ahead(FENSTER *f, int i)
  (void)WPE_FMT_SHOWN(e_esv_far.shown[i], "%s", o.path);
 }
 
+/* The copies, their list and their notes are some three hundred calls on the state folder: with
+   one that takes longer than this for a call they would take longer than many a Save. */
+#define E_ESV_HOME_CALL_MS 5
+
+/* No further copy is begun when those before it have taken this long. */
+#define E_ESV_AHEAD_MS 1000L
+
+/** e_err_save_home_is_quick - Does the state folder answer in half of @ms, and take no time for a call? */
+static int e_err_save_home_is_quick(long ms)
+{
+ return(wpe_write_state_path(e_esv_far.state, sizeof e_esv_far.state) == 0 &&
+        wpe_far_answers(e_esv_far.state, (int)(ms / 2)) &&
+        wpe_far_is_quick(e_esv_far.state, E_ESV_HOME_CALL_MS));
+}
+
+/** e_err_save_all_ahead - Copy @saving first, its file is about to be cut, and then the others while there is time. */
+static void e_err_save_all_ahead(ECNT *cn, const FENSTER *saving)
+{
+ long begun = wpe_end_clock_ms();
+ int i;
+
+ for (i = 0; i <= cn->mxedt; i++)
+  if (cn->f[i] == saving)
+   e_err_save_one_ahead(cn->f[i], i);
+ for (i = 0; i <= cn->mxedt && wpe_end_clock_ms() - begun < E_ESV_AHEAD_MS; i++)
+  if (cn->f[i] != saving && e_err_save_wanted(cn->f[i]))
+   e_err_save_one_ahead(cn->f[i], i);
+}
+
 /**
  * e_err_save_ahead - Before a write goes to a slow folder: copy the text of
  * every window with unsaved changes, and of @saving, to the state folder.
@@ -2364,25 +2393,21 @@ static void e_err_save_one_ahead(FENSTER *f, int i)
  *
  * What the user gets: every text is on his own disk before the editor goes into
  * a folder it may not come back from in time.  The list and the note for the
- * next start are there too, so nothing is left for the end to do.  The state
- * folder has to be at least twice as quick; with a home folder as slow as the
- * other each Save would only take twice as long.
+ * next start are there too, so nothing is left for the end to do.  With a home
+ * folder that is slow itself no copy is made, and the copies never keep a Save
+ * waiting for much longer than a second.
  */
 void e_err_save_ahead(const FENSTER *saving, long ms)
 {
  ECNT *cn = WpeEditor;
- int i;
 
  if (cn == NULL || e_esv_started || e_esv_running || e_esv_slow_folder[0] != '\0')
   return;
- e_esv_running = 1;                 /* no box, and an end asked for now waits these few milliseconds */
- if (wpe_write_state_path(e_esv_far.state, sizeof e_esv_far.state) == 0 &&
-     wpe_far_answers(e_esv_far.state, (int)(ms / 2)) &&
+ e_esv_running = 1;                 /* no box, and an end asked for now waits this moment */
+ if (e_err_save_home_is_quick(ms) &&
      wpe_path_copy(e_esv_slow_folder, sizeof e_esv_slow_folder, saving->dirct) == 0)
  {
-  for (i = 0; i <= cn->mxedt; i++)
-   if (e_err_save_wanted(cn->f[i]) || cn->f[i] == saving)
-    e_err_save_one_ahead(cn->f[i], i);
+  e_err_save_all_ahead(cn, saving);
   e_err_save_say_where();
  }
  e_esv_running = 0;

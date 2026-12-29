@@ -112,6 +112,8 @@ static void test_a_killed_child_is_not_an_answer(void)
 int main(void)
 {
  test_watchdog_case("test_far: a wait for a child never ended", HANG_SECONDS);
+ chk("a local folder is quick", wpe_far_is_quick("/", WPE_FAR_ANSWER_MS), 1);
+ chk("no call takes less than no time", wpe_far_is_quick("/", -1), 0);
  chk("the handler is installed", wpe_child_sigchld_install(on_child), 0);
  wpe_far_kill_set(send_after_the_child_ended);
  test_the_number_is_still_ours_when_the_signal_goes();

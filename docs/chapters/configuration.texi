@@ -1167,9 +1167,11 @@ Before a Save goes to a slow folder (a network folder that takes a tenth of a
 second or more to answer), the unsaved text of every window is copied to the
 @file{rescue} folder described below.  The copies go when the Save is over.
 If the editor ends first, in whatever way, they stay and the next start names
-them.  When your home folder is as slow as the other, there is no such copy, and
-the end writes what it can in its five seconds, the files of quick folders
-first.
+them.  The Save waits about a second for the copies at most: with very much
+unsaved text, the window you save is copied first and some others may have no
+copy.  When your home folder is on a slow network itself, no copy is made.
+In both cases the end writes what it can in its five seconds, the files of
+quick folders first.
 
 A file whose folder does not answer within two seconds (a network mount that
 died), or does not take the copy (no permission, a read-only or full disk),

@@ -7,7 +7,9 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_slow_folder_end.py
 """
 import glob
 import os
+import shlex
 import signal
+import sys
 
 import pytest
 
@@ -15,7 +17,8 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 from procinfo import seen_by  # noqa: E402
-from test_dead_mount import (ALT_WINDOW, ALT_X, END_DEADLINE_S, ESC, F2, TEXT_OF_THE_FILE,  # noqa: E402
+import wpe_driver  # noqa: E402
+from test_dead_mount import (ALT_WINDOW, ALT_X, DEADFS, END_DEADLINE_S, ESC, F2, TEXT_OF_THE_FILE,  # noqa: E402
                              _autosave_at_two_changes,
                              _editor_over_dead_mount, _ended_with, _read, _rescued, _screen, _server, _session,
                              _type_into, dead_mount)
@@ -222,6 +225,37 @@ def test_a_slow_home_folder_does_not_cost_the_local_text(tmp_path, monkeypatch, 
     (tmp_path / "local.txt").write_text("local text\n")
     with _session(tmp_path, "local.txt", ("mnt/a.txt",), env={"XDG_STATE_HOME": str(tmp_path / "mnt")}) as w:
         _save_in_a_slow_folder(w, flag, seconds, 1.5)
+        os.kill(w.proc.pid, signal.SIGHUP)
+        assert _ended_with(w, SLOW_END_S) is not None, _screen(w)
+    assert any(text.startswith("TWO") for text in _kept_anywhere(tmp_path, "local.txt"))
+
+
+def _state_on_a_mount_of_its_own(tmp_path, monkeypatch):
+    """A second folder like the slow one, for the state folder; the flag that slows it."""
+    (tmp_path / "home").mkdir()
+    flag = tmp_path / "home-slow"
+    inner = tmp_path / "wpe"
+    inner.write_text("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(shlex.quote(word) for word in (
+        sys.executable, "-I", DEADFS, str(tmp_path / "home"), str(flag), str(int(gui_owner.scaled(SAVE_DONE_S))),
+        "--", os.path.abspath(wpe_driver.WPE_BIN))))
+    inner.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(inner))
+    return flag
+
+
+# @scenario SC-editor-end-191
+@dead_mount
+def test_a_home_folder_that_is_a_little_slow_does_not_hold_up_the_save(tmp_path, monkeypatch):
+    """Quicker than the slow folder, but its copies are hundreds of calls: with eight windows they took 12 seconds."""
+    home_flag = _state_on_a_mount_of_its_own(tmp_path, monkeypatch)
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",), env={"XDG_STATE_HOME": str(tmp_path / "home")}) as w:
+        _slow(home_flag, 0.02)
+        _save_in_a_slow_folder(w, flag, 0.3, 2)
+        home_flag.unlink()
+        rescue = os.path.join(seen_by(w.proc.pid, str(tmp_path / "home")), "xwpe", "rescue")
+        assert not glob.glob(os.path.join(rescue, "*", "*")), "copies were made on a slow home folder"
         os.kill(w.proc.pid, signal.SIGHUP)
         assert _ended_with(w, SLOW_END_S) is not None, _screen(w)
     assert any(text.startswith("TWO") for text in _kept_anywhere(tmp_path, "local.txt"))

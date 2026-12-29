@@ -59,6 +59,15 @@ int wpe_far_answers_asked(const char *path, int ms);
  */
 int wpe_far_asks_no_more(const char *path);
 
+/** wpe_far_is_quick - Does one call on @path, a folder that has just answered,
+ * return within @ms milliseconds?  Made by the editor itself, so the time of a
+ * child's start on a busy machine is not in it; one of two tries is enough.
+ *
+ * What the user gets: work of many small calls, which he did not ask for, goes
+ * only to a folder where they take no time.
+ */
+int wpe_far_is_quick(const char *path, int ms);
+
 /** wpe_far_set_end - Name what gives the descriptor that turns readable when
  * the editor is asked to end (-1: none, or the end is at work already).  Every
  * wait of this owner is given up then, as if the folder were silent.
