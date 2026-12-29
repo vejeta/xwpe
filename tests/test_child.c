@@ -4257,6 +4257,118 @@ static void test_the_keepers_socket_is_in_no_other_program(void)
 	close_all_ends(&r);
 }
 
+/* A commit whose hook waits for a word that never comes: git holds the lock on
+ * its index and is the hook's parent, both below the shell of the command. */
+#define COMMIT_IN_A_HOOK \
+	"cd '%s' && git init -q . && mkdir -p .git/hooks && mkfifo word && " \
+	"printf '#!/bin/sh\\necho $$ > pid\\n: > began\\nread x < word\\n: > ended\\nexit 1\\n' > .git/hooks/pre-commit && " \
+	"chmod 755 .git/hooks/pre-commit && echo a > a && git add a && " \
+	"git -c user.name=a -c user.email=a@b.invalid commit -a -m a >/dev/null 2>&1; : > after"
+
+/* The editor's part: the command @script of the assistant's runs in a session
+ * of its own; its leader's number goes to @tell, and the editor waits to be
+ * killed. */
+static void be_an_editor_with_a_command(const char *script, int tell)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+
+	memset(&r, 0, sizeof r);
+	spec_ai(&spec, argv, script);
+	spec.die_with_editor = 1;
+	if (wpe_child_start(&spec, &r.c, on_ended, &r) != 0)
+		r.c.pid = 0;
+	if (write(tell, &r.c.pid, sizeof r.c.pid) != (ssize_t)sizeof r.c.pid)
+		_exit(1);
+	for (;;)
+		pause();
+}
+
+static int in_dir(char *path, size_t size, const char *dir, const char *leaf)
+{
+	return test_path_join(path, size, dir, leaf) == 0 && access(path, F_OK) == 0;
+}
+
+/* Wait until the file @leaf of @dir is there (@there) or is not. */
+static int file_within(const char *dir, const char *leaf, int there)
+{
+	char path[TEST_DIR_PATH_SIZE];
+	long deadline = now_ms() + SLACK_MS;
+
+	while (in_dir(path, sizeof path, dir, leaf) != there) {
+		if (now_ms() >= deadline)
+			return 0;
+		wpe_fd_poll(LOOP_SLICE_MS);
+	}
+	return 1;
+}
+
+/* Wait until @pid, which some other process waits for or nobody does, has ended. */
+static int ended_within(pid_t pid)
+{
+	long deadline = now_ms() + SLACK_MS;
+
+	while (!child_pid_ended(pid)) {
+		if (now_ms() >= deadline)
+			return 0;
+		wpe_fd_poll(LOOP_SLICE_MS);
+	}
+	return 1;
+}
+
+/* The number the hook wrote into the file @leaf of @dir, 0 for none. */
+static pid_t pid_in(const char *dir, const char *leaf)
+{
+	char path[TEST_DIR_PATH_SIZE];
+	long pid = 0;
+	FILE *f;
+
+	if (test_path_join(path, sizeof path, dir, leaf) != 0 || (f = fopen(path, "r")) == NULL)
+		return 0;
+	if (fscanf(f, "%ld", &pid) != 1)
+		pid = 0;
+	fclose(f);
+	return (pid_t)pid;
+}
+
+/* The editor is killed outright while a commit stands in the user's hook, on
+ * every system, with a parent-death signal or none: git and the hook end, and
+ * git takes its lock away, so the user's next git command works. */
+static void test_a_commit_and_its_hook_end_with_a_killed_editor(void)
+{
+	char dir[TEST_DIR_PATH_SIZE], script[TEST_DIR_PATH_SIZE + sizeof COMMIT_IN_A_HOOK];
+	pid_t editor, leader = 0, hook;
+	int tell[2];
+
+	if (system("git --version >/dev/null 2>&1") != 0) {
+		printf("SKIP: no git to commit with\n");
+		return;
+	}
+	if (test_dir_make(dir, sizeof dir, "killed-commit") != 0)
+		return;
+	snprintf(script, sizeof script, COMMIT_IN_A_HOOK, dir);
+	chk("a pipe for the number", pipe(tell), 0);
+	fflush(stdout);
+	editor = fork();
+	if (editor == 0)
+		be_an_editor_with_a_command(script, tell[1]);
+	close(tell[1]);
+	chk_true("the command runs", read(tell[0], &leader, sizeof leader) == (ssize_t)sizeof leader && leader > 0);
+	close(tell[0]);
+	chk_true("the hook runs", file_within(dir, "began", 1));
+	chk_true("git holds its lock", file_within(dir, ".git/index.lock", 1));
+	hook = pid_in(dir, "pid");
+	chk("the editor is killed", kill(editor, SIGKILL), 0);
+	reap_if_left(editor);
+	chk_true("git took its lock away", file_within(dir, ".git/index.lock", 0));
+	chk_true("the command ended", leader > 0 && ended_within(leader));
+	chk_true("the hook ended", hook > 0 && ended_within(hook));
+	chk_true("the hook did not go on", file_within(dir, "ended", 0));
+	chk_true("nor did the command", file_within(dir, "after", 0));
+	test_dir_remove_tree(dir);
+}
+
 /* A child that could not leave the editor's group gets no keeper: the keeper
  * signals the group it is in, which would be the user's shell job.  In a
  * process of its own, in a group of its own, which stands for that job; it
@@ -4472,6 +4584,7 @@ int main(int argc, char **argv)
 	run_row(test_the_keeper_holds_nothing_of_the_editors);
 	run_row(test_a_command_that_stops_its_group_can_be_ended);
 	run_row(test_the_keepers_socket_is_in_no_other_program);
+	run_row(test_a_commit_and_its_hook_end_with_a_killed_editor);
 	run_row(test_a_child_that_has_no_group_of_its_own_gets_no_keeper);
 
 	if (fails) {

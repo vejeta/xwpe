@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On macOS and OpenBSD, an editor run from the folder it was built in, or with
+  its helper beside it, no longer leaves git and your hooks at work when it is
+  killed in a commit of the assistant's review: git ends and takes its lock on
+  the index away, so your next git command works.  Rows:
+  tests/test_ai_commit_killed.py, tests/test_child.c.
 * An Algol 68 program that ran to its end is no longer called "a68g ended
   unexpectedly (exit status 0)" when a process it left behind still holds its
   output: Messages says "Program exited.".  Rows:
