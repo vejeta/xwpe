@@ -1153,7 +1153,7 @@ def _help_strip(st, action):
                 rows = Rows(st)
             else:
                 x += 1
-    st.y, st.x = _offset_point(st, off - gone, POINT_AT_START)
+    st.y, st.x = _offset_point(st, off - gone, POINT_AT_END)    # at a wrap the editor keeps to the upper row
     _commit(st, before, action)
 
 
