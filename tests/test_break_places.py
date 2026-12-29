@@ -73,7 +73,7 @@ def test_a_silent_folder_leaves_the_debugger_at_work(tmp_path, monkeypatch, name
             flag.touch()
         w.key(CTRL_G, "r", delay=0.5)
         _stop_at(w, here)
-        said = "the folder does not" in _screen(w)      # Messages wraps the rest
+        said = "Breakpoint not set: " in _screen(w)     # Messages wraps the reason where the path ends
         assert said == (dies == "before-the-start"), _screen(w)
         flag.touch()
         w.key(CTRL_G, "s", delay=0.5)
