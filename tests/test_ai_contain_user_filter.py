@@ -1,0 +1,92 @@
+"""The checkpoint works with a filter program that is installed only below the user's home.
+
+git-lfs is often a single file the user put into a folder of their own that is on their
+PATH, and `git lfs install` names it in ~/.gitconfig by its bare name, as required.  The
+checkpoint's git runs in the sandbox with an empty home, so it has to be shown that
+program, or it ends with "external filter failed" and only the open files are kept.
+
+The stand-in below does what git-lfs's clean does as far as the sandbox is concerned: it
+stores the content under .git/lfs and gives git a short pointer.  The homes are made up.
+"""
+from pathlib import Path
+
+import pytest
+from build_config import requires
+from host_tools import needs
+
+from contain_support import home_outside_emptied
+from test_ai_contain_d185_commit import _session
+from test_ai_contain_git_escapes import _host, _repo
+
+pytestmark = [requires("enable-ai"), needs("git"), needs("fact:namespaces")]
+
+CHECKPOINT_BY_GIT = "checkpoint git ref="
+SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"          # no folder of the real user's home
+LINKED = ".local/bin/git-lfs"
+STAND_IN = ("#!/bin/sh\n"
+            "[ \"$1\" = clean ] || exec cat\n"
+            "store=$(git rev-parse --git-dir)/lfs/objects\n"
+            "mkdir -p \"$store\" && cat > \"$store/$$\" || exit 2\n"
+            "printf 'pointer '; sha256sum < \"$store/$$\"\n")
+SETTINGS = ("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\trequired = true\n"
+            "[user]\n\tname = t\n\temail = t@t\n")
+
+
+def _home_with_git_lfs(request, where, link_to=None):
+    """A made-up home whose only git-lfs is @where (below it), or a link there to @link_to (below it too)."""
+    home = Path(home_outside_emptied(request))
+    program = home / (link_to or where)
+    program.parent.mkdir(parents=True)
+    program.write_text(STAND_IN)
+    program.chmod(0o755)
+    if link_to:
+        (home / where).parent.mkdir(parents=True, exist_ok=True)
+        (home / where).symlink_to(program)
+    (home / ".gitconfig").write_text(SETTINGS)
+    return home
+
+
+def _run_with_a_changed_file(tmp_path, home, where, more=None):
+    """A run in a repository whose a.dat goes through the filter and is changed; (the screen, the trace)."""
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": "", "GIT_CONFIG_NOSYSTEM": "1",
+           "PATH": "%s:%s" % ((home / where).parent, SYSTEM_PATH)}
+    env.update(more or {})
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / ".gitattributes").write_text("*.dat filter=lfs\n")
+    (ws / "a.dat").write_text("first\n")
+    for line in (("add", "-A"), ("commit", "-q", "-m", "data")):
+        status, out = _host(ws, home, *line, extra=env)
+        assert status == 0, "the premise: the user's own git does not work: " + out
+    (ws / "a.dat").write_text("second, not committed\n")
+    seen = {}
+
+    def look(s, trace):
+        seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+
+    _, trace = _session(tmp_path, ws, "printf 'int x;\\n' > t.c && echo ok", look, more=env)
+    return seen["screen"], trace
+
+
+# @scenario SC-ai-contain-user-filter
+@pytest.mark.parametrize("where", [".local/bin/git-lfs", "bin/git-lfs"], ids=["local-bin", "home-bin"])
+def test_the_checkpoint_runs_the_git_lfs_of_the_users_own_folder(tmp_path, request, where):
+    """The user's own git takes the changed file through the filter, and so does the checkpoint's."""
+    screen, trace = _run_with_a_changed_file(tmp_path, _home_with_git_lfs(request, where), where)
+    assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + screen
+
+
+# @scenario SC-ai-contain-user-filter-link
+def test_a_git_lfs_that_is_a_link_to_another_folder_is_named_and_works_once_listed(tmp_path, request):
+    """A link that leaves its folder's tree is not followed: the pane names the folder and the key that
+    shows it, and with the folder listed there the checkpoint is git's."""
+    home = _home_with_git_lfs(request, LINKED, "opt/git-lfs/git-lfs")
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    screen, trace = _run_with_a_changed_file(tmp_path / "one", home, LINKED)
+    assert CHECKPOINT_BY_GIT not in trace, "the premise: the link is followed"
+    assert "git could not save the workspace" in screen, screen
+    assert "(PATH link git-lfs)" in screen and "AIContainRead" in screen, screen
+    screen, trace = _run_with_a_changed_file(tmp_path / "two", home, LINKED,
+                                             {"XWPE_AI_CONTAIN_READ": str(home / "opt" / "git-lfs")})
+    assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + screen
