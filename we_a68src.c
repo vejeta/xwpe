@@ -8,6 +8,7 @@
 #include "we_a68src.h"
 #include "we_path.h"
 #include "we_read.h"
+#include "we_utf8.h"
 
 /* A source larger than this is not one a person wrote. */
 #define A68_TEXT_MAX (4 * 1024 * 1024)
@@ -127,9 +128,9 @@ static int a68_word_at(const char *text, const char *p, const char *word)
 {
 	size_t len = strlen(word);
 
-	if (strncasecmp(p, word, len) || isalnum((unsigned char)p[len]))
+	if (strncasecmp(p, word, len) || e_utf8_is_name_byte((unsigned char)p[len]))
 		return (0);
-	return (p == text || !isalnum((unsigned char)p[-1]));
+	return (p == text || !e_utf8_is_name_byte((unsigned char)p[-1]));
 }
 
 /**
