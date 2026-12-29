@@ -16,7 +16,9 @@ import sys
 import pytest
 
 import gui_owner
+from conftest import launch_client
 from host_tools import needs
+from procinfo import descendants
 
 DEADFS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "deadfs.py")
 dead_mount = needs("fact:fuse-mount", "unshare")
@@ -25,6 +27,7 @@ TRACE = "trace.txt"
 MODERN = {"XWPE_KEYS": "modern", "XWPE_UI_TRACE": TRACE}
 BETA = "BETA-ONE\nBETA-TWO\n"
 WAIT_S = 8
+QUICK_OPENS = 50
 
 
 def _workdir(xwpe):
@@ -78,6 +81,55 @@ def test_quick_open_opens_a_file_by_scattered_letters(xwpe):
     """Ctrl-P and 'bnotes' open sub/beta_notes.txt: a letter typed after it
     and saved lands in that file."""
     beta = _beta(xwpe)
+    xwpe.key("ctrl+p")
+    xwpe.type("bnotes")
+    xwpe.key("Return")
+    xwpe.type("Z")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(beta, "ZBETA-ONE"),
+                       "the opened file to hold the typed letter", WAIT_S)
+
+
+READ_BY_ALL = """n=0
+while [ ! -e "$1.stop" ]; do
+ xclip -selection clipboard -o | grep -q 'int main' && n=$((n + 1)) && echo $n > "$1"
+done
+"""
+
+
+def _wayland_reads_the_clipboard(xwpe):
+    """Between two keys, since a reader takes the keyboard for a moment."""
+    xwpe.ui_trace = os.path.join(_workdir(xwpe), TRACE)   # the rows name it as the editor sees it
+    assert b"int main" in xwpe.clipboard_tool("wl-paste", "-n").stdout, "the clipboard was not served"
+
+
+def _reads_told(count):
+    """How often another program has read the clipboard whole by now, as its file @count tells."""
+    return int(count.read_text() or 0) if count.exists() else 0
+
+
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_quick_open_fifty_times_while_the_clipboard_is_read(xwpe, tmp_path, request):
+    """The editor's program has threads and serves the clipboard: each walk comes to its end all the
+    same, no reader stays behind, and the fifty-first Quick Open opens its file."""
+    beta = _beta(xwpe)
+    xwpe.key("ctrl+a", "ctrl+c")
+    count = tmp_path / "reads"
+    on_wayland = hasattr(xwpe, "clipboard_tool")
+    if not on_wayland:
+        launch_client(request.getfixturevalue("gui_owner"), tmp_path, request,
+                      ["/bin/sh", "-c", READ_BY_ALL, "sh", str(count)])
+        gui_owner.wait_for(lambda: _reads_told(count) > 0, "another program to read the clipboard", WAIT_S)
+    before = _reads_told(count)
+    for turn in range(QUICK_OPENS):
+        if on_wayland and turn % 5 == 0:
+            _wayland_reads_the_clipboard(xwpe)
+        xwpe.key("ctrl+p", "Escape", delay=0.02)
+    gui_owner.wait_for(lambda: _trace(xwpe).count("palette closed: cancelled") == QUICK_OPENS,
+                       "every Quick Open to be closed", 30)
+    gui_owner.wait_for(lambda: not descendants(xwpe.proc.pid), "no reader of a folder to be left", WAIT_S)
+    assert on_wayland or _reads_told(count) > before, "the clipboard was not served"
+    (tmp_path / "reads.stop").touch()
     xwpe.key("ctrl+p")
     xwpe.type("bnotes")
     xwpe.key("Return")

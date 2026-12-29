@@ -25,7 +25,8 @@ Bugs fixed in 1.6.x:
   while it fills, and says when a folder is not answering yet; a slow folder
   is listed when it answers.  Unsaved text stays at hand.  When no process or
   no descriptor is left to read a folder with, the title says that a folder
-  could not be read.
+  could not be read.  In a place of more than two thousand folders, as
+  /usr/share/doc, it showed no file at all: it lists those of the first ones.
   Rows: tests/test_far_walks.py, tests/test_quick_open_limits.py,
   tests/x11/test_palette.py.
 

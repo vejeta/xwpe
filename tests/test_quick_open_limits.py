@@ -18,6 +18,7 @@ pytest.importorskip("pyte")
 
 import gui_owner  # noqa: E402
 import wpe_driver  # noqa: E402
+from mode_premise import folder_mode_is_obeyed  # noqa: E402
 from procinfo import command_line, open_descriptors  # noqa: E402
 from test_dead_mount import (CTRL_P, END_DEADLINE_S, ESC, ONE_WAIT_S, WALK_WAIT_S, _screen,  # noqa: E402
                              _seconds_to_show, _session, dead_mount)
@@ -199,7 +200,25 @@ def test_a_crowd_of_links_into_a_mount_does_not_hold_the_editor(tmp_path, monkey
         _leave(w)
 
 
+def test_a_place_of_more_folders_than_are_looked_through(tmp_path):
+    """As /usr/share/doc: the files of the folders that fit are listed, and the title says that it is cut."""
+    for number in range(2100):
+        folder = tmp_path / ("pack%04d" % number)
+        folder.mkdir()
+        (folder / "readme").touch()
+    with _editor_alone(tmp_path) as w:
+        _ready(w)
+        w.key(CTRL_P, delay=1.0)
+        w.key("readme", delay=0.5)
+        shown = _screen(w)
+        assert re.search(r"pack\d{4}/readme", shown) and "list cut" in shown, shown
+        w.key("\x7f" * 6, "local", delay=0.3)
+        assert "x local.txt" in _screen(w), _screen(w)
+        _leave(w)
+
+
 def test_odd_names_are_listed_and_opened(tmp_path):
+    folder_mode_is_obeyed(str(tmp_path), 0)
     names = [b"line\nbreak.txt", b"raw\xff\xfebytes.txt", b"n" * 251 + b".txt", "\u00e1\u00f1o.txt".encode()]
     for name in names:
         with open(os.path.join(os.fsencode(str(tmp_path)), name), "wb") as fh:

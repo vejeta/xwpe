@@ -48,7 +48,8 @@
 #define WALK_SAYS_MOUNT  'm'     /* a folder that is another mount */
 #define WALK_SAYS_LINK   'l'     /* a link whose way leads into another mount */
 #define WALK_SAYS_LOST   'x'     /* a place no child can be sent to */
-#define WALK_SAYS_CUT    'c'     /* the bounds are reached */
+#define WALK_SAYS_CROWD  'w'     /* more folders than may be looked through; the walk goes on with those it has */
+#define WALK_SAYS_CUT    'c'     /* so many names as the list may have: the walk ends */
 #define WALK_SAYS_BEAT   'b'     /* still at work */
 #define WALK_SAYS_END    'e'     /* through */
 
@@ -74,7 +75,7 @@ typedef struct {
  int wr;
  long wrote_ms;                  /* when it last said something */
  size_t nfiles, nfolders, used;
- int cut;
+ int cut, crowded;
  size_t out_n;
  char out[WALK_OUT];
  char path[WPE_PATH_SIZE], part[WPE_PATH_SIZE], rest[WPE_PATH_SIZE], target[WPE_PATH_SIZE];
@@ -335,7 +336,9 @@ static void walk_take_folder(WalkRoom *r, int at, const char *name)
  }
  if (r->nfolders >= r->may.folders || r->used + len > r->names_size)
  {
-  r->cut = 1;
+  if (!r->crowded)
+   walk_say(r, WALK_SAYS_CROWD, "", NULL);
+  r->crowded = 1;
   return;
  }
  memcpy(r->names + r->used, r->path, len);
@@ -522,6 +525,7 @@ struct WpeWalk {
  char **names;
  size_t nnames;
  int sorted, cut;
+ int crowded;                    /* there were more folders than are looked through */
  int left_out;                   /* a silent folder nobody more is sent to */
  int unread;                     /* a place not read for another reason */
  int fresh;                      /* something came since the last time it was shown */
@@ -770,6 +774,8 @@ static void walk_take(WalkChild *c, const WalkHead *h, const char *path)
   walk_send_folder(w, path, &h->trust);
  else if (h->says == WALK_SAYS_LINK)
   walk_keep_link(c, path, &h->trust);
+ else if (h->says == WALK_SAYS_CROWD)
+  w->crowded = 1;
  else if (h->says == WALK_SAYS_LOST)
   walk_lose(w, &w->unread);
  else if (h->says == WALK_SAYS_END)
@@ -1014,7 +1020,7 @@ int wpe_walk_over(const WpeWalk *w)
 
 int wpe_walk_cut(const WpeWalk *w)
 {
- return(w->cut);
+ return(w->cut || w->crowded);
 }
 
 int wpe_walk_silent(const WpeWalk *w)
