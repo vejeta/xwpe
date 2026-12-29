@@ -24,6 +24,9 @@ Bugs fixed in 1.6.x:
   breakpoints at the same moment, or one came to another breakpoint while you
   stepped, a hit could be passed by.  The next Run now shows it before the
   program goes on, as under gdb.
+* Rust under lldb-dap: after a breakpoint cut F8, F7 or Finish short, Run could
+  stop again where that step would have ended.  It goes to the next breakpoint
+  or the program's end now.
 * A program the assistant left running could change a hook in a folder like
   .husky, or a config file your git includes, after you had seen its review,
   and nothing told you before your next commit ran it.  The pane names it now.

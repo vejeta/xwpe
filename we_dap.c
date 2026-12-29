@@ -290,6 +290,7 @@ struct e_dap_session {
  dap_hit       was_at_brk[DAP_AT_BRK_MAX]; /* and at the stop stepped from: told again, not met again */
  int           n_was_at_brk;
  int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
+ int           by_continue;    /* the program was last resumed by `continue`, no step */
  char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
@@ -1319,6 +1320,7 @@ static void dap_leave_breakpoints(e_dap_session *s, const char *verb)
  s->n_was_at_brk = strcmp(verb, DAP_VERB_CONTINUE) ? s->n_at_brk : 0;
  s->n_at_brk = 0;
  s->brk_news = 0;
+ s->by_continue = !strcmp(verb, DAP_VERB_CONTINUE);
 }
 
 /**
@@ -1555,6 +1557,23 @@ static const char *dap_frame_file(struct json_object *fr)
 }
 
 /**
+ * dap_go_past_old_step - Is this stop the end of a step a breakpoint cut
+ * short?  Then Run goes on, so it stops only where the user asked.
+ * @s: the session, its stop's events all read.
+ *
+ * lldb keeps such a step and ends it during the next continue; gdb drops it.
+ * Return: 1 when the program was sent on.
+ */
+static int dap_go_past_old_step(e_dap_session *s)
+{
+ if (!s->lldb || !s->by_continue || s->pause_pending ||
+     strcmp(s->stop_reason, DAP_REASON_STEP))
+  return 0;
+ s->run = DAP_RUN_GOING;
+ return dap_send_resume(s, DAP_VERB_CONTINUE) != DAP_NO_SEQ;
+}
+
+/**
  * dap_locate_answered - The stop's stackTrace was answered: tell the host.
  * @s: the session; @m: the response.
  */
@@ -1566,7 +1585,9 @@ static void dap_locate_answered(e_dap_session *s, struct json_object *m)
 
  if (s->run != DAP_RUN_LOCATING || obj_int(m, "request_seq", DAP_NO_SEQ) != s->locate_seq)
   return;
- if (!frames || !json_object_is_type(frames, json_type_array) ||
+ if (dap_go_past_old_step(s))
+  return;
+ if (!frames|| !json_object_is_type(frames, json_type_array) ||
      json_object_array_length(frames) == 0)
  {
   dap_tell_stopped(s, NULL, 0);

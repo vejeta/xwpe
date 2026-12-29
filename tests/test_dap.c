@@ -2305,6 +2305,47 @@ static void test_lldb_another_breakpoint_of_a_thread_is_a_new_hit(void)
  end_session(s, conn, lfd, &rd);
 }
 
+/* lldb keeps a step a breakpoint cut short and ends it during the next Run:
+   that end is no stop of the Run, which goes on.
+   @scenario SC-debug-181 */
+static void test_lldb_run_goes_on_past_the_end_of_a_cut_step(void)
+{
+ char buf[ADAPTER_BUF];
+ e_dap_reader rd;
+ e_dap_host host;
+ struct seen r;
+ e_dap_session *s;
+ int conn = -1, lfd = -1, seq, stops;
+
+ e_dap_reader_init(&rd);
+ seen_host(&host, &r);
+ s = stopped_session(&host, &conn, &lfd, &rd);
+ if (!s)
+  return;
+ e_dap_set_lldb(s);
+ resume(conn, &rd, s, "stepOut");
+ CHECK(stop_at(conn, &rd, s, 2, "breakpoint", 1) == E_DAP_RUN_STOPPED,
+       "the breakpoint on the way");
+ resume(conn, &rd, s, "continue");
+ stops = r.stops;
+ stopped_event(buf, sizeof buf, "step", 1);
+ put_msg(conn, buf);
+ (void)pump_when_readable(s);
+ seq = expect_request(conn, &rd, "stackTrace");
+ answer_stack(buf, sizeof buf, seq, 13);
+ put_msg(conn, buf);
+ CHECK(pump_when_readable(s) == E_DAP_RUN_GOING, "Run stopped where no breakpoint is");
+ CHECK(r.stops == stops, "the step's end was told as a stop");
+ if (r.stops == stops)
+ {
+  seq = expect_request(conn, &rd, "continue");
+  answer_plain(buf, sizeof buf, seq, "continue", 1);
+  put_msg(conn, buf);
+  (void)pump_when_readable(s);
+ }
+ end_session(s, conn, lfd, &rd);
+}
+
 /* A step or a continue under lldb that ends with two threads' events: which
    thread is shown.  The pairs are those lldb-dap sends. */
 /* @scenario SC-debug-05 */
@@ -4886,6 +4927,7 @@ int main(int argc, char **argv)
  RUN(test_lldb_stop_of_two_threads);
  RUN(test_lldb_second_hit_of_a_stop_is_shown_by_the_next_run);
  RUN(test_lldb_another_breakpoint_of_a_thread_is_a_new_hit);
+ RUN(test_lldb_run_goes_on_past_the_end_of_a_cut_step);
  RUN(test_pause_on_a_way_out_stops_at_the_next_call);
  RUN(test_a_function_in_its_caller_is_left_by_the_adapters_step);
  RUN(test_stop_read_with_the_starts_last_answer);
