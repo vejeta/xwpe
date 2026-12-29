@@ -16,15 +16,18 @@ import textwrap
 
 import pytest
 
+import git_questions
 import gui_owner
+import host_git
 import procinfo
 from build_config import requires
 from host_tools import mount_program, needs
 from test_ai_host_review_turn import in_his_file, shown
+from test_ai_open_run import says_to_each
 from test_ai_open_run_after import _another
 from test_ai_revert_full_disk import start_editors_inside
 from test_ai_review_kept import Ws
-from wpe_driver import wait_answering_asks, wait_screen, wait_until
+from wpe_driver import wait_answering_asks, wait_pane_words, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -532,6 +535,151 @@ def test_a_folder_mounted_over_one_of_the_project_is_left(tmp_path, git, mounts,
     mounts.do("%s --bind %s %s" % (shlex.quote(mount_program()), shlex.quote(str(old)), shlex.quote(over)))
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt", "dir/b.txt") == {"a.txt": _his("a.txt"), "dir/b.txt": "an old one\n"}, screen
+
+
+class GitOff:
+    """The real git behind a name of the row's own: while off(how) stands it ends as @how says and asks nothing."""
+
+    ENDS = {"missing": "exit 127", "cannot run": "exit 126", "broken config": "exit 128", "killed": "kill -9 $$"}
+
+    def __init__(self, tmp_path, ws):
+        self.dir = tmp_path.parent / (tmp_path.name + ".goff")
+        self.dir.mkdir()
+        self.how = self.dir / "how"
+        self.how.write_text("")
+        program = self.dir / "git"
+        program.write_text("#!/bin/sh\nhow=$(cat %s)\neval \"$how\"\nexec %s \"$@\"\n" %
+                           (shlex.quote(str(self.how)), shlex.quote(host_git.real_path())))
+        program.chmod(0o755)
+        ws.env.update(PATH=str(self.dir) + ":" + os.environ.get("PATH", ""), XWPE_AI_CONTAIN_READ=str(self.dir))
+
+    def off(self, how):
+        self.how.write_text(self.ENDS[how])
+
+    def on(self):
+        self.how.write_text("")
+
+
+NOT_NOW = "this review cannot be shown now"
+STAYS = "changeset review stays"
+
+
+def _cannot_be_shown(ws, s, why, count=1):
+    """He opened it: it stays, one line says why and what to do, and nothing was called empty."""
+    assert wait_until(s, lambda: ws.trace().count(STAYS) == count, 60, what="the review to stay"), \
+        ws.trace()[-1500:] + shown(s)
+    for words in (NOT_NOW, why, "when git works again"):
+        assert wait_pane_words(s, words, 20), words + "\n" + shown(s)
+    assert "changeset empty" not in ws.trace()
+
+
+def _offered(ws, s):
+    assert wait_screen(s, CUT_OFF, 30), shown(s)
+
+
+# @scenario SC-ai-open-run-36
+@pytest.mark.parametrize("how, why, answer", [
+    ("missing", "git did not start", "r"), ("missing", "git did not start", "a"),
+    ("missing", "git did not start", "f"), ("cannot run", "git did not start", "r"),
+    ("broken config", "git did not answer", "r"), ("killed", "git did not answer", "r")])
+def test_a_git_that_is_not_there_at_the_next_start_costs_no_review(tmp_path, how, why, answer):
+    """Only a command wrote, so nobody but git knows what: the review waits in the session, over another start, and is
+    answered as after any kill once git is back."""
+    ws = _ws(tmp_path, True, _written("a.txt", "b.txt") + "; " + HOLD)
+    git = GitOff(tmp_path, ws)
+    _killed_while_the_last_holds(ws)
+    git.off(how)
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, why)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, why, count=2)
+        _kill(s)
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, why)
+        git.on()
+        s.open_question_by_key()
+        ws.opens()
+        assert "a.txt" in shown(s) and "b.txt" in shown(s), shown(s)
+        ws.answer(answer)
+        if answer == "f":
+            says_to_each(ws, lambda question: "n")
+        back = {n: _his(n) for n in ("a.txt", "b.txt")}
+        want = {n: "run\n" for n in back} if answer == "a" else back
+        assert wait_until(s, lambda: _texts(ws, *back) == want, 60, what="his answer"), shown(s)
+        assert wait_until(s, lambda: not list(ws.top.glob("state/xwpe/checkpoints/*/open")), 30, what="the run's end"), \
+            ws.trace()[-1500:]
+
+
+# @scenario SC-ai-open-run-37
+def test_without_git_in_the_project_a_missing_git_hides_no_review(tmp_path):
+    """The walk answers for a project without git: the review is shown at once."""
+    ws = _ws(tmp_path, False, _written("a.txt") + "; " + HOLD)
+    git = GitOff(tmp_path, ws)
+    _killed_while_the_last_holds(ws)
+    git.off("missing")
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")} and NOT_NOW not in screen, screen
+
+
+# @scenario SC-ai-open-run-38
+def test_a_sandbox_that_refuses_git_costs_no_review(tmp_path):
+    """The refusal is said with its own words, and the next start has the review."""
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD)
+    _killed_while_the_last_holds(ws)
+    normal = dict(ws.env)
+    ws.env.update(git_questions.sandbox_refused("take-up"))
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, "the sandbox that holds git could not be started")
+        _kill(s)
+    ws.env = normal
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, screen
+
+
+# @scenario SC-ai-open-run-39
+@needs("nsenter", "fact:namespaces", "fact:bind-mount")
+def test_a_mount_the_sandbox_refuses_costs_no_review(tmp_path, mounts, monkeypatch):
+    """A folder lies over one of the project at the next start; when he has taken it away the review opens."""
+    old, away = tmp_path / "old", tmp_path / "away"
+    old.mkdir()
+    away.mkdir()
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD, names=("a.txt", "dir/b.txt"))
+    over = shlex.quote(str(ws.dir / "dir"))
+    mounts.enter(ws, tmp_path, monkeypatch)
+    _killed_while_the_last_holds(ws)
+    mounts.do("%s --bind %s %s" % (shlex.quote(mount_program()), shlex.quote(str(old)), over))
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        _cannot_be_shown(ws, s, "git did not start")
+        mounts.do("%s --move %s %s" % (shlex.quote(mount_program()), over, shlex.quote(str(away))))
+        s.open_question_by_key()
+        ws.opens()
+        ws.answer("r")
+        assert wait_until(s, lambda: _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, 60, what="his text"), shown(s)
+
+
+# @scenario SC-ai-open-run-40
+def test_what_git_needs_is_gone_and_no_file_is_known_is_not_called_empty(tmp_path):
+    """Only git could have told what the command changed, and its pack is damaged: the folder stays, and it is said."""
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD)
+    _killed_while_the_last_holds(ws)
+    base = next(ws.top.glob("state/xwpe/checkpoints/*/base"))
+    base.write_bytes(base.read_bytes()[:-30])
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        assert wait_until(s, lambda: STAYS in ws.trace(), 60, what="the review to stay"), ws.trace()[-1500:] + shown(s)
+        for words in ("what git needs for this run is gone", "/runs names its folder"):
+            assert wait_pane_words(s, words, 20), shown(s)
+        assert "changeset empty" not in ws.trace()
+    assert base.exists()
 
 
 # @scenario SC-ai-open-run-35

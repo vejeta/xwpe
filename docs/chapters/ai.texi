@@ -1323,6 +1323,9 @@ Any other file that changed, @samp{by it or by you}, or that is gone,
 @samp{missing}: the run or you may have done it.  @kbd{r} leaves it and says how
 many it left; @kbd{f} asks you about each one.
 @end itemize
+When git cannot be started then (it is missing, the sandbox refuses it, a folder is
+mounted over one of the project's), the review stays: the pane says why it cannot be
+shown, and @kbd{Alt-A O} shows it once git works again, now or at a later start.
 The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
