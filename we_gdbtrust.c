@@ -23,10 +23,15 @@ static const char *const gdbtrust_marks[] = { ".git", ".hg", ".svn", NULL };
 static int gdbtrust_same_place(const char *a, const char *b)
 {
  struct stat sa, sb;
+ WpeSeenIdent ia, ib;
 
  if (!strcmp(a, b))
   return 1;
- return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+ if (stat(a, &sa) != 0 || stat(b, &sb) != 0)
+  return 0;
+ wpe_seen_ident_of(&sa, &ia);
+ wpe_seen_ident_of(&sb, &ib);
+ return wpe_seen_ident_same(&ia, &ib);
 }
 
 /**
@@ -212,7 +217,7 @@ int wpe_gdbtrust_judge(const WpeGdbGround *g, const char *entry, char *real, siz
  }
  if (gdbtrust_expand(g, entry, path, sizeof path) != 0)
  {
-  *why = "its path is too long";
+  *why = "the editor cannot hold its whole path";
   return WPE_GDBTRUST_LEFT_OUT;
  }
  if (!realpath(path, resolved))
@@ -228,7 +233,7 @@ int wpe_gdbtrust_judge(const WpeGdbGround *g, const char *entry, char *real, siz
  if (!*why)
   *why = wpe_places_planting_refusal(resolved);
  if (!*why && wpe_path_copy(real, n, resolved) != 0)
-  *why = "its path is too long";
+  *why = "the editor cannot hold its whole path";
  return *why ? WPE_GDBTRUST_LEFT_OUT : WPE_GDBTRUST_ADMITTED;
 }
 
@@ -270,7 +275,6 @@ void wpe_gdbtrust_admit(WpeStartPlan *p, const WpeGdbGround *g, const char *list
 
 /* ---- the question ----------------------------------------------------------- */
 
-#define GDBTRUST_ASKER    "gdb's trusted folders"
 #define GDBTRUST_LIMIT_MS 5000L
 #define GDBTRUST_SAID_MAX 65536
 #define GDBTRUST_VALUE    "^done,value=\""
@@ -339,13 +343,16 @@ int wpe_gdbtrust_answer(const char *said, char *list, size_t n)
 /** gdbtrust_look - What the user's init files are now. */
 static void gdbtrust_look(const char *home, WpeSeen seen[GDBTRUST_INITS], int there[GDBTRUST_INITS])
 {
- const char *xdg = getenv("XDG_CONFIG_HOME");
- const char *folder[GDBTRUST_INITS] = { home, xdg ? xdg : "", home };
- static const char *const name[GDBTRUST_INITS] = { ".gdbinit", "gdb/gdbinit", ".config/gdb/gdbinit" };
- char path[WPE_PATH_SIZE];
+ static const char *const name[GDBTRUST_INITS] = { ".gdbinit", "gdb/gdbinit", "gdb/gdbinit" };
+ char chosen[WPE_PATH_SIZE], usual[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+ const char *folder[GDBTRUST_INITS] = { home, chosen, usual };
  struct stat st;
  int i;
 
+ if (wpe_xdg_base(WPE_XDG_CONFIG, home, 1, chosen, sizeof chosen) != 0)
+  chosen[0] = '\0';
+ if (wpe_xdg_base(WPE_XDG_CONFIG, home, 0, usual, sizeof usual) != 0)
+  usual[0] = '\0';
  for (i = 0; i < GDBTRUST_INITS; i++)
  {
   there[i] = folder[i][0] == '/' && wpe_path_join(path, sizeof path, folder[i], name[i]) == 0 &&
@@ -381,8 +388,6 @@ const char *wpe_gdbtrust_list(const char *home)
  static char list[GDBTRUST_SAID_MAX], said[GDBTRUST_SAID_MAX];
  static WpeSeen then[GDBTRUST_INITS];
  static int was[GDBTRUST_INITS], asked, answered;
- static char *argv[] = { "gdb", "-q", "-batch", "-iex", "set auto-load local-gdbinit off",
-                         "-ex", "interpreter-exec mi \"-gdb-show auto-load safe-path\"", NULL };
  WpeSeen now[GDBTRUST_INITS];
  int is[GDBTRUST_INITS], status = 0;
 
@@ -392,8 +397,8 @@ const char *wpe_gdbtrust_list(const char *home)
  memcpy(then, now, sizeof then);
  memcpy(was, is, sizeof was);
  asked = 1;
- answered = wpe_startplan_question(GDBTRUST_ASKER, argv, said, sizeof said, GDBTRUST_LIMIT_MS,
-                                   &status) == WPE_CAPTURE_ENDED &&
+ answered = wpe_startplan_ask_gdb_trust(said, sizeof said, GDBTRUST_LIMIT_MS, &status) ==
+             WPE_CAPTURE_ENDED &&
             wpe_gdbtrust_answer(said, list, sizeof list) == 0;
  return answered ? list : NULL;
 }

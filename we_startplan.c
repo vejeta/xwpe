@@ -240,6 +240,33 @@ WpeStartPlan *wpe_startplan_new(int kind, const char *name)
  return p;
 }
 
+/** startplan_admit_free - Free the files a path of the plan admits, and what each was. */
+static void startplan_admit_free(WpeStartPath *path)
+{
+ int a;
+
+ for (a = 0; a < path->nadmit; a++)
+ {
+  free(path->admit[a]);
+  free(path->admit_stamp[a]);
+ }
+ free(path->admit_stamp);
+ free(path->admit);
+}
+
+/** startplan_trust_free - Free what the plan holds of the user's own gdb trust. */
+static void startplan_trust_free(WpeStartPlan *p)
+{
+ int i;
+
+ for (i = 0; i < p->ntrust; i++)
+  free(p->trust[i]);
+ free(p->trust);
+ for (i = 0; i < p->nleft; i++)
+  free(p->left[i].entry);
+ free(p->left);
+}
+
 /**
  * wpe_startplan_free - Free a plan, and the user's own plan it holds.
  * @p: the plan, or NULL.
@@ -250,12 +277,7 @@ void wpe_startplan_free(WpeStartPlan *p)
 
  if (!p)
   return;
- for (i = 0; i < p->ntrust; i++)
-  free(p->trust[i]);
- free(p->trust);
- for (i = 0; i < p->nleft; i++)
-  free(p->left[i].entry);
- free(p->left);
+ startplan_trust_free(p);
  for (i = 0; i < p->nword; i++)
  {
   free(p->word[i].text);
@@ -263,18 +285,11 @@ void wpe_startplan_free(WpeStartPlan *p)
  }
  for (i = 0; i < p->npath; i++)
  {
-  int a;
-
   free(p->path[i].path);
   free(p->path[i].root);
   free(p->path[i].source);
   free(p->path[i].content);
-  for (a = 0; a < p->path[i].nadmit; a++)
-   free(p->path[i].admit[a]);
-  for (a = 0; a < p->path[i].nadmit; a++)
-   free(p->path[i].admit_stamp[a]);
-  free(p->path[i].admit_stamp);
-  free(p->path[i].admit);
+  startplan_admit_free(&p->path[i]);
  }
  for (i = 0; i < p->ninput; i++)
  {
@@ -5907,6 +5922,23 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
 #define STARTPLAN_GDB_TOOL            "gdb"
 #define STARTPLAN_GDB_LOCAL_INIT_OFF  "set auto-load local-gdbinit off"
 #define STARTPLAN_GDB_ADAPTER_OWN     "gdb with none of the folder's files"
+
+/**
+ * wpe_startplan_ask_gdb_trust - Ask gdb which folders the user's own set-up trusts.
+ * @out/@max: receive what it prints; @limit_ms, @status: as wpe_startplan_question.
+ *
+ * gdb reads the user's init file and no folder's, and answers in MI's words,
+ * which know no language and no line width.
+ * Return: as wpe_child_probe.
+ */
+int wpe_startplan_ask_gdb_trust(char *out, size_t max, long limit_ms, int *status)
+{
+ static char *argv[] = { STARTPLAN_GDB_TOOL, "-q", "-batch", STARTPLAN_IEX,
+                         STARTPLAN_GDB_LOCAL_INIT_OFF, "-ex",
+                         "interpreter-exec mi \"-gdb-show auto-load safe-path\"", NULL };
+
+ return wpe_startplan_question("gdb's trusted folders", argv, out, max, limit_ms, status);
+}
 
 #define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
 

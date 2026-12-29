@@ -11,7 +11,6 @@ import pathlib
 import re
 import shutil
 import signal
-import subprocess
 import sys
 
 import pytest
@@ -3727,6 +3726,9 @@ def test_f8_goes_through_a_library_the_interpreter_names_under_pdb(tmp_path, pla
                           what="the mark back on his own call"), _text(w)
 
 
+ENVIRONMENT_S = 40       # python making an environment without pip is far inside this
+
+
 # A library folder the interpreter reaches through a link is known by the name it resolves to as well:
 # pdb may name the file by either.
 # @scenario SC-debug-172
@@ -3734,10 +3736,8 @@ def test_f8_goes_through_a_library_folder_kept_behind_a_link_under_pdb(tmp_path)
     require("python3")
     work, kept, env = tmp_path / "work", tmp_path / "kept", tmp_path / "env"
     work.mkdir()
-    made = subprocess.run([shutil.which("python3"), "-m", "venv", "--without-pip", str(env)],
-                          capture_output=True)
-    if made.returncode:
-        pytest.skip("this python3 makes no environment of its own")
+    gui_owner.run_tool([shutil.which("python3"), "-m", "venv", "--without-pip", str(env)],
+                       ENVIRONMENT_S, check=True)
     named = next(env.glob("lib*/python*/site-packages"))
     named.rename(kept)
     named.symlink_to(kept)

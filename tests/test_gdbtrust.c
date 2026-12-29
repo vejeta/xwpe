@@ -17,6 +17,7 @@
 
 #include "../we_gdbtrust.h"
 #include "test_watchdog.h"
+#include "testdir.h"
 
 #define PATH_ROOM  WPE_PATH_SIZE
 #define ANSWER_MAX 256
@@ -156,10 +157,24 @@ static void case_what_others_can_write_is_not(void)
 
  ground_of_the_project(&g);
  left_out("T7 a folder all can write", &g, at("open"), "others can write it");
- left_out("T7 with the sticky bit", &g, at("sticky"), "others can write it");
  left_out("T7 a file all can write", &g, at("home/printers/loose.py"), "others can write it");
  left_out("T5 below a folder all can write", &g, at("open/mine"), "others can write a folder above it");
  left_out("T5 a file there", &g, at("open/mine.py"), "others can write a folder above it");
+ wpe_gdbtrust_ground_free(&g);
+}
+
+/* A folder like /tmp: others cannot move what is in it, but they can add to it. */
+static void case_a_sticky_folder_is_not_but_one_below_it_is(void)
+{
+ WpeGdbGround g;
+
+ if (!test_premise(test_premise_special_bits_settable(base, S_ISVTX), "a sticky folder is not trusted",
+                   "this user cannot set the sticky bit in the test folder"))
+  return;
+ make_dir("sticky", 01777);
+ make_dir("sticky/mine", 0755);
+ ground_of_the_project(&g);
+ left_out("T7 with the sticky bit", &g, at("sticky"), "others can write it");
  admitted("below a sticky one only its owner moves it", &g, at("sticky/mine"), at("sticky/mine"));
  wpe_gdbtrust_ground_free(&g);
 }
@@ -236,11 +251,9 @@ static void case_the_answer_is_read_as_gdb_writes_it(void)
 
 static void setup(void)
 {
- const char *tmp = getenv("TMPDIR");
- char tmpl[PATH_ROOM];
+ char made[PATH_ROOM];
 
- if (snprintf(tmpl, sizeof tmpl, "%s/xwpe-gdbtrust-XXXXXX", tmp && *tmp ? tmp : "/tmp") >= (int)sizeof tmpl ||
-     !mkdtemp(tmpl) || !realpath(tmpl, base)) {
+ if (test_dir_make(made, sizeof made, "xwpe-gdbtrust-") != 0 || !realpath(made, base)) {
   perror("scratch folder");
   exit(2);
  }
@@ -263,8 +276,6 @@ static void setup(void)
  make_dir("open", 0777);
  make_dir("open/mine", 0755);
  make_file("open/mine.py", 0644);
- make_dir("sticky", 01777);
- make_dir("sticky/mine", 0755);
 }
 
 int main(void)
@@ -274,11 +285,13 @@ int main(void)
  case_the_project_is_never_trusted();
  case_what_is_the_users_is_trusted();
  case_what_others_can_write_is_not();
+ case_a_sticky_folder_is_not_but_one_below_it_is();
  case_what_gdb_would_read_otherwise_is_not();
  case_too_much_ground_trusts_nothing();
  case_the_plan_receives_the_judgement();
  case_the_answer_is_read_as_gdb_writes_it();
  nftw(base, remove_one, 16, FTW_DEPTH | FTW_PHYS);
+ failures += test_dir_failures;
  if (failures) {
   printf("%d failure(s)\n", failures);
   return 1;

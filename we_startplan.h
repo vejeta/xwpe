@@ -347,6 +347,7 @@ int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], 
    every project's folder and with a time limit: waited for, and not waited for. */
 int wpe_startplan_question(const char *name, char *const argv[], char *out, size_t max,
                            long limit_ms, int *status);
+int wpe_startplan_ask_gdb_trust(char *out, size_t max, long limit_ms, int *status);
 int wpe_startplan_question_async(const char *name, char *const argv[], size_t max, long limit_ms,
                                  WpeChildAsyncFn done, void *data);
 int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms,
