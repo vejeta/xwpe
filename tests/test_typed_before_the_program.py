@@ -30,11 +30,17 @@ C = '#include <stdio.h>\nint main(void)\n{\n  char n[40], m[40];\n  printf("name
 PY = "name = input('name? ')\nmore = input()\nprint('got', name, 'and', more)\n"
 GO = 'package main\n\nimport "fmt"\n\nfunc main() {\n\tvar n, m string\n\tfmt.Print("name? ")\n\tfmt.Scanln(&n)\n' \
      '\tfmt.Scanln(&m)\n\tfmt.Println("got", n, "and", m)\n}\n'
+RUST = ('use std::io::Write;\nfn main() {\n    let (mut n, mut m) = (String::new(), String::new());\n'
+        '    print!("name? ");\n    std::io::stdout().flush().unwrap();\n    std::io::stdin().read_line(&mut n).unwrap();\n'
+        '    std::io::stdin().read_line(&mut m).unwrap();\n    println!("got {} and {}", n.trim(), m.trim());\n}\n')
 # The debugger, its file and text, the program that waits, what else the row needs.
 CASES = {"gdb": ("p.c", C, "gdb", ("gcc",), {}),
          "gdb-mi": ("p.c", C, "gdb", ("gcc",), {"XWPE_GDB_INTERFACE": "mi"}),
          "pdb": ("p.py", PY, "python3", (), {}),
-         "dlv": ("main.go", GO, "dlv", ("go",), {})}
+         "dlv": ("main.go", GO, "dlv", ("go",), {}),
+         "gdb-dap": ("main.rs", RUST, "gdb", ("rustc",), {"XWPE_DAP_ADAPTER": "gdb"}),
+         "lldb-dap": ("main.rs", RUST, "lldb-dap", ("rustc",), {"XWPE_DAP_ADAPTER": "lldb"})}
+START_LEAVES_HIM_IN_THE_SOURCE = ("gdb-dap", "lldb-dap")
 EACH = pytest.mark.parametrize("name", list(CASES))
 WAITS = '#!/bin/sh\ncase "$*" in *--version*|*-dumpversion*) exec %s "$@";; esac\n' \
         ': > %s\n[ -e %s ] || read go < %s\nexec %s "$@"\n'
@@ -111,6 +117,8 @@ def _to_the_answer(h, words):
 def test_letters_typed_while_the_debugger_starts_reach_the_program(tmp_path, name):
     with Held(tmp_path, name) as h:
         h.run()
+        if name in START_LEAVES_HIM_IN_THE_SOURCE:
+            h.w.key(CTRL_G, "p", delay=0.5)           # Messages, where he types to the program
         h.w.key("Ann\r", delay=0.3)
         h.w.key("Bob\r", delay=0.3)
         assert KEPT % 8 in h.bottom(), h.text()
