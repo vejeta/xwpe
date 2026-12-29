@@ -96,6 +96,20 @@ def inner_options(work, told_first=False):
     return options + ["--rw", work, "--", PYTHON, "-I", os.path.join(work, "cmd.py"), work]
 
 
+def fork_helper(helper, work, theirs, told_first=False):
+    """Start the helper as a child of this very process, its channel on descriptor 0; its pid."""
+    pid = os.fork()
+    if pid == 0:
+        os.dup2(theirs.fileno(), 0)
+        os.execv(helper, [helper] + inner_options(work, told_first))
+    return pid
+
+
+def start_sleeper():
+    """A program of the same user beside the helper, outside its tree: it must live."""
+    return subprocess.Popen(["sleep", "120"])
+
+
 def start_helper(helper, work, orphan):
     """Start the helper through a middle process; return (helper pid, middle pid, channel, release).
 
@@ -109,10 +123,7 @@ def start_helper(helper, work, orphan):
     release_read, release = os.pipe()
     middle = os.fork()
     if middle == 0:
-        pid = os.fork()
-        if pid == 0:
-            os.dup2(theirs.fileno(), 0)
-            os.execv(helper, [helper] + inner_options(work))
+        pid = fork_helper(helper, work, theirs)
         os.write(writer, str(pid).encode())
         if orphan:
             os.read(release_read, 1)
@@ -142,7 +153,7 @@ def inner_without_witness(helper, work, site):
     is alive.  The command is never let go: a helper that cannot show the
     signal hold must refuse to run it."""
     os.environ[NO_WITNESS_ENV] = site
-    sleeper = subprocess.Popen(["sleep", "120"])
+    sleeper = start_sleeper()
     helper_pid, middle, channel, _release = start_helper(helper, work, False)
     channel.settimeout(CHANNEL_WAIT_S)
     try:
@@ -186,11 +197,8 @@ def inner_as_first(helper, work, told):
     the only program of a container is.  @told: it says so to the helper."""
     assert os.getpid() == 1, "the inner program is not the namespace's first process"
     channel, theirs = socket.socketpair()
-    sleeper = subprocess.Popen(["sleep", "120"])
-    helper_pid = os.fork()
-    if helper_pid == 0:
-        os.dup2(theirs.fileno(), 0)
-        os.execv(helper, [helper] + inner_options(work, told))
+    sleeper = start_sleeper()
+    helper_pid = fork_helper(helper, work, theirs, told)
     theirs.close()
     wait_started(channel)
     with open(os.path.join(work, "go"), "w") as go:
@@ -212,7 +220,7 @@ def inner(helper, mode, work):
     if mode.startswith("nowitness-"):
         return inner_without_witness(helper, work, mode.split("-", 1)[1])
     orphan = mode == "orphan"
-    sleeper = subprocess.Popen(["sleep", "120"])
+    sleeper = start_sleeper()
     helper_pid, middle, channel, release = start_helper(helper, work, orphan)
     if orphan:
         wait_started(channel)                      # the helper has seen the parent it starts with

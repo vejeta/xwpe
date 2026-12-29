@@ -27,7 +27,7 @@ STAND_IN = ("#!/bin/sh\n"
             "[ \"$1\" = clean ] || exec cat\n"
             "store=$(git rev-parse --git-dir)/lfs/objects\n"
             "mkdir -p \"$store\" && cat > \"$store/$$\" || exit 2\n"
-            "printf 'pointer '; sha256sum < \"$store/$$\"\n")
+            "printf 'pointer '; cksum <\"$store/$$\"\n")
 SETTINGS = ("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\trequired = true\n"
             "[user]\n\tname = t\n\temail = t@t\n")
 
