@@ -2538,9 +2538,10 @@ static void ai_key_held_words(int claude, const char *whose, const char *url, co
  ai_shown_server(url, to, sizeof to);
  if (held->from == WPE_AI_KEY_VARIABLE && !claude)
   (void) wpe_fmt_shown(out, n, WPE_AI_VAR_OPENAI " was not sent to %s: press Ok in Options > AI to send it there", to);
- else if (held->from == WPE_AI_KEY_VARIABLE)
-  (void) wpe_fmt_shown(out, n, WPE_AI_VAR_ANTHROPIC " was not sent to %s, only to api.anthropic.com: set "
-                       "ANTHROPIC_BASE_URL, or type a key for %s in Options > AI", to, to);
+ else if (claude && !held->for_server && held->from != WPE_AI_KEY_TYPED)
+  (void) wpe_fmt_shown(out, n, "%s was not sent to %s, only to api.anthropic.com: set ANTHROPIC_BASE_URL, "
+                       "or type a key for %s in Options > AI",
+                       held->from == WPE_AI_KEY_VARIABLE ? WPE_AI_VAR_ANTHROPIC : whose, to, to);
  else if (held->for_server) {
   ai_shown_server(held->for_server, owner, sizeof owner);
   (void) wpe_fmt_shown(out, n, "the key saved for %s is for %s: type one for this address in " AI_WHERE_TO_TYPE,

@@ -44,7 +44,7 @@ class Config:
     def key(self, provider=None):
         """The text of a provider's key file, or None when there is none."""
         path = self.folder / ("openai-api-key" + ("-" + provider if provider else ""))
-        return path.read_text().strip() if path.exists() else None
+        return path.read_text().split("\n")[0].strip() if path.exists() else None
 
 
 def _await(s, done, what):

@@ -35,6 +35,7 @@ class Refusing:
 
     def __init__(self):
         self.sent = []                           # the Authorization header of each request
+        self.seen = []                           # and all its headers, names in lower case
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -42,6 +43,7 @@ class Refusing:
                 pass
 
             def refuse(self):
+                outer.seen.append({k.lower(): v for k, v in self.headers.items()})
                 outer.sent.append(self.headers.get("Authorization", ""))
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 body = json.dumps({"error": {"message": "Invalid API Key"}}).encode()
@@ -101,7 +103,11 @@ class Config:
     def key(self, provider=None):
         """The text of a provider's key file, or None when there is none."""
         path = self.key_path(provider)
-        return path.read_text().strip() if path.exists() else None
+        return path.read_text().split("\n")[0].strip() if path.exists() else None
+
+    def add(self, line):
+        with (self.folder / "xwperc").open("a") as fh:
+            fh.write(line + "\n")
 
 
 def _await(s, done, what):
@@ -332,3 +338,140 @@ def test_a_server_taken_from_the_list_does_not_get_the_active_provider_s_key(tmp
         srv.stop()
         room.close()
     assert srv.asked and not any(SAVED in sent for sent in srv.authorization), srv.authorization
+
+
+VARIABLE = "sk-of-the-variable"
+NOBODY = "AIKeyAddress : OPENAI_API_KEY|"         # settings of this xwpe in which the variable was never confirmed
+HELD = "OPENAI_API_KEY was not sent to "
+# Nothing of the caller's own keys or addresses reaches a row.
+NO_OUTSIDE_KEYS = {name: "" for name in (
+    "OPENAI_API_KEY_FILE", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY",
+    "ANTHROPIC_API_KEY_FILE", "ANTHROPIC_BASE_URL", "ANTHROPIC_WORKSPACE_ID", "ANTHROPIC_WORKSPACE_ID_FILE")}
+
+
+def _env(config, variable="", **more):
+    env = dict(NO_OUTSIDE_KEYS)
+    env.update(config.env(variable))
+    env.update(more)
+    return env
+
+
+def _start(tmp_path, env):
+    return WpeSession(str(tmp_path), SEED, env_extra=env)
+
+
+def _asked(s, server):
+    """Ask once and wait for the request and the server's refusal of it."""
+    before = len(server.sent)
+    _ask(s)
+    assert wait_until(s, lambda: len(server.sent) > before, tmo=SEEN_WAIT_S), "the question never arrived"
+
+
+def _ask_after_start(tmp_path, env, server):
+    with _start(tmp_path, env) as s:
+        screen = _ask(s)
+    assert server.sent, "the question never arrived"
+    return screen
+
+
+# @scenario SC-ai-options-key-server
+def test_a_named_provider_never_gets_the_variable(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url, active="one", providers=[("one", server.url)])
+    _ask_after_start(tmp_path, _env(config, VARIABLE, XWPE_AI_ENDPOINT=server.url, OPENAI_BASE_URL=server.url),
+                     server)
+    assert not server.got(VARIABLE), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_the_variable_goes_where_an_old_file_sent_it(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    with _start(tmp_path, _env(config, VARIABLE)) as s:
+        _asked(s, server)
+        _open_dialog(s)
+        _ok(s)                                    # a save writes the line
+    assert server.got(VARIABLE), server.sent
+    assert "AIKeyAddress : OPENAI_API_KEY|" + server.url in config.lines(), config.lines()
+    del server.sent[:]
+    _ask_after_start(tmp_path, _env(config, VARIABLE), server)
+    assert server.got(VARIABLE), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_the_variable_waits_for_ok(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add(NOBODY)
+    with _start(tmp_path, _env(config, VARIABLE)) as s:
+        screen = _ask(s)
+        assert server.sent and not server.got(VARIABLE), server.sent
+        assert HELD + server.hostport in _words(screen) and "Ok in Options > AI" in _words(screen), screen
+        _open_dialog(s)
+        before = len(server.sent)
+        s.key("\033m", delay=0.5)                 # a list asked before Ok carries no key either
+        assert wait_until(s, lambda: len(server.sent) > before, tmo=SEEN_WAIT_S), "the list was never asked"
+        assert not server.got(VARIABLE), server.sent
+        s.key("\r", delay=0.5)                    # the box that says the list was refused
+        _ok(s)
+        _asked(s, server)
+    assert server.got(VARIABLE), server.sent
+    assert "AIKeyAddress : OPENAI_API_KEY|" + server.url in config.lines(), config.lines()
+
+
+# @scenario SC-ai-options-key-server
+def test_a_typed_key_wins_over_the_noted_variable(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add("AIKeyAddress : OPENAI_API_KEY|" + server.url)
+    with _start(tmp_path, _env(config, VARIABLE)) as s:
+        _open_dialog(s)
+        _type_key(s)
+        _ok(s)
+    _ask_after_start(tmp_path, _env(config, VARIABLE), server)
+    assert server.got(KEY) and not server.got(VARIABLE), server.sent
+    assert config.key_path().read_text() == "%s\n# for %s\n" % (KEY, server.url)
+
+
+# @scenario SC-ai-options-key-server
+def test_a_folder_cannot_confirm_an_address(tmp_path, server):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add(NOBODY)
+    (tmp_path / "xwperc").write_text("[Programming]\nAIKeyAddress : OPENAI_API_KEY|%s\n" % server.url)
+    _ask_after_start(tmp_path, _env(config, VARIABLE), server)
+    assert not server.got(VARIABLE), server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_an_old_unnamed_file_stays_with_its_address(tmp_path, server):
+    other = Refusing()
+    try:
+        config = Config(tmp_path, endpoint=server.url, keys=[(None, UNNAMED)])
+        with _start(tmp_path, _env(config)) as s:
+            _open_dialog(s)
+            _type_endpoint(s, other.url)
+            _ok(s)
+        _ask_after_start(tmp_path, _env(config), other)
+        assert not other.got(UNNAMED), other.sent
+        with _start(tmp_path, _env(config)) as s:
+            _open_dialog(s)
+            _type_endpoint(s, server.url)
+            _ok(s)
+        _ask_after_start(tmp_path, _env(config), server)
+        assert server.got(UNNAMED), server.sent
+    finally:
+        other.stop()
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("kept", ["variable", "variable-file", "key-file"])
+def test_a_claude_key_stays_away_from_another_provider(tmp_path, server, kept):
+    config = Config(tmp_path, endpoint=server.url)
+    config.add("AIBackend : 2")
+    more = {"ANTHROPIC_WORKSPACE_ID": "wrkspc_of_the_key"}
+    if kept == "variable":
+        more["ANTHROPIC_API_KEY"] = KEY
+    elif kept == "variable-file":
+        (tmp_path / "claude-key").write_text(KEY + "\n")
+        more["ANTHROPIC_API_KEY_FILE"] = str(tmp_path / "claude-key")
+    else:
+        (config.folder / "anthropic-api-key").write_text(KEY + "\n")
+    screen = _ask_after_start(tmp_path, _env(config, **more), server)
+    assert not any("x-api-key" in h or "anthropic-workspace-id" in h for h in server.seen), server.seen
+    assert "only to api.anthropic.com" in _words(screen), screen

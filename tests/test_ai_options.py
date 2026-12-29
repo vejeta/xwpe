@@ -721,7 +721,7 @@ def test_api_key_field_used_by_altm_and_saved(tmp_path):
     assert seen["auth"] == "Bearer typed-key-xyz", \
         "Alt-M did not use the key typed in the dialog: %r" % seen["auth"]
     kf = os.path.join(cfg, "openai-api-key")
-    assert os.path.exists(kf) and open(kf).read().strip() == "typed-key-xyz", \
+    assert os.path.exists(kf) and open(kf).read().split("\n")[0] == "typed-key-xyz", \
         "the typed key was not persisted to a key file"
 
 
@@ -748,7 +748,7 @@ def test_bracketed_paste_into_key_field(tmp_path):
             "the paste closed the dialog (a newline/Esc leaked as a command)"
         s.key("\033o", delay=0.8)          # now confirm with Ok
     kf = os.path.join(cfg, "openai-api-key")
-    assert os.path.exists(kf) and open(kf).read().strip() == "gsk_PastedKey42", \
+    assert os.path.exists(kf) and open(kf).read().split("\n")[0] == "gsk_PastedKey42", \
         "the pasted key was not inserted cleanly / not saved"
 
 

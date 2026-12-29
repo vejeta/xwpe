@@ -99,7 +99,7 @@ def read_key_file(home, provider=None):
     if not os.path.exists(path):
         return None
     with open(path) as fh:
-        return fh.read().strip()
+        return fh.read().split("\n")[0].strip()      # line 2 names the server
 
 
 # -- driving the dialog -------------------------------------------------------

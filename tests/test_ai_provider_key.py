@@ -23,7 +23,7 @@ def _read_key_file(cfg, provider):
     if not os.path.exists(path):
         return None
     with open(path) as fh:
-        return fh.read().strip()
+        return fh.read().split("\n")[0].strip()      # line 2 names the server
 
 
 # @scenario SC-ai-options-39
