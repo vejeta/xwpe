@@ -3188,6 +3188,7 @@ EXTRA_DIST = \
   tests/child-exec-safe.allow \
   tests/far-child-safe.allow \
   tests/gitlock-child-safe.allow \
+  tests/walk-child-safe.allow \
   tests/check-child-wait.sh \
   tests/check-child-rest.sh \
   tests/check-sh-idiom.sh \

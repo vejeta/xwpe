@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Quick Open no longer holds the editor over a slow disk or a network mount
+  that dies while its folders are read.  The list opens at once, takes keys
+  while it fills, and says when a folder is not answering yet; a slow folder
+  is listed when it answers.  Unsaved text stays at hand.
+  Rows: tests/test_far_walks.py, tests/x11/test_palette.py.
+
 * A project with several network mounts that stopped answering held Quick
   Open for two seconds for each of them.  The wait is now one, about two
   seconds, and the title says that a folder was left out.  A recursive Grep or

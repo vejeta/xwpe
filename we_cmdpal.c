@@ -11,11 +11,9 @@
    read through wpe_paint_modal_getch, so what arrives behind the box is shown
    after it closes, as for every box. */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "edit.h"
 #include "we_buffer.h"
@@ -24,8 +22,6 @@
 #include "we_fmt.h"
 #include "we_layout.h"
 #include "we_paint.h"
-#include "we_path.h"
-#include "we_read.h"
 #include "we_symwin.h"
 #include "we_walk.h"
 #include "we_winkind.h"

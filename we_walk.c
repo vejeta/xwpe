@@ -17,15 +17,12 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#if defined(__linux__)
-# include <sys/syscall.h>
-# include <sys/sysmacros.h>
-#endif
 
 #include "we_child.h"
 #include "we_far.h"
 #include "we_fdloop.h"
 #include "we_path.h"
+#define WPE_PLATFORM_WANTS_FOLDER_WAY
 #include "we_platform.h"
 #include "we_walk.h"
 
@@ -33,11 +30,6 @@
 # define WALK_TELLS_MOUNTS 1
 #else
 # define WALK_TELLS_MOUNTS 0
-#endif
-#if defined(__linux__) && defined(SYS_getdents64)
-# define WALK_RAW_FOLDERS 1
-#else
-# define WALK_RAW_FOLDERS 0
 #endif
 
 #define WALK_TRUST_MAX   4       /* mounts one child may pass through */
@@ -265,10 +257,10 @@ static int walk_leads_to_file(WalkRoom *r, int at, const char *name, const char 
     break;
    if (r->rest[0] != '/')
     continue;
-   next = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+   next = open("/", WPE_PLATFORM_FOLDER_WAY | O_DIRECTORY | O_CLOEXEC);
   }
   else if (S_ISDIR(l.mode))
-   next = openat(cur, r->part, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+   next = openat(cur, r->part, WPE_PLATFORM_FOLDER_WAY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   else
   {
    is = (S_ISREG(l.mode) && r->rest[strspn(r->rest, "/")] == '\0');
@@ -372,16 +364,7 @@ static void walk_entry(WalkRoom *r, int at, size_t dir_len, int deep, const char
   walk_take_folder(r, at, name);
 }
 
-#if WALK_RAW_FOLDERS
-/** One entry as the kernel hands it over. */
-struct walk_dirent {
- unsigned long long ino;
- long long off;
- unsigned short len;
- unsigned char type;
- char name[];
-};
-
+#if WPE_PLATFORM_GETDENTS64
 /** walk_entries - In the child: take every entry of the folder @fd, and close it. */
 static void walk_entries(WalkRoom *r, int fd, size_t dir_len, int deep)
 {
@@ -391,12 +374,12 @@ static void walk_entries(WalkRoom *r, int fd, size_t dir_len, int deep)
  for (;;)
  {
   walk_before_wait(r);
-  got = syscall(SYS_getdents64, fd, r->entries, sizeof r->entries);
+  got = wpe_platform_getdents(fd, r->entries, sizeof r->entries);
   if (got <= 0)
    break;
   for (at = 0; at < got && !r->cut;)
   {
-   const struct walk_dirent *e = (const struct walk_dirent *)(all + at);
+   const struct wpe_platform_dirent *e = (const struct wpe_platform_dirent *)(all + at);
 
    walk_entry(r, fd, dir_len, deep, e->name, e->type);
    at += e->len;
