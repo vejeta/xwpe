@@ -2268,10 +2268,16 @@ project that leads out counts as outside) and judges where a path really lands:
   A folder below a checkout's top gets no repository. In a repository it may
   write (your workspace's own, or one inside an `AIHostWrite` folder) it can
   commit, add and stash. `config`, `config.worktree`, `hooks`, `info` and
-  `modules` are read-only to it from the start of the session, so for now its
-  own `git config`, `remote add` and `submodule add` fail there, and it cannot
-  change `.git/hooks` or `.git/info/exclude`. It can add a linked worktree,
-  commit in it and remove it; the worktrees that were there when the session
+  `modules` are read-only to it from the start of the session, so it cannot
+  change `.git/hooks` or `.git/info/exclude`. Its own `git config`, `remote add`
+  and `submodule add` work: xwpe shows you the command in a box and, on `y`,
+  writes the settings itself. `n` or `Esc` leaves them as they were. A setting
+  that names a program is marked `Careful`. After two noes in a turn it does not
+  ask again. A command you have just allowed is not asked about a second time,
+  unless it names a program; the tracking of a branch is written without asking.
+  The pane names each setting that was changed. Where your `git` runs only from
+  its own folder, the session has it as it is, and these fail.
+  It can add a linked worktree, commit in it and remove it; the worktrees that were there when the session
   started stay read-only to it (one inside your workspace takes its commits).
   Those that were missing are made empty first and taken away at the end if
   still empty; no file is made in a bare repository. A session of the built-in
