@@ -3588,7 +3588,8 @@ static void test_the_editors_end_goes_when_a_left_job_has_ended(void)
 	chk_true("the job's pid", job > 0);
 	release_leader(&r);
 	wpe_child_rest_end_all(SIGTERM);
-	chk("its end is on the ladder", wpe_child_ending(), 1);
+	/* the polite signal ends this job, perhaps before the look */
+	chk_true("its end is on the ladder, or it has ended", wpe_child_ending() == 1 || child_pid_ended(job));
 	t0 = now_ms();
 	chk("the wait ends", wpe_fd_wait_for(nothing_ending, WPE_CHILD_END_GRACE_MS + SLACK_MS, "the job"),
 	    WPE_WAIT_DONE);
