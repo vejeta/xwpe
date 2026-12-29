@@ -1154,7 +1154,10 @@ def _help_strip(st, action):
             else:
                 x += 1
     st.y, st.x = _offset_point(st, off - gone, POINT_AT_END)    # at a wrap the editor keeps to the upper row
-    _commit(st, before, action)
+    _commit(st, before, action, undo_marks=(before.mb, before.me))
+    if _made_a_step(st, before):
+        st.undo[-1].keeps_block = True      # Ctrl-U gives the block it found, Ctrl-R the one it left
+        st.undo[-1].redo_cursor = (st.y, st.x)
 
 
 # -- Search > Replace > Change All---------------------------------------------------------

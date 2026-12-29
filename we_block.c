@@ -2917,6 +2917,25 @@ static STRING *e_case_lines_changed(BUFFER *b, SCHIRM *screen, int n, int mode)
  return(lines);
 }
 
+/**
+ * e_case_step_keep - A Change Case made @pieces records of the open step.
+ *
+ * What the user gets: the autosave is due, as after every block command, and
+ * Ctrl-U and Ctrl-R put the cursor and the block where they stood at the
+ * command.  A text that was in that case already made no record, and nothing
+ * is due.
+ */
+static void e_case_step_keep(FENSTER *f, int pieces)
+{
+ BUFFER *b = e_window_text(f);
+ POINT at = b->b;
+
+ if (pieces <= 0)
+  return;
+ e_buffer_cursor_view_keep(b, pieces, &at, &at);
+ f->save = b->cn->maxchg + 1;
+}
+
 /*	block: up- or downcase (mode: E_CASE_DOWN, E_CASE_UP, E_CASE_WORDS,
 	E_CASE_LINE).  The rows change in place, so their breakpoints and the
 	block stay; one Ctrl-U gives the old text back. */
@@ -2939,7 +2958,10 @@ int e_blck_changecase(FENSTER *f, int mode)
   wpe_buffer_say_nomem(b, "the case change");
   return(0);
  }
+ e_buffer_step_begin(b);
  r = e_buffer_splice(b, screen->mark_begin.y, n, lines, n, NULL, 0, E_BUFFER_STEP_NEW);
+ e_case_step_keep(f, e_buffer_step_pieces(b));
+ e_buffer_step_end(b);
  if (r != E_BUFFER_OK)
  {
   e_buffer_lines_free(lines, n);

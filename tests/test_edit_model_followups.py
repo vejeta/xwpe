@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from edit_model import keymap, model  # noqa: E402
-from edit_model.oracle import END, ESC, RIGHT, EditSession, ctrl  # noqa: E402
+from edit_model.oracle import END, ESC, RIGHT, EditSession, alt, ctrl  # noqa: E402
 
 MODEL_WIDTH = 120            # Max. Columns of a window, the default
 # An Undo or a Redo is answered when the editor says its step is replayed.
@@ -1993,6 +1993,58 @@ def test_the_autosave_is_due_after_a_change_all_that_changed_the_text(tmp_path, 
         most = model.Options.from_xwperc(keymap.xwperc_for(style)).maxchg
         w = s.send(keymap.keys_for(style, "replace_all", (b"a", new))).win
     assert (w.save, w.ud) == ((most + 1, 1) if due else (0, 0)), (w.save, w.ud, most)
+
+
+CASE_UP = [ctrl("k"), "d", alt("u"), alt("o")]
+CASE_DOWN = [ctrl("k"), "d", alt("d"), alt("o")]
+
+
+# @scenario SC-edit-model-86
+@pytest.mark.parametrize("keys", [
+    CASE_DOWN, [ctrl("k"), "u"], [ctrl("k"), "f"],
+], ids=["change-case", "unindent", "beautify"])
+def test_a_block_command_with_nothing_to_change_leaves_the_window_unmodified(tmp_path, keys):
+    """The whole text is marked and already reads as the command would make it: no Undo step, no modified sign, no
+    autosave to come, and the block stays."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "int a;\nint b;\n", filename="t.c", xwperc=keymap.xwperc_for(style)) as s:
+        before = s.send(keymap.keys_for(style, "block_all")).win
+        w = s.send(keys).win
+    assert w.lines == before.lines, w.lines
+    assert (w.save, w.ud, w.mb, w.me) == (0, 0, before.mb, before.me), (w.save, w.ud, w.mb, w.me)
+
+
+# @scenario SC-edit-model-86
+def test_change_case_makes_the_autosave_due_and_undo_and_redo_give_its_places_back(tmp_path):
+    """A Change Case of one short line counts as every block command does.  Ctrl-U and Ctrl-R put the cursor and the
+    block where they stood at the command, though the cursor went elsewhere and the block was hidden in between."""
+    style = keymap.STYLE_OLD
+    with EditSession(str(tmp_path), "one\ntwo\n", filename="t.txt", xwperc=keymap.xwperc_for(style)) as s:
+        _send_named(s, style, "block_begin", "right", "right", "block_end")
+        w = s.send(CASE_UP).win
+        # the autosave copy is written before the next key, which sets the count of changes back to 1
+        assert (w.lines[0][1], w.save, w.ud) == (b"ONe", 1, 1), (w.lines, w.save, w.ud)
+        places = (w.cursor, w.mb, w.me)
+        w = _send_named(s, style, "file_end", "block_hide", "undo")
+        assert (w.lines[0][1], (w.cursor, w.mb, w.me)) == (b"one", places), (w.lines, w.cursor, w.mb, w.me)
+        w = _send_named(s, style, "file_end", "block_hide", "redo")
+    assert (w.lines[0][1], (w.cursor, w.mb, w.me)) == (b"ONe", places), (w.lines, w.cursor, w.mb, w.me)
+
+
+# @scenario SC-edit-model-26
+@pytest.mark.parametrize("queue", [
+    ["help_strip", "undo", "redo"],
+    ["right", "block_begin", "right", "right", "block_end", "help_strip", "undo", "redo", "undo"],
+], ids=["cursor", "block"])
+def test_the_help_marks_taken_away_and_given_back_leave_cursor_and_block(tmp_path, queue):
+    """Ctrl-O L on a line with one help mark: Ctrl-U gives the cursor and the block as they stood before it, Ctrl-R as
+    it left them, neither goes to the mark."""
+    from edit_model import lockstep
+    w = lockstep.Walk(str(tmp_path), "old", 1, len(queue), seed_text="ab\x0fcd\ntwo\n")
+    w.drawer.queue = [(name, None) for name in queue]
+    w.run()
+    assert w.steps_run == len(queue) and not w.lost, (w.steps_run, w.lost)
+    assert w.disagreements == [], [(d["step"], d["action"], d["field"], d["model"], d["editor"]) for d in w.disagreements]
 
 
 # @scenario SC-edit-model-26
