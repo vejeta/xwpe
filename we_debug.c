@@ -14913,20 +14913,6 @@ static int e_d_pause_in_step(FENSTER *f)
  return(1);
 }
 
-/* Step Into under pdb. */
-#define E_D_PDB_STEP "s\n"
-
-/**
- * e_d_run_is_pdb_step_in - Is the run a Step Into under pdb?
- *
- * It stops by itself at the next line or call, so it needs no signal; and it
- * must get none, since Step Into would stop inside pdb's own handler.
- */
-static int e_d_run_is_pdb_step_in(void)
-{
- return(e_deb_type == DEB_PDB && !strcmp(e_d_run.again, E_D_PDB_STEP));
-}
-
 /**
  * e_d_pause_send - Ask the debugger to stop the program that runs now, and say
  * so on the status row.
@@ -14934,12 +14920,6 @@ static int e_d_run_is_pdb_step_in(void)
  */
 static void e_d_pause_send(FENSTER *f)
 {
- if (e_d_run_is_pdb_step_in())
- {
-  e_d_run.pause = E_D_PAUSE_TAKEN;   /* the step's own stop is the Pause's */
-  e_d_say_pausing(f);
-  return;
- }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
   e_d_pause_takes_over_sync();
  else if (e_d_run_interrupt(E_D_INT_PAUSE) < 0)
@@ -21510,8 +21490,9 @@ static int e_d_gdb_step_go(FENSTER *f, const char *cmd)
  return(e_d_ga_go_step(f, cmd, NULL));
 }
 
-/* pdb's step commands (E_D_PDB_STEP is defined with e_d_say_pausing). */
+/* pdb's step commands. */
 #define E_D_PDB_NEXT "n\n"
+#define E_D_PDB_STEP "s\n"
 
 /**
  * e_d_pdb_step_go - F7 or F8 under pdb: step from the innermost frame,
@@ -31442,6 +31423,9 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      Any stop ends that wait (seen).  A repeat that lands in a stop all the
      same says nothing there, nor does the handler once it was itself the
      stop (late).
+   - nothing else of the handler is a stop (ours): F7 from a Pause in a call
+     that waits went through the handler line by line, and through the next
+     handler too, so no Pause after it was ever shown.
    - a second press that lands while the first is being taken is that one
      (one): pdb's words were half written, writing them again raised
      "RuntimeError: reentrant call" in the script, which ended by it.
@@ -31539,8 +31523,13 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " def first():\\n" \
  "  b()\\n" \
  "  tell()\\n" \
+ " def ours(f):\\n" \
+ "  g=f\\n" \
+ "  while g and g.f_code is not " E_D_PDB_HAND_HANDLER ".__code__: g=g.f_back\\n" \
+ "  return g and not (g is f and late and wait)\\n" \
  " def inside(v):\\n" \
  "  def stop(*a):\\n" \
+ "   if ours(a[0]): return\\n" \
  "   here[:]=[p,me()]\\n" \
  "   try: return v(*a)\\n" \
  "   finally:\\n" \
@@ -31555,7 +31544,6 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " def up(f,*a,**k):\\n" \
  "  here[:]=[p,me()]\\n" \
  "  p.left=0\\n" \
- "  if f and f.f_code is " E_D_PDB_HAND_HANDLER ".__code__: late[:]=[1]\\n" \
  "  seen()\\n" \
  "  return u(f,*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \

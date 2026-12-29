@@ -199,6 +199,45 @@ def test_one_pause_stops_a_script_inside_the_call_it_waits_in(tmp_path, name, br
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
+# The keys after a Pause in a call that waits.  The call goes on with each, and the script is in it again.
+WAITS_ON_KEYS = {"into": ("\033[18~",), "over": ("\033[19~",), "into-twice": ("\033[18~", "\033[18~")}
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("name", list(WAITS_ON_KEYS))
+def test_each_pause_of_a_script_stepped_in_the_call_it_waits_in_stops_it(tmp_path, name):
+    """F7 or F8 at a Pause in a call that waits takes the wait up again, and
+    the next Pause stops it there with one press, as the first did."""
+    require("python3")
+    source, line = PY_WAITS["sleep"]
+    with WpeSession(str(tmp_path), source, filename="p.py", wait=2.0) as w:
+        _script_waits(w)
+        for step in (None,) + WAITS_ON_KEYS[name]:
+            if step:
+                w.key(step, delay=0.5)
+                assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the wait again"), _text(w)
+                w._drain(1.0)
+            w.key(CTRL_G, "i", delay=0.5)
+            assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == line,
+                              PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+
+
+# @scenario SC-debug-172
+def test_pause_stops_a_script_that_f7_took_into_a_call_that_waits(tmp_path):
+    """F7 on the line of a sleep goes into nothing of his: the script sleeps,
+    and one Pause stops it there, not an hour later."""
+    require("python3")
+    source, line = PY_WAITS["sleep"]
+    with WpeSession(str(tmp_path), source, filename="p.py", wait=2.0) as w:
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        _step_to(w, F8, (line,))
+        w.key(F7, delay=1.0)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1] and w.mark_line() == line,
+                          PAUSE_STOP_S, what="the stop on the line that waits"), _text(w)
+
+
 def _script_waits(w):
     """Run the script on until it has said its first words and is in the call it waits in."""
     w.key(CTRL_G, "r", delay=1.0)
