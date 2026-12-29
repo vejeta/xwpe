@@ -15380,7 +15380,7 @@ static void e_d_pause_late(void *data)
  */
 static void e_d_pause_watch(void)
 {
- if (e_d_run.ops != &e_d_dap_ops)
+ if (e_deb_type != DEB_DAP)
   return;
  if (e_d_pause_late_timer > 0)
   wpe_timer_del(e_d_pause_late_timer);

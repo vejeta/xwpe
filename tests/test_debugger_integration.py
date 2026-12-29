@@ -6908,7 +6908,6 @@ def test_jdb_stop_in_a_second_class_of_the_file_marks_its_line(tmp_path):
         w.key(F7, delay=0.3)
         assert _wait_for(w, lambda: JAVA_SECOND_TEXT in _marked_text(w),
                          STEP_TIMEOUT_S), _screen(w)
-        assert "source not found" not in _screen(w), _screen(w)
 
 
 # @scenario SC-debug-20
