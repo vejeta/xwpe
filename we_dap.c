@@ -292,6 +292,7 @@ struct e_dap_session {
  int           n_was_at_brk;
  int           brk_news;       /* the stop taken is a breakpoint met beside the focus */
  int           by_continue;    /* the program was last resumed by `continue`, no step */
+ int           step_ended;     /* the stop taken is one the adapter calls a step's end */
  char          went_on_from[DAP_STOP_WORDS_MAX]; /* the description of the stop last resumed from */
  int           lldb;          /* the adapter is lldb-dap (e_dap_set_lldb)   */
  int           locate_seq;    /* the stackTrace a stop is located by        */
@@ -1581,7 +1582,7 @@ static const char *dap_frame_file(struct json_object *fr)
  */
 static int dap_go_past_old_step(e_dap_session *s)
 {
- if (!s->lldb || !s->by_continue || s->pause_pending ||
+ if (!s->lldb || !s->by_continue || s->pause_pending || !s->step_ended ||
      strcmp(s->stop_reason, DAP_REASON_STEP))
   return 0;
  s->run = DAP_RUN_GOING;
@@ -1906,6 +1907,8 @@ static void dap_stop_event(e_dap_session *s, struct json_object *body)
  if (s->run != DAP_RUN_STARTING && s->run != DAP_RUN_GOING)
   return;
  dap_note_stop_reason(s, obj_str(body, "reason"));
+ s->step_ended = !strcmp(s->stop_reason, DAP_REASON_STEP) &&
+                 obj_str(body, "reason") && !strcmp(obj_str(body, "reason"), DAP_REASON_STEP);
  dap_note_entry_stop(s, body);
  dap_note_stop_words(s, body);
  if (s->run == DAP_RUN_STARTING)
