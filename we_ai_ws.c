@@ -4027,14 +4027,46 @@ static const char *ws_row_text(const char *path, const char *text, char *out, si
  * @path: a file as the review names it.
  *
  * What the user gains: a save of his own is not the assistant's change, so a run that changed nothing
- * ends with no review because he saved a file meanwhile.  A later write of the run lists it again.
+ * ends with no review because he saved a file meanwhile.  A later write of the run lists it again; a
+ * command that only sets its bits does not.
  * Return: 1 when it is.
  */
 static int ws_is_user_save(const char *path)
 {
  WpeSeen now;
+ WpeCkText text;
+ size_t size;
  if (!ck_rec || !path || wpe_seen_look_name(path, 0, &now) != 0) return 0;
- return wpe_ckrec_user_saved_is(ck_rec, path, &now);
+ if (wpe_ckrec_user_saved_is(ck_rec, path, &now)) return 1;
+ if (!wpe_ckrec_user_saved_asks_text(ck_rec, path, &now)) return 0;
+ ws_door_text(path, &text, &size);
+ return wpe_ckrec_user_saved_still(ck_rec, path, &now, &text);
+}
+
+/** The Save under way writes over a file that is not as the checkpoint holds it. */
+static int ws_save_is_over_a_change;
+
+/**
+ * wpe_ai_user_saving - The user's own Save is about to write @path: see what it writes over.
+ *
+ * What the user gets: a file the assistant had changed and he then saves is still in the review, as saved by
+ * him.  A save of a file that nobody wrote since the run began, or that is as his own last save left it, is
+ * only his.
+ */
+void wpe_ai_user_saving(const char *path)
+{
+ WpeSeen now, then;
+ WpeCkWhy why;
+ WpeCkThen held;
+
+ ws_save_is_over_a_change = 0;
+ if (!ck_rec || !ck_mode || !path) return;
+ if (wpe_seen_look_name(path, 0, &now) == 0 && wpe_seen_known(&now)) {
+  ws_save_is_over_a_change = !ws_is_user_save(path) && wpe_ckrec_written_in_run(ck_rec, &now);
+  return;
+ }
+ held = wpe_ckrec_then_of(ck_rec, path, NULL, &then, &why);      /* gone: was it there at the checkpoint? */
+ ws_save_is_over_a_change = held == WPE_CK_THEN_HELD || held == WPE_CK_THEN_LISTED;
 }
 
 /**
@@ -4043,7 +4075,7 @@ static int ws_is_user_save(const char *path)
  */
 void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
 {
- WpeSeen after;
+ WpeSeen after, then;
  WpeCkText now;
  size_t size;
  (void)f;
@@ -4051,11 +4083,15 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  if (o && o->bak_path[0]) ws_rest_refresh(o->bak_path);
  if (!ck_rec || !ck_mode || !o || !o->path[0] || wpe_seen_look_name(o->path, 0, &after) != 0) return;
  wpe_ckrec_user_saved(ck_rec, o->path, &after);
+ if (ws_save_is_over_a_change) wpe_ckrec_saved_over(ck_rec, o->path);
+ ws_save_is_over_a_change = 0;
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
+ ws_door_text(o->path, &now, &size);
+ if (wpe_seen_look_name(o->path, 0, &then) == 0 && wpe_ckrec_user_saved_is(ck_rec, o->path, &then))
+  wpe_ckrec_user_saved_text(ck_rec, o->path, now.hex);      /* nobody wrote between the save and the reading */
  if (!ws_open_stands) return;
  wpe_paint_test_hold("open-saved");     /* a test ends the editor between the save and its line */
  ws_open_say_path(o->path, WS_OPEN_LATER);
- ws_door_text(o->path, &now, &size);
  ws_open_say_text(WPE_OPENRUN_SAVED, o->path, now.hex);
 }
 
@@ -4067,7 +4103,8 @@ static int ws_is_owed(const char *path);
 /** ws_kind_says_all - Is one row of this kind all there is to say of a file, without its hunks? */
 static int ws_kind_says_all(WpeCkVerdictKind kind)
 {
- return kind == WPE_CK_CHANGED_SINCE || kind == WPE_CK_DOUBT || kind == WPE_CK_MISSING;
+ return kind == WPE_CK_CHANGED_SINCE || kind == WPE_CK_DOUBT || kind == WPE_CK_MISSING ||
+        kind == WPE_CK_SAVED_BY_YOU;
 }
 
 /**
@@ -4084,15 +4121,17 @@ static void ws_add_change(ws_change **c, int *n, int *cap, const char *path,
  char *np = ws_strdup(path);
  char row[WPE_PATH_SIZE * 2 + 80];
  int i, same_file, gone = 0, bits = kind == WPE_CK_BITS || kind == WPE_CK_BITS_DOUBT;      /* judged already: what he wrote into the file says nothing of them */
- if (ws_is_run_backup(path) || (!bits && ws_is_user_save(path) && !ws_is_owed(path))) { free(np); return; }      /* a save that changed nothing leaves it half */
+ int his = !bits && ws_is_user_save(path) && !ws_is_owed(path);      /* a save that changed nothing leaves it half */
+ int over = his && wpe_ckrec_saved_over_is(ck_rec, path);
+ if (ws_is_run_backup(path) || (his && !over)) { free(np); return; }
  same_file = *n > 0 && (*c)[*n - 1].path && strcmp((*c)[*n - 1].path, path) == 0;      /* the next hunk of it: judged already */
  if (!bits && same_file && ws_kind_says_all((*c)[*n - 1].kind)) { free(np); return; }
  if (!bits && !same_file) {      /* one row, and no hunk of it is the run's to take back */
-  int since = ws_is_written_since(path);
+  int since = !over && ws_is_written_since(path);
 
-  if (since || ws_row_is_left_to_him(path, kind, &gone)) {
-   WpeCkVerdict v = wpe_ckrec_verdict_kept(since ? WPE_CK_CHANGED_SINCE : gone ? WPE_CK_MISSING : WPE_CK_DOUBT,
-                                           path, WPE_CK_NO_IMAGE);
+  if (over || since || ws_row_is_left_to_him(path, kind, &gone)) {
+   WpeCkVerdict v = wpe_ckrec_verdict_kept(over ? WPE_CK_SAVED_BY_YOU : since ? WPE_CK_CHANGED_SINCE :
+                                           gone ? WPE_CK_MISSING : WPE_CK_DOUBT, path, WPE_CK_NO_IMAGE);
 
    ws_keep_sentence(&v);
    kind = v.kind;
@@ -11181,13 +11220,13 @@ static const char *ws_still_closed(void)
  * finds nothing of the run (ws_remains_look), nothing failed, nothing was kept and
  * nothing was left unseen; the pane holds each file's name and the reason.
  */
-static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen)
+static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen, int saved)
 {
  char line[WPE_CK_SENTENCE_MAX];
  const char *closed = unseen > 0 ? ws_still_closed() : NULL;
 
  if (ck_back_way) unseen = ws_remains_unseen;
- if (failed == 0 && kept == 0) {
+ if (failed == 0 && kept == 0 && saved == 0) {
   ws_remains_look();
   kept = ws_remains_name(f);
   if (ws_remains_unseen > unseen) unseen = ws_remains_unseen;
@@ -11197,7 +11236,7 @@ static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen)
   unseen++;
  }
  if (closed) wpe_ckrec_last_line_closed(line, sizeof line, ws_path_under_root(closed, ck_dir), failed);
- else wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen);
+ else wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen, saved);
  wpe_ai_message(line, f);
 }
 
@@ -19471,6 +19510,7 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
  WpeAiWaitScope scope;
  char **bad = NULL, **kept = NULL, **seen = NULL;
  int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i, pass, ahead = 0, met = ws_shown.met;
+ int saved = 0;              /* of the kept: the files he saved himself */
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  /* Three sweeps: what the run made goes first (a file or a link it put where a folder was), so a
@@ -19494,8 +19534,10 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
    break;
   }
   if (!ws_list_has(seen, ns, c[i].path)) ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
-  if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path))
+  if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path)) {
    ws_list_push(&kept, &nk, &kc, ws_strdup(c[i].path));
+   if (c[i].kind == WPE_CK_SAVED_BY_YOU) saved++;
+  }
   else if (rc != 0 && rc != WS_REVERT_KEPT && !ws_list_has(bad, nb, c[i].path))
    ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
  }
@@ -19507,7 +19549,7 @@ static int ws_revert_rows(FENSTER *f, ws_change *c, int n, int unseen, int *not_
  ws_revert_bad = nb;
  if (left > 0) ws_say_not_reverted(f, left);
  if (ck_back_way == WS_BACK_REVERTED) ws_back_say_done(f, ns - nb - nk, ck_kept.n - (ns - nb - nk));
- else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk + met, unseen);     /* never "ALL changes reverted" over files a stop left */
+ else if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk + met - saved, unseen, saved);     /* never "ALL changes reverted" over files a stop left */
  ws_heap_say(f);
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
@@ -19586,7 +19628,7 @@ static int ws_read_kept_file_key(FENSTER *f)
 static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int *never_asked, int *later)
 {
  char **seen = NULL, line[1400];
- int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i, named, bits;
+ int ns = 0, sc = 0, bad = 0, nk = 0, left = 0, kept = 0, i, named, bits, saved = 0;
  ws_remains_forget();                        /* what an earlier answer could not put back is a row again */
  for (i = 0; i < n; i++) {
   WpeAsk ask = WPE_ASK("review-file");
@@ -19597,7 +19639,8 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
   if (wpe_ckrec_kind_is_kept(c[i].kind) && !wpe_ckrec_kind_asks(c[i].kind)) {
    wpe_ckrec_kept_question(line, sizeof line, c[i].kind, ws_path_under_root(c[i].path, ck_dir));
    wpe_ai_message(line, f);
-   nk++;
+   if (c[i].kind == WPE_CK_SAVED_BY_YOU) saved++;
+   else nk++;
    named = ws_read_kept_file_key(f);
    if (named == WPE_ESC || named == WPE_AI_KEY_ELSEWHERE) { left = ws_files_left(c, n, i, seen, ns); break; }
    ws_answered_add(c[i].path);
@@ -19634,7 +19677,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  }
  wpe_ai_free_list(seen, ns);
  if (left) ws_say_kept_unseen(f, left);
- if (bad > 0 || nk > 0) ws_say_last_line(f, bad, nk, unseen);
+ if (bad > 0 || nk > 0 || saved > 0) ws_say_last_line(f, bad, nk, unseen, saved);
  ws_heap_say(f);
  wpe_ai_message("[AI] file-by-file review done", f);
  wpe_ai_trace("changeset file-by-file failed=%d", bad);

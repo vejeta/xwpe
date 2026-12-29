@@ -105,6 +105,11 @@ int  wpe_journal_kind(const char *kind, WpeJournalReplay replay);
    of a write that was cut by a dead editor is removed. */
 void wpe_journal_replay_all(const char *folder, WpeJournalSay say, void *data);
 
+/* Show @see every record of @kind in @folder whose editor is running, this one's too: @text is its own copy,
+   which it may cut.  Nothing is changed and nothing is said; a record that cannot be read is passed over. */
+typedef void (*WpeJournalSee)(const char *path, char *text, void *data);
+void wpe_journal_running_each(const char *folder, const char *kind, WpeJournalSee see, void *data);
+
 /* A record may have a side folder, "<record>.d", for bytes that do not fit a line (the old bytes of
    a file an apply is about to overwrite).  The walk never reads it as a record: the record beside it
    decides, and one whose record is gone and whose writer is not running is removed.

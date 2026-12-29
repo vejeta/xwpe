@@ -751,7 +751,43 @@ static int journal_entry_is_dead_leftover(const char *name)
      && !wpe_child_process_exists(pid);
 }
 
-/** wpe_journal_replay_all - See we_journal.h. */
+/** journal_show_running - Show @see the record at @path when it is of @kind and its editor is running. */
+static void journal_show_running(const char *path, const char *want, WpeJournalSee see, void *data)
+{
+ char kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *text;
+ unsigned long version;
+ unsigned long long pid;
+ WpeProcidStart start;
+ const char *why;
+ size_t len;
+
+ if (wpe_journal_read(path, &text, &len, &why) != 0)
+  return;
+ if (wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
+     strcmp(kind, want) == 0 && wpe_journal_owner_alive(pid, &start, boot))
+  see(path, text, data);
+ free(text);
+}
+
+/** wpe_journal_running_each - See we_journal.h. */
+void wpe_journal_running_each(const char *folder, const char *kind, WpeJournalSee see, void *data)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(JOURNAL_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ char path[WPE_PATH_SIZE];
+ long long pid;
+ DIR *d = wpe_read_folder(folder, &ask, &o);
+
+ while (d && (e = readdir(d)) != NULL)
+  if (journal_name_pid(e->d_name, &pid) && !wpe_write_record_is_leftover(e->d_name) &&
+      wpe_path_join(path, sizeof path, folder, e->d_name) == 0)
+   journal_show_running(path, kind, see, data);
+ if (d)
+  closedir(d);
+}
+
+/** wpe_journal_replay_all- See we_journal.h. */
 void wpe_journal_replay_all(const char *folder, WpeJournalSay say, void *data)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER(JOURNAL_READ_WHAT);

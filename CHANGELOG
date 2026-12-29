@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A file the assistant changed and you then saved yourself was missing from the
+  review, and r said that all changes were reverted.  It is now listed as saved
+  by you, r leaves it, and the last line says how many you saved.
 * On FreeBSD, Pause close behind a step in a C program could bring a box about
   signal SIGTRAP and leave the bar where it was.  You are paused on your line.
 * A second Pause in a C program could stay without effect: when F8 after the
@@ -122,6 +125,38 @@ Bugs fixed in 1.6.x:
 * pdb: after you saved the file during a debug session, the next breakpoint you
   set stayed hollow, though pdb had taken it (Python 3.13).  Its warning that
   the file was edited goes to Messages and is no longer read as a refusal.
+* Your own assistant command (AIHostCommand) did not find git in a linked
+  worktree or submodule whose repository lies elsewhere in your home.  It can
+  read it now (status, log, diff, show).  The repository is read-only to it:
+  commit in your own terminal.
+* Logins kept inside an asdf, mise or nodenv install (Rust's credentials.toml,
+  Node's etc/npmrc) are hidden from a sandboxed command.
+* A tool behind an asdf, mise, Volta, Bun, nodenv or pnpm folder in your home
+  was not found by that command.
+* ~/.config/git/credentials, the passwords git stores, is hidden like
+  ~/.git-credentials, also when you list your home.
+* A session of a hosted engine or of a command of your own could leave hooks
+  and settings in your workspace's repository, or one in AIHostWrite, for your
+  next git to run.  Those names are now read-only for it from its start, so for
+  now its own git config, remote add, worktree add and submodule add fail there
+  too.  What you do with your own git meanwhile stays.  A commondir that appears
+  in a repository is set aside and said, and a new repository that could run a
+  program is named.  A name your own git writes anew during the session (git
+  config does) is held no longer; each setting or hook added or changed there is
+  then named, by you or by the command, three times at most.  A repository led
+  elsewhere in a way the editor cannot read is named as not read, and a folder
+  it cannot list is said.
+* In a git project of many folders the editor took no key for up to a second at
+  a time, for some six seconds, at the end of each turn of a hosted session.
+* A login in pip.conf of a mise, asdf, uv or pyenv virtualenv Python, in
+  Volta's npm, pnpm's global folder or SDKMAN's Maven settings.xml is hidden
+  from sandboxed commands.
+* A sandboxed command could open another repository of yours through a .git
+  file or commondir planted inside the workspace.
+* Logins inside Volta, nvm, pnpm and pyenv installs are hidden from sandboxed
+  commands.  mise's config.toml is shown to them when it names only versions.
+* In a repository outside the workspace, an interrupt sent to a sandboxed
+  command's git reaches it, and its descriptors are its own.
 * An editor that is killed outright (kill -9, the out-of-memory killer, a
   crash) no longer leaves the assistant's engine or a command's background
   jobs running: an engine behind a shell kept writing.  A small process stays

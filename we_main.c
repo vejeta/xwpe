@@ -519,6 +519,7 @@ static void main_assistant_begins(void)
 {
  wpe_ai_config_init();  /* bake defaults + apply XWPE_AI_* env over the config */
  wpe_write_set_user_saved_hook(wpe_ai_user_saved);   /* the review knows a Save of the user's own */
+ wpe_write_set_user_saving_hook(wpe_ai_user_saving); /* and what it writes over */
  wpe_ai_endwork_register();
 }
 #endif
