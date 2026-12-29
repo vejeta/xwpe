@@ -5658,6 +5658,8 @@ int e_d_quit(FENSTER *f)
  return(0);
 }
 
+static void e_d_brk_name_gone_files(ECNT *cn);
+
 /**
  * e_d_session_start_begin - A debugging session is about to start: the end
  * of the last one is drawn first, and nothing of the last session can be
@@ -7701,6 +7703,39 @@ static int e_d_brk_start_entry(void)
   if (e_d_brk_is_start_entry(i))
    return(i);
  return(-1);
+}
+
+/* What Messages says of a breakpoint no debugger can set. */
+#define E_D_BRK_FILE_GONE_FMT "Breakpoint not set: %s:%d, the file is not there"
+
+static const char *e_d_path_below_program(const char *file);
+
+/**
+ * e_d_brk_name_gone_files - Name in Messages every breakpoint of the user's
+ * whose file is not there any more, so a run that does not stop on it is no
+ * riddle.  A name without a folder (an older project's) is left to the
+ * debugger, which looks for it by that name.
+ * @cn: the editor.
+ */
+static void e_d_brk_name_gone_files(ECNT *cn)
+{
+ char line[WPE_PATH_SIZE + sizeof E_D_BRK_FILE_GONE_FMT];
+ const char *name;
+ int i;
+
+ if (cn->mxedt < 1)
+  return;
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_brk_is_start_entry(i) || !strchr(e_d_sbrpts[i], DIRC) ||
+      access(e_d_sbrpts[i], F_OK) == 0)
+   continue;
+  name = e_d_path_below_program(e_d_sbrpts[i]);
+  if (name == NULL)
+   name = e_d_brk_project_name(e_d_sbrpts[i]);
+  snprintf(line, sizeof line, E_D_BRK_FILE_GONE_FMT, name, e_d_lbrpts[i]);
+  e_d_p_message(line, cn->f[cn->mxedt], 0);
+ }
 }
 
 /**
@@ -13819,6 +13854,7 @@ static int e_d_dap_start(FENSTER *f)
  }
  if (wpe_path_copy(e_d_file, sizeof e_d_file, f->datnam))
   e_d_file[0] = '\0';
+ e_d_brk_name_gone_files(f->ed);
  /* Install breakpoints the user toggled before Run.  e_make_breakpoint already
     recorded them as (file, line) in the e_d_*brpts arrays; translate each to a
     full path the adapter can resolve. */
@@ -17062,6 +17098,7 @@ int e_start_debug(FENSTER *f)
  }
  jdb_trace("e_start_debug: debugger launched OK, e_d_swtch=%d\n", e_d_swtch);
  e_d_p_message(e_d_msg[ERR_STARTDEBUG], f, 1);
+ e_d_brk_name_gone_files(cn);
  WpeMouseChangeShape(WpeDebuggingShape);
  if (cn->mxedt > 1)
   e_switch_window(cn->edt[cn->mxedt - 1], cn->f[cn->mxedt]);
@@ -17240,11 +17277,12 @@ static int e_d_jdb_try_source(const char *dir, const char *rel,
  * e_d_jdb_find_source - Where the source of the class a jdb stop names is.
  * @cn: the editor; @cls: the class with its package; @out, @n: the path.
  *
- * An open window showing the file wins; otherwise the file is looked for
- * below the session's source roots, the directory of the Java file being
- * debugged and the current directory, first in its package's directories
- * (com/x/P.java), then directly.  javac finds a package's sources the same
- * way, so a class it compiled is found here too.
+ * The file is looked for below the session's source roots, the directory of
+ * the Java file being debugged and the current directory: first in its
+ * package's directories (com/x/P.java), so that of two files of one name the
+ * class's own is shown; then an open window of that name wins, then the file
+ * directly there.  javac finds a package's sources the same way, so a class
+ * it compiled is found here too.
  * Return: 1 when the source was found, else 0.
  */
 static int e_d_jdb_find_source(ECNT *cn, const char *cls, char *out, size_t n)
@@ -17257,13 +17295,14 @@ static int e_d_jdb_find_source(ECNT *cn, const char *cls, char *out, size_t n)
  if (strchr(cls, DIRC) || strstr(cls, ".."))
   return(0);
  e_d_jdb_class_file(cls, name, sizeof name);
- if (e_d_window_path_of(cn, name, out, n))
-  return(1);
- packaged = (e_d_jdb_package_file(cls, rel, sizeof rel) == WPE_FMT_OK);
+ packaged = strchr(cls, '.') != NULL &&
+            e_d_jdb_package_file(cls, rel, sizeof rel) == WPE_FMT_OK;
  e_d_jdb_session_dir(cn, dir, sizeof dir);
  if (packaged && dir[0] && e_d_jdb_try_source(dir, rel, out, n))
   return(1);
  if (packaged && e_d_jdb_try_source("", rel, out, n))
+  return(1);
+ if (e_d_window_path_of(cn, name, out, n))
   return(1);
  if (dir[0] && e_d_jdb_try_source(dir, name, out, n))
   return(1);
@@ -21919,14 +21958,102 @@ static int e_d_user_brk_on(const char *file, int line)
  return(0);
 }
 
+/* The word a Java file names its package with. */
+#define E_D_JAVA_PACKAGE_WORD "package"
+
+/**
+ * e_d_java_next - The next byte of a Java source that is not in a comment;
+ * a whole comment reads as one blank.
+ */
+static int e_d_java_next(FILE *fp)
+{
+ int c = getc(fp), next, last = 0;
+
+ if (c != '/')
+  return(c);
+ next = getc(fp);
+ if (next == '/')
+ {
+  while ((c = getc(fp)) != EOF && c != '\n')
+   ;
+  return(' ');
+ }
+ if (next != '*')
+ {
+  ungetc(next, fp);
+  return(c);
+ }
+ while ((c = getc(fp)) != EOF && !(last == '*' && c == '/'))
+  last = c;
+ return(' ');
+}
+
+/**
+ * e_d_java_name_byte - May @c be part of a package's name?
+ */
+static int e_d_java_name_byte(int c)
+{
+ return(c >= 0x80 || isalnum(c) || c == '_' || c == '$' || c == '.');
+}
+
+/**
+ * e_d_java_word - Read one name from @fp, past blanks and comments.
+ * @out, @n: receives it, cut to what fits.
+ * Return: the byte that ended it, still to be read.
+ */
+static int e_d_java_word(FILE *fp, char *out, size_t n)
+{
+ size_t len = 0;
+ int c = e_d_java_next(fp);
+
+ while (c != EOF && isspace(c))
+  c = e_d_java_next(fp);
+ while (c != EOF && e_d_java_name_byte(c))
+ {
+  if (len + 1 < n)
+   out[len++] = (char)c;
+  c = e_d_java_next(fp);
+ }
+ out[len] = '\0';
+ while (c != EOF && isspace(c))
+  c = e_d_java_next(fp);
+ if (c != EOF)
+  ungetc(c, fp);
+ return(c);
+}
+
+/**
+ * e_d_java_package - The package the Java file @file says it is in.
+ * @out, @n: receives it, "" for none or for a file that cannot be read.
+ */
+static void e_d_java_package(const char *file, char *out, size_t n)
+{
+ char word[sizeof E_D_JAVA_PACKAGE_WORD + 1];
+ FILE *fp = fopen(file, "r");
+
+ out[0] = '\0';
+ if (fp == NULL)
+  return;
+ e_d_java_word(fp, word, sizeof word);
+ if (!strcmp(word, E_D_JAVA_PACKAGE_WORD) && e_d_java_word(fp, out, n) != ';')
+  out[0] = '\0';
+ fclose(fp);
+}
+
 /**
  * e_d_brk_jdb_class - The class jdb names a breakpoint by: the file name
- * without ".java".
+ * without ".java", after the package the file says it is in, so a breakpoint
+ * in a package of the user's is hit.
  * @file: the breakpoint's file name; @out: where to put it; @size: its size.
  */
 static void e_d_brk_jdb_class(const char *file, char *out, size_t size)
 {
- wpe_progname_stem(out, size, file);
+ char pkg[WPE_PATH_SIZE], stem[WPE_PATH_SIZE];
+
+ wpe_progname_stem(stem, sizeof stem, file);
+ e_d_java_package(file, pkg, sizeof pkg);
+ if (!pkg[0] || wpe_fmt_whole(out, size, "%s.%s", pkg, stem) != WPE_FMT_OK)
+  snprintf(out, size, "%s", stem);
 }
 
 /* What e_d_brk_line_cmd says of the command it was asked for. */

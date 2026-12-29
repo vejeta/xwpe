@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Java under jdb: a breakpoint in a class of a package of yours was never hit,
+  and of two files of one name the other could be shown at a stop.  It stops in
+  your class now.  Rows: tests/test_brk_closed_window.py.
+* A breakpoint whose file has been removed was passed over in silence by most
+  debuggers.  Messages names it at the start now, with its line.
 * With git settings exported in your shell (GIT_CONFIG_COUNT, or those of git -c)
   the review's commit and the assistant's git work now use the name and address
   your own git would use; before, they could commit as somebody else without a
