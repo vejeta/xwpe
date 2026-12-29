@@ -19,6 +19,7 @@ import os
 import signal
 
 import terminfo
+from crash_rows import CRASH_LINES
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
@@ -126,7 +127,8 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
     """XWPE_TEST_CRASH=1 raises SIGSEGV at the first wait for a key: the
     handler writes the modes off, in the order the exit writes them, and then
     the pointer and the terminal's own strings that leave the alternate
-    screen: the release string is the last thing written."""
+    screen.  Behind the release string comes the one line about the crash, as
+    text on the shell's own screen, and no control sequence."""
     database = terminfo.private_database(tmp_path)
     env = dict(terminfo.environment(database), XWPE_TEST_CRASH="1")
     with WpeSession(str(tmp_path), SEED, env_extra=env,
@@ -135,8 +137,14 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
         raw = bytes(w.raw)
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
-    assert raw.endswith(release_string(database)), \
-        "the release string is not the last thing written:\n%r" % raw[-160:]
+    before, released, said = raw.rpartition(release_string(database))
+    assert released and CRASH_OFF in before, \
+        "the release string does not follow the modes:\n%r" % raw[-260:]
+    line = said.decode().replace("\r\n", "\n")
+    assert any(line.startswith(one.split("%s")[0]) for one in CRASH_LINES), \
+        "not the line about the crash:\n%r" % said
+    assert line.count("\n") == 1 and line.endswith("\n") and line[:-1].isprintable(), \
+        "more than one line of text behind the release string:\n%r" % said
 
 
 def test_a_stop_and_a_continue_give_the_modes_back_and_take_them_again(tmp_path):
