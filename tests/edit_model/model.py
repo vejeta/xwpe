@@ -1519,7 +1519,7 @@ def _writes_block_ends(st, name):
         if name == "replace_all" or (name in HELP_MARK_STEPS and st.mb == st.me):
             return False
         return name not in ("block_goto_begin", "block_goto_end", "edit_copy", "option_set", "help_end",
-                            "marker_set", "marker_goto")
+                            "help_strip", "marker_set", "marker_goto")
     if name in lines.LINE_ACTIONS:
         return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None
@@ -3610,7 +3610,10 @@ def _markers_behind_text_put_in_go_back(st, step, live_rows, live_pt):
 def _replay_leaves_markers(step):
     """Does the Undo or Redo of @step leave a marker standing where text comes back?  It does for a character
     record and for Delete Line: a marker set at the start of the deleted line is still at the start of that line
-    when Ctrl-U gives it back, and does not move down behind it.  Other line records move it behind the rows."""
+    when Ctrl-U gives it back, and does not move down behind it.  Other line records move it behind the rows, and so
+    does Duplicate Line, whose copy pushes the line below it down."""
+    if step.action.name in ("duplicate_line", "duplicate_line_up"):
+        return False
     return not step.line_record or step.action.name == "delete_line"
 
 

@@ -35,7 +35,8 @@ ACTIONS = {
     "Move block right": "block_indent", "Move block left": "block_unindent",
     "Set marker": "marker_set", "Go to marker": "marker_goto",
     "Help button": "help_button", "Help highlight": "help_highlight", "Help header": "help_header",
-    "Help page end": "help_end",
+    "Help page end": "help_end", "Delete help marks": "help_strip",
+    "Top of window": "window_top", "Bottom of window": "window_bottom",
     "Toggle comment": "comment_toggle", "Comment lines": "comment_add", "Uncomment lines": "comment_remove",
     "Move line up": "move_line_up", "Move line down": "move_line_down",
     "Duplicate line": "duplicate_line", "Duplicate line up": "duplicate_line_up", "Unindent": "unindent",
@@ -50,10 +51,9 @@ _MOVES = "only moves or marks, and the model does not know it yet (EDIT-KEYS-NO-
 _ELSEWHERE = "opens a box or another window and leaves the text alone"
 NOT_WALKED = {
     "Change case": _CHANGES, "Beautify block": _CHANGES, "Beautify": _CHANGES, "Read block": _CHANGES,
-    "Delete help marks": _CHANGES,
-    "Replace": "the walk presses Change All from the menu; one hit after the other with its question is not modelled "
+    "Replace":"the walk presses Change All from the menu; one hit after the other with its question is not modelled "
                "(EDIT-KEYS-NO-WALK-PRESSES)",
-    "Top of window": _MOVES, "Bottom of window": _MOVES, "Go to line": _MOVES, "Find": _MOVES, "Search again": _MOVES,
+    "Go to line": _MOVES,"Find": _MOVES, "Search again": _MOVES,
     "Find previous": _MOVES, "Matching bracket": _MOVES, "Select word": _MOVES,
     "Show buffer": _ELSEWHERE, "Write block": _ELSEWHERE, "Save as": _ELSEWHERE, "Grep": _ELSEWHERE, "New": _ELSEWHERE,
     "Close all windows": _ELSEWHERE, "Hover": _ELSEWHERE, "Show definition": _ELSEWHERE,
@@ -110,8 +110,6 @@ def table(style):
 def action_of(context, key, command):
     """The walk's action behind a key of the table, or None."""
     action = ACTIONS.get(command)
-    if command in ("Top of window", "Bottom of window") and "Shift" in key:
-        action = "window_" + command.split()[0].lower()         # drawn with Shift alone
     if action is not None and context == "Cursor keys" and re.match(r"(Ctrl-)?Shift-(?=[A-Z][a-z])", key):
         action = "shift_" + action
     return action

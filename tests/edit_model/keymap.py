@@ -30,7 +30,7 @@ ALT_F2 = "\033[1;3Q"
 UNAVAILABLE = {
     STYLE_MODERN: frozenset((
         "window_top", "window_bottom", "shift_window_top", "shift_window_bottom",
-        "marker_goto", "help_button", "help_highlight", "help_header", "help_end",
+        "marker_goto", "help_button", "help_highlight", "help_header", "help_end", "help_strip",
         # The primary keys are Borland's: in the Modern style Ctrl-PgUp and
         # Ctrl-PgDn bring the other window to the front (docs/chapters/
         # editor.texi), and Ctrl-Home and Ctrl-End are already the keys of
@@ -132,7 +132,7 @@ _BLOCKS = {
     "block_copy": [CK, "c"], "block_move": [CK, "v"], "block_delete": [CK, "y"],
     "block_indent": [CK, "i"], "block_unindent": [CK, "u"],
     "help_button": [CO, "u"], "help_highlight": [CO, "m"], "help_header": [CO, "h"],
-    "help_end": [CO, "e"],
+    "help_end": [CO, "e"], "help_strip": [CO, "l"],
     "edit_copy": [ctrl("c")], "edit_cut": [ctrl("x")], "edit_paste": [ctrl("v")],
 }
 _OLD.update(_BLOCKS)
