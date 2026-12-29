@@ -262,7 +262,8 @@ RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
-RETURNING_WAITS = ("end_paste_until", "holds_within", "wait_command", "wait_pane_words", "wait_question_keys",
+RETURNING_WAITS = ("end_paste_until", "holds_within", "wait_command", "wait_file_question", "wait_pane_words",
+                   "wait_question_keys",
                    "wait_screen", "wait_trace", "wait_until")
 # The private methods of WpeSession that read the editor's terminal: the
 # session's own turn of a wait.  A loop of a row's own that calls one of them
