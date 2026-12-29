@@ -3153,6 +3153,8 @@ class Owner:
         folders; the editors' TMPDIRs were judged before) in one step.  The
         owner forgets the folders first, so a removal that fails leaves no
         record of a folder that may be half gone."""
+        if self._farm is not None:
+            self._farm.close()
         self._farm = None
         self._tool_home = None
         self._runtime_dirs = []

@@ -10,6 +10,7 @@ import os
 import pwd
 import shlex
 import sys
+import threading
 
 import pytest
 
@@ -896,3 +897,167 @@ def test_the_denied_names_are_no_links(machine):
     names = os.listdir(folder)
     assert FAKE_ENGINE in names
     assert [n for n in names if os.path.islink(os.path.join(folder, n))] == []
+
+
+# ---- one deny folder for the processes of one user ---------------------------------------------
+
+@pytest.fixture
+def farms(tmp_path, monkeypatch):
+    """A maker of farms over one fake machine; the shared folder lies in this row's own temporary folder."""
+    parent = tmp_path / "shared"
+    parent.mkdir()
+    monkeypatch.setattr(harness_tmp, "BULK_PARENT", str(parent))
+    bin_folder = tmp_path / "machine"
+    bin_folder.mkdir()
+    _write_script(str(bin_folder / FAKE_ENGINE), ": > %s\n" % (tmp_path / "ran"))
+    made = []
+
+    def make(*more):
+        for name in more:
+            _write_script(str(bin_folder / name), "exit 0\n")
+        root = tmp_path / ("farm%d" % len(made))
+        root.mkdir()
+        made.append(engine_guard.ToolFarm(str(root), engine_guard.MachineTools.from_path(str(bin_folder))))
+        made[-1].deny_folder()
+        return made[-1]
+
+    make.parent = parent
+    yield make
+    for farm in made:
+        farm.close()
+
+
+def _shared_folders(parent):
+    return sorted(n for n in os.listdir(str(parent)) if not n.endswith(harness_tmp.LOCK_SUFFIX))
+
+
+def _denied(path):
+    """Run the program at @path as a row would reach it; its exit code."""
+    # run from beside the stub: a working folder that holds the farm is refused
+    return gui_owner.run_tool([str(path)], RUN_S, cwd=os.path.dirname(os.path.dirname(str(path)))).returncode
+
+
+# @scenario SC-test-real-tools-29
+def test_two_farms_share_one_deny_folder_and_keep_their_own_logs(farms, tmp_path):
+    one, two = farms(), farms()
+    assert os.path.realpath(one.deny_folder()) == os.path.realpath(two.deny_folder())
+    assert len(_shared_folders(farms.parent)) == 1
+    assert _denied(os.path.join(one.deny_folder(), FAKE_ENGINE)) == engine_guard.STUB_EXIT_CODE
+    assert [line for line in one.read(0)[0] if line.startswith(FAKE_ENGINE)] and two.read(0)[0] == []
+    assert not (tmp_path / "ran").exists()
+
+
+# @scenario SC-test-real-tools-30
+def test_a_stub_run_by_the_shared_folders_own_path_is_told_to_every_holder_once(farms):
+    one, two = farms(), farms()
+    assert _denied(os.path.join(os.path.realpath(one.deny_folder()), FAKE_ENGINE)) == engine_guard.STUB_EXIT_CODE
+    for farm in (one, two):
+        with pytest.raises(engine_guard.StrayDeny, match=FAKE_ENGINE):
+            farm.size()
+        assert farm.size() == 0
+
+
+# @scenario SC-test-real-tools-31
+def test_the_last_holder_removes_the_shared_folder_and_no_earlier_one(farms):
+    one, two = farms(), farms()
+    one.close()
+    assert _denied(os.path.join(two.deny_folder(), FAKE_ENGINE)) == engine_guard.STUB_EXIT_CODE
+    assert len(_shared_folders(farms.parent)) == 1
+    two.close()
+    assert os.listdir(str(farms.parent)) == []
+
+
+def _left_by_a_killed_session(farms):
+    """A farm whose holder ends without giving the folder up, as a killed one does; the folder."""
+    farm = farms()
+    path = farm._shared.path
+    os.close(farm._shared._handle)
+    farm._shared._handle = farm._shared = None
+    return path
+
+
+# @scenario SC-test-real-tools-32
+def test_a_changed_list_makes_a_new_folder_and_an_unused_old_one_goes(farms):
+    old = _left_by_a_killed_session(farms)
+    new = farms("onemore")
+    assert os.path.exists(os.path.join(new.deny_folder(), "onemore"))
+    assert _shared_folders(farms.parent) == [os.path.basename(new._shared.path)]
+    assert new._shared.path != old
+
+
+def _break_name(path):
+    os.chmod(os.path.join(path, "bin"), 0o700)
+    os.unlink(os.path.join(path, "bin", FAKE_ENGINE))
+
+
+def _break_stub(path):
+    os.chmod(os.path.join(path, "deny-stub"), 0o700)
+    with open(os.path.join(path, "deny-stub"), "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\nexit 0\n")
+
+
+def _break_mode(path):
+    os.chmod(path, 0o770)
+
+
+# @scenario SC-test-real-tools-33
+@pytest.mark.parametrize("damage", [_break_name, _break_stub], ids=["a-name-gone", "another-stub"])
+def test_a_damaged_shared_folder_nobody_holds_is_made_again(farms, damage):
+    path = _left_by_a_killed_session(farms)
+    damage(path)
+    farm = farms()
+    assert farm._shared.path == path
+    assert _denied(os.path.join(farm.deny_folder(), FAKE_ENGINE)) == engine_guard.STUB_EXIT_CODE
+
+
+# @scenario SC-test-real-tools-34
+@pytest.mark.parametrize("damage", [_break_name, _break_stub, _break_mode],
+                         ids=["a-name-gone", "another-stub", "group-writes"])
+def test_a_shared_folder_that_cannot_be_trusted_and_is_in_use_is_left_alone(farms, damage):
+    one = farms()
+    damage(one._shared.path)
+    two = farms()
+    assert two._shared is None
+    assert _denied(os.path.join(two.deny_folder(), FAKE_ENGINE)) == engine_guard.STUB_EXIT_CODE
+    assert two.read(0)[0]
+
+
+# @scenario SC-test-real-tools-35
+def test_a_link_at_the_shared_folders_name_is_not_followed(farms, tmp_path):
+    path = _left_by_a_killed_session(farms)
+    elsewhere = tmp_path / "elsewhere"
+    os.rename(path, str(elsewhere))
+    os.symlink(str(elsewhere), path)
+    farm = farms()
+    assert farm._shared is None and os.path.islink(path)
+    assert os.path.realpath(farm.deny_folder()).startswith(str(tmp_path / "farm1"))
+
+
+# @scenario SC-test-real-tools-36
+def test_holders_that_start_at_once_all_see_a_whole_folder(farms, tmp_path):
+    """Each holder has its own open lock file, which the kernel keeps apart as it does for two processes."""
+    for i in range(400):
+        _write_script(str(tmp_path / "machine" / ("tool%03d" % i)), "exit 0\n")
+    tools = engine_guard.MachineTools.from_path(str(tmp_path / "machine"))
+    made = []
+    for i in range(6):
+        (tmp_path / ("holder%d" % i)).mkdir()
+        made.append(engine_guard.ToolFarm(str(tmp_path / ("holder%d" % i)), tools))
+    together = threading.Barrier(len(made))
+    said = []
+
+    def start(farm):
+        together.wait(RUN_S)
+        folder = farm.deny_folder()
+        said.append((len(os.listdir(folder)), farm._shared is not None))
+
+    threads = [threading.Thread(target=start, args=(farm,)) for farm in made]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(RUN_S)
+    assert said == [(401, True)] * 6
+    assert len(_shared_folders(farms.parent)) == 1
+    for farm in made:
+        farm.close()
+    assert os.listdir(str(farms.parent)) == []

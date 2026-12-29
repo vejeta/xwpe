@@ -62,9 +62,13 @@ none): the stubs must stay runnable and the log writable inside the profile,
 or the detector goes blind without an error; that pass adds its own canary.
 """
 import fnmatch
+import hashlib
 import os
 import re
 import shlex
+import stat
+
+import harness_tmp
 
 # What the suite executes by name, from the editor's own source (we_*.c: the
 # compiler, the debuggers, the language servers, man, make) and from the rows
@@ -160,6 +164,9 @@ HOST_CMD_VAR = "XWPE_AI_HOST_CMD"
 API_KEY_NAMES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
 BLOCKER_LOG_NAME = "blocked.log"
 STUB_NAME = "deny-stub"
+STRAY_LOG_NAME = "stray.log"      # beside the shared stub: a run whose own log its path did not name
+STUB_MODE = 0o500
+DENY_BIN_MODE = 0o500             # nothing is added to or taken from a shared folder by mistake
 STUB_EXIT_CODE = 127
 # A shell's status for a command it cannot find, given by a farm wrapper that
 # can see none of the machine's files of its name.
@@ -330,6 +337,84 @@ def stub_text(log_path):
             "exit %d\n" % (shlex.quote(log_path), STUB_EXIT_CODE))
 
 
+def shared_stub_text():
+    """The text of the deny stub that several processes use.  Each reaches it
+    through its own link <farm>/deny/bin, so the path it was run by names the
+    farm, and the log there; one run by the folder's real path writes beside
+    the stub, where every holder sees it."""
+    return ("#!/bin/sh\n"
+            "case $0 in\n"
+            "*/%s/%s/*) log=${0%%/%s/%s/*}/%s ;;\n"
+            "*) log=${0%%/*/*}/%s ;;\n"
+            "esac\n"
+            "printf '%%s\\t%%s\\n' \"${0##*/}\" "
+            "\"HOME=$HOME PWD=$PWD argv=$*\" >> \"$log\"\n"
+            "exit %d\n" % (DENY_TREE, DENY_BIN, DENY_TREE, DENY_BIN, BLOCKER_LOG_NAME,
+                           STRAY_LOG_NAME, STUB_EXIT_CODE))
+
+
+def _deny_name(stub, path):
+    """Give the stub @stub one more name, @path: a second name of the file,
+    not a link to it.  The editor follows every link of a PATH folder at each
+    start of a sandbox, and the thousands of links here made each git of a row
+    several times as long as a user's.  A file system that gives a file no
+    more names gets a link."""
+    try:
+        os.link(stub, path)
+    except OSError:
+        os.symlink(os.path.join(os.pardir, STUB_NAME), path)
+
+
+def _fill_deny(folder, names):
+    """Write into @folder the stub, its names in bin/ and the empty stray log."""
+    stub = os.path.join(folder, STUB_NAME)
+    with open(stub, "w", encoding="utf-8") as fh:
+        fh.write(shared_stub_text())
+    os.chmod(stub, STUB_MODE)
+    stray = os.path.join(folder, STRAY_LOG_NAME)
+    open(stray, "ab").close()
+    os.chmod(stray, 0o600)                              # whatever the umask: nobody else writes here
+    bin_folder = os.path.join(folder, DENY_BIN)
+    os.mkdir(bin_folder)
+    for name in names:
+        _deny_name(stub, os.path.join(bin_folder, name))
+    os.chmod(bin_folder, DENY_BIN_MODE)
+
+
+def _deny_is_whole(folder, names):
+    """True when @folder holds the stub as written, one name of it for each of
+    @names and no other, and nothing another user can write."""
+    stub = os.path.join(folder, STUB_NAME)
+    bin_folder = os.path.join(folder, DENY_BIN)
+    for path in (stub, bin_folder, os.path.join(folder, STRAY_LOG_NAME)):
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            return False
+    with open(stub, "r", encoding="utf-8", errors="replace") as fh:
+        if fh.read() != shared_stub_text():
+            return False
+    number = os.lstat(stub).st_ino
+    with os.scandir(bin_folder) as entries:
+        found = {entry.name for entry in entries
+                 if entry.inode() == number
+                 or (entry.is_symlink() and os.readlink(entry.path) == os.path.join(os.pardir, STUB_NAME))}
+    return found == set(names) and len(os.listdir(bin_folder)) == len(found)
+
+
+def shared_deny(names, parent=None):
+    """The deny folder of @names that this user's processes share (a
+    harness_tmp.Shared), or None when a private one has to be made."""
+    listed = "\0".join([shared_stub_text()] + sorted(names))
+    digest = hashlib.sha256(listed.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return harness_tmp.shared("deny", digest, lambda folder: _fill_deny(folder, names),
+                              lambda folder: _deny_is_whole(folder, names), parent)
+
+
+class StrayDeny(AssertionError):
+    """A denied program ran by the shared folder's real path, so no farm's
+    log has the line: every holder of the folder is told."""
+
+
 class FarmGone(AssertionError):
     """The folder of a live owner's tool farm was removed under it.  It is
     named so the session's failure line says what happened, instead of a bare
@@ -344,17 +429,12 @@ class ToolFarm:
         self.machine = machine
         self.log = os.path.join(root, BLOCKER_LOG_NAME)
         open(self.log, "ab").close()
-        # The stub lives in the deny folder's own tree (the names in DENY_TREE/bin are names of
-        # DENY_TREE/deny-stub, or links to it): a sandbox follows a PATH link only inside the tree
-        # its bin folder belongs to.
         os.makedirs(os.path.join(root, DENY_TREE))
-        self._stub = os.path.join(root, DENY_TREE, STUB_NAME)
-        with open(self._stub, "w", encoding="utf-8") as fh:
-            fh.write(stub_text(self.log))
-        os.chmod(self._stub, 0o755)
         self._tools = {}
         self._provided = {}
         self._deny = None
+        self._shared = None
+        self._stray_seen = 0
 
     def tools_folders(self, extras=()):
         """The folders of symlinks to the baseline and to @extras (names of
@@ -412,25 +492,52 @@ class ToolFarm:
 
     def deny_folder(self):
         """The folder with one stub for every program name of the machine
-        (it comes after the tools folder, so a tool of the farm wins)."""
+        (it comes after the tools folder, so a tool of the farm wins).  It is
+        a link of the farm's own to the folder this user's processes share."""
         if self._deny is None:
             folder = os.path.join(self.root, DENY_TREE, DENY_BIN)
-            os.makedirs(folder)
-            for name in self.machine.programs:
-                self._deny_name(os.path.join(folder, name))
+            self._shared = shared_deny(self.machine.programs)
+            if self._shared is None:
+                self._private_deny(folder)
+            else:
+                self._stray_seen = os.path.getsize(self._stray_log())
+                os.symlink(os.path.join(self._shared.path, DENY_BIN), folder)
             self._deny = folder
         return self._deny
 
-    def _deny_name(self, path):
-        """Give the stub one more name, @path: a second name of the file, not
-        a link to it.  The editor follows every link of a PATH folder at each
-        start of a sandbox, and the thousands of links here made each git of
-        a row several times as long as a user's.  A file system that gives a
-        file no more names gets a link."""
-        try:
-            os.link(self._stub, path)
-        except OSError:
-            os.symlink(self._stub, path)
+    def _private_deny(self, folder):
+        """Make @folder a deny folder of this farm alone, its stub beside it:
+        a sandbox follows a PATH link only inside the tree its bin folder
+        belongs to."""
+        stub = os.path.join(self.root, DENY_TREE, STUB_NAME)
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write(stub_text(self.log))
+        os.chmod(stub, 0o755)
+        os.mkdir(folder)
+        for name in self.machine.programs:
+            _deny_name(stub, os.path.join(folder, name))
+
+    def _stray_log(self):
+        return os.path.join(self._shared.path, STRAY_LOG_NAME)
+
+    def _check_strays(self):
+        """Raise StrayDeny, once, for lines the shared stub could not give to
+        a farm."""
+        if self._shared is None:
+            return
+        with open(self._stray_log(), "rb") as fh:
+            fh.seek(self._stray_seen)
+            new = fh.read()
+        if new:
+            self._stray_seen += len(new)
+            raise StrayDeny("a denied program ran by the shared folder's own path: %s"
+                            % new.decode("utf-8", "replace").strip())
+
+    def close(self):
+        """Give up the shared deny folder."""
+        if self._shared is not None:
+            self._shared.close()
+            self._shared = None
 
     def _gone(self):
         """The error for a farm whose folder is not there any more."""
@@ -441,7 +548,8 @@ class ToolFarm:
     def _read_bytes(self, start, end=None):
         """The log's bytes from @start to @end (to its end when None).
         Raises FarmGone when the farm's folder was removed under the
-        session."""
+        session, StrayDeny as _check_strays."""
+        self._check_strays()
         try:
             with open(self.log, "rb") as fh:
                 fh.seek(start)
@@ -450,7 +558,8 @@ class ToolFarm:
             raise self._gone() from None
 
     def size(self):
-        """How many bytes the log holds now.  Raises FarmGone."""
+        """How many bytes the log holds now.  Raises FarmGone and StrayDeny."""
+        self._check_strays()
         try:
             return os.path.getsize(self.log)
         except FileNotFoundError:
