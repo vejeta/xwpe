@@ -502,7 +502,7 @@ typedef struct {
  const SetAll *old, *new;
  int argc;
  char *const *argv;
- int skip;                        /* so many unshown changes were asked already */
+ int told;                        /* so many unshown changes were asked already */
  char *said;                      /* receives the change nobody was shown */
  size_t n;
  WpeGitsetSaid name_fn;           /* hears the changed names */
@@ -726,8 +726,8 @@ static int set_say_unshown(const WpeGitsetChange *c, void *data)
 
  if (set_shown(c, j))
   return 0;
- if (j->skip > 0) {
-  j->skip--;
+ if (j->told > 0) {
+  j->told--;
   return 0;
  }
  if (c->bare)
@@ -810,12 +810,12 @@ int wpe_gitset_tracks(const char *from, const char *to)
  return set_judge(from, to, &j, set_untracked) == 0;
 }
 
-int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, int skip, char *name, size_t n)
+int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, int told, char *name, size_t n)
 {
  SetJudge j;
 
  memset(&j, 0, sizeof j);
- j.skip = skip;
+ j.told = told;
  j.argc = argc;
  j.argv = argv;
  j.said = name;

@@ -14,12 +14,12 @@
  *  What the user gets: `git push -u` and `git switch dev` ask him nothing, and nothing else passes as they do. */
 int wpe_gitset_tracks(const char *from, const char *to);
 
-/** wpe_gitset_unshown - A change the words @argv did not show, behind the @skip first ones of them, which the
+/** wpe_gitset_unshown - A change the words @argv did not show, behind the @told first ones of them, which the
  *  user has been told of.  What the user gets: each one is asked by its own name, so a yes to a harmless one is
  *  no yes to a program that came with it.
  *  @name, @n: receives its name and value for a sentence.  Return: 1 when there is one, 0 when no more is left,
  *  -1 when it cannot be told whole: out of memory, a text that is not judged, a value longer than @n. */
-int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, int skip, char *name, size_t n);
+int wpe_gitset_unshown(const char *from, const char *to, int argc, char *const *argv, int told, char *name, size_t n);
 
 /** Hears one setting that changed: @name as git names it; @value as the file writes it, NULL for a key with
  *  no value; @gone: 0 the name has this value now, 1 this value was taken away and others of the name stay,
