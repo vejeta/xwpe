@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "linebuf.h"
+#include "test_watchdog.h"
 #include "../we_gitset.h"
 
 #define SAID_MAX     512
@@ -146,18 +147,18 @@ static char *same_lines(void)
  return text;
 }
 
-/** A large text must not hold the editor: the alarm ends the run when one does. */
+/** A large text must not hold the editor: the watchdog ends the run when one does. */
 static void big_rows(void)
 {
  int n;
  char *to = big("[remote \"up\"]\nurl = U\n", &n), *lines = same_lines();
 
- alarm(BIG_SECONDS);
+ test_watchdog_case("large texts of settings", BIG_SECONDS);
  check("one line many times", unshown(lines, lines, "git"), 0);
  check("many new branches are tracking", wpe_gitset_tracks("[remote \"up\"]\nurl = U\n", to), 1);
  check("a large text against itself", unshown(to, to, "git"), 0);
  check("a large text taken away", unshown(to, "", "git"), 1);
- alarm(0);
+ test_watchdog_disarm();
  free(to);
  free(lines);
 }

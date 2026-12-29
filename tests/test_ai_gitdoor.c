@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "linebuf.h"
+#include "test_watchdog.h"
 #include "../we_gitdoor.h"
 
 #define RUN_SECONDS  20
@@ -109,7 +110,7 @@ static void hostile_rows(void)
  free(many);
 }
 
-/** An answer to one that takes none comes back at once: the alarm ends the run when the editor stands. */
+/** An answer to one that takes none comes back at once: the watchdog ends the run when the editor stands. */
 static void say_rows(void)
 {
  const char *texts[2];
@@ -135,7 +136,7 @@ static void say_rows(void)
 
 int main(void)
 {
- alarm(RUN_SECONDS);
+ test_watchdog_case("the door's rows", RUN_SECONDS);
  cut_rows();
  hostile_rows();
  say_rows();

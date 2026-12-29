@@ -810,10 +810,10 @@ scan_room_remove() {
   scan_outside '(^|[^A-Za-z0-9_])contain_room_remove[[:space:]]*[(]' 'wpe_contain_room_drop[(]|contain_room_run_over[(]|wpe_contain_rooms_drop_all[(]'
 }
 # Rule 38 (the walk): the walk that removes a folder of the editor's own is called only by the
-# room's removal and the room's seal (we_contain.c) and by the run folder's end and the removal of a
-# dead editor's run folder (we_rundir.c).
+# room's removal and the room's seal (we_contain.c), by the run folder's end and the removal of a
+# dead editor's run folder (we_rundir.c), and by the drop of a git's run folder (we_gitcopy.c).
 scan_tree_drop() {
-  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]|wpe_run_folder_end[(]|run_folder_reclaim[(]|wpe_ckf_drop[(]'
+  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]|wpe_run_folder_end[(]|run_folder_reclaim[(]|wpe_ckf_drop[(]|wpe_gitcopy_drop[(]'
 }
 # Rule 37: who is still running is decided by the journal primitive alone, and a record is put on
 # the disk whole only by it (and a room's `in/` file by the room's own writer).  What a pid is now and
@@ -2157,10 +2157,11 @@ report 19 "git's reads-and-runs question asked outside we_ai_ws.c (ask ws_git_an
 # Rule 20: the scope file spells none of the edit tool's names.
 report 20 "the edit tool's names spelled in we_ai_path.c (they are the table's, ask wpe_runmark_edit_asks):" \
   "$(blank_keep we_ai_path.c | scan_edit_tool_names)"
-# Rule 21: a git config key is spelled only where git's answer is parsed or the sandbox sets one.
-CONFIG_OTHERS=$(for f in $ALL_FILES; do case $f in (we_gitfacts.c|we_contain.c) ;; (*) echo "$f" ;; esac; done)
+# Rule 21: a git config key is spelled only where git's answer or the settings' own text is parsed, or
+# the sandbox sets one.  we_gitset.c reads the two texts of a change, which git has not been asked about.
+CONFIG_OTHERS=$(for f in $ALL_FILES; do case $f in (we_gitfacts.c|we_gitset.c|we_contain.c) ;; (*) echo "$f" ;; esac; done)
 # shellcheck disable=SC2086
-report 21 "a git config key spelled outside we_gitfacts.c and we_contain.c (no file reads a config of its own):" \
+report 21 "a git config key spelled outside we_gitfacts.c, we_gitset.c and we_contain.c (no other file reads a config):" \
   "$(blank_keep $CONFIG_OTHERS | scan_config_keys)"
 # Rule 22: the asker for the edit tool is installed in one place.
 INSTALL_OTHERS=$(for f in $ALL_FILES; do case $f in (we_ai_ws.c|we_ai_path.c) ;; (*) echo "$f" ;; esac; done)
