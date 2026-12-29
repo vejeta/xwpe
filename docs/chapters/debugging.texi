@@ -149,9 +149,18 @@ is marked, the Watches are refreshed, and the status row says
 terminal sends no Ctrl-Break that curses can read, so there use
 @kbd{Ctrl-G I}, the menu or the bar.  With no session, or with the
 program stopped, Pause only says so on the status row: with no session
-it says @samp{No debug session}, and while the program is still being
-compiled for the session it says @samp{The program is still being
-compiled for its debug session}.  It works under
+it says @samp{No debug session}.
+
+Pause may be pressed right after Run, F7, F8 or Go to cursor, while the
+program is still built or the debugger still starts.  The status row says
+@samp{Pause asked: the program stops as soon as it starts}, and the
+program then stops on the first line of its main function (a Python
+script on its first line), before any breakpoint further on.  Run goes on
+from there.  When the start is given up, because the program does not
+compile or you press @key{Esc}, the Pause is forgotten.  Scala has no such
+first line: its program is interrupted once it runs.
+
+Pause works under
 gdb, sdb, dbx, xdb, pdb, a68g, jdb and the debug adapters (dlv for Go,
 lldb-dap and gdb's adapter for Rust).  The Scala adapter is asked to
 pause like the others; whether it stops the program is up to the
@@ -509,7 +518,8 @@ starting gdb ... 3s  (Esc cancels)
 @noindent
 The editor keeps taking keys.  When the debugger answers, the command
 you pressed runs.  Another debugger command pressed meanwhile does
-nothing, and the status row says that the debugger is starting.
+nothing, and the status row says that the debugger is starting.  Pause is
+kept: the program stops as soon as it starts.
 
 The debugger follows the file's language.  When a @file{.java} or
 @file{.py} file needs another debugger than the one selected, the
