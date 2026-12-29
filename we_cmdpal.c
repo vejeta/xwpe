@@ -249,6 +249,8 @@ static const char *palette_files_title(const WpeWalk *walk)
   return("Quick open: list cut, folder not answering");
  if (wpe_walk_left_out(walk))
   return("Quick open: folder not answering, left out");
+ if (wpe_walk_unread(walk))
+  return("Quick open: a folder could not be read");
  if (wpe_walk_cut(walk))
   return("Quick open (list cut)");
  if (wpe_walk_silent(walk))
@@ -538,6 +540,19 @@ static const char *palette_symbols_hint(const Palette *p)
  return(" Nothing matches");
 }
 
+/** palette_files_hint - The line in place of the files when none is shown: a folder
+ * that was not read is not called empty. */
+static const char *palette_files_hint(const Palette *p)
+{
+ if (palette_reading(p))
+  return(" Nothing matches yet, still reading");
+ if (p->ntexts > 0)
+  return(" Nothing matches");
+ if (p->walk == NULL || wpe_walk_left_out(p->walk) || wpe_walk_unread(p->walk))
+  return(" The files could not be read, try again");
+ return(" No files under this folder");
+}
+
 /**
  * palette_hint_for - The line shown in place of a list that has no rows.
  * @p: the palette.
@@ -548,10 +563,8 @@ static const char *palette_hint_for(const Palette *p)
   return(" Type a line number, Enter goes there");
  if (p->mode == WPE_PALETTE_SYMBOLS)
   return(palette_symbols_hint(p));
- if (p->mode == WPE_PALETTE_FILES && palette_reading(p))
-  return(" Nothing matches yet, still reading");
- if (p->ntexts == 0 && p->mode == WPE_PALETTE_FILES)
-  return(" No files under this folder");
+ if (p->mode == WPE_PALETTE_FILES)
+  return(palette_files_hint(p));
  return(" Nothing matches");
 }
 

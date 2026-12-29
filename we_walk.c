@@ -40,11 +40,14 @@
 #define WALK_BEAT_MS     500    /* a child at work says so this often */
 #define WALK_TICK_MS     100     /* the list is shown again this often at most */
 #define WALK_ASLEEP_MS   100     /* a child quiet for so long may sleep in the kernel */
+#define WALK_WATCHED_MAX 8       /* children the editor's loop reads; the tick reads the others */
+#define WALK_PIECES      8       /* pieces the tick reads from one child before the next one's turn */
 
 /* What a record of a child says. */
 #define WALK_SAYS_FILE   'f'     /* a file of the list */
 #define WALK_SAYS_MOUNT  'm'     /* a folder that is another mount */
 #define WALK_SAYS_LINK   'l'     /* a link whose way leads into another mount */
+#define WALK_SAYS_LOST   'x'     /* a place no child can be sent to */
 #define WALK_SAYS_CUT    'c'     /* the bounds are reached */
 #define WALK_SAYS_BEAT   'b'     /* still at work */
 #define WALK_SAYS_END    'e'     /* through */
@@ -188,13 +191,26 @@ static int walk_trust_more(WalkTrust *t, unsigned long long dev)
  return(1);
 }
 
-/** walk_hand_back - In the child: @path leads into the mount @dev, which is another child's. */
+/** walk_hand_back - In the child: @path leads into the mount @dev, which is another child's.
+ *
+ * Mounts may lie in each other deeper than a child can remember them: the child of
+ * a folder then trusts that folder's mount alone.  A link has no such way out, since
+ * its child would hand it back again and again: it is lost, and that is said. */
 static void walk_hand_back(WalkRoom *r, char says, const char *path, unsigned long long dev)
 {
  WalkTrust t = r->trust;
 
- if (walk_trust_more(&t, dev))
-  walk_say(r, says, path, &t);
+ if (!walk_trust_more(&t, dev))
+ {
+  if (says == WALK_SAYS_LINK)
+  {
+   walk_say(r, WALK_SAYS_LOST, "", NULL);
+   return;
+  }
+  memset(&t, 0, sizeof t);
+  (void)walk_trust_more(&t, dev);
+ }
+ walk_say(r, says, path, &t);
 }
 
 #if WALK_TELLS_MOUNTS
@@ -495,7 +511,8 @@ typedef struct WalkChild {
  int rd;
  char *place;                    /* where it began, the name it is remembered by */
  long sent, heard;
- WalkLink *links;                /* handed back by it */
+ WalkLink *links, **last_link;   /* handed back by it; where the next one is hung */
+ int watched;                    /* the loop reads it; else walk_tick does */
  size_t have;
  char said[WALK_OUT * 2];
 } WalkChild;
@@ -504,9 +521,12 @@ struct WpeWalk {
  WpeWalkBounds may;
  char **names;
  size_t nnames;
- int sorted, cut, left_out;
+ int sorted, cut;
+ int left_out;                   /* a silent folder nobody more is sent to */
+ int unread;                     /* a place not read for another reason */
  int fresh;                      /* something came since the last time it was shown */
  int was_silent;
+ int nwatched;
  WalkChild *children;
  void (*changed)(void *data);
  void *data;
@@ -515,10 +535,17 @@ struct WpeWalk {
 
 static void walk_readable(int fd, void *data);
 
-/** walk_room - The memory for a child with what is left of the bounds; one block. */
-static WalkRoom *walk_room(const WpeWalk *w)
+/** walk_lose - A place will not be in the list; @why is the flag of @w that says so. */
+static void walk_lose(WpeWalk *w, int *why)
 {
- size_t folders = w->may.folders, names = folders * WALK_PATH_ROOM + WPE_PATH_SIZE;
+ *why = 1;
+ w->fresh = 1;
+}
+
+/** walk_room - The memory for a child with what is left of the bounds; one block.
+ * @folders, @names: so many places in its queue, and so many bytes for their paths. */
+static WalkRoom *walk_room(const WpeWalk *w, size_t folders, size_t names)
+{
  WalkRoom *r = calloc(1, sizeof *r + folders * sizeof *r->folder + names);   /* pages nobody touches cost nothing */
 
  if (r == NULL)
@@ -546,15 +573,26 @@ static pid_t walk_fork(WalkRoom *r, const char *place, int wr)
  return(pid);
 }
 
-/** walk_watch - Have the editor's loop read the child @c. */
+/** walk_watch - Have the editor's loop read the child @c.
+ *
+ * The loop has a few places, for the assistant and the debugger too: past
+ * WALK_WATCHED_MAX, and when it has none left, walk_tick reads the child. */
 static void walk_watch(WalkChild *c)
 {
- if (wpe_fd_add(c->rd, POLLIN, walk_readable, c) == 0)
+ if (c->walk->nwatched >= WALK_WATCHED_MAX || wpe_fd_add(c->rd, POLLIN, walk_readable, c) != 0)
   return;
- c->walk->left_out = 1;                   /* no place in the loop: its names cannot come */
- wpe_far_end(c->pid);
- close(c->rd);
- c->pid = -1;
+ c->watched = 1;
+ c->walk->nwatched++;
+}
+
+/** walk_unwatch - The loop reads @c no more. */
+static void walk_unwatch(WalkChild *c)
+{
+ if (!c->watched)
+  return;
+ wpe_fd_del(c->rd);
+ c->watched = 0;
+ c->walk->nwatched--;
 }
 
 /**
@@ -568,12 +606,13 @@ static void walk_send(WpeWalk *w, WalkRoom *r, const char *place, int links)
 {
  WalkChild *c = calloc(1, sizeof *c);
  int p[2] = {-1, -1};
+ int may = wpe_far_may_send(place);
 
  if (c != NULL)
   c->place = strdup(place);
- if (c == NULL || c->place == NULL || r == NULL || !wpe_far_may_send(place) || pipe(p) != 0)
+ if (c == NULL || c->place == NULL || r == NULL || !may || pipe(p) != 0)
  {
-  w->left_out = 1;
+  walk_lose(w, may ? &w->unread : &w->left_out);
   if (c != NULL)
    free(c->place);
   free(c);
@@ -583,6 +622,7 @@ static void walk_send(WpeWalk *w, WalkRoom *r, const char *place, int links)
  (void)fcntl(p[0], F_SETFD, FD_CLOEXEC);  /* it may be kept: no program run later holds it */
  (void)fcntl(p[0], F_SETFL, O_NONBLOCK);
  c->walk = w;
+ c->last_link = &c->links;
  c->rd = p[0];
  c->sent = c->heard = walk_ms();
  c->pid = walk_fork(r, links ? NULL : place, p[1]);
@@ -593,7 +633,7 @@ static void walk_send(WpeWalk *w, WalkRoom *r, const char *place, int links)
  if (c->pid < 0)
  {
   close(c->rd);
-  w->left_out = 1;
+  walk_lose(w, &w->unread);
  }
  else if (w->serving)
   walk_watch(c);
@@ -602,51 +642,65 @@ static void walk_send(WpeWalk *w, WalkRoom *r, const char *place, int links)
 /** walk_send_folder - Send a child through the folder @place, a mount of its own unless it is "". */
 static void walk_send_folder(WpeWalk *w, const char *place, const WalkTrust *trust)
 {
- WalkRoom *r = walk_room(w);
+ WalkRoom *r = walk_room(w, w->may.folders, w->may.folders * WALK_PATH_ROOM + WPE_PATH_SIZE);
 
  if (r != NULL && trust != NULL)
   r->trust = *trust;
  walk_send(w, r, place, 0);
 }
 
+/** walk_room_for_links - The memory for the child that goes to the links of @c with
+ * the trust of the first one: each of them has a place, so that a broken one costs
+ * the list nothing. */
+static WalkRoom *walk_room_for_links(const WpeWalk *w, const WalkChild *c)
+{
+ size_t places = 0, names = 0;
+ const WalkLink *l;
+ WalkRoom *r;
+
+ for (l = c->links; l != NULL; l = l->next)
+  if (memcmp(&l->trust, &c->links->trust, sizeof l->trust) == 0)
+  {
+   places++;
+   names += strlen(l->path) + 1;
+  }
+ r = walk_room(w, places, names);
+ if (r != NULL)
+  r->trust = c->links->trust;
+ return(r);
+}
+
 /** walk_send_links - Send a child to each mount the links handed back by @c lead into. */
 static void walk_send_links(WpeWalk *w, WalkChild *c)
 {
  WalkLink *l, **from;
- WalkTrust trust;
  WalkRoom *r;
  size_t len;
 
  while (c->links != NULL && !w->cut)
  {
-  trust = c->links->trust;
-  r = walk_room(w);
+  r = walk_room_for_links(w, c);
   if (r == NULL)
   {
-   w->left_out = 1;
+   walk_lose(w, &w->unread);
    return;
   }
-  r->trust = trust;
   for (from = &c->links; *from != NULL;)
   {
    l = *from;
-   len = strlen(l->path) + 1;
-   if (memcmp(&l->trust, &trust, sizeof trust) != 0)
+   if (memcmp(&l->trust, &r->trust, sizeof l->trust) != 0)
    {
     from = &l->next;
     continue;
    }
-   if (r->nfolders < w->may.folders && r->used + len <= r->names_size)
-   {
-    memcpy(r->names + r->used, l->path, len);
-    r->folder[r->nfolders++] = r->used;
-    r->used += len;
-   }
-   else
-    w->cut = 1;
+   len = strlen(l->path) + 1;
+   memcpy(r->names + r->used, l->path, len);
+   r->folder[r->nfolders++] = r->used;
+   r->used += len;
    *from = l->next;
    free(l);
   }
+  c->last_link = from;
   walk_send(w, r, r->names, 1);
  }
 }
@@ -654,23 +708,24 @@ static void walk_send_links(WpeWalk *w, WalkChild *c)
 /** walk_keep_link - Keep a link handed back until its child is through. */
 static void walk_keep_link(WalkChild *c, const char *path, const WalkTrust *trust)
 {
- WalkLink *l = malloc(sizeof *l + strlen(path) + 1), **last;
+ WalkLink *l = malloc(sizeof *l + strlen(path) + 1);
 
  if (l == NULL)
+ {
+  walk_lose(c->walk, &c->walk->unread);
   return;
+ }
  l->next = NULL;
  l->trust = *trust;
  memcpy(l->path, path, strlen(path) + 1);
- for (last = &c->links; *last != NULL; last = &(*last)->next)
-  ;
- *last = l;
+ *c->last_link = l;
+ c->last_link = &l->next;
 }
 
 /** walk_child_gone - Nothing more comes from @c. */
 static void walk_child_gone(WalkChild *c)
 {
- if (c->walk->serving)
-  wpe_fd_del(c->rd);
+ walk_unwatch(c);
  close(c->rd);
  c->pid = -1;
 }
@@ -685,8 +740,7 @@ static void walk_drop_children(WpeWalk *w)
  {
   if (c->pid < 0)
    continue;
-  if (w->serving)
-   wpe_fd_del(c->rd);
+  walk_unwatch(c);
   if (now - c->heard >= WALK_ASLEEP_MS)
    wpe_far_leave_asleep(c->place, c->pid, c->rd, now - c->sent);
   else
@@ -716,6 +770,8 @@ static void walk_take(WalkChild *c, const WalkHead *h, const char *path)
   walk_send_folder(w, path, &h->trust);
  else if (h->says == WALK_SAYS_LINK)
   walk_keep_link(c, path, &h->trust);
+ else if (h->says == WALK_SAYS_LOST)
+  walk_lose(w, &w->unread);
  else if (h->says == WALK_SAYS_END)
  {
   walk_child_gone(c);
@@ -755,7 +811,8 @@ static int walk_hear(WalkChild *c)
  if (got == 0)                            /* it ended before it was through */
  {
   walk_child_gone(c);
-  c->walk->left_out = c->walk->fresh = 1;
+  walk_lose(c->walk, &c->walk->unread);
+  walk_send_links(c->walk, c);
   return(0);
  }
  c->have += (size_t)got;
@@ -802,15 +859,30 @@ static void walk_readable(int fd, void *data)
  walk_show(w);
 }
 
+/** walk_hear_unwatched - Take what waits from the children the loop does not read. */
+static void walk_hear_unwatched(WpeWalk *w)
+{
+ WalkChild *c;
+ int i;
+
+ for (c = w->children; c != NULL; c = c->next)
+  for (i = 0; i < WALK_PIECES && c->pid >= 0 && !c->watched; i++)
+   if (!walk_hear(c))
+    break;
+}
+
 /** walk_tick - wpe_timer_add: show what came, and let the links of a silent child go without it. */
 static void walk_tick(void *data)
 {
  WpeWalk *w = data;
  WalkChild *c;
 
+ walk_hear_unwatched(w);
  for (c = w->children; c != NULL; c = c->next)
   if (c->pid >= 0 && walk_ms() - c->heard >= WPE_FAR_ANSWER_MS)
    walk_send_links(w, c);
+ if (wpe_walk_over(w))
+  walk_rest(w);
  walk_show(w);
 }
 
@@ -959,4 +1031,9 @@ int wpe_walk_silent(const WpeWalk *w)
 int wpe_walk_left_out(const WpeWalk *w)
 {
  return(w->left_out);
+}
+
+int wpe_walk_unread(const WpeWalk *w)
+{
+ return(w->unread);
 }

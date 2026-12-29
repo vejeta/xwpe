@@ -51,6 +51,7 @@ char *const *wpe_walk_names(WpeWalk *w, size_t *n);
 int wpe_walk_over(const WpeWalk *w);         /* nothing more will come */
 int wpe_walk_cut(const WpeWalk *w);          /* there are more than the bounds let in */
 int wpe_walk_silent(const WpeWalk *w);       /* a folder is waited for that said nothing for a while */
-int wpe_walk_left_out(const WpeWalk *w);     /* a folder is not in the list and will not be */
+int wpe_walk_left_out(const WpeWalk *w);     /* a folder that did not answer before is not asked again */
+int wpe_walk_unread(const WpeWalk *w);       /* a folder was not read: no process, no descriptor, a child killed */
 
 #endif /* WE_WALK_H */
