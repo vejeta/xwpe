@@ -62,6 +62,7 @@ K4|claim|the assistant's task|we_ai_ws.c|WS_REVIEW_KEYS_LINE|1|the same key, on 
 K4|claim|the assistant's task|we_ai_ws.c|WS_REVIEW_KEYS_SHORT|1|the same words for a narrow screen
 K4|claim|the assistant's task|we_ai_ui.c|AI_UNASKED_FMT|1|the rows of a review that stands where he asked for a task: his Esc is read by the review's loop, which leaves it unanswered
 K4|claim|the assistant's task|we_ai_ui.c|AI_UNASKED_SHORT_FMT|1|the same words for a narrow screen
+K4|claim|the assistant's task|we_ai_ui.c|ai_box_key_row_say|1|the table of the key names a box's row shows: a click on Esc is Esc
 K4|claim|the assistant's task|we_ai_ui.c|ai_box_unarmed_row|1|the key row of a box that opened unarmed: Esc refuses it
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_ui.c|AI_HOST_LOOP_LINE|1|the line that says the engine repeats itself, while its turn runs and Esc ends it
@@ -278,7 +279,9 @@ K5|word|we_term.c|e_find_key|1|compares a function key's number with 27, not a k
 K5|word|we_term.c|e_t_getch|5|the reader tells a lone escape from the start of a sequence
 K5|loop|we_unix.c|e_capture_cancel_asked|2|the short command wait takes the key without waiting: Esc stops it
 K5|loop|we_unix.c|e_frb_t_menue|3|a box of its own reads the key: Esc leaves it
+K5|result|we_ai_ui.c|ai_box_key_row_say|1|the table of the key names a box's row shows: a click on Esc is Esc
 K5|result|we_ai_ui.c|ai_net_key|1|Esc closes a question, asleep or awake, and is never held back by the second of silence
+K5|result|we_ai_ui.c|ai_net_click_beside|1|a click on the close mark reaches the owner of the question as Esc
 K5|result|we_ai_ui.c|ai_net_take|1|a click on the close mark reaches the owner of the question as Esc
 K5|result|we_ai_ws.c|ws_read_kept_file_key|1|the review file by file is left for later with Esc at a file it only names
 K5|result|we_wind.c|e_ed_zoom|1|returns the cancelled result code
