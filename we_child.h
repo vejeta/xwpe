@@ -143,6 +143,9 @@ typedef struct WpeChildContain {
                                     we_contain_proto.h); the command's own standard error is
                                     made by the sandbox's last stage, so the spec's
                                     stderr_to_stdout / stderr_to_null name what it becomes */
+ int errors_marked;              /* the spec's command_stderr_pipe in a sandbox: the programs
+                                    before the command write on that pipe too, and the last
+                                    stage writes WPE_CONTAIN_ERRORS_MARK before the command */
 } WpeChildContain;
 
 typedef struct {
@@ -159,6 +162,11 @@ typedef struct {
  int stderr_to_null;             /* servers are chatty */
  int stderr_to_stdout;           /* the build: one merged stream, in order */
  int stderr_inherit;             /* the editor's own stderr: a stdio debug adapter */
+ int command_stderr_pipe;        /* the command's own standard error into a pipe the caller reads
+                                    with wpe_child_command_errors(), in a sandbox too; the three
+                                    stderr_* fields above stay 0.  The child's end stays
+                                    blocking: a command that writes without end waits for the
+                                    reader */
  int pty_raw;                    /* WPE_CHILD_IO_PTY: no output processing, so
                                     a program's "\n" is not read as "\r\n" */
  int die_with_editor;            /* the system ends it if the editor is killed */
@@ -310,7 +318,23 @@ typedef struct {
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
                                     own words, read at the child's end into the trace and
                                     closed there; the caller never reads or closes it */
+ int command_errors_fd;          /* spec command_stderr_pipe: the editor's end (O_NONBLOCK,
+                                    FD_CLOEXEC), the caller's to read through
+                                    wpe_child_command_errors() and to close, or WPE_CHILD_NO_FD */
+ int errors_mark_due;            /* the sandbox's words may still come first on it: its mark
+                                    has not been read yet */
 } WpeChild;
+
+/**
+ * wpe_child_command_errors - Read what the command wrote on its standard error.
+ * @c: a child started with command_stderr_pipe; @buf, @max: where, max > 0.
+ *
+ * What the user gets: only the command's words.  What the sandbox said before
+ * the command started goes to the trace, never into @buf.
+ * Return: the bytes stored; 0 at the end of the stream; -1 with errno (EAGAIN:
+ * nothing of the command's yet; EBADF: the child has no such stream).
+ */
+ssize_t wpe_child_command_errors(WpeChild *c, char *buf, size_t max);
 
 /* What the plan knew when it made a start that the sandbox then never began. */
 #define WPE_CHILD_NOTE_NONE          0

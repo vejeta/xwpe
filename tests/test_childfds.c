@@ -482,6 +482,118 @@ static void test_the_loop_build_closes_by_loop_and_says_what_it_cost(void)
 }
 #endif
 
+/* What the trace was told while a row of the command's errors ran. */
+static char said_in_trace[4096];
+
+static void on_trace(const char *line)
+{
+	size_t used = strlen(said_in_trace);
+
+	snprintf(said_in_trace + used, sizeof said_in_trace - used, "%s\n", line);
+}
+
+/** errors_row - A child whose error stream the sandbox shares: each of
+ * @writes is written and read in turn, then the stream is closed.  @engine
+ * receives what the caller was handed, @last the last read's answer. */
+static void errors_row(const char *const *writes, int marked, char *engine,
+                       size_t max, ssize_t *last)
+{
+	WpeChild c;
+	char buf[64];
+	size_t used = 0;
+	ssize_t n;
+	int p[2], i;
+
+	memset(&c, 0, sizeof c);
+	said_in_trace[0] = '\0';
+	chk("the row's pipe", pipe(p), 0);
+	fcntl(p[0], F_SETFL, O_NONBLOCK);
+	c.command_errors_fd = p[0];
+	c.errors_mark_due = marked;
+	for (i = 0; writes[i]; i++) {
+		chk("the row's write", write(p[1], writes[i], strlen(writes[i])),
+		    (long)strlen(writes[i]));
+		n = wpe_child_command_errors(&c, buf, sizeof buf);
+		if (n > 0 && used + (size_t)n < max) {
+			memcpy(engine + used, buf, (size_t)n);
+			used += (size_t)n;
+		}
+	}
+	close(p[1]);
+	*last = wpe_child_command_errors(&c, buf, sizeof buf);
+	close(p[0]);
+	engine[used] = '\0';
+}
+
+static void chk_errors(const char *what, const char *const *writes, int marked,
+                       const char *engine, const char *traced)
+{
+	char got[256];
+	ssize_t last;
+
+	errors_row(writes, marked, got, sizeof got, &last);
+	chk_true(what, strcmp(got, engine) == 0);
+	chk(what, (long)last, 0);
+	if (traced)
+		chk_true(what, strstr(said_in_trace, traced) != NULL);
+	else
+		chk_true(what, said_in_trace[0] == '\0');
+	chk_true(what, strstr(said_in_trace, "engine") == NULL);
+}
+
+static void test_the_commands_errors_are_read_after_the_mark(void)
+{
+	static const char *const first[] = { "\036engine words\n", NULL };
+	static const char *const after_words[] = { "wrapper\n\036engine\n", NULL };
+	static const char *const split[] = { "wrapper\n", "\036", "engine\n", NULL };
+	static const char *const unmarked[] = { "engine\n", "engine\036\n", NULL };
+	static const char *const never[] = { "wrapper failed\n", NULL };
+	static const char *const twice[] = { "\036engine\036", "\036\n", NULL };
+
+	wpe_child_trace_set(on_trace);
+	chk_errors("errors: the mark first", first, 1, "engine words\n", NULL);
+	chk_errors("errors: the sandbox's words, then the mark", after_words, 1,
+	           "engine\n", "said: wrapper");
+	chk_errors("errors: the mark in a read of its own", split, 1,
+	           "engine\n", "said: wrapper");
+	chk_errors("errors: no sandbox, no mark", unmarked, 0,
+	           "engine\nengine\036\n", NULL);
+	chk_errors("errors: the end before the mark", never, 1, "",
+	           "said: wrapper failed");
+	chk_errors("errors: a later mark is the command's byte", twice, 1,
+	           "engine\036\036\n", NULL);
+	wpe_child_trace_set(NULL);
+}
+
+/** The command's own stream: a pipe of its own, its end blocking. */
+static void test_a_command_stderr_pipe_is_the_callers_and_blocks(void)
+{
+	static char *argv[] = { "/bin/sh", "-c",
+	                        "grep ^flags: /proc/self/fdinfo/2 >&2", NULL };
+	WpeChildSpec spec;
+	char got[128] = "";
+	ssize_t n;
+	Run r;
+
+	spec_probe(&spec, (char *[4]){ 0 }, WPE_CHILD_IO_PIPES);
+	spec.argv = argv;
+	spec.stderr_to_stdout = 0;
+	spec.command_stderr_pipe = 1;
+	memset(&r, 0, sizeof r);
+	chk("errors pipe: started", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
+	loop_until_ended(&r);
+	chk("errors pipe: not err_fd", r.c.err_fd, WPE_CHILD_NO_FD);
+	chk("errors pipe: no mark is due", r.c.errors_mark_due, 0);
+	n = wpe_child_command_errors(&r.c, got, sizeof got - 1);
+	chk_true("errors pipe: the command's words came", n > 0 &&
+	         strncmp(got, "flags:", 6) == 0);
+	chk_true("errors pipe: its end blocks",
+	         n > 0 && !(strtol(got + 6, NULL, 8) & O_NONBLOCK));
+	close(r.c.command_errors_fd);
+	r.c.command_errors_fd = WPE_CHILD_NO_FD;
+	run_close_ends(&r);
+}
+
 int main(int argc, char **argv)
 {
 	char resolved[PATH_MAX];
@@ -502,6 +614,8 @@ int main(int argc, char **argv)
 	test_the_debuggers_side_pty_is_still_the_programs();
 	test_a_leaked_descriptor_above_the_soft_limit_is_closed();
 	test_the_loop_build_closes_by_loop_and_says_what_it_cost();
+	test_the_commands_errors_are_read_after_the_mark();
+	test_a_command_stderr_pipe_is_the_callers_and_blocks();
 
 	unlink(report_path);
 	if (fails) {
