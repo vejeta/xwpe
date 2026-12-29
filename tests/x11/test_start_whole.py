@@ -28,7 +28,9 @@ LONG_SESSION = dict(SESSION, XWPE_TEST_ENV_FOR=_long_arguments)
 
 def _long_jdb_ini(folder):
     (folder / "jdb.ini").write_text("version\n" * 200)     # about 2,000 characters of the question
-    return {}
+    home = folder / "home"                                 # apart: a jdb.ini in HOME is the user's own
+    home.mkdir()
+    return {"HOME": str(home)}
 
 
 JDB_SESSION = dict(SESSION, XWPE_TEST_FILE="P.java", XWPE_TEST_ENV_FOR=_long_jdb_ini,
