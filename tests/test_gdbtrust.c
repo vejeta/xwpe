@@ -163,6 +163,37 @@ static void case_what_others_can_write_is_not(void)
  wpe_gdbtrust_ground_free(&g);
 }
 
+/* Who can turn a link chooses the folder gdb trusts: the entry is judged by each
+   link on its way, not only by the place it leads to. */
+static void case_a_link_others_can_turn_is_not_followed(void)
+{
+ static const char *const project = "a link on its way is in the project";
+ static const char *const others = "others can change a link on its way";
+ WpeGdbGround g;
+
+ ground_of_the_project(&g);
+ make_link("home/printers", "home/dl/proj/tools");
+ make_link("home/dl/proj/tools", "home/by-the-project");
+ make_link("home", "home/dl/proj/up");
+ make_link("home/printers", "open/turned");
+ left_out("a link of the project", &g, at("home/dl/proj/tools"), project);
+ left_out("with a slash after it", &g, at("home/dl/proj/tools/"), project);
+ left_out("behind a link of the user's", &g, "~/by-the-project", project);
+ left_out("in the middle of the path", &g, at("home/dl/proj/up/printers"), project);
+ left_out("by way of ..", &g, at("home/printers/../dl/proj/tools/."), project);
+ left_out("a link all can turn", &g, at("open/turned"), others);
+ make_dir("home/deep", 0755);
+ make_dir("home/deep/er", 0755);
+ make_link("home/deep/er", "home/to-deep");
+ if (symlink("../printers", at("home/deep/relative")) != 0) {
+  perror("home/deep/relative");
+  exit(2);
+ }
+ admitted("a relative link of the user's", &g, "~/deep/relative", at("home/printers"));
+ admitted(".. after a link is the folder it leads to's", &g, "~/to-deep/../relative", at("home/printers"));
+ wpe_gdbtrust_ground_free(&g);
+}
+
 /* A folder like /tmp: others cannot move what is in it, but they can add to it. */
 static void case_a_sticky_folder_is_not_but_one_below_it_is(void)
 {
@@ -335,6 +366,7 @@ int main(void)
  case_the_project_is_never_trusted();
  case_what_is_the_users_is_trusted();
  case_what_others_can_write_is_not();
+ case_a_link_others_can_turn_is_not_followed();
  case_a_sticky_folder_is_not_but_one_below_it_is();
  case_what_gdb_would_read_otherwise_is_not();
  case_too_much_ground_trusts_nothing();

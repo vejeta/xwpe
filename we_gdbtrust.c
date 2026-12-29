@@ -173,12 +173,26 @@ void wpe_gdbtrust_ground_free(WpeGdbGround *g)
 }
 
 /**
- * gdbtrust_ground_refusal - Why does this resolved entry reach the project?
- * Return: NULL when it does not.
+ * gdbtrust_in_project - Does this resolved place lie in the project?
  *
- * An entry may never hold a folder of the ground.  It may not lie in one
- * either, but for the user's home and the folders above it: an editor started
- * at home would else drop ~/printers.
+ * The user's home and the folders above it do not count as the project: an
+ * editor started at home would else drop ~/printers.
+ */
+static int gdbtrust_in_project(const WpeGdbGround *g, const char *real)
+{
+ int i;
+
+ for (i = 0; i < g->n; i++)
+  if (!(g->home_real[0] && gdbtrust_holds(g->folder[i], g->home_real)) &&
+      gdbtrust_holds(g->folder[i], real))
+   return 1;
+ return 0;
+}
+
+/**
+ * gdbtrust_ground_refusal - Why does this resolved entry reach the project?
+ * Return: NULL when it does not: it neither holds a folder of the ground nor
+ * lies in the project.
  */
 static const char *gdbtrust_ground_refusal(const WpeGdbGround *g, const char *real)
 {
@@ -187,15 +201,118 @@ static const char *gdbtrust_ground_refusal(const WpeGdbGround *g, const char *re
  if (g->unsure)
   return "the project's folders could not all be compared with it";
  for (i = 0; i < g->n; i++)
- {
   if (gdbtrust_holds(real, g->folder[i]))
    return "it holds the project";
-  if (g->home_real[0] && gdbtrust_holds(g->folder[i], g->home_real))
-   continue;
-  if (gdbtrust_holds(g->folder[i], real))
-   return "it is in the project";
- }
+ return gdbtrust_in_project(g, real) ? "it is in the project" : NULL;
+}
+
+/* ---- the links on an entry's way -------------------------------------------- */
+
+/* More links than any path has that the system itself follows. */
+#define GDBTRUST_LINKS_MAX 64
+#define GDBTRUST_WHY_WAY   "the links on its way cannot all be followed"
+
+/* A path walked one name at a time. */
+typedef struct {
+ char done[WPE_PATH_SIZE];   /* the folder reached, no link in it                    */
+ char left[WPE_PATH_SIZE];   /* what is still to walk                                */
+ int links;                  /* links followed so far                                */
+} GdbtrustWalk;
+
+/**
+ * gdbtrust_walk_name - Take the next name off what is still to walk.
+ * @name/@n: receive it, "" at the end.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int gdbtrust_walk_name(GdbtrustWalk *w, char *name, size_t n)
+{
+ const char *from = w->left + strspn(w->left, "/");
+ size_t len = strcspn(from, "/");
+
+ if (len >= n)
+  return -1;
+ memcpy(name, from, len);
+ name[len] = '\0';
+ memmove(w->left, from + len, strlen(from + len) + 1);
+ return 0;
+}
+
+/**
+ * gdbtrust_walk_link - Go on where a link leads.
+ * @link: the link, in the folder reached.
+ * Return: 0, or -1 when it cannot be followed.
+ */
+static int gdbtrust_walk_link(GdbtrustWalk *w, const char *link)
+{
+ char to[WPE_PATH_SIZE], left[WPE_PATH_SIZE];
+ ssize_t len = readlink(link, to, sizeof to - 1);
+
+ if (len <= 0 || ++w->links > GDBTRUST_LINKS_MAX)
+  return -1;
+ to[len] = '\0';
+ if (wpe_path_copy(left, sizeof left, to) != 0 || wpe_path_cat(left, sizeof left, "/") != 0 ||
+     wpe_path_cat(left, sizeof left, w->left) != 0)
+  return -1;
+ memcpy(w->left, left, sizeof left);
+ if (to[0] == '/')
+  memcpy(w->done, "/", sizeof "/");
+ return 0;
+}
+
+/**
+ * gdbtrust_link_refusal - Who can turn a link that lies in this folder?
+ * @folder: the folder, resolved.
+ * Return: NULL when nobody but the user and root can, else why not.
+ */
+static const char *gdbtrust_link_refusal(const WpeGdbGround *g, const char *folder)
+{
+ if (gdbtrust_in_project(g, folder))
+  return "a link on its way is in the project";
+ if (wpe_places_planting_refusal(folder))
+  return "others can change a link on its way";
  return NULL;
+}
+
+/**
+ * gdbtrust_way_refusal - Can the project, or another user, choose where this path leads?
+ * @path: a whole path that is there.
+ *
+ * The place a link leads to can be the user's own and safe while the link is
+ * not: a project that ships it would choose which of the user's folders gdb
+ * trusts.  So the folder of every link on the way is judged too.
+ * Return: NULL when they cannot, else why not.
+ */
+static const char *gdbtrust_way_refusal(const WpeGdbGround *g, const char *path)
+{
+ GdbtrustWalk w = { "/", "", 0 };
+ char name[WPE_PATH_SIZE], next[WPE_PATH_SIZE];
+ const char *why;
+ struct stat st;
+
+ if (wpe_path_copy(w.left, sizeof w.left, path) != 0)
+  return GDBTRUST_WHY_WAY;
+ for (;;)
+ {
+  if (gdbtrust_walk_name(&w, name, sizeof name) != 0)
+   return GDBTRUST_WHY_WAY;
+  if (!name[0])
+   return NULL;
+  if (!strcmp(name, "."))
+   continue;
+  if (!strcmp(name, ".."))
+  {
+   gdbtrust_cut(w.done);
+   continue;
+  }
+  if (wpe_path_join(next, sizeof next, w.done, name) != 0 || lstat(next, &st) != 0)
+   return GDBTRUST_WHY_WAY;
+  if (!S_ISLNK(st.st_mode))
+   memcpy(w.done, next, sizeof next);
+  else if ((why = gdbtrust_link_refusal(g, w.done)) != NULL)
+   return why;
+  else if (gdbtrust_walk_link(&w, next) != 0)
+   return GDBTRUST_WHY_WAY;
+ }
 }
 
 /* ---- one entry -------------------------------------------------------------- */
@@ -251,6 +368,8 @@ int wpe_gdbtrust_judge(const WpeGdbGround *g, const char *entry, char *real, siz
   return WPE_GDBTRUST_LEFT_OUT;
  }
  *why = gdbtrust_ground_refusal(g, resolved);
+ if (!*why)
+  *why = gdbtrust_way_refusal(g, path);
  if (!*why && wpe_startplan_gdb_safe_path_arg(arg, sizeof arg, resolved) < 0)
   *why = "gdb cannot be given its name";
  if (!*why)
