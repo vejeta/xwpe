@@ -4187,7 +4187,7 @@ static void e_d_pause_facts_forget(void)
 }
 
 /**
- * e_d_run_begin- Hand a run, a continue or a step the debugger was just
+ * e_d_run_begin - Hand a run, a continue or a step the debugger was just
  * told about to the fd loop, and give the editor back its keys.
  * @f: the source window; @ops: the backend's table;
  * @start_brk: the editor's start breakpoint to take out at the stop, or 0.
@@ -27255,7 +27255,7 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
 }
 
 /**
- * e_d_dap_stack_has_users_frame- Is a frame of the stack just read the
+ * e_d_dap_stack_has_users_frame - Is a frame of the stack just read the
  * user's own code?
  * Return: 1 when one is.
  */
