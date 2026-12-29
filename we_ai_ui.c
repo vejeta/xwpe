@@ -31643,21 +31643,29 @@ static char *git_shown_part(const char *text)
 /** git_command_words - The words of the command on one line, a word with a blank in it quoted. */
 static char *git_command_words(int argc, char *const *argv)
 {
- size_t room = 1, at = 0;
- char *line;
+ size_t room = 1;
+ char *line, *p;
  int i;
 
  for (i = 0; i < argc; i++)
-  room += strlen(argv[i]) + 3;
+  room += strlen(argv[i]) + 3;          /* two quotes and a blank */
  line = malloc(room);
  if (!line)
   return NULL;
- line[0] = '\0';
- for (i = 0; i < argc; i++) {
-  const char *quote = !argv[i][0] || strchr(argv[i], ' ') ? "'" : "";
+ for (p = line, i = 0; i < argc; i++) {
+  const size_t len = strlen(argv[i]);
+  const int quoted = !len || strchr(argv[i], ' ') != NULL;
 
-  at += (size_t)snprintf(line + at, room - at, "%s%s%s%s", i ? " " : "", quote, argv[i], quote);
+  if (i)
+   *p++ = ' ';
+  if (quoted)
+   *p++ = '\'';
+  memcpy(p, argv[i], len);
+  p += len;
+  if (quoted)
+   *p++ = '\'';
  }
+ *p = '\0';
  return line;
 }
 

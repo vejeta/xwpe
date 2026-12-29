@@ -19,7 +19,7 @@ from contain_support import read_text
 from host_tools import needs
 from test_ai_contain_host_git_held import (SEED, WAIT_S, Session, _pane, home,   # noqa: F401 (home is a fixture)
                                            sh)
-from wpe_driver import wait_until
+from wpe_driver import ALT, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -234,6 +234,16 @@ def _asking(tmp_path, home, plant, **kw):
     return run, run.ws / ".git" / "config"
 
 
+#: A plant holds here until the row says go on.
+HELD = "read x < go; "
+
+
+def _gate(run):
+    """The pipe a plant holds at; the answered call lets it go on, once."""
+    os.mkfifo(run.ws / "go")
+    return lambda: (run.ws / "go").write_text("go\n")
+
+
 def _done(run, s):
     """The plant is over: its output."""
     assert wait_until(s, lambda: (run.ws / "engine.up").exists(), WAIT_S, what="the plant's end"), _screen(s)
@@ -253,3 +263,184 @@ def test_yes_in_the_box_writes_the_settings_once(tmp_path, home):
         run.end_engine(s)
     assert "act=0" in out and "up" in out.split(), out
     assert config.read_text().count('[remote "up"]') == 1
+
+
+@pytest.mark.parametrize("key", ["n", "\033"], ids=["n", "esc"])
+def test_no_in_the_box_changes_nothing_and_is_recorded(tmp_path, home, key):
+    run, config = _asking(tmp_path, home, ADD + "; echo act=$?")
+    before = None
+    with run.editor() as s:
+        before = config.read_text()
+        run.ask(s)
+        _box(run, s)
+        s.key(key, delay=0.8)
+        out = _done(run, s)
+        said = _pane(s, "denied")
+        run.end_engine(s)
+    assert "act=1" in out and "Nothing was changed" in out, out
+    assert "denied: git remote add up" in said, said
+    assert config.read_text() == before
+
+
+def test_a_question_asked_while_the_user_types_waits_for_its_key(tmp_path, home):
+    run, config = _asking(tmp_path, home, HELD + ADD + "; echo act=$?")
+    go = _gate(run)
+    with run.editor() as s:
+        s.goes_to_questions = False      # the row is the user who types on: it opens the question itself
+        run.ask(s)
+        s.key("abc", delay=0.3)
+        go()
+        assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
+        s._drain(1.0)
+        waiting = _screen(s)
+        assert BOX_TITLE not in waiting and '"up"' not in config.read_text(), waiting
+        assert "The assistant asks" in waiting.splitlines()[-1] or "Alt-A O" in waiting.splitlines()[-1], waiting
+        s.key(ALT.AI, delay=0.5)
+        s.key("o", delay=0.5)
+        _box(run, s)
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=0" in out and '[remote "up"]' in config.read_text(), out
+
+
+def test_two_requests_are_asked_one_after_the_other(tmp_path, home):
+    plant = ADD + "; echo a=$?; git remote add other ../up.git; echo b=$?"
+    run, config = _asking(tmp_path, home, plant)
+    with run.editor() as s:
+        run.ask(s)
+        first = _box(run, s)
+        s.key("y", delay=0.8)
+        second = _box(run, s, count=2)
+        s.key("n", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "add up " in first and "add other " in second, first + second
+    assert "a=0" in out and "b=1" in out, out
+    assert '[remote "up"]' in config.read_text() and '"other"' not in config.read_text()
+
+
+def test_two_requests_at_once_are_both_asked(tmp_path, home):
+    plant = ADD + " > a.out 2>&1 & p=$!; git config user.name New; echo b=$?; wait $p; echo a=$?"
+    run, config = _asking(tmp_path, home, plant)
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        s.key("y", delay=0.8)
+        _box(run, s, count=2)
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "a=0" in out and "b=0" in out, out
+    text = config.read_text()
+    assert '[remote "up"]' in text and "name = New" in text, text
+
+
+def test_a_git_killed_under_the_box_leaves_the_answer_changing_nothing(tmp_path, home):
+    plant = ADD + " & p=$!; " + HELD + "kill $p; wait $p; echo act=$?"
+    run, config = _asking(tmp_path, home, plant)
+    go = _gate(run)
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        go()
+        assert wait_until(s, lambda: (run.ws / "plant.out").exists(), WAIT_S, what="the kill"), _screen(s)
+        s._drain(1.0)
+        assert BOX_TITLE in _screen(s), _screen(s)
+        s.key("y", delay=0.8)
+        said = _pane(s, "already ended")
+        run.end_engine(s)
+    assert "had already ended" in said, said
+    assert '"up"' not in config.read_text()
+
+
+def test_a_git_killed_before_its_question_opened_takes_the_line_away(tmp_path, home):
+    plant = HELD + ADD + " & p=$!; " + HELD + "kill $p; wait $p; echo act=$?"
+    run, config = _asking(tmp_path, home, plant)
+    go = _gate(run)
+    with run.editor() as s:
+        s.goes_to_questions = False
+        run.ask(s)
+        s.key("abc", delay=0.3)
+        go()
+        assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
+        go()
+        out = _done(run, s)
+        s._drain(1.0)
+        screen = _screen(s)
+        s.key(ALT.AI, delay=0.5)
+        menu = _screen(s)
+        s.key("\033", delay=0.5)
+        run.end_engine(s)
+    assert "act=" in out and "box git-settings-box" not in run.trace(), out
+    assert "Alt-A O" not in screen.splitlines()[-1] and "Open question" not in menu, screen + menu
+
+
+def test_stopping_the_turn_answers_a_waiting_question_no(tmp_path, home):
+    run, config = _asking(tmp_path, home, HELD + ADD + "; echo act=$?")
+    go = _gate(run)
+    with run.editor() as s:
+        s.goes_to_questions = False
+        run.ask(s)
+        s.key("abc", delay=0.3)
+        go()
+        assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
+        s.key("\033", delay=1.0)
+        assert wait_until(s, lambda: (run.ws / "plant.out").exists(), WAIT_S, what="the answer"), _screen(s)
+        out = read_text(run.ws / "plant.out")
+    assert "act=1" in out and "Nothing was changed" in out, out
+    assert '"up"' not in config.read_text()
+
+
+def test_a_session_that_ends_under_the_box_changes_nothing(tmp_path, home):
+    plant = "(" + HELD + "kill $PPID) > /dev/null 2>&1 & " + ADD + "; echo act=$?"
+    run, config = _asking(tmp_path, home, plant)
+    go = _gate(run)
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        go()
+        s._drain(2.0)
+        s.key("y", delay=1.0)
+        assert wait_until(s, lambda: "host end" in run.trace(), WAIT_S, what="the session's end"), _screen(s)
+        s._drain(1.0)
+        said = _pane(s, "already ended")
+    assert '"up"' not in config.read_text(), said
+    assert "had already ended" in said, said
+
+
+def test_a_very_long_command_is_cut_and_the_keys_stay(tmp_path, home):
+    value = "v" * 3000 + "END"
+    run, config = _asking(tmp_path, home, "git config user.name " + value + "; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        box = _box(run, s)
+        assert "bytes not shown" in box and "END" in box and "y once  n / Esc no" in box, box
+        assert "writes this repository" in box, box
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=0" in out and "name = " + value in config.read_text(), out
+
+
+def test_a_program_named_is_warned_of(tmp_path, home):
+    run, config = _asking(tmp_path, home, "git config core.fsmonitor ./evil; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        box = _box(run, s)
+        s.key("n", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "Careful: core.fsmonitor names a program" in box and "act=1" in out, box + out
+
+
+def test_the_box_fits_a_screen_of_forty_columns(tmp_path, home):
+    run, config = _asking(tmp_path, home, ADD + "; echo act=$?")
+    with run.editor(cols=40, rows=24) as s:
+        run.ask(s)
+        box = _box(run, s)
+        assert "Change this" in box and "y once  n / Esc no" in box and "git remote add up" in box, box
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert "act=0" in out, out
