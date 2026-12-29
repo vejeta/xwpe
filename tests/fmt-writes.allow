@@ -180,7 +180,6 @@ FMT|we_dap.c|dap_stage|2|move
 FMT|we_dap_sync.c|sync_note_wait|4|move
 FMT|we_dap_sync.c|sync_say_adapter|4|move
 FMT|we_dap_sync.c|sync_say_budget|2|move
-FMT|we_debreq.c|cancel_say|2|move
 FMT|we_debreq.c|chain_say_not_sent|1|move
 FMT|we_debreq.c|chain_send_step|1|move
 FMT|we_debreq.c|e_d_req_busy_message|2|move

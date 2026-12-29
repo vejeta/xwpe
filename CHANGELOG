@@ -45,6 +45,9 @@ Bugs fixed in 1.6.x:
   same name in another directory.  When the program does not hold that file, or has
   no code at the line, the program stays where it is and the status row says so in
   a sentence that fits it.  Rows: tests/test_brk_closed_window.py.
+* When a debugger does not answer a breakpoint in a file of a long folder, the
+  status row says which debugger did not answer and names the file by its last
+  name.  Before, the folder pushed those words off the row.  Unit: test_debreq.
 * Algol 68: in a program that reads other files (PR read "util.a68" PR), Run,
   Continue and Go to cursor stop only on the line you marked, not on the same
   line of another file, and every stop shows the file it is in.  A line the
