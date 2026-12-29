@@ -3014,7 +3014,7 @@ static void test_u16b_the_turn_waits_for_a_paste(void)
 	chk("and the turn shows nothing either", notices_shown, 0);
 	chk("the turn says why", trace_has("paint turn waits for a paste"), 1);
 	streaming_reads = 0;
-	chk("the paste's end brings the reader round", wpe_paint_paste_ended(), WPE_TOP_CHANGED);
+	chk("the paste's end brings the reader round", wpe_paint_read_gave_no_key(), WPE_TOP_CHANGED);
 	wpe_paint_turn();
 	chk("and the notice is shown", notices_shown, 1);
 	wpe_paint_modal_leave();

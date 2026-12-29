@@ -1975,7 +1975,7 @@ static int e_key_given_back(int *c)
    break;
   end = e_key_paste_back(WPE_PASTE_BACK_END);
   if (end == 0 && wpe_paint_keys_kept() == 0)
-   end = wpe_paint_paste_ended();
+   end = wpe_paint_read_gave_no_key();
   if (end)
   {
    *c = end;
@@ -2015,6 +2015,24 @@ static void e_key_slow_test(void)
 }
 
 /**
+ * e_key_is_dropped_click - Is what was read a click that does nothing?
+ * @c: the key; for such a click it receives WPE_TOP_CHANGED when the key loop
+ * is to go round, else 0.  A click on a key of the status row becomes that key.
+ *
+ * What the user gets: a quick double click on "Alt-A O to answer" opens the
+ * question.  The question waited for the second click to be read, and no key
+ * follows a click that is dropped.
+ */
+static int e_key_is_dropped_click(int *c)
+{
+ if (!e_click_drop(*c) &&                   /* the second click of one that closed a popup */
+     !(e_row_key_click(c) && *c == 0))      /* a button let go off the key it was pressed on */
+  return(0);
+ *c = wpe_paint_read_gave_no_key();
+ return(1);
+}
+
+/**
  * e_key_wait - The next key: one a waiting box kept, else the display's.
  *
  * Every box's read and the editor's key loop come through here, so a key
@@ -2039,8 +2057,7 @@ static int e_key_wait(void)
    wpe_paint_key_read(c);   /* a kept notice waits for a pause after this key */
    e_key_slow_test();
   }
- } while (c == WPE_KEYS_KEPT || e_click_drop(c) ||   /* the second click of one that closed a popup */
-          (e_row_key_click(&c) && c == 0));          /* a button let go off the key it was pressed on */
+ } while (c == WPE_KEYS_KEPT || (e_key_is_dropped_click(&c) && c != WPE_TOP_CHANGED));
  return(c);
 }
 
