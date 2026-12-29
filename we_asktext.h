@@ -40,9 +40,6 @@ void wpe_asktext_end(void);
 /** The key whose words are drawn at the screen's cell (@x, @y), or 0. */
 int wpe_asktext_key_at(int x, int y);
 
-/** Which words stand at a cell and where they begin: the same number as long as they stand there, 0 for none. */
-unsigned long wpe_asktext_stands_at(int x, int y);
-
 /** The @i-th answer as drawn: its key, its first cell and its cells, for the trace.  Return: 0 when there are no more. */
 int wpe_asktext_nth(int i, int *key, int *x, int *y, int *w);
 

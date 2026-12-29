@@ -240,7 +240,7 @@ static const AskTextCells *asktext_run_at(int x, int y)
 
 int wpe_asktext_key_at(int x, int y)
 {
- const AskTextCells *run = s_open ? asktext_run_at(x, y) : NULL;
+ const AskTextCells *run = asktext_run_at(x, y);
 
  return run ? s_line[run->line].place[run->place].key : 0;
 }
@@ -263,13 +263,6 @@ static unsigned long asktext_number(const AskTextCells *run)
 {
  return ASKTEXT_NUMBER_FROM + (s_question * ASKTEXT_LINES + (unsigned long)run->line) * ASKTEXT_PLACES +
         (unsigned long)run->place;
-}
-
-unsigned long wpe_asktext_stands_at(int x, int y)
-{
- const AskTextCells *run = asktext_run_at(x, y);
-
- return run ? asktext_number(run) * (unsigned long)MAXSCOL + (unsigned long)run->x : 0;
 }
 
 int wpe_asktext_shown(const FENSTER *f, WpeBoxShown *out)

@@ -110,6 +110,11 @@ def test_he_selects_words_of_the_question_and_pastes_them_into_his_file_and_scro
     screen.wait(COPIED + "int main")
     xwpe.type_now("y")
     screen.wait(COPIED + "yint main")
+    armed = h.ai().count(ARMED)
+    xwpe.drag(x, y, *_pixel(h.ai(), "y"))            # from his file to the yes
+    xwpe.type_now("n")
+    screen.wait("}n")                                # at the end of his text, where the drag left the cursor
+    assert CLICKED not in h.ai() and h.ai().count(ARMED) == armed, h.ai()[-600:]
     xwpe.key("alt+a")
     xwpe.key("o")
     screen.wait(ANSWERS)

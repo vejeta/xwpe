@@ -15100,7 +15100,6 @@ static int ai_net_click(int c)
 #if MOUSE
  extern struct mouse e_mouse;
  int x = e_mouse.x, y = e_mouse.y, key, counts;
- unsigned long stood = wpe_asktext_stands_at(x, y);      /* words that move under the held button are not aimed at */
 
  if (c == 0 || c == WPE_RESIZE || c == WPE_TOP_CHANGED)
   return c;                            /* a notice, nothing of his */
@@ -15115,7 +15114,7 @@ static int ai_net_click(int c)
   return ai_net_click_beside(c);
  g_ai_net_prefix = 0;                /* a click ends Alt-A */
  if (!e_hold_until_release("a click on an answer of the assistant's box") ||
-     g_ai_net_is.place(g_ai_net_is.self) != key || wpe_asktext_stands_at(x, y) != stood)
+     g_ai_net_is.place(g_ai_net_is.self) != key)
   return 0;
  wpe_ai_trace("question answer clicked: %s", ai_key_word(key));
  if (counts || ai_key_moves(key) || key == AI_CLICK_OPENS)

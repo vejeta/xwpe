@@ -2547,6 +2547,11 @@ check_PROGRAMS += test_askkey
 TESTS += test_askkey
 test_askkey_SOURCES = tests/test_askkey.c tests/linebuf.h we_askkey.c
 test_askkey_CFLAGS = $(TEST_CFLAGS)
+# Where the answers of a question written as text can be clicked (we_asktext.c).
+check_PROGRAMS += test_asktext
+TESTS += test_asktext
+test_asktext_SOURCES = tests/test_asktext.c tests/linebuf.h we_asktext.c we_askkey.c
+test_asktext_CFLAGS = $(AM_CFLAGS)
 # The owner's name battery: every spelling at two depths, with and without a
 # repository, and the exact paths the editor registered as its own.
 test_ai_ownnames_SOURCES = tests/test_ai_ownnames.c tests/testdir.h tests/dot_name_cases.h we_ai_ownnames.c we_path.c we_fmt.c
@@ -2896,6 +2901,8 @@ EXTRA_DIST = \
   tests/test_ai_open_run_after.py \
   tests/test_ai_open_run_dated.py \
   tests/test_askkey.c \
+  tests/test_asktext.c \
+  tests/test_ai_question_beside.py \
   tests/test_ai_review_kept.py \
   tests/test_ai_quit_at_work.py \
   tests/test_ai_review_unread.py \
