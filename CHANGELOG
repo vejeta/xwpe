@@ -55,6 +55,9 @@ Bugs fixed in 1.6.x:
   row with its letter, and a hover box no longer cuts a long word inside a
   letter.  Help > Show Key Codes names a mouse click and its button on a line
   of its own.
+* A symbolic link of yours that the assistant changed or removed is no longer
+  "changed, no copy": r leads it where it led before, with git and without,
+  also after the editor was closed or killed and started again.
 * The review of the assistant's changes no longer lists the files of a git
   folder that a .git file leads to when it keeps its objects elsewhere.  And
   when git cannot read a project's settings while the system gives a user

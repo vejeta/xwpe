@@ -190,7 +190,6 @@ def test_r_killed_at_any_step_loses_no_text(tmp_path, shim, git, then, which):
     assert after.get("changed.txt") in (HIS_CHANGED, RUN_CHANGED) and after.get("over.txt") in (HIS_OVER, HIS_LOOSE), \
         "%s\na file is empty or half written\n%s\n%s" % (steps[-1], after, said)
     if then == "r":
-        # Without git nothing holds where a link led, killed or not; with git the next start names it when it cannot tell.
-        left_out = {"loose.txt"} | ({"link"} if not git or "link:1: [AI] changed, no copy" in said else set())
+        left_out = {"loose.txt"}
         assert {n: after.get(n) for n in d.before if n not in left_out} == \
             {n: t for n, t in d.before.items() if n not in left_out}, "%s\n%s" % (steps[-1], said)

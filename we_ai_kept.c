@@ -112,8 +112,11 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxmglfok"
-#define KEPT_LETTERS_ASKS "ENDXMGLFOK"
+#define KEPT_LETTERS      "endxmglfoktuvw"
+#define KEPT_LETTERS_ASKS "ENDXMGLFOKTUVW"
+/** The letters of a name with an old text, and in the same order those of a name that was a link: its copy holds where it led. */
+#define KEPT_OLD_FILE     "ekdo"
+#define KEPT_OLD_LINK     "tuvw"
 #define KEPT_LINK_OVER    'k'          /* WPE_KEPT_CHANGED: the run left a link under the name, @after is that link's */
 #define KEPT_HIS_OVER     'o'          /* WPE_KEPT_CHANGED: the run put a file of his in the place of the old one */
 #define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
@@ -130,7 +133,8 @@ static char kept_letter(const WpeKeptFile *f)
  if (f->mark[0] && f->what == WPE_KEPT_BITS) at = strchr(KEPT_LETTERS, KEPT_SHUT_FOLDER);
  if (f->his_over && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_HIS_OVER);
  if (f->link && f->after[0] && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_LINK_OVER);
- if (at && !f->asks) return *at;
+ if (f->was_link && at && strchr(KEPT_OLD_FILE, *at)) at = strchr(KEPT_LETTERS, KEPT_OLD_LINK[strchr(KEPT_OLD_FILE, *at) - KEPT_OLD_FILE]);
+ if (at &&!f->asks) return *at;
  return f->asks && at ? KEPT_LETTERS_ASKS[at - KEPT_LETTERS] : (char)f->what;
 }
 
@@ -142,6 +146,9 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  f->asks = at != NULL;
  if (!at && (strlen(word) != 1 || !strchr(KEPT_LETTERS, *word))) return -1;
  f->what = (WpeKeptWhat)(at ? KEPT_LETTERS[at - KEPT_LETTERS_ASKS] : *word);
+ at = strchr(KEPT_OLD_LINK, (char)f->what);
+ f->was_link = at != NULL;
+ if (at) f->what = (WpeKeptWhat)KEPT_OLD_FILE[at - KEPT_OLD_LINK];
  f->pending = (char)f->what == KEPT_IN_GIT;
  if (f->pending) f->what = WPE_KEPT_ALONE;
  f->linked_in = (char)f->what == KEPT_LINKED_IN;
