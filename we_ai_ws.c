@@ -4075,7 +4075,7 @@ void wpe_ai_user_saving(const char *path)
  */
 void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
 {
- WpeSeen after, read;
+ WpeSeen after, then;
  WpeCkText now;
  size_t size;
  (void)f;
@@ -4087,7 +4087,7 @@ void wpe_ai_user_saved(FENSTER *f, const WpeWriteOutcome *o)
  ws_save_is_over_a_change = 0;
  if (o->bak_path[0]) wpe_ckrec_kept(ck_rec, o->bak_path, o->path, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE, NULL);
  ws_door_text(o->path, &now, &size);
- if (wpe_seen_look_name(o->path, 0, &read) == 0 && wpe_ckrec_user_saved_is(ck_rec, o->path, &read))
+ if (wpe_seen_look_name(o->path, 0, &then) == 0 && wpe_ckrec_user_saved_is(ck_rec, o->path, &then))
   wpe_ckrec_user_saved_text(ck_rec, o->path, now.hex);      /* nobody wrote between the save and the reading */
  if (!ws_open_stands) return;
  wpe_paint_test_hold("open-saved");     /* a test ends the editor between the save and its line */
