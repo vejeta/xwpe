@@ -13,6 +13,7 @@ import shutil
 import signal
 import stat
 import tempfile
+import time
 
 import pytest
 
@@ -601,6 +602,41 @@ def test_an_unpacked_archive_over_tracked_files_is_one_line(tmp_path):
         assert sorted(_in_basket(ws)) == ["ws-reverted/" + n for n in names], _in_basket(ws)
         said = " ".join("\n".join(pane_text_with_history(s, ["and 3 more had dates"])).split())
         assert said.count("from before the run") == 1, said
+
+
+MANY = 200
+MANY_R_BOUND_S = 15             # under 3 s on a developer's machine; the rest is room for a loaded one
+
+
+# @scenario SC-ai-revert-basket-57
+def test_many_files_of_another_branch_with_old_dates_come_back_at_once(tmp_path):
+    """As `git checkout` of another branch and then `touch -d`: every tracked file has another text and an old date.  r
+    brings them all back with one line in the pane and no question."""
+    ws = _ws(tmp_path, "git checkout -q other -- . && touch -d 2001-09-09T01:46:40 f*.txt")
+    names = ["f%03d.txt" % i for i in range(MANY)]
+    for name in names:
+        (ws.dir / name).write_text(OLD_ONE)
+    ws.commit(*names)
+    ws.git("checkout", "-q", "-b", "other")
+    for name in names:
+        (ws.dir / name).write_text("of the other branch\n")
+    ws.commit(*names)
+    ws.git("checkout", "-q", "-")
+    with ws.start() as s:
+        _review(ws)
+        start = time.time()
+        s.key("r", delay=0)
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        took = ws.ai.stat().st_mtime - start
+        print("r on %d files took %.2f s" % (MANY, took))
+        assert took < MANY_R_BOUND_S, "r took %.1f s" % took
+        assert wait_until(s, lambda: ALL in shown(s), 30, what="the line of the revert"), shown(s)
+        screen = shown(s)            # Messages has half the width here, and cuts the line after "wastebask"
+        assert ALL in screen and "%d older files in the wastebask" % MANY in screen, screen
+        said = " ".join("\n".join(pane_text_with_history(s, ["and %d more had dates" % (MANY - 5)])).split())
+        assert said.count("from before the run") == 1, said
+        assert {(ws.dir / n).read_text() for n in names} == {OLD_ONE}, screen
+        assert len(_in_basket(ws)) == MANY, sorted(_in_basket(ws))[:5]
 
 
 def _killed_at(ws, hold, tmp_path):
