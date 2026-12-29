@@ -163,6 +163,30 @@ static void a_drop_names_what_it_forgets(void)
  chk_str("the text is cut between names", names, "Trace into");
 }
 
+/* Pause: the program must stand, so the runs typed before it do not start; what he did to a list is still done. */
+static void a_pause_takes_back_the_runs_and_leaves_the_edits(void)
+{
+ E_D_KEYS q;
+ E_D_KEY k;
+ char names[128] = "as it was";
+
+ e_d_keys_reset(&q);
+ e_d_keys_push_watch(&q, E_D_KEY_WATCH_ADD, 0, "", "n");
+ chk_int("no run waits", e_d_keys_drop_motion(&q, names, sizeof names), 0);
+ chk_str("the names of an earlier press stay", names, "as it was");
+ e_d_keys_push(&q, E_D_KEY_STEP, NULL, NULL, 0);
+ e_d_keys_push(&q, E_D_KEY_STACK, NULL, NULL, 0);
+ e_d_keys_push(&q, E_D_KEY_RUN, NULL, NULL, 0);
+ chk_int("two runs dropped", e_d_keys_drop_motion(&q, names, sizeof names), 2);
+ chk_str("named in typed order", names, "Trace into, Run");
+ chk_int("the others wait on", e_d_keys_count(&q), 2);
+ e_d_keys_pop(&q, &k);
+ chk_int("the watch first", k.kind, E_D_KEY_WATCH_ADD);
+ chk_str("with its text", k.text, "n");
+ e_d_keys_pop(&q, &k);
+ chk_int("then the stack", k.kind, E_D_KEY_STACK);
+}
+
 static void the_tail_names_the_newest(void)
 {
  E_D_KEYS q;
@@ -296,6 +320,7 @@ int main(void)
  a_full_queue_says_so();
  the_queue_keeps_typed_order();
  a_drop_names_what_it_forgets();
+ a_pause_takes_back_the_runs_and_leaves_the_edits();
  the_tail_names_the_newest();
  a_head_runs_when_the_debugger_lets_it();
  a_line_put_above_moves_a_kept_goto();

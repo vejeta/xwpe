@@ -261,6 +261,23 @@ int e_d_keys_drop(E_D_KEYS *q, char *out, size_t n)
  return(dropped);
 }
 
+int e_d_keys_drop_motion(E_D_KEYS *q, char *out, size_t n)
+{
+ E_D_KEYS motions;
+ int i, kept = 0;
+
+ motions.n = 0;
+ for (i = 0; i < q->n; i++)
+  if (e_d_key_class(q->q[i].kind) == E_D_KEY_CLASS_MOTION)
+   motions.q[motions.n++] = q->q[i];
+  else
+   q->q[kept++] = q->q[i];
+ q->n = kept;
+ if (motions.n == 0)
+  return(0);
+ return(e_d_keys_drop(&motions, out, n));
+}
+
 void e_d_keys_tail(const E_D_KEYS *q, char *out, size_t n)
 {
  WpeFmtText text;

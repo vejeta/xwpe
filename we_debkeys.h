@@ -227,6 +227,16 @@ int e_d_keys_pop(E_D_KEYS *q, E_D_KEY *out);
 int e_d_keys_drop(E_D_KEYS *q, char *out, size_t n);
 
 /**
+ * e_d_keys_drop_motion - Pause: forget the kept keys that would run the
+ * program on, and name them.  The user finds it standing; his changes to a
+ * list and the windows he asked for are still done.
+ * @out, @n: receive the names as in e_d_keys_drop; left alone when no such
+ * key waits.
+ * Return: how many were dropped.
+ */
+int e_d_keys_drop_motion(E_D_KEYS *q, char *out, size_t n);
+
+/**
  * e_d_keys_tail - The end of the waiting line: "; kept: Step over (+1)".
  * @out, @n: where it goes; empty when no key waits.
  *
