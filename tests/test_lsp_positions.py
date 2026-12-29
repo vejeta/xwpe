@@ -790,6 +790,71 @@ def test_18_a_problem_on_part_of_a_letter_colours_the_whole_letter(
             "cells %s should be marked, got %s:\n%s" % (want, marked(), _screen(w))
 
 
+# ---- an occurrence the server names longer or shorter than the word --------
+# Every character here is one unit and one cell, so a column is both.
+NAMED_LINES = ["total = 0;",            # named as it is
+               "x = n\u00e9.total;",    # named longer, over an accent
+               "y = totally;",          # named shorter
+               "z = f(total,",          # one range over three lines
+               "  \u00e9 + 1,",
+               "  2);",
+               "total2 = total;"]       # an answer that gives no end
+# (line, column) of each range's two ends; None: the answer has no end.
+NAMED_RANGES = [((0, 0), (0, 5)), ((1, 4), (1, 12)), ((2, 4), (2, 7)),
+                ((3, 6), (5, 3)), ((6, 9), None)]
+
+
+def _named_answer():
+    answer = []
+    for start, end in NAMED_RANGES:
+        rng = {"start": {"line": start[0], "character": start[1]}}
+        if end:
+            rng["end"] = {"line": end[0], "character": end[1]}
+        answer.append({"range": rng, "kind": 1})
+    return answer
+
+
+def _row_styles(w, line):
+    row = w.screen.buffer[TEXT_ROW + line]
+    return [(row[FRAME + c].fg, row[FRAME + c].bg, row[FRAME + c].reverse)
+            for c in range(len(NAMED_LINES[line]) + 1)]
+
+
+def _changed_cells(w, before):
+    """The columns of each line whose look differs from `before`."""
+    return [[c for c, style in enumerate(_row_styles(w, line))
+             if style != before[line][c]]
+            for line in range(len(NAMED_LINES))]
+
+
+# @scenario SC-lsp-positions-02
+def test_19_highlight_paints_the_range_the_server_names(tmp_path):
+    """Alt-Q U on `total`: each occurrence is painted over the server's own
+    range, longer or shorter than the word, on every line of a range that
+    spans several; one answered without an end keeps the word's length."""
+    config = fake_config("F0", "utf-16")
+    config["diag"] = None
+    config["answers"]["textDocument/documentHighlight"] = _named_answer()
+    want = [list(range(0, 5)), list(range(4, 12)), list(range(4, 7)),
+            list(range(6, len(NAMED_LINES[3]))),
+            list(range(0, len(NAMED_LINES[4]))), list(range(0, 3)),
+            list(range(9, 14))]
+    with WpeSession(str(tmp_path), "\n".join(NAMED_LINES) + "\n",
+                    filename="demo.c", wait=1.5,
+                    env_extra=_env(tmp_path, config)) as w:
+        w.key(ALT_Q, delay=0.4)
+        w.key("e", delay=0.1)
+        assert _wait_for(w, lambda: "NOTE textDocument/didOpen"
+                         in _log(tmp_path), STARTED_S), _screen(w)
+        w._drain(1.5)
+        before = [_row_styles(w, line) for line in range(len(NAMED_LINES))]
+        w.key(ALT_Q, delay=0.4)
+        w.key("u", delay=0.1)
+        assert _wait_for(w, lambda: _changed_cells(w, before) == want, SAID_S), \
+            "painted %s, wanted %s:\n%s" % (_changed_cells(w, before), want,
+                                            _screen(w))
+
+
 # ---- a byte order mark at the start of another file ------------------------
 BOM_FILE_LINE = "int total;"
 # clangd 21 counts the mark as one unit of line 0 of a file it reads from

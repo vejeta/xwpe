@@ -2769,6 +2769,19 @@ static struct json_object *lsp_result_array(struct json_object *resp)
 }
 
 /**
+ * lsp_location_end - Keep where a location's range ends, so that the user
+ * sees marked what the server named.
+ * @end: the range's "end", or NULL; @loc: the location, its start read.
+ * An end that is missing, or on a line before the start, is not kept.
+ */
+static void lsp_location_end(struct json_object *end, e_lsp_location *loc)
+{
+ loc->end_line = end ? obj_int(end, "line", -1) : -1;
+ loc->has_end = e_lsp_units_read(end, &loc->end_character) &&
+                loc->end_line >= loc->line;
+}
+
+/**
  * lsp_locations_fill - Keep the locations of a references or highlight
  * answer in the session (the previous ones are freed).
  * @s: the session; @resp: the answer; @max: the most wanted; @here: the
@@ -2798,6 +2811,7 @@ static int lsp_locations_fill(e_lsp_session *s, struct json_object *resp,
    s->locs[s->nlocs].path = strdup(uri_to_path(uri));
   s->locs[s->nlocs].line = obj_int(st, "line", 0);
   e_lsp_units_read(st, &s->locs[s->nlocs].character);
+  lsp_location_end(obj_obj(rng, "end"), &s->locs[s->nlocs]);
   s->nlocs++;
  }
  return s->nlocs;
