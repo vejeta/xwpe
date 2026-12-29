@@ -257,11 +257,13 @@ char *e_dap_evaluate(e_dap_session *s, const char *expr);
 
 /* One frame of the stopped thread's call stack, as stackTrace reports it. */
 #define E_DAP_FRAME_NAME_MAX 128
+#define E_DAP_ADDRESS_MAX    32     /* "0x" and the digits of an address */
 typedef struct {
  int  id;                           /* the adapter's frameId, for evaluate  */
  int  line;                         /* 1-based, 0 when the frame has none   */
  char name[E_DAP_FRAME_NAME_MAX];   /* the function                         */
  char path[WPE_PATH_SIZE];          /* its source file, "" when it has none */
+ char pc[E_DAP_ADDRESS_MAX];        /* the instruction it goes on at, or "" */
 } e_dap_frame;
 
 /* Every frame of the stopped thread, innermost first, in one stackTrace
@@ -359,8 +361,18 @@ int  e_dap_pause(e_dap_session *s);
 /* The same for a Pause whose stop was not shown and is asked for again: a stop
  * of another cause keeps the adapter's reason. */
 int  e_dap_pause_again(e_dap_session *s);
-/* 1 while a Pause was sent and no stop has come for it. */
+/* Not 0 while a Pause was sent and no stop has come for it: the adapter has
+ * not answered the request yet, or it has and the program runs on. */
+#define E_DAP_PAUSE_UNANSWERED 1
+#define E_DAP_PAUSE_LOST       2
 int  e_dap_pause_pending(const e_dap_session *s);
+/* Ask anew for a Pause that is E_DAP_PAUSE_LOST.  Returns 0, or -1 when there
+ * is none. */
+int  e_dap_pause_lost_again(e_dap_session *s);
+/* 1 when the program met a stop of its own while a Pause was on its way, and
+ * this is the first stop after it: gdb may have kept the interrupt and be
+ * stopping for it now, in a run nobody paused. */
+int  e_dap_stop_may_be_an_old_pause(const e_dap_session *s);
 /* Replace one file's breakpoints without waiting, running or stopped; the
  * answer comes through the pump (or any later wait) as on_breakpoints.
  * Returns 0, or -1 when the session has ended, its start is not done, @n is
@@ -494,6 +506,10 @@ int  e_dap_stage_breakpoints(e_dap_session *s, const char *file,
                              size_t n);
 char *e_dap_answer_result(const E_D_ANSWER *ans);
 int  e_dap_answer_frames(const E_D_ANSWER *ans, e_dap_frame *frames, int max);
+/* The line the instruction at @pc belongs to, where the line of its frame is
+ * not exact: 0 when the adapter does not say, or names another file. */
+int  e_dap_stage_instruction(e_dap_session *s, const char *pc, char *cmd, size_t n);
+int  e_dap_answer_instruction_line(const E_D_ANSWER *ans, const char *file);
 
 /* Disconnect and reap the adapter; frees the session (we_dap_sync.c).  It
  * WAITS, with nothing on the screen, each wait on the fd loop with its own

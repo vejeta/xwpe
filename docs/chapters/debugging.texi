@@ -218,9 +218,12 @@ says that no line of your own is on the stack.  A breakpoint, a panic or the
 program's end met on the way is shown as itself.  The same is done when Go was
 preempting your function, where dlv names the line before the one the program
 is on.  A Pause during F7, F8 or Finish never lets the program go on: the step
-stops where it was met, and where Go was preempting your function there the
-row says @samp{Paused in Go's own interrupt: the program may be past the line
-marked}.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
+stops where it was met.  Where Go was preempting your function there, the bar
+is on the line of the instruction the program is at, and when dlv does not name
+that line the row says @samp{Paused in Go's own interrupt: the program may be
+past the line marked}.  An adapter that answers a Pause and does not stop the
+program is asked again twice a second; when it has not stopped after two seconds
+the row says so, and @kbd{^F2} ends the session.  dlv stops whichever goroutine it picks: after F7, F8 or Finish the
 bar goes to the goroutine you were stepping when a line of yours is on its
 stack, and where another one is shown the row says @samp{Paused: shows
 another goroutine than the one you stepped}.

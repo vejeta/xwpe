@@ -43,6 +43,15 @@ Bugs fixed in 1.6.x:
 * A debug adapter too busy to answer a Pause (lldb-dap with a condition on a
   line met very often) left you at "Pausing".  After two seconds the row says
   that it has not answered and that ^F2 ends the session.
+* Pause pressed right after F7 or F8 under gdb's debug adapter was sometimes
+  lost, and the program ran on.  The editor asks again by itself, twice a
+  second, until the program stops.
+* Rust under gdb's debug adapter: when the program came to a breakpoint or a
+  step ended just as you pressed Pause, the next Run or step could stop at once
+  with "Program received signal SIGINT".  It goes on now.
+* Go under dlv: a Pause during F7 or F8 that met Go's own interrupt marked the
+  line before the one the program was on.  It marks the right line now, and only
+  says that the line may be behind when dlv does not name it.
 * Java: a main class in a package now runs and debugs with nothing to set.
   Breakpoints stop in nested, anonymous and second classes too, and in a class
   of another package.  Before, such a program did not start, its breakpoints

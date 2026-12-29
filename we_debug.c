@@ -2978,6 +2978,8 @@ static void e_d_run_goto_after_start(ECNT *cn, const E_D_RUN_OPS *ops)
  " Pause asked: Python stops when it reaches its next line, ^F2 Quit ends it"
 #define E_D_PAUSE_LATE_LINE \
  " The debugger has not answered the Pause yet, ^F2 Quit ends the session"
+#define E_D_PAUSE_LOST_LINE \
+ " The program has not stopped at the Pause yet, ^F2 Quit ends the session"
 #define E_D_PAUSED_LINE \
  " Paused"
 #define E_D_PAUSED_NO_USER_LINE \
@@ -14325,6 +14327,8 @@ static int e_d_dap_stopped_at_entry(void)
                                         program: show the start's stop */
 /* F8 runs on at most this many runtime stops before showing one. */
 #define E_D_DAP_RUNTIME_STEPS_MAX 100
+#define E_D_DAP_VERB_MAX          16   /* the longest request that lets the
+                                          program go on, with its end */
 
 static struct {
  int kind;                 /* E_D_DAP_ON_STOP_*                          */
@@ -14335,6 +14339,7 @@ static struct {
                               function and its callers, while the function
                               has not returned; 0 when that is not known */
  int stepped;              /* the thread the command went to */
+ char verb[E_D_DAP_VERB_MAX]; /* the request the program last went on by */
  int pauses_again;         /* stops of a Pause in Go's runtime gone on from */
  long pauses_until;        /* the clock's time after which one is shown  */
 } g_dap_run;
@@ -15270,6 +15275,8 @@ static void e_d_pause_takes_over_sync(void)
 /**
  * e_d_say_pausing - Say on the status row that Pause was asked.
  * @f: the window the key was pressed in.
+ * @late: NULL, or the line that says how the Pause goes when a debug adapter
+ * has not stopped the program; it names ^F2.
  *
  * What the user gets: under pdb the program is in Python's own process, and
  * pdb only stops it at its next line, so a program that sleeps or waits is
@@ -15277,14 +15284,14 @@ static void e_d_pause_takes_over_sync(void)
  * not end, and the program goes on unharmed (no KeyboardInterrupt is sent
  * into it).  Another press says the same.
  */
-static void e_d_say_pausing(FENSTER *f, int late)
+static void e_d_say_pausing(FENSTER *f, const char *late)
 {
  static const WpeRowKey quit[] = { { "^F2", CF2, 0 } };
 
  if (late)
  {
-  e_row_keys(E_D_PAUSE_LATE_LINE, quit, E_ROW_KEYS_N(quit));
-  e_status_say_until_key(f, E_D_PAUSE_LATE_LINE);
+  e_row_keys(late, quit, E_ROW_KEYS_N(quit));
+  e_status_say_until_key(f, late);
   return;
  }
  if (e_deb_type != DEB_PDB)
@@ -15316,7 +15323,7 @@ static int e_d_pause_in_step(FENSTER *f)
  if (e_d_run_going() && !e_d_run.stop_held && !e_d_run.stop_on_loop)
   return(0);
  e_d_pause_kept = 1;
- e_d_say_pausing(f, 0);
+ e_d_say_pausing(f, NULL);
  return(1);
 }
 
@@ -15334,39 +15341,64 @@ static int e_d_run_is_pdb_step_in(void)
  return(e_deb_type == DEB_PDB && !strcmp(e_d_run.again, E_D_PDB_STEP));
 }
 
-/* How long a debug adapter has to stop the program at a Pause before the row
-   says that it has not. */
-#define E_D_PAUSE_LATE_MS 2000
+/* How often a debug adapter is looked at for the stop of a Pause, and at
+   which look the row says that the program has not stopped. */
+#define E_D_PAUSE_LOOK_MS    500
+#define E_D_PAUSE_LATE_LOOKS 4
 
-static int e_d_pause_late_timer;    /* 0: none runs */
+static int e_d_pause_look_timer;    /* 0: none runs */
+static int e_d_pause_looks;         /* looks since he pressed Pause */
+
+static void e_d_pause_look_later(void);
 
 /**
- * e_d_pause_late - The time a debug adapter had for a Pause is over: when
- * the program still has not stopped, say so on the status row and name the
- * key that ends the session, so he is not left waiting at "Pausing".
+ * e_d_pause_look - Has a debug adapter stopped the program at his Pause?
  * @data: unused.
+ *
+ * What the user gets: a Pause the adapter lost (it answered, and the program
+ * runs on) is asked again for him.  When the program still has not stopped
+ * after a while the row says so and names the key that ends the session, so
+ * he is not left waiting at "Pausing".
  */
-static void e_d_pause_late(void *data)
+static void e_d_pause_look(void *data)
 {
+ const char *late = E_D_PAUSE_LOST_LINE;
+ int waits = 0;
+
  (void)data;
- e_d_pause_late_timer = 0;
- if (!e_d_session_runs() || !g_dap || !e_dap_pause_pending(g_dap))
+ e_d_pause_look_timer = 0;
+ if (e_d_session_runs() && g_dap)
+  waits = e_dap_pause_pending(g_dap);
+ if (!waits)
   return;
- e_d_say_pausing(e_d_run_window(WpeEditor), 1);
+ if (waits == E_DAP_PAUSE_UNANSWERED)
+  late = E_D_PAUSE_LATE_LINE;
+ (void)e_dap_pause_lost_again(g_dap);
+ if (++e_d_pause_looks == E_D_PAUSE_LATE_LOOKS)
+  e_d_say_pausing(e_d_run_window(WpeEditor), late);
+ e_d_pause_look_later();
 }
 
 /**
- * e_d_pause_watch - Count the time a debug adapter takes to answer the Pause
- * just sent; a second press counts anew.
+ * e_d_pause_look_later - Look at the adapter once more, a moment from now.
+ */
+static void e_d_pause_look_later(void)
+{
+ if (e_d_pause_look_timer > 0)
+  wpe_timer_del(e_d_pause_look_timer);
+ e_d_pause_look_timer = wpe_timer_add(E_D_PAUSE_LOOK_MS, 0, e_d_pause_look, NULL);
+}
+
+/**
+ * e_d_pause_watch - Watch a debug adapter for the stop of the Pause just
+ * sent; a second press counts anew.
  */
 static void e_d_pause_watch(void)
 {
  if (e_deb_type != DEB_DAP)
   return;
- if (e_d_pause_late_timer > 0)
-  wpe_timer_del(e_d_pause_late_timer);
- e_d_pause_late_timer = wpe_timer_add(E_D_PAUSE_LATE_MS, 0, e_d_pause_late,
-                                      NULL);
+ e_d_pause_looks = 0;
+ e_d_pause_look_later();
 }
 
 /**
@@ -15379,7 +15411,7 @@ static void e_d_pause_send(FENSTER *f)
  if (e_d_run_is_pdb_step_in())
  {
   e_d_run.pause = E_D_PAUSE_TAKEN;   /* the step's own stop is the Pause's */
-  e_d_say_pausing(f, 0);
+  e_d_say_pausing(f, NULL);
   return;
  }
  if (e_d_run.interrupt_for == E_D_INT_SYNC)
@@ -15390,7 +15422,7 @@ static void e_d_pause_send(FENSTER *f)
   return;
  }
  e_d_run.pause = E_D_PAUSE_ASKED;
- e_d_say_pausing(f, 0);
+ e_d_say_pausing(f, NULL);
  e_d_pause_watch();
 }
 
@@ -20972,6 +21004,7 @@ typedef struct
  int line;                        /* 1-based, or E_D_FRAME_NO_LINE           */
  int user;                        /* 1 for the user's own code               */
  int dap_id;                      /* a debug adapter's frameId               */
+ char pc[E_DAP_ADDRESS_MAX];      /* and the instruction it goes on at, or "" */
 } e_d_frame;
 
 static e_d_frame e_d_frames[E_D_FRAMES_MAX];
@@ -21011,6 +21044,7 @@ static int e_d_frame_add(const char *func, const char *file, int line, int user)
  fr->line = line;
  fr->user = user;
  fr->dap_id = 0;
+ fr->pc[0] = '\0';
  return(e_d_nframes++);
 }
 
@@ -21444,6 +21478,7 @@ static void e_d_dap_take_frames(const E_D_ANSWER *ans)
   if (k < 0)
    continue;
   e_d_frames[k].dap_id = got[i].id;
+  memcpy(e_d_frames[k].pc, got[i].pc, sizeof e_d_frames[k].pc);
  }
 }
 
@@ -25811,7 +25846,8 @@ static int e_d_dr_chain_ended(void)
 #define E_D_DAP_STOPPED_TEXT_FMT  "Program stopped: %s: %s"
 #define E_D_GDB_INFO_PROGRAM      "info program"
 #define E_D_GDB_STOPPED_SIGNAL    "It stopped with signal "
-#define E_D_DAP_SIGNAL_GDB_FMT    "Program received signal %s"
+#define E_D_DAP_SIGNAL_GDB_START  "Program received signal "
+#define E_D_DAP_SIGNAL_GDB_FMT    E_D_DAP_SIGNAL_GDB_START "%s"
 /* What the box says when gdb did not name the signal (it was silent, or its
    answer was not the sentence read). */
 #define E_D_DAP_SIGNAL_PLAIN      "The program was stopped by a signal."
@@ -25875,7 +25911,6 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
 #define E_D_DAP_VERB_ON         "continue"
 #define E_D_DAP_VERB_OVER       "next"
-#define E_D_DAP_VERB_MAX        16      /* the longest of the verbs above, with its end */
 #define E_D_AFTER_STEP_SHOW     0
 #define E_D_AFTER_STEP_OUT      1
 #define E_D_AFTER_STEP_GO_ON    2
@@ -25960,6 +25995,7 @@ static int e_d_dap_go(const char *verb)
 {
  int to;
 
+ (void)WPE_FMT_SHOWN(g_dap_run.verb, "%s", verb);
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
@@ -26052,6 +26088,7 @@ typedef struct
  int thread_found;           /* one of them runs his code and is shown */
  int thread_restore;         /* none does: the paused thread's stack is asked again */
  int not_stepped;            /* the goroutine shown is not the one stepped */
+ int line_exact;             /* the line of an interrupted goroutine is its instruction's */
  const char *leave_verb;     /* the stop is left: the request that goes on from it, or NULL */
 } E_D_DAP_CTX;
 
@@ -26455,6 +26492,80 @@ static int e_d_dc_restore_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* step: the exact line of a Pause in a Go step that met Go's preemption */
+
+/**
+ * e_d_dap_frame_is_gos_interrupt - Is a frame of the stack the handler Go
+ * interrupts a computing goroutine with, or the call the handler put there?
+ * @i: the frame's index.
+ * Return: 1 when it is.
+ */
+static int e_d_dap_frame_is_gos_interrupt(int i)
+{
+ static const char *const made[] = { E_D_DAP_GO_SIGNAL_FUNC, E_D_DAP_GO_PREEMPT_FUNC,
+                                     E_D_DAP_GO_TRAMP_FUNC, E_D_DAP_GO_RETURN_FUNC };
+ size_t k;
+
+ for (k = 0; k < sizeof made / sizeof made[0]; k++)
+  if (!strncmp(e_d_frames[i].func, made[k], strlen(made[k])))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_dap_pause_met_preemption - Is Go's preemption handler above his line?
+ *
+ * dlv reads the line of his frame there as if it had made a call, which gives
+ * the line before the one he is on, and a step from the handler can run the
+ * program to its end.
+ * Return: 1 when such a frame is above the first frame of his.
+ */
+static int e_d_dap_pause_met_preemption(void)
+{
+ int own = e_d_dap_first_his_frame();
+ int i;
+
+ for (i = 0; i < own; i++)
+  if (e_d_dap_frame_is_gos_interrupt(i))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_dc_line_cmd - Ask which line the instruction his function was
+ * interrupted at belongs to.
+ *
+ * What the user gets: the bar is on the line the program is on, not on the one
+ * before it.  Only the frame right under the handler was interrupted; one
+ * further out has made a call, and its line is that call's.  After Run or
+ * Continue the program goes on to a stop of its own instead.
+ */
+static int e_d_dc_line_cmd(char *cmd, size_t n, void *ctx)
+{
+ int own = e_d_dap_first_his_frame();
+
+ if (!e_d_dc_pause_of_a_go_step(ctx) || own < 1 || !e_d_dap_frame_is_gos_interrupt(own - 1))
+  return(0);
+ return(e_dap_stage_instruction(g_dap, e_d_frames[own].pc, cmd, n));
+}
+
+static int e_d_dc_line_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_DAP_CTX *st = ctx;
+ int own = e_d_dap_first_his_frame();
+ int line = 0;
+
+ (void)how;
+ if (own >= 0)
+  line = e_dap_answer_instruction_line(ans, e_d_frames[own].file);
+ if (line <= 0)
+  return(E_D_STEP_NEXT);           /* dlv does not say: the row tells him the line may be behind */
+ e_d_frames[own].line = line;
+ g_dap_stop_line = line;
+ st->line_exact = 1;
+ return(E_D_STEP_NEXT);
+}
+
 /**
  * e_d_dap_stop_is_signal - Did a signal or an exception stop the program?
  * Return: 1 when the adapter's reason says so.
@@ -26500,6 +26611,23 @@ static int e_d_dc_signal_cmd(char *cmd, size_t n, void *ctx)
  return(e_dap_stage_command(g_dap, E_D_GDB_INFO_PROGRAM, cmd, n));
 }
 
+/**
+ * e_d_dap_signal_is_an_old_pause - Is this signal the interrupt of a Pause
+ * that met a breakpoint or a step's end on its way?
+ * @st: the stop, its words read.
+ *
+ * gdb keeps such an interrupt and stops for it as soon as the program goes on.
+ * What the user gets: a program they let go on after that stop runs, and the
+ * step they made ends on its line.
+ * Return: 1 when it is; the program is to go on as it was told.
+ */
+static int e_d_dap_signal_is_an_old_pause(const E_D_DAP_CTX *st)
+{
+ return(e_dap_stop_may_be_an_old_pause(g_dap) &&
+        !strncmp(st->words, E_D_DAP_SIGNAL_GDB_START E_D_SIGINT_NAME,
+                 strlen(E_D_DAP_SIGNAL_GDB_START E_D_SIGINT_NAME)));
+}
+
 static int e_d_dc_signal_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  E_D_DAP_CTX *st = ctx;
@@ -26523,6 +26651,11 @@ static int e_d_dc_signal_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  else
   (void)WPE_FMT_SHOWN(st->words, "%s", E_D_DAP_SIGNAL_PLAIN);
  free(result);
+ if (e_d_dap_signal_is_an_old_pause(st))
+ {
+  st->leave_verb = g_dap_run.verb;
+  return(E_D_STEP_STOP);
+ }
  return(E_D_STEP_NEXT);
 }
 
@@ -26558,6 +26691,7 @@ static const E_D_STEP e_d_dap_stop_steps[] =
  { e_d_dc_threads_cmd, e_d_dc_threads_answered },
  { e_d_dc_thread_cmd, e_d_dc_thread_answered },
  { e_d_dc_restore_cmd, e_d_dc_restore_answered },
+ { e_d_dc_line_cmd, e_d_dc_line_answered },
  { e_d_dc_signal_cmd, e_d_dc_signal_answered },
  { e_d_dc_watch_cmd,  e_d_dc_watch_answered },
  { NULL, NULL }
@@ -26616,30 +26750,6 @@ static char e_d_dap_leave_verb[E_D_DAP_VERB_MAX];   /* the request that goes on 
 static int e_d_dap_leave_pauses;                    /* and the Pause is asked again */
 
 /**
- * e_d_dap_pause_met_preemption - Is Go's preemption handler above his line?
- *
- * Go interrupts a goroutine that computes with a signal; the handler's frames
- * then lie above his function, or the call it put there.  dlv reads the line
- * of his frame as if it had made a call, which gives the line before the one
- * he is on, and a step from the handler can run the program to its end.
- * Return: 1 when such a frame is above the first frame of his.
- */
-static int e_d_dap_pause_met_preemption(void)
-{
- static const char *const made[] = { E_D_DAP_GO_SIGNAL_FUNC, E_D_DAP_GO_PREEMPT_FUNC,
-                                     E_D_DAP_GO_TRAMP_FUNC, E_D_DAP_GO_RETURN_FUNC };
- int own = e_d_dap_first_his_frame();
- int i;
- size_t k;
-
- for (i = 0; i < own; i++)
-  for (k = 0; k < sizeof made / sizeof made[0]; k++)
-   if (!strncmp(e_d_frames[i].func, made[k], strlen(made[k])))
-    return(1);
- return(0);
-}
-
-/**
  * e_d_dap_pause_goes_on - Did Pause catch a Go program inside its runtime for
  * a moment, so that it is to go on and be paused again?
  * @st: the stop, its stacks read.
@@ -26693,7 +26803,10 @@ static void e_d_dap_leave_lifted(void)
  }
  e_d_dap_run_on(e_d_run_window(cn), e_d_dap_leave_verb);
  if (pauses && g_dap && e_dap_pause_again(g_dap) == 0)
+ {
   e_d_run.pause = E_D_PAUSE_ASKED;
+  e_d_pause_watch();
+ }
 }
 
 /**
@@ -26720,7 +26833,8 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  }
  g_dap_pause_other_goroutine = st->pause && st->not_stepped;
- g_dap_pause_preempted = st->pause && !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
+ g_dap_pause_preempted = st->pause && !st->line_exact &&
+                         !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
                          e_d_dap_pause_met_preemption();
  e_d_dap_leave_pauses = e_d_dap_pause_goes_on(st);
  if (e_d_dap_leave_pauses)
