@@ -143,11 +143,11 @@ def _save_provider_with_model(tmp_path, model, name="odd"):
     shown = ""
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL=model) as s:
         persist.open_dialog(s)
-        _save_provider_as(s, name)
-        s.key("\033o", delay=0.8)                      # Ok: the save runs
+        _save_provider_as(s, name)                      # writes the file at once
         shown = "\n".join(s.display(drain=0.4))
         if SENTENCE_START in shown:
             s.key("\r", delay=0.6)                      # the sentence's OK
+        s.key("\033o", delay=0.8)                      # the dialog's Ok
     return home, shown
 
 
@@ -262,15 +262,14 @@ def test_the_same_refusal_is_said_once_in_a_session(tmp_path):
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
         persist.open_dialog(s)
         _save_provider_as(s, "odd")
-        for _ in range(2):
-            s.key("\033o", delay=0.8)
-            shown = "\n".join(s.display(drain=0.4))
-            said.append(SENTENCE_START in shown)
-            if said[-1]:
-                s.key("\r", delay=0.6)
-            if _ == 0:
-                persist.open_dialog(s)
-    assert said == [True, False], said
+        said.append(SENTENCE_START in _screen(s))
+        s.key("\r", delay=0.6)                          # the sentence's OK
+        s.key("\033o", delay=0.8)                      # the dialog's Ok saves again
+        said.append(SENTENCE_START in _screen(s))
+        persist.open_dialog(s)
+        s.key("\033o", delay=0.8)
+        said.append(SENTENCE_START in _screen(s))
+    assert said == [True, False, False], said
 
 
 # @scenario SC-optline-15
@@ -521,17 +520,14 @@ def test_a_second_provider_that_is_lost_is_said_again(tmp_path):
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
         persist.open_dialog(s)
         _save_provider_as(s, "odd")
-        s.key("\033o", delay=0.8)
         first = _screen(s)
-        s.key("\r", delay=0.5)
-        persist.open_dialog(s)
+        s.key("\r", delay=0.5)                          # the sentence's OK: back in the dialog
         s.key("\033v", delay=1.0)
         s.key("\033[B", delay=0.3)
         s.key("\033[B", delay=0.3)
         s.key("\r", delay=0.7)
         persist.type_text(s, "other")
         s.key("\r", delay=0.8)
-        s.key("\033o", delay=0.8)
         second = _screen(s)
     assert SENTENCE_START in first and SENTENCE_START in second, (first, second)
 
