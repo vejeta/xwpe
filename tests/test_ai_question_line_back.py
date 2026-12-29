@@ -22,6 +22,7 @@ WEB = "@@TURN@@TOOL web_search what is new@@TURN@@ANSWER ok"
 REPLY_MS = 2000                    # he is in his file again before the question comes
 UNARMED = "question opens unarmed"
 OPEN_KEY = "Alt-A O"
+ASKS = "The assistant asks"
 LEFT = "for your review"
 HIS_FILE = "\x1b1"                 # Alt-1
 WEB_ROW = "enable web access"
@@ -85,7 +86,9 @@ def test_the_line_of_a_review_comes_back_after_a_newer_question(tmp_path, types,
 
 
 # @scenario SC-ai-question-line-back-02
-def test_the_line_of_a_review_left_by_an_earlier_editor_comes_back_word_for_word(tmp_path):
+@pytest.mark.parametrize("opens, key", [(True, "n"), (True, ESC), (False, ESC)],
+                         ids=["opened-n", "opened-Esc", "Esc-from-his-file"])
+def test_the_line_of_a_review_left_by_an_earlier_editor_comes_back_word_for_word(tmp_path, opens, key):
     """At the next start the row names the review an earlier editor left.  A chat's question takes its place while
     he types; then the same words name the review again."""
     ws = Ws(tmp_path, builtin=WRITES)
@@ -103,10 +106,44 @@ def test_the_line_of_a_review_left_by_an_earlier_editor_comes_back_word_for_word
         assert wait_until(s, lambda: gui_owner.QUESTION_SETTLED in ws.trace(), WAIT_S, what="the question to settle")
         s.pause_at_his_pace(QUIET_S)
         s.pause_at_his_pace(QUIET_S)
+        if opens:
+            s.open_question_by_key()
+            s.pause_at_his_pace(QUIET_S)
+            s.pause_at_his_pace(QUIET_S)
+        s.key(key, delay=1.0)
+        assert wait_until(s, lambda: LEFT in bottom(s) and OPEN_KEY in bottom(s), 15,
+                          what="the review's line again"), shown(s) + ws.trace()[-1500:]
+        s.key_at_his_pace(*" more", pace=0.15)
+        assert "his words more" in shown(s), "he is not in his file again:\n" + shown(s)
         s.open_question_by_key()
-        s.pause_at_his_pace(QUIET_S)
-        s.pause_at_his_pace(QUIET_S)
-        s.key("n", delay=1.0)
+        ws.opens()
+
+
+# @scenario SC-ai-question-line-back-03
+@pytest.mark.parametrize("ends", ["answered", "cancelled"])
+def test_the_line_of_a_review_comes_back_after_an_edit_that_waited_for_his_key(tmp_path, ends):
+    """An edit he asked for comes while he types: its question waits before it opens, in the review's row."""
+    ws = Ws(tmp_path, builtin=WRITES)
+    with ws.start() as s:
+        review_left(ws, s)
+    ws.env.update(XWPE_AI_POLICY="ask", XWPE_AI_MOCK_REPLY="int main(void){return 1;}\n",
+                  **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", REPLY_MS))
+    with ws.start() as s:
+        assert wait_until(s, lambda: LEFT in bottom(s), WAIT_S, what="the line of the review left before"), shown(s)
+        s.key(ALT.AI, delay=0.5)
+        s.key("e", delay=0.6)
+        s.key("return one", delay=0.2)
+        s.key_at_his_pace("\r", *"his words", pace=0.1)
+        assert wait_until(s, lambda: gui_owner.QUESTION_WAITS in ws.trace(), WAIT_S, what="the edit's question"), \
+            shown(s) + ws.trace()[-1200:]
+        assert wait_until(s, lambda: ASKS in bottom(s), WAIT_S, what="the edit's line"), shown(s)
+        if ends == "answered":
+            s.open_question_by_key()
+            assert wait_until(s, lambda: gui_owner.QUESTION_SETTLED in ws.trace(), WAIT_S, what="the edit's box"), \
+                shown(s) + ws.trace()[-1200:]
+            s.pause_at_his_pace(QUIET_S)
+            s.pause_at_his_pace(QUIET_S)
+        s.key(ESC, delay=1.0)
         assert wait_until(s, lambda: LEFT in bottom(s) and OPEN_KEY in bottom(s), 15,
                           what="the review's line again"), shown(s) + ws.trace()[-1500:]
         s.open_question_by_key()

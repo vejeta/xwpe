@@ -58,7 +58,10 @@ Bugs fixed in 1.6.x:
   and tests/test_ai_pane_clicks_aim.py.
 * A review you left for later keeps its line on the bottom row.  When a newer
   question of the assistant took the row, the line was gone after your answer,
-  though the review still waited.  Rows: tests/test_ai_question_line_back.py.
+  though the review still waited.  Esc from your file at the chat's question
+  about web access no longer leaves "The assistant asks" on that row, and when
+  you went to it with Alt-A O you are back in your file after your answer.
+  Rows: tests/test_ai_question_line_back.py.
 * A marker set on a line after Duplicate Line or Duplicate Line Up keeps its
   place when Undo takes the copy away: it is on the line that remains, at the
   same column, not at the start of some line.  Duplicate Line Up now leaves
