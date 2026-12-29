@@ -690,7 +690,9 @@ Bugs fixed in 1.6.x:
 * Go under dlv: a Pause that met Go's interrupt on its way in or out could
   still mark the line before the one your program was on.  After a Pause during
   F7, F8 or Finish, which stops where it is, the row now says that the program
-  may be past the line marked.
+  may be past the line marked.  When dlv does not know the function that was
+  interrupted, the bar is on the line that called it and the row says that the
+  program is in a call of that line.
 * Rust under lldb-dap: going on from a signal that then ended the program said
   "code 15".  The line names the signal as well, since lldb does not say whether
   the program died of it or caught it and exited.
