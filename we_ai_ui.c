@@ -31722,19 +31722,21 @@ static char *git_command_words(int argc, char *const *argv)
 }
 
 /**
- * git_setting_careful - The row that warns of a setting by which the user's own git would run a program.
- * @name: the setting as typed ("remote.up.url"); @value: what it is set to.
- * Return: the row, or NULL for a setting of everyday work (or out of memory).
+ * git_setting_careful - Add the row that warns of a setting by which the user's own git would run a program.
+ * @f: the rows so far; @name: the setting as typed ("remote.up.url"); @value: what it is set to.
+ * Return: 0, also for a setting of everyday work, which gets no row; 1 when the row is lost, out of memory.
  */
-static char *git_setting_careful(const char *name, const char *value)
+static int git_setting_careful(FILE *f, const char *name, const char *value)
 {
- char *shown, *row = NULL;
+ char *shown;
+ int lost;
 
- if (wpe_gitset_name_careful(name, value) && (shown = ai_approval_text(name)) != NULL) {
-  row = wpe_fmt_dup(WPE_GITSERVE_CAREFUL_FMT, shown);
-  free(shown);
- }
- return row;
+ if (!wpe_gitset_name_careful(name, value))
+  return 0;
+ shown = ai_approval_text(name);
+ lost = !shown || fprintf(f, WPE_GITSERVE_CAREFUL_FMT "\n", shown) < 0;
+ free(shown);
+ return lost;
 }
 
 /** git_word_in - Is @word one of @list, which ends with NULL? */
@@ -31746,29 +31748,43 @@ static int git_word_in(const char *word, const char *const *list)
  return 0;
 }
 
-/** git_words_careful - The warning for a setting the command itself names, after `config` or `-c`. */
+/** git_given_careful - git_setting_careful for @set, the "name=value" behind a -c. */
+static int git_given_careful(FILE *f, const char *set)
+{
+ const char *eq = strchr(set, '=');
+ char *name = wpe_fmt_dup("%.*s", (int)(eq ? (size_t)(eq - set) : strlen(set)), set);
+ const int lost = !name || git_setting_careful(f, name, eq ? eq + 1 : "true");
+
+ free(name);
+ return lost;
+}
+
+/** git_words_careful - A warning for each program the command itself names, behind `-c` and by `config`.
+ *  Return: the rows, each with its line break, "" for none, to free; or NULL when they could not all be made. */
 static char *git_words_careful(int argc, char *const *argv)
 {
  static const char *const valued[] = { "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", NULL };
  const char *set_name, *set_value;
- char *row = NULL;
- int i;
+ char *rows = NULL;
+ size_t len = 0;
+ FILE *f = open_memstream(&rows, &len);
+ int i, lost = 0;
 
- for (i = 1; i < argc && argv[i][0] == '-' && !row; i++) {
-  if (strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
-   const char *set = argv[++i], *eq = strchr(set, '=');
-   char *name = wpe_fmt_dup("%.*s", (int)(eq ? (size_t)(eq - set) : strlen(set)), set);
-
-   if (name)
-    row = git_setting_careful(name, eq ? eq + 1 : "true");
-   free(name);
-  } else {
+ if (!f)
+  return NULL;
+ for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+  if (strcmp(argv[i], "-c") == 0 && i + 1 < argc)
+   lost |= git_given_careful(f, argv[++i]);
+  else
    i += git_word_in(argv[i], valued);
-  }
  }
- if (!row && wpe_gitset_words_set(argc, argv, &set_name, &set_value) != WPE_GITSET_SETS_NONE)
-  row = git_setting_careful(set_name, set_value);
- return row;
+ if (wpe_gitset_words_set(argc, argv, &set_name, &set_value) != WPE_GITSET_SETS_NONE)
+  lost |= git_setting_careful(f, set_name, set_value);
+ lost |= fclose(f) != 0;
+ if (!lost)
+  return rows;
+ free(rows);
+ return NULL;
 }
 
 /** git_question_text - The rows of the box: the command, the folder, what else it writes and the warning. */
@@ -31779,11 +31795,10 @@ static char *git_question_text(const char *cwd, const char *repo, const char *co
  char *careful = git_words_careful(argc, argv), *text = NULL;
  const int adds = more && more[0];       /* its rows end with a line break each */
 
- if (words && folder && into && argc > 1)
-  text = wpe_fmt_dup("The assistant wants to run:\n| %s\nin %s\n%s%s%s%sIt writes this repository's settings: %s",
-                     words, folder, careful ? careful : "", careful ? "\n" : "", adds ? "It also writes:\n" : "",
-                     adds ? more : "", into);
- else if (words && folder)
+ if (words && folder && into && careful && argc > 1)
+  text = wpe_fmt_dup("The assistant wants to run:\n| %s\nin %s\n%s%s%sIt writes this repository's settings: %s",
+                     words, folder, careful, adds ? "It also writes:\n" : "", adds ? more : "", into);
+ else if (words && folder && argc == 1)
   text = wpe_fmt_dup("A program of the assistant wants to change the settings in\n%s\nIt writes:\n%s"
                      "It did not say by which command.", folder, adds ? more : "");
  free(words);
@@ -31833,34 +31848,42 @@ static int git_runs_in_workspace(const char *cwd)
         wpe_path_lies_in(g_host_root, real);
 }
 
+/** git_writes_the_sessions - Is @repo the repository of the folder the session works in? */
+static int git_writes_the_sessions(const char *repo)
+{
+ char root[WPE_PATH_RESOLVED_MAX];
+
+ return g_host_root && wpe_path_resolve(g_host_root, root, sizeof root) == WPE_PATH_RESOLVED &&
+        wpe_git_is_repo_of(root, repo);
+}
+
 /**
  * git_asked_already - Did the user just say yes to a command that says exactly this git call?
- * @cwd/@argc/@argv/@more: git's question.
+ * @cwd/@repo/@argc/@argv/@more: git's question.
  *
  * What the user gets: one box for one command.  The yes counts once for each plain part of the command line, and
  * only when the box would say nothing more than the command did: nothing else is written, no program is named,
- * and git runs in the workspace.
+ * git runs in the workspace, and the settings are those of the session's own repository.
  * Return: 1 when so, and that part is used from now on.
  */
-static int git_asked_already(const char *cwd, int argc, char *const *argv, const char *more)
+static int git_asked_already(const char *cwd, const char *repo, int argc, char *const *argv, const char *more)
 {
  char *careful;
+ int plain;
 
- if (argc < 2 || (more && more[0]) || !git_runs_in_workspace(cwd))
+ if (argc < 2 || (more && more[0]) || !git_runs_in_workspace(cwd) || !git_writes_the_sessions(repo))
   return 0;
  careful = git_words_careful(argc, argv);
- if (careful) {
-  free(careful);
-  return 0;
- }
- return host_call_use_git(argc, argv);
+ plain = careful && !careful[0];
+ free(careful);
+ return plain && host_call_use_git(argc, argv);
 }
 
 /**
  * git_question_settled - Answer the question @id with no box, when the user has answered it before.
  * Return: 1 when it is answered.
  */
-static int git_question_settled(int id, const char *cwd, const char *command, int argc, char *const *argv,
+static int git_question_settled(int id, const char *cwd, const char *repo, const char *command, int argc, char *const *argv,
                                 const char *more)
 {
  int yes = 0;
@@ -31868,7 +31891,7 @@ static int git_question_settled(int id, const char *cwd, const char *command, in
  if (git_noes_cover(command)) {
   git_question_denied(command);
  } else {
-  if (!git_asked_already(cwd, argc, argv, more))
+  if (!git_asked_already(cwd, repo, argc, argv, more))
    return 0;
   wpe_ai_trace("git asked already %s", command);
   yes = 1;
@@ -31894,7 +31917,7 @@ static void git_question_asked(int id, const char *cwd, const char *repo, int ar
  }
  git_question_forget();
  command = git_command_words(argc, argv);
- if (command && git_question_settled(id, cwd, command, argc, argv, more)) {
+ if (command && git_question_settled(id, cwd, repo, command, argc, argv, more)) {
   free(command);                 /* the answer may have brought the next question here already */
   return;
  }

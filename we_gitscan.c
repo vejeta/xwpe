@@ -1187,6 +1187,25 @@ static int gs_hooks_each(const char *dir, WpeGitProgramFn fn, void *data)
 /** What gs_first_program fills in. */
 typedef struct { char *what; size_t n; } GsFirst;
 
+/** wpe_git_is_repo_of - See we_gitscan.h. */
+int wpe_git_is_repo_of(const char *dir, const char *common)
+{
+ char at[WPE_PATH_SIZE], entry[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], found[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (dir[0] != '/' || wpe_path_copy(at, sizeof at, dir) != 0)
+  return 0;
+ for (;;) {
+  if (wpe_git_entry_path(at, entry, sizeof entry) != 0)
+   return 0;
+  if (lstat(entry, &st) == 0)
+   return wpe_git_follow(entry, gitdir, found) == 1 && strcmp(found, common) == 0;
+  if (!at[1])
+   return 0;
+  *(strrchr(at, '/') == at ? at + 1 : strrchr(at, '/')) = '\0';
+ }
+}
+
 /** gs_first_program - Keep the first thing named, and stop. */
 static int gs_first_program(const char *what, const char *content, void *data)
 {

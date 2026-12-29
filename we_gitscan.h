@@ -119,6 +119,11 @@ void wpe_git_walk_free(WpeGitWalk *k);
  */
 int wpe_git_follow(const char *entry, char *gitdir, char *common);
 
+/** wpe_git_is_repo_of - Is @common the repository whose settings a git started in the folder @dir (a real path)
+ *  takes: the first .git from @dir upward?  What the user gets: a yes for "here" is no yes for another
+ *  repository that lies in the workspace too.  Return: 1, or 0, also when that cannot be read. */
+int wpe_git_is_repo_of(const char *dir, const char *common);
+
 /* Is @gitdir one of the folders the repository @common keeps for its linked worktrees? */
 int  wpe_git_is_worktree_of(const char *gitdir, const char *common);
 

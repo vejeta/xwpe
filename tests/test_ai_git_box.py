@@ -107,6 +107,20 @@ def test_a_program_is_warned_of_however_the_command_is_spelled(tmp_path, home, l
     assert "./h" not in config.read_text()
 
 
+def test_each_program_a_command_names_is_warned_of(tmp_path, home):
+    """One behind -c and one that is set: a warning for the first does not stand for the second."""
+    run, _ = _asking(tmp_path, home, "git -c alias.zz='!./h' -c core.pager=./p config core.fsmonitor ./h; echo act=$?")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        box = "\n".join(_read_whole(s))
+        s.key("n", delay=0.8)
+        _done(run, s)
+        run.end_engine(s)
+    for name in ("alias.zz", "core.pager", "core.fsmonitor"):
+        assert "Careful: " + name in box, box
+
+
 def test_words_are_shown_so_that_two_commands_never_look_alike(tmp_path, home):
     """One word that holds quotes and blanks reads as one word."""
     run, _ = _asking(tmp_path, home, "git config user.name \"a' 'b\"; echo act=$?")

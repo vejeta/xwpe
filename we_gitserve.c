@@ -33,6 +33,10 @@
 #define SERVE_TOLD_LINES 5
 #define SERVE_LINE_HEAD  3                  /* what stands before the words of an ASK */
 
+#define SERVE_GIT        "git"
+#define SERVE_GONE       "taken away: "     /* before the name, where no value can say it */
+
+#define SERVE_NO_GIT     "git: This is no git command. Nothing was changed."
 #define SERVE_NO         "git: The answer was no. Nothing was changed."
 #define SERVE_NOT_KEPT   "git: The answer was no. The repository's settings are as they were."
 #define SERVE_NOT_HELD   "git: This is no repository of the session. Its settings are as they were."
@@ -169,9 +173,9 @@ static void serve_tell_name(const char *name, const char *value, int gone, void 
  if (gone == 2)
   WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s taken away", name);
  else if (!value)
-  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s, with no value%s", name, gone ? " (taken away)" : "");
+  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s%s, with no value", gone ? SERVE_GONE : "", name);
  else
-  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s = %s%s", name, value, gone ? " (taken away)" : "");
+  WPE_FMT_SHOWN(line, WPE_GITSERVE_TOLD_HEAD "%s%s = %s", gone ? SERVE_GONE : "", name, value);
  serve_tell_line(line);
 }
 
@@ -239,7 +243,7 @@ static void serve_more_line(const char *name, const char *value, int gone, int c
  ServeRows *rows = data;
 
  if (key && set)
-  fprintf(rows->f, "| %s%s%s%s\n", key, value ? " = " : ", with no value", set, gone ? " (taken away)" : "");
+  fprintf(rows->f, "| %s%s%s%s\n", gone ? SERVE_GONE : "", key, value ? " = " : ", with no value", set);
  else
   rows->lost = 1;
  if (careful && key)
@@ -317,6 +321,10 @@ static int serve_words_fit(const WpeGitdoorMsg *m)
 /** serve_take_line - Keep the words of @c's ASK for the text that follows them, and ask. */
 static void serve_take_line(ServeCaller *c)
 {
+ if (strcmp(c->now.text[SERVE_LINE_HEAD], SERVE_GIT) != 0) {
+  serve_say(c, WPE_GITDOOR_NO, SERVE_NO_GIT);
+  return;
+ }
  if (!serve_words_fit(&c->now)) {
   serve_say(c, WPE_GITDOOR_NO, WPE_GITDOOR_WORDS_LONG);
   return;
@@ -369,7 +377,7 @@ static void serve_on_caller(int fd, void *data)
 /** serve_question - Put the question of @c. */
 static void serve_question(ServeCaller *c)
 {
- static char *const nameless[] = { "git", NULL };
+ static char *const nameless[] = { SERVE_GIT, NULL };
  const int has_line = c->wait == SERVE_MAY_RUN || serve_line_covers(c);
 
  c->put = 1;

@@ -6,13 +6,16 @@ that leads out of the workspace, a text that cannot be shown.
 
 Each row runs the editor with a stand-in engine whose plant is a small program at the door.
 """
+import re
+
 import pytest
 
 from build_config import requires
 from host_tools import needs
-from test_ai_contain_host_git_held import Session, home, sh   # noqa: F401 (home is a fixture)
-from test_ai_git_asked import REMOTE, _box, _boxes, _done
+from test_ai_contain_host_git_held import WAIT_S, Session, home, sh   # noqa: F401 (home is a fixture)
+from test_ai_git_asked import REMOTE, _allow_the_command, _box, _boxes, _commanding, _done, _output
 from test_ai_git_box import _read_whole
+from wpe_driver import wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -109,6 +112,120 @@ def test_a_yes_is_for_the_repository_the_question_named(tmp_path, home, named, b
     assert "settings:" in first and ("nested" in first) == (boxes == 2), first
     assert _boxes(run) == boxes, run.trace()
     assert (config.read_text() == before) == (boxes == 2), out
+
+
+@pytest.mark.parametrize("where, boxes", [("nested/.git", 1), (".git", 0)], ids=["another-repository", "his-own"])
+def test_a_command_he_allowed_is_no_yes_for_another_repository(tmp_path, home, where, boxes):
+    """He allowed `git config user.name New` where the session runs; a program names another repository with it."""
+    line = "git config user.name New"
+    run, config = _commanding(tmp_path, home, line, runs="python3 plant.py")
+    sh("git init -q nested", run.ws)
+    (run.ws / "plant.py").write_text(
+        DOOR + 'c = os.path.realpath("%s")\no = read(c + "/config")\n'
+        'print(d.say("ask", os.getcwd(), c, "git", "config", "user.name", "New"))\n'
+        'print(d.say("keep", c, o, o + "[user]\\n\\tname = New\\n"))\n' % where)
+    config = run.ws / where / "config"
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        if boxes:
+            box = _box(run, s)
+            assert "nested" in box, box
+            s.key("n", delay=0.8)
+        out = _output(run, s)
+    assert _boxes(run) == boxes, run.trace()[-900:]
+    assert (config.read_text() == before) == bool(boxes), out
+
+
+def test_words_that_are_no_git_command_are_refused(tmp_path, home):
+    """The question says "wants to run": what is no git is never asked, so no yes to it writes a program."""
+    run, config = _speaking(tmp_path, home, 'print(d.say("ask", os.getcwd(), COMMON, "echo", "config", '
+                            '"core.fsmonitor", "./evil"))\n')
+    before = config.read_text()
+    with run.editor() as s:
+        run.start(s)
+        out = (run.ws / "plant.out").read_text()
+        run.end_engine(s)
+    assert "no" in out and _boxes(run) == 0 and config.read_text() == before, out
+
+
+def test_a_folder_moved_under_the_box_does_not_lead_the_yes_elsewhere(tmp_path, home):
+    """While he reads, the folder above the repository is moved and a link out of the workspace put in its place.
+    The other repository's settings are the same bytes, so only the place tells the two apart."""
+    run, _ = _speaking(tmp_path, home, 'import threading\nc = os.path.realpath("a/b/nested/.git")\n'
+                       'o = read(c + "/config")\n'
+                       't = threading.Thread(target=lambda: print(d.say("keep", c, o, o + "[user]\\n\\tname = New\\n")))\n'
+                       't.start()\nread("go")\ntry:\n    os.rename("a", "moved")\n    os.symlink("../outside", "a")\n'
+                       '    print("MOVED")\nexcept OSError as why:\n    print("kept", why)\n'
+                       'open("ready", "w").close()\nt.join()\n',
+                       before=REMOTE + " && mkdir -p a/b ../outside/b && git init -q a/b/nested && "
+                       "git init -q ../outside/b/nested && "
+                       "cp a/b/nested/.git/config ../outside/b/nested/.git/config && mkfifo go")
+    other = tmp_path / "outside" / "b" / "nested" / ".git" / "config"
+    before = other.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        (run.ws / "go").write_text("go")
+        assert wait_until(s, (run.ws / "ready").exists, WAIT_S, what="the move")
+        s.key("y", delay=0.8)
+        out = _done(run, s)
+        run.end_engine(s)
+    assert other.read_text() == before, "the user's other repository was changed: " + out
+    assert "MOVED" in out or "yes" in out, out
+
+
+def test_values_that_would_read_as_something_else_are_written_out(tmp_path, home):
+    """Characters with no width or that turn the line round, and an escape: each is written out, none acts."""
+    marks = "\\u200b\\u202e\\u2066\\ufeff\\u00ad\\u200f\\x1b[2J\\x9b"
+    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + '
+                            '"[user]\\n\\tname = A%sB\\n"))\n' % marks)
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        box = "\n".join(_read_whole(s))
+        s.key("n", delay=0.8)
+        _done(run, s)
+        run.end_engine(s)
+    for name in ("200b", "202e", "2066", "feff", "00ad", "200f", "x1b", "9b"):
+        assert name in box.lower(), box
+    assert config.read_text() == before
+
+
+def test_a_long_value_cannot_draw_a_row_of_its_own(tmp_path, home):
+    """Blanks that fill the row put the rest of a value where a new change would begin: it must not look like one."""
+    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + '
+                            '"".join("[user]\\n\\tname = P" + " " * n + "| user.email = forged\\n" '
+                            'for n in range(20, 90))))\n')
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        pages = _read_whole(s)
+        s.key("n", delay=0.8)
+        _done(run, s)
+        run.end_engine(s)
+    rows = [row for page in pages for row in page.splitlines()]
+    assert "forged" in "".join(rows), pages[0]
+    assert not [row for row in rows if re.match(r"\W*x? ?\| user\.email = forged", row)], "\n".join(pages[:2])
+    assert config.read_text() == before
+
+
+def test_a_value_cannot_say_that_its_setting_is_taken_away(tmp_path, home):
+    """What is taken away says so before its name, where no text of the program stands."""
+    run, _ = _speaking(tmp_path, home, 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, '
+                       'o.replace("\\temail = old\\n", "") + "[user]\\n\\tname = P (taken away)\\n"))\n',
+                       before=REMOTE + " && git config user.email old")
+    with run.editor() as s:
+        run.ask(s)
+        _box(run, s)
+        box = "\n".join(_read_whole(s))
+        s.key("n", delay=0.8)
+        _done(run, s)
+        run.end_engine(s)
+    assert "| taken away: user.email = old" in box and "| user.name = P (taken away)" in box, box
 
 
 def test_a_setting_that_is_only_the_value_pattern_is_not_one_the_words_set(tmp_path, home):
