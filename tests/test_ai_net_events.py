@@ -17,6 +17,7 @@ import textwrap
 import pytest
 import gui_owner
 from build_config import requires
+from test_ai_box_clicks import PRESS, RELEASE, cell_of
 from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, wait_question_readable,
                         wait_screen, wait_trace, wait_until)
 
@@ -133,9 +134,18 @@ def test_a_y_pressed_every_so_often_says_what_to_do(tmp_path, pace):
         assert wait_until(s, lambda: _answers(tmp_path) == 2, what="the fourth press"), _screen(s)
 
 
+CLICK_ON_THE_QUESTION = "a click on the question's words, on none of its answers"
+
+
+def _click_on_the_question(s):
+    """The bytes of a click on the words the question asks with."""
+    x, y = cell_of(s, "APPROVE?")
+    return PRESS % (x + 1, y + 1) + RELEASE % (x + 1, y + 1)
+
+
 @pytest.mark.parametrize("between", [
     "\033[<64;10;10M",                      # the wheel
-    "\033[<0;10;10M\033[<0;10;10m",         # a click
+    CLICK_ON_THE_QUESTION,
     "\033[6~"],                             # PgDn
     ids=["wheel", "click", "pgdn"])
 # @scenario SC-ai-turn-34
@@ -145,8 +155,9 @@ def test_a_wheel_a_click_or_a_page_key_between_two_ys_is_not_silence(tmp_path, b
     is the question's own, whatever came between."""
     with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _first_question(s, tmp_path)
+        click = _click_on_the_question(s)          # the second question is written one row and more below it
         _write(s, "y", 0.2)
-        _write(s, between, 0.2)
+        _write(s, click if between == CLICK_ON_THE_QUESTION else between, 0.2)
         _write(s, "y", 0.3)
         s._drain(SILENCE_S)
         assert _answers(tmp_path) == 1, "a y after a %r answered unread:\n%s" % (between, _read(tmp_path / "answers.txt"))
@@ -175,13 +186,18 @@ def _quiet_since_the_last_key(trace):
     return gui_owner.QUESTION_QUIET in text[last:]
 
 
-@pytest.mark.parametrize("move", ["\033[6~", "\033[5~", "\033[B", "\t", "\033[<64;10;10M"],
+PGUP = "\033[5~"
+
+
+@pytest.mark.parametrize("move", ["\033[6~", PGUP, "\033[B", "\t", "\033[<64;10;10M"],
                          ids=["pgdn", "pgup", "down", "tab", "wheel"])
 # @scenario SC-ai-turn-47
 def test_a_key_that_moves_after_the_second_does_not_start_it_again(tmp_path, move):
     """Once the full second has passed, PgDn, PgUp, an arrow, Tab and the wheel
     are how a long diff is read: the y that follows answers.  Before the second
-    has passed, the same key starts it again and the y after it answers nothing."""
+    has passed, the same key starts it again and the y after it answers nothing.
+    PgUp takes the question out of view: the y after it brings it back and
+    answers nothing, and the next one, a quiet second later, answers."""
     with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _request(s)
         os.close(os.open(str(tmp_path / "hold.fifo"), os.O_WRONLY))
@@ -198,6 +214,11 @@ def test_a_key_that_moves_after_the_second_does_not_start_it_again(tmp_path, mov
         # The editor says when the second is over; then the moving key is a way of reading.
         assert wait_until(s, lambda: _quiet_since_the_last_key(trace), what="the second"), _read(trace)[-300:]
         _write(s, move + "y", 0.5)
+        if move == PGUP:
+            assert wait_until(s, lambda: "Press y again in a second" in _screen(s), what="the question back"), _screen(s)
+            assert _answers(tmp_path) == 0, "a y answered a question he did not see"
+            assert wait_until(s, lambda: _quiet_since_the_last_key(trace), what="the second"), _read(trace)[-300:]
+            _write(s, "y", 0.5)
         assert wait_until(s, lambda: _answers(tmp_path) == 1, what="the answer after reading"), _screen(s)
 
 
