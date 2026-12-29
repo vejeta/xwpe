@@ -6162,12 +6162,14 @@ void wpe_child_rest_look(void)
  * What the user gets: he closes the terminal while a command of the assistant
  * runs, and a program it put in a session of its own is gone with it.  The
  * kill of the handlers cannot look for such a program, so the end that runs
- * in order does it just before.  Not for a handler.
+ * in order does it just before.  Closes the record of every group that has
+ * emptied first (wpe_child_rest_look).  Not for a handler.
  */
 void wpe_child_rest_kill_commands(void)
 {
  int i;
 
+ wpe_child_rest_look();
  for (i = 0; i < WPE_CHILD_REST_MAX; i++)
  {
   WpeChildRest *r = &wpe_child_rests[i];

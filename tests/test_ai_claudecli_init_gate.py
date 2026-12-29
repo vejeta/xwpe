@@ -384,9 +384,10 @@ UNSANDBOXED = ("this system cannot close a command's network, and a program that
 def test_without_a_sandbox_the_pane_does_not_say_that_everything_was_ended(tmp_path):
     held, began = tmp_path / "held-detached", tmp_path / "began"
     held.write_text("")
-    # The detached program ends by itself (an alarm), so the row leaves nothing running.
+    # The detached program ends by itself (an alarm), so the row leaves nothing running.  With its
+    # environment emptied the editor cannot know it for the command's on any system.
     detach = "import os, signal; os.setsid(); signal.alarm(120); signal.pause()"
-    eng, xwperc = _web_engine(tmp_path, "TOOL run_command python3 -c '%s' %s & touch %s; wait" % (detach, held, began))
+    eng, xwperc = _web_engine(tmp_path, "TOOL run_command env -i python3 -c '%s' %s & touch %s; wait" % (detach, held, began))
     with _web_session(tmp_path, eng, XWPE_AI_CONTAIN_FORCE="none") as s:
         _start_task(s)
         assert wait_until(s, eng.still_there, 15, what="the stand-in to run")

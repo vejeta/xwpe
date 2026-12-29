@@ -4090,7 +4090,7 @@ static int same_number_main(void)
 	wpe_child_end(&later.c, SIGTERM);
 	loop_until_ended(&later, 1, SLACK_MS);
 	loop_for(EARLIER_GROUP_END_MS);
-	chk("the job runs on when that child was ended", kill(job, 0), 0);
+	chk_true("the job runs on when that child was ended", !child_pid_ended(job));
 	chk("and is still counted", wpe_child_rest_of_commands(), 1);
 	wpe_child_rest_kill_commands();
 	loop_until_no_record(SLACK_MS);
