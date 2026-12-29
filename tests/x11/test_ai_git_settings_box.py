@@ -16,10 +16,8 @@ from build_config import requires_gui
 from conftest import wait_for
 from host_tools import needs
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
-import gui_owner                                                          # noqa: E402
-from test_ai_contain_host_git_held import ENGINE, SEED, sh                # noqa: E402
+import gui_owner
+import host_git
 
 pytestmark = needs("fact:namespaces", "fact:open-network")
 
@@ -35,12 +33,41 @@ BOX_SETTLED = gui_owner.box_settled("git-settings-box")
 PLACED = re.compile(r"layout placed the review box at (\d+),(\d+) (\d+)x(\d+)")
 CELL_W, CELL_H = 8, 17
 CLOSE_FROM_RIGHT = 3          # the close mark's column, counted from the box's right edge
+IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+#: The stand-in engine: it runs the plant once, says so, and stays until the row writes into the pipe.
+ENGINE = """\
+import json, os, subprocess, sys, threading
+WS = os.path.dirname(os.path.abspath(__file__))
+
+def emit(o):
+    sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+
+def stopper():
+    with open(WS + "/stop.now") as word:
+        word.read()
+    os._exit(0)
+
+sys.stdin.readline()
+done = subprocess.run(["sh", WS + "/plant.sh"], capture_output=True, text=True, cwd=WS)
+open(WS + "/plant.out", "w").write(done.stdout + done.stderr)
+emit({"type": "system", "subtype": "init", "session_id": "m"})
+emit({"type": "result", "subtype": "success", "is_error": False, "result": "ready"})
+os.mkfifo(WS + "/stop.now")
+open(WS + "/engine.up", "w").write("up")
+threading.Thread(target=stopper, daemon=True).start()
+while sys.stdin.readline():
+    pass
+"""
 
 
 def _env_for(tmp_path):
     """The repository, the stand-in engine and its plant in the row's folder; the traces beside it."""
-    sh(SEED, tmp_path)
-    (tmp_path / "engine.py").write_text(ENGINE.replace("WORKSPACE", repr(str(tmp_path))))
+    home = gui_owner.beside_row(tmp_path, ".hosthome")
+    os.makedirs(home, exist_ok=True)
+    (tmp_path / "t.c").write_text("int x;\n")
+    for args in (["init", "-q", "-b", "master"], ["add", "t.c"], ["commit", "-q", "-m", "seed"]):
+        host_git.run(["-C", str(tmp_path), *args], home=home, extra=IDENT, check=True)
+    (tmp_path / "engine.py").write_text(ENGINE)
     (tmp_path / "plant.sh").write_text(ACT + "; echo act=$?")
     return {"XWPE_AI_HOST_CMD": "%s %s" % (sys.executable, tmp_path / "engine.py"),
             "XWPE_AI_TRACE": gui_owner.beside_row(tmp_path, AI_SUFFIX),
