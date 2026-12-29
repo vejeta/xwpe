@@ -546,6 +546,8 @@ typedef struct {
  const SetAll *old, *new;
  const char *name, *value;        /* the setting the words set */
  int taken, given;                /* the changes of it so far: values that are gone, and new ones */
+ const char *ended;               /* a branch that has no settings any more, "branch.old." of @ended_len bytes */
+ size_t ended_len;
  WpeGitsetChanged change_fn;      /* hears every change */
  WpeGitsetSaid name_fn;           /* hears the changed names */
  void *data;                      /* theirs */
@@ -577,8 +579,67 @@ static int set_names_remote(const SetAll *a, const char *remote)
  return found;
 }
 
-/** set_is_tracking - Is @c a branch's tracking of a known remote, or the end of one? */
-static int set_is_tracking(const WpeGitsetChange *c, const SetAll *new)
+/** set_has_branch - Is there still a setting in @a of the branch whose settings begin with the @len bytes at
+ *  @head ("branch.old.")?  One of the branch "old.er" is another's. */
+static int set_has_branch(const SetAll *a, const char *head, size_t len)
+{
+ size_t low = 0, high = a->n;
+
+ while (low < high) {
+  const size_t mid = low + (high - low) / 2;
+
+  if (strncmp(a->by_name[mid]->name, head, len) < 0)
+   low = mid + 1;
+  else
+   high = mid;
+ }
+ for (; low < a->n && strncmp(a->by_name[low]->name, head, len) == 0; low++)
+  if (!strchr(a->by_name[low]->name + len, '.'))
+   return 1;
+ return 0;
+}
+
+/** set_goes_with_branch - Is @c taken away because its branch has no settings at all any more?  @j keeps which
+ *  branch that was: under another name its settings may come back. */
+static int set_goes_with_branch(const WpeGitsetChange *c, const char *key, SetJudge *j)
+{
+ const size_t len = (size_t)(key - c->name);
+
+ if (set_has_branch(j->new, c->name, len))
+  return 0;
+ j->ended = c->name;
+ j->ended_len = len;
+ return 1;
+}
+
+/** set_is_plain - Does @c name no program, now or for git's next run? */
+static int set_is_plain(const WpeGitsetChange *c)
+{
+ const char *dot = strchr(c->name, '.'), *sub;
+ char *flat;
+ int slen, plain;
+
+ if (c->odd || !dot)
+  return !c->odd && strcmp(c->name, SET_COMMENT) == 0;
+ flat = wpe_fmt_dup("%.*s.%s", (int)(dot - c->name), c->name, set_part(c->name, &sub, &slen));
+ plain = flat && wpe_git_setting_is_plain(flat, c->bare ? "true" : c->value);
+ free(flat);
+ return plain;
+}
+
+/** set_was_the_ended - Had the branch that is gone this very setting, so that `git branch -m` brought it here? */
+static int set_was_the_ended(const WpeGitsetChange *c, const char *key, const SetJudge *j)
+{
+ char *name = j->ended && set_is_plain(c) ? wpe_fmt_dup("%.*s%s", (int)j->ended_len, j->ended, key) : NULL;
+ const SetOne *was = name ? set_last(j->old, name) : NULL;
+
+ free(name);
+ return was && was->bare == c->bare && strcmp(was->value, c->value) == 0;
+}
+
+/** set_is_tracking - Is @c a branch's tracking of a known remote, or the end of one, or what else is noted of a
+ *  branch that is deleted or renamed (an editor's note of its base, its description)? */
+static int set_is_tracking(const WpeGitsetChange *c, SetJudge *j)
 {
  const char *sub, *key;
  int slen;
@@ -586,17 +647,19 @@ static int set_is_tracking(const WpeGitsetChange *c, const SetAll *new)
  key = set_part(c->name, &sub, &slen);
  if (strncmp(c->name, "branch.", 7) != 0 || !slen || c->odd)
   return 0;
+ if (c->gone && set_goes_with_branch(c, key, j))
+  return 1;
  if (strcmp(key, "remote") == 0)
-  return c->gone || strcmp(c->value, ".") == 0 || set_names_remote(new, c->value);
+  return c->gone || strcmp(c->value, ".") == 0 || set_names_remote(j->new, c->value) || set_was_the_ended(c, key, j);
  if (strcmp(key, "merge") == 0)
   return c->gone || strncmp(c->value, "refs/", 5) == 0;
- return strcmp(key, "rebase") == 0;
+ return strcmp(key, "rebase") == 0 || (!c->gone && set_was_the_ended(c, key, j));
 }
 
 /** set_untracked - Ends the walk at a change that is no tracking. */
 static int set_untracked(const WpeGitsetChange *c, void *data)
 {
- return !set_is_tracking(c, ((const SetJudge *)data)->new);
+ return !set_is_tracking(c, data);
 }
 
 /** set_same_name - Does @word name the setting @name as git reads names: the section and the key in any case,
@@ -625,21 +688,6 @@ static int set_words(int argc, char *const *argv)
  i += strcmp(argv[i], "set") == 0;
  i += strcmp(argv[i], "--local") == 0;
  return argc - i == 2 ? i : 0;
-}
-
-/** set_is_plain - Does @c name no program, now or for git's next run? */
-static int set_is_plain(const WpeGitsetChange *c)
-{
- const char *dot = strchr(c->name, '.'), *sub;
- char *flat;
- int slen, plain;
-
- if (c->odd || !dot)
-  return !c->odd && strcmp(c->name, SET_COMMENT) == 0;
- flat = wpe_fmt_dup("%.*s.%s", (int)(dot - c->name), c->name, set_part(c->name, &sub, &slen));
- plain = flat && wpe_git_setting_is_plain(flat, c->bare ? "true" : c->value);
- free(flat);
- return plain;
 }
 
 /** set_beside - Ends the walk at a change the words do not say. */

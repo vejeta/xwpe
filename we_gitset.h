@@ -8,8 +8,10 @@
 #ifndef WE_GITSET_H
 #define WE_GITSET_H
 
-/** wpe_gitset_tracks - Is every change a branch's tracking of a remote the settings already name?
- *  What the user gets: `git push -u` and `git switch dev` ask him nothing, and nothing else passes as they do. */
+/** wpe_gitset_tracks - Is every change a branch's tracking of a remote the settings already name, or what else is
+ *  noted of a branch that is deleted or renamed?
+ *  What the user gets: `git push -u`, `git switch dev` and `git branch -d old` ask him nothing, and nothing else
+ *  passes as they do. */
 int wpe_gitset_tracks(const char *from, const char *to);
 
 /** Hears one change: @value is as git reads it, NULL for a key with no value; @gone: it was taken away;
