@@ -1349,17 +1349,69 @@ def test_a_pdb_without_a_name_the_editor_reads_still_ends_the_session(tmp_path, 
         assert "AttributeError" not in _text(w), _text(w)
 
 
-# A breakpoint in an exit function is not reached, as the manual says.
+# A breakpoint in an exit function stops there however the script ends; Finish goes on into the
+# exit function that runs next, twice, and the script ends with its own code.  A child the script
+# forked runs its copies of them free.
+PY_STOPPED_AT_EXIT = ("import atexit, os\n"
+                      "def last():\n"
+                      "    n = 1\n"
+                      "    open('last%%d' %% os.getpid(), 'w').close()\n"
+                      "def first():\n"
+                      "    n = 2\n"
+                      "    open('first%%d' %% os.getpid(), 'w').close()\n"
+                      "atexit.register(last)\n"
+                      "atexit.register(first)\n"
+                      "%s\n")
+STOPPED_ENDS = {"normal": ("print('LAST')", 0), "crash": ("1 / 0", 1), "exit": ("raise SystemExit(3)", 3),
+                "fork": ("if os.fork(): os.wait()", 0)}
+
+
 # @scenario SC-debug-45
-def test_a_breakpoint_in_an_exit_function_is_not_reached_under_pdb(tmp_path):
+@pytest.mark.parametrize("name", sorted(STOPPED_ENDS))
+def test_a_breakpoint_in_an_exit_function_is_reached_under_pdb(tmp_path, name):
     require("python3")
-    seed = "import atexit\ndef last():\n    print('AT' + 'EXIT-ONE')\natexit.register(last)\n"
-    with WpeSession(str(tmp_path), seed, filename="p.py", wait=1.5) as w:
+    last_line, code = STOPPED_ENDS[name]
+    with WpeSession(str(tmp_path), PY_STOPPED_AT_EXIT % last_line, filename="p.py", wait=1.5) as w:
         w.key(DOWN, DOWN, delay=0.3)
         w.key(CTRL_G, "b", delay=0.5)
+        w.key(DOWN, DOWN, DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
         w.key(CTRL_G, "r", delay=1.0)
-        assert wait_until(w, lambda: _shown_before_the_end(w, ["ATEXIT-ONE"]), PAUSE_START_S,
-                          what="the run past the exit function to its end"), _text(w)
+        if name == "crash":
+            assert wait_until(w, lambda: "Uncaught" in _text(w), PAUSE_START_S,
+                              what="the exception's stop"), _text(w)
+            w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_START_S,
+                          what="the breakpoint in the exit function that runs first"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 3, PAUSE_STOP_S,
+                          what="the breakpoint in the next exit function"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % code in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
+        processes = 2 if name == "fork" else 1
+        for done in ("first*", "last*"):
+            assert len(list(tmp_path.glob(done))) == processes, _text(w)
+
+
+# F8 off the end of an exit function goes into the next one, line by line.
+# @scenario SC-debug-45
+def test_f8_goes_from_one_exit_function_into_the_next_under_pdb(tmp_path):
+    require("python3")
+    with WpeSession(str(tmp_path), PY_STOPPED_AT_EXIT % "print('LAST')", filename="p.py",
+                    wait=1.5) as w:
+        w.key(DOWN, DOWN, DOWN, DOWN, DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_START_S,
+                          what="the breakpoint in the exit function"), _text(w)
+        for line in (7, 7, 2, 3, 4):          # 7 twice: its line, then its return
+            w.key(F8, delay=1.0)
+            assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S,
+                              what="line %d" % line), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the script"), _text(w)
 
 
 # An exit function that never ends does not hold Debug > Quit, and pdb goes.
