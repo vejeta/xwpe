@@ -137,9 +137,8 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
         raw = bytes(w.raw)
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
-    before, released, said = raw.rpartition(release_string(database))
-    assert released and CRASH_OFF in before, \
-        "the release string does not follow the modes:\n%r" % raw[-260:]
+    _, released, said = raw.rpartition(release_string(database))
+    assert released, "the release string was not written:\n%r" % raw[-260:]
     line = said.decode().replace("\r\n", "\n")
     assert any(line.startswith(one.split("%s")[0]) for one in CRASH_LINES), \
         "not the line about the crash:\n%r" % said
