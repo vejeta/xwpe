@@ -3343,6 +3343,7 @@ static int ws_checkpoint_root_begin(FENSTER *f)
  ws_strip_slash(ck_dir);
  ws_own_run_begin(ck_dir);
  wpe_contain_root_set(ck_dir);     /* the sandboxed git works in this folder too */
+ wpe_ai_apply_replay_workspace(f); /* the first git of the editor looks at what a killed editor left here */
  free(root);
  if (ws_record_root() != 0) return -1;
  ck_rec = ws_new_record();
