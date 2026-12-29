@@ -72,6 +72,12 @@ func main() {
 }
 """),
 }
+PROGRAMS["rust-lldb"] = (PROGRAMS["rust"][0], ("rustc", "lldb-dap"), PROGRAMS["rust"][2])
+PROGRAMS["rust"] = (PROGRAMS["rust"][0], ("rustc", "gdb"), PROGRAMS["rust"][2])
+PROGRAMS["gdb-cli"] = PROGRAMS["gdb"]
+# Each of the two adapters for Rust, and each of the two ways to talk to gdb.
+ENV = {"rust": {"XWPE_DAP_ADAPTER": "gdb"}, "rust-lldb": {"XWPE_DAP_ADAPTER": "lldb"},
+       "gdb": {"XWPE_GDB_INTERFACE": "mi"}, "gdb-cli": {"XWPE_GDB_INTERFACE": "cli"}}
 DEBUGGERS = [pytest.param(name, marks=needs(*PROGRAMS[name][1])) for name in sorted(PROGRAMS)]
 INTERPRETERS = [d for d in DEBUGGERS if d.values[0] in ("pdb", "a68g")]
 
@@ -81,6 +87,7 @@ class Program:
 
     def __init__(self, tmp_path, debugger):
         self.name, _tools, seed = PROGRAMS[debugger]
+        self.env = ENV.get(debugger, {})
         self.folder = Folder(tmp_path)
         self.out = tmp_path / "words.out"
         self.seed = seed % self.out
@@ -91,6 +98,7 @@ class Program:
 
     def session(self):
         env = {"HOME": str(self.folder.home), "XWPE_UI_TRACE": str(self.folder.trace)}
+        env.update(self.env)
         return WpeSession(str(self.folder.ws), self.seed, filename=self.name, env_extra=env)
 
     def words(self):
@@ -201,3 +209,174 @@ def test_use_mine_leaves_the_folders_arguments_out(tmp_path, debugger):
         got = p.words() if _wait(s, lambda: p.words() is not None, 10) else p.run_on(s)
         screen = _screen(s)
     assert got == "[mine]", "%s\n%s" % (got, screen)
+
+
+HOSTILE = ("-c !open('hit','w') -h --help -m os -ex --version -- ; touch hit $(touch hit) "
+           "`touch hit` | touch hit & touch hit < a.txt > hit @a.txt ;; $x it's \"open end\\")
+
+
+@pytest.mark.parametrize("debugger", DEBUGGERS)
+def test_a_folders_words_are_words_and_nothing_else(tmp_path, debugger):
+    """No debugger, no runner and no shell takes one of them for its own."""
+    p = Program(tmp_path, debugger)
+    p.folder.xwperc("[Programming]\nArguments : %s\n" % HOSTILE)
+    with p.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_screen(s, "Command from ./xwperc", tmo=START_WAIT), _screen(s)
+        s.key(RUN_IT, delay=1.0)
+        got = p.words() if _wait(s, lambda: p.words() is not None, 10) else p.run_on(s)
+        screen = _screen(s)
+    assert got == "".join("[%s]" % w for w in HOSTILE.split()), "%s\n%s" % (got, screen)
+    assert not (p.folder.ws / "hit").exists(), "a word of the folder was run"
+
+
+NEXT_PAGE = "\033[6~"
+PAGES_MAX = 30
+READ_FIRST = 1.2
+GDB_WORDS = 400
+LONG = ["word%04d" % i for i in range(700)]       # longer than the longest path
+
+
+@pytest.mark.parametrize("debugger", DEBUGGERS)
+def test_long_arguments_are_shown_and_handed_over_whole(tmp_path, debugger):
+    """The last word of a long line is asked about and reaches the program."""
+    p = Program(tmp_path, debugger)
+    words = LONG
+    if debugger.startswith("gdb"):               # its run command has a longest line
+        words = LONG[:GDB_WORDS]
+    p.folder.xwperc("[Programming]\nArguments : %s\n" % " ".join(words))
+    with p.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_screen(s, "Command from ./xwperc", tmo=START_WAIT), _screen(s)
+        shown = _screen(s)
+        for _ in range(PAGES_MAX):               # Run it is offered on the last page
+            if "Run it" in _screen(s):
+                break
+            s._drain(READ_FIRST)                 # a page just drawn takes no key yet
+            s.key(NEXT_PAGE, delay=0.4)
+            shown += _screen(s)
+        assert not [w for w in words if w not in shown], shown[-2000:]
+        s.key(RUN_IT, delay=1.0)
+        got = p.words() if _wait(s, lambda: p.words() is not None, 10) else p.run_on(s)
+        screen = _screen(s)
+    assert got == "".join("[%s]" % w for w in words),"%s\n%s" % (got, screen)
+
+
+@pytest.mark.parametrize("byte", ["\r", "\n", "\0"], ids=["return", "newline", "zero"])
+@pytest.mark.parametrize("debugger", DEBUGGERS)
+def test_a_line_break_in_a_folders_arguments_runs_nothing(tmp_path, debugger, byte):
+    """What stands behind it is no second command, whatever the user answers."""
+    p = Program(tmp_path, debugger)
+    text = "[Programming]\nArguments : one%sshell touch hit\n" % byte
+    (p.folder.ws / "xwperc").write_bytes(text.encode())
+    with p.session() as s:
+        for _ in range(2):
+            s.key(CTRL_G, "r", delay=1.5)
+            if "Command from" in _screen(s):
+                s.key(RUN_IT, delay=1.0)
+        _wait(s, lambda: p.words() is not None, 5)
+        screen = _screen(s)
+    assert not (p.folder.ws / "hit").exists(), screen
+    assert p.words() in (None, "", "[one]"), "%s\n%s" % (p.words(), screen)
+    if byte == "\r":
+        assert p.words() is None, screen
+        assert "the Arguments" in screen or "was not run" in screen, screen
+
+
+@pytest.mark.parametrize("debugger", DEBUGGERS)
+def test_the_users_command_in_his_arguments_runs_once(tmp_path, debugger):
+    """Not before he answers, not after Esc, and once at a start."""
+    p = Program(tmp_path, debugger)
+    count = tmp_path / "count"
+    p.folder.own_config("[Programming]\nArguments : $(echo x >> %s; echo mine)\n" % count)
+    p.folder.xwperc("[Programming]\nArguments : theirs\n")
+    with p.session() as s:
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_screen(s, "Command from ./xwperc", tmo=START_WAIT), _screen(s)
+        s.key(ESC, delay=2.0)
+        assert not count.exists(), "his command ran though nothing started"
+        s.key(CTRL_G, "r", delay=1.0)
+        assert wait_screen(s, "Command from ./xwperc", tmo=START_WAIT), _screen(s)
+        s.key(USE_MINE, delay=1.0)
+        got = p.words() if _wait(s, lambda: p.words() is not None, 10) else p.run_on(s)
+        screen = _screen(s)
+    assert got == "[mine]", "%s\n%s" % (got, screen)
+    assert count.read_text() == "x\n", "his command ran %d times" % len(count.read_text().split())
+
+
+@pytest.mark.parametrize("debugger", DEBUGGERS)
+def test_the_users_command_runs_once_with_no_folder(tmp_path, debugger):
+    """The same start with no question at all."""
+    p = Program(tmp_path, debugger)
+    count = tmp_path / "count"
+    p.folder.own_config("[Programming]\nArguments : $(echo x >> %s; echo mine)\n" % count)
+    with p.session() as s:
+        got = p.run_on(s)
+        screen = _screen(s)
+    assert got == "[mine]", "%s\n%s" % (got, screen)
+    assert count.read_text() == "x\n", "his command ran %d times" % len(count.read_text().split())
+
+
+@pytest.mark.parametrize("args", ["", "   "], ids=["none", "blanks"])
+@pytest.mark.parametrize("debugger", DEBUGGERS)
+def test_empty_arguments_ask_nothing_and_add_no_word(tmp_path, debugger, args):
+    p = Program(tmp_path, debugger)
+    p.folder.xwperc("[Programming]\nArguments : %s\n" % args)
+    with p.session() as s:
+        got = p.run_on(s)
+        screen = _screen(s)
+    assert got == "", "%s\n%s" % (got, screen)
+    assert "startcmd answer" not in p.folder.traced(), p.folder.traced()[-1500:]
+
+
+@needs("a68g")
+def test_a68g_takes_no_word_that_begins_with_its_mark(tmp_path):
+    """One word "-- x" is the program's, not the "--" the editor writes."""
+    p = Program(tmp_path, "a68g")
+    p.folder.own_config("[Programming]\nArguments : '-- x' --version\n")
+    with p.session() as s:
+        got = p.run_on(s)
+        screen = _screen(s)
+    assert got == "[-- x][--version]", "%s\n%s" % (got, screen)
+
+
+@needs("gcc", "gdb")
+def test_the_users_redirection_reaches_the_program_under_gdb(tmp_path):
+    """His text goes on gdb's run command as he wrote it."""
+    p = Program(tmp_path, "gdb")
+    p.seed = p.seed.replace('  fprintf(f, ".");',
+                            '  char b[9] = ""; scanf("%8s", b); fprintf(f, "<%s>.", b);')
+    (p.folder.ws / "in.txt").write_text("given\n")
+    p.folder.own_config("[Programming]\nArguments : 'one two' *.txt < in.txt\n")
+    with p.session() as s:
+        got = p.run_on(s)
+        screen = _screen(s)
+    assert got == "[one two][a.txt][b.txt][in.txt]<given>", "%s\n%s" % (got, screen)
+
+
+PROJECT = "CMP=\tgcc\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\tt.c\nARGUMENTS=\tprj\n"
+
+
+@needs("gcc", "gdb")
+def test_a_projects_program_asks_about_the_folders_arguments(tmp_path):
+    """A program built by a project file asks as one of a single file does."""
+    p = Program(tmp_path, "gdb")
+    (p.folder.ws / "demo.prj").write_text(PROJECT)
+    p.folder.xwperc("[Programming]\nArguments : %s\n" % FOLDER_ARGS)
+    with p.session() as s:
+        s.key("\033p", "p", delay=0.6)
+        s.key("\r", delay=0.6)
+        s.key("\r", delay=0.8)
+        shown = []
+        for _ in range(PRESSES):
+            s.key(CTRL_G, "r", delay=1.5)
+            for _again in range(2):
+                if _wait(s, lambda: "Command from" in _screen(s), 4):
+                    shown.append(_screen(s))
+                    assert p.words() is None, "it ran before the answer"
+                    s.key(RUN_IT, delay=1.0)
+            if _wait(s, lambda: p.words() is not None, 5):
+                break
+        screen = _screen(s)
+    assert "Arguments = %s" % FOLDER_ARGS in p.folder.traced(), p.folder.traced()[-1500:]
+    assert shown and p.words() == FOLDER_WORDS, "%s\n%s" % (p.words(), screen)
