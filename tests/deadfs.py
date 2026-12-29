@@ -10,7 +10,8 @@ anew at the same place and FLAGFILE is removed; what was asked of the old mount 
 unanswered.  With "hold" in FLAGFILE the folder is slow instead of dead: requests are kept,
 and on SIGUSR2 FLAGFILE is removed and they are answered.  With "slow S" in it each request
 is answered S seconds after it is taken up, as on a slow network, and with "slow S full" a write
-finds no space there.  With DEADFS_OUTLIVES set the
+finds no space there.  With "nolist" in it everything is answered but the reading of a folder: a mount
+that dies in the middle of a list.  With DEADFS_OUTLIVES set the
 server stays after the command has ended, up to SECONDS, for a child the command left
 writing."""
 import ctypes, errno, os, signal, stat, struct, sys, time
@@ -18,6 +19,7 @@ import ctypes, errno, os, signal, stat, struct, sys, time
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
 ROOT, MANY = 1, 4
+READDIRS = (28, 44)                                    # READDIR, READDIRPLUS
 FATTR_MODE, FATTR_SIZE = 1, 8
 NAME_MAX = 255
 
@@ -220,12 +222,16 @@ def answer_one():
             how = fh.read().split()
         if how[:1] == ["hold"]:
             held.append(req)                           # answered when released
-        if how[:1] != ["slow"]:
+        if how[:1] == ["nolist"]:
+            if op in READDIRS:
+                return                                 # dies in the middle of a list
+        elif how[:1] != ["slow"]:
             return                                     # dead: nobody answers
-        time.sleep(float(how[1]))
-        if op == 16 and how[2:] == ["full"]:
-            refuse(req, errno.ENOSPC)
-            return
+        else:
+            time.sleep(float(how[1]))
+            if op == 16 and how[2:] == ["full"]:
+                refuse(req, errno.ENOSPC)
+                return
     reply(req)
 
 

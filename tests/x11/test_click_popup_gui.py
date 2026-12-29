@@ -54,6 +54,20 @@ def _trace_has(xwpe, needle):
         return False
 
 
+@requires_gui()
+@pytest.mark.parametrize("xwpe", [STATE_ENV], indirect=True)
+@pytest.mark.parametrize("button, words", [(1, "the left button"), (2, "the middle button"),
+                                           (3, "the right button")], ids=["left", "middle", "right"])
+def test_the_key_codes_view_names_a_click(xwpe, button, words):
+    """Help > Show Key Codes says which button a click was made with."""
+    xwpe.key("alt+h", "s")
+    owner_api.wait_for(lambda: _trace_has(xwpe, "the key-codes view"), "the view to open", WAIT_S)
+    _pointer_to(xwpe, 3 * CELL_W, 3 * CELL_H)
+    xwpe.door.click(button)
+    owner_api.wait_for(lambda: _trace_has(xwpe, "key codes: click of " + words),
+                       "the click to be named", WAIT_S)
+
+
 # @scenario SC-box-04
 @requires_gui()
 @pytest.mark.parametrize("xwpe", [STATE_ENV], indirect=True)

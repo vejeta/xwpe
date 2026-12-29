@@ -4436,7 +4436,7 @@ void e_ed_rahmen(FENSTER *f, int sw)
           : (kind == WIN_TOOL_PANE)   ? WIN_GLYPH_TOOL : 0;
    if (gl)
    {
-    int cw = wcwidth(gl);
+    int cw = e_utf8_scalar_cols(gl);
     EUtf8Cluster glyph;
     wpe_cluster_of_scalar(&glyph, gl, cw > 0 ? cw : 1);
     e_put_cluster_cell(f->a.x + 2, f->a.y, &glyph, f->fb->er.fb, 1);
@@ -5040,8 +5040,8 @@ static int e_end_release_list(FENSTER *f)
  (void)e_window_release_list(f);   /* the close is certain now */
  if (f->dirct)
   FREE(f->dirct);
- if (swt == WPE_LISTKIND_WINDOWS)
-  freedf(fw->df);
+ if (wpe_listsel_is_result_kind(swt))
+  freedf(fw->df);                /* made for this window; a project's list is the project's */
  if (swt == WPE_LISTKIND_PROJECT_FILES)
   FREE(f->datnam);               /* the title e_prj_ob_btt made; every other list's is a constant */
  FREE(fw);

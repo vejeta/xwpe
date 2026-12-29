@@ -375,7 +375,30 @@ def _record_header(args):
             lines.append("env %s=%s" % (name, os.environ[name]))
         else:
             lines.append("env " + name)
+    for path in _display_files(os.environ.get("DISPLAY", "")):
+        identity = _file_identity(path)
+        if identity is not None:
+            lines.append("served %s %d %d" % ((path,) + identity))
     return lines
+
+
+def _display_files(display):
+    """The lock file and the socket of an X display ":<number>"; none for
+    another name."""
+    if not re.fullmatch(r":\d+", display):
+        return []
+    return [path % int(display[1:]) for path in SERVER_FILES]
+
+
+def _file_identity(path):
+    """What tells the file at @path from a later one of the same name, or
+    None when there is none.  A display number is free again when its server
+    ends, and the next server of the machine takes it."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    return info.st_ino, info.st_mtime_ns
 
 
 def _standin_record(out_dir, args):
@@ -1859,7 +1882,7 @@ def _write_launcher(folder, record_dir):
 
 def _parse_record(text):
     """The facts one recording stand-in wrote, as a dict."""
-    rec = {"names": set(), "values": {}, "winch": 0}
+    rec = {"names": set(), "values": {}, "winch": 0, "served": {}}
     for line in text.splitlines():
         words = line.split()
         if line.startswith("pid "):
@@ -1871,6 +1894,8 @@ def _parse_record(text):
             rec["stdin_tty"] = int(words[1])
         elif line.startswith("size "):
             rec["size"] = words[1]
+        elif line.startswith("served "):
+            rec["served"][words[1]] = (int(words[2]), int(words[3]))
         elif line.startswith("env "):
             name, equals, value = line[len("env "):].partition("=")
             rec["names"].add(name)
@@ -2025,15 +2050,12 @@ class _InnerRun:
         return state()
 
     def server_files(self):
-        """The lock file and socket of the run's display that still exist
-        (known from the editor's record, which names the run's X display)."""
-        rec = _read_record(self.records)
-        display = (rec or {}).get("values", {}).get("DISPLAY", "")
-        number = int(display[1:]) if re.fullmatch(r":\d+", display) else None
-        if number is None:
-            return []
-        return [path % number for path in SERVER_FILES
-                if os.path.exists(path % number)]
+        """The lock file and socket of the run's own display server that still
+        exist: the very files the editor saw, not those of another session's
+        server that has taken the display number since."""
+        served = (_read_record(self.records) or {}).get("served", {})
+        return [path for path, identity in served.items()
+                if _file_identity(path) == identity]
 
     def end(self):
         """End what the run left: the inner pytest, then every process still
@@ -2178,12 +2200,16 @@ def test_a_denied_program_fails_the_row_of_a_nested_session(suite, probe_runs):
 
 
 def _signalled_run(tmp_path, request, suite, sig):
-    """A run of suite, sent sig once its editor has started, and what it
-    left after it was gone."""
+    """A run of suite, sent sig once its editor has started, the folders of
+    the editor it held then (path to "is there"), and what it left after it
+    was gone."""
     run = _InnerRun(tmp_path, suite)
     request.addfinalizer(run.end)
     run.record = run.wait_record()
     assert run.record, "the editor never started: " + run.text()
+    run.held = {run.record["values"][name]:
+                os.path.isdir(run.record["values"][name])
+                for name in ("TMPDIR", "XDG_RUNTIME_DIR")}
     run.proc.send_signal(sig)
     run.wait_exit()
     run.after = run.settle(run.record["pid"])
@@ -2234,13 +2260,23 @@ def test_a_killed_run_leaves_no_server_and_no_editor(suite, tmp_path, request):
     run = _signalled_run(tmp_path, request, suite, signal.SIGKILL)
     assert not run.after["editor_alive"] and not run.after["leftovers"] \
         and not run.after["server_files"], _describe_after(run)
+    assert run.exit_code == -signal.SIGKILL, \
+        "the run had ended before the kill: " + _describe_after(run)
     values = run.record["values"]
+    display_files = _display_files(values.get("DISPLAY", ""))
+    # Its socket only: a server that chooses its number itself makes no lock.
+    assert display_files and display_files[-1] in run.record["served"], \
+        "the live server was without the socket of its display: %s" % run.record
     tmpdir, runtime = values["TMPDIR"], values["XDG_RUNTIME_DIR"]
-    assert os.path.isdir(tmpdir) and os.path.isdir(runtime), \
-        "the kill ended nothing, so the editor's folders are still there: " \
-        "TMPDIR %s %s, runtime %s %s; %s" % (
-            tmpdir, os.path.isdir(tmpdir), runtime, os.path.isdir(runtime),
-            _describe_after(run))
+    assert run.held == {tmpdir: True, runtime: True}, \
+        "the live run was without a folder of its editor: %s; %s" % (
+            run.held, _describe_after(run))
+    # A kill removes no folder.  Only the TMPDIR can show it: it lies in this
+    # row's own folder.  The runtime folder lies in /tmp, where any session
+    # that starts sweeps the roots of the dead, so from the kill on it may be
+    # gone before this row looks.
+    assert os.path.isdir(tmpdir), \
+        "a killed run removed its editor's TMPDIR itself: " + _describe_after(run)
     run.end()
     assert not os.path.exists(tmpdir), \
         "the editor's TMPDIR outlived the run: " + _describe_after(run)

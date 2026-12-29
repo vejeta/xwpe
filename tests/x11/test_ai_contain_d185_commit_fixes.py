@@ -17,6 +17,8 @@ import host_git
 
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 TRACE_SUFFIX = ".ai.trace"
+UI_TRACE_SUFFIX = ".ui.trace"
+DIALOG_PLACED = "layout placed a dialog"     # the ui trace: a dialog, here the commit message's, is on the screen
 HOME_SUFFIX = ".hosthome"
 
 
@@ -24,7 +26,8 @@ def _env_for(tmp_path):
     """The trace sits outside the workspace (the hooks see the live work tree, so a trace the editor keeps
     writing there while they run would be a change in the files they started from) and beside this row's
     folder, so no other row's trace is read as this one's."""
-    return {"XWPE_AI_TRACE": gui_owner.beside_row(tmp_path, TRACE_SUFFIX)}
+    return {"XWPE_AI_TRACE": gui_owner.beside_row(tmp_path, TRACE_SUFFIX),
+            "XWPE_UI_TRACE": gui_owner.beside_row(tmp_path, UI_TRACE_SUFFIX)}
 
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_TEST_ENV_FOR": _env_for,
@@ -56,6 +59,14 @@ def _settled(folder):
     return _trace(folder).count("changeset review settled")
 
 
+def _open_message(xwpe, folder):
+    """Press c and wait for the box of the commit message: the next key is the box's."""
+    ui_trace = gui_owner.beside_row(folder, UI_TRACE_SUFFIX)
+    before = gui_owner.trace_text(ui_trace).count(DIALOG_PLACED)
+    xwpe.key("c")
+    wait_for(lambda: gui_owner.trace_text(ui_trace).count(DIALOG_PLACED) > before, "the box of the commit message", 30)
+
+
 # @scenario SC-ai-contain-d185-c-review-again-x11
 @requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
@@ -75,19 +86,19 @@ def test_v12_the_review_comes_back_under_x11(xwpe):
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
     gui_owner.go_to_the_review(xwpe, lambda: _trace(folder), 60)
-    xwpe.key("c", delay=1.5)
-    xwpe.key("Escape", delay=1.5)
+    _open_message(xwpe, folder)
+    xwpe.key("Escape")
     wait_for(lambda: _settled(folder) >= 2, "the review again after Esc", 30)
     assert _git(folder, "rev-parse", "HEAD").strip() == head
     (folder / "t.c").write_text("int s1;\n")
-    xwpe.key("c", delay=1.5)
+    _open_message(xwpe, folder)
     xwpe.type("x11 words")
-    xwpe.key("Return", delay=1.5)
+    xwpe.key("Return")
     wait_for(lambda: _settled(folder) >= 3, "the review again after the refusal", 60)
     assert "changed after the review showed it" in _trace(folder)
     assert _git(folder, "rev-parse", "HEAD").strip() == head
-    xwpe.key("c", delay=1.5)
-    xwpe.key("Return", delay=1.5)
+    _open_message(xwpe, folder)
+    xwpe.key("Return")
     wait_for(lambda: "changeset commit verify same" in _trace(folder), "the commit", 60)
     assert _git(folder, "log", "-1", "--format=%s").strip() == "x11 words"
     assert _git(folder, "show", "HEAD:log.txt") == "b\n", "the run's own file is not in the commit"

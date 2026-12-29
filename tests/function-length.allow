@@ -60,7 +60,7 @@ we_fl_unix.c WpeSearchFiles 122
 we_fl_unix.c e_data_eingabe 132
 we_fl_unix.c e_data_first 134
 we_fl_unix.c e_ed_man 114
-we_fl_unix.c e_make_funct 95
+we_fl_unix.c e_make_funct 94
 we_lsp.c lsp_answer_request 76
 we_lsp.c lsp_client_caps 105
 we_main.c FARBE_Init 61
