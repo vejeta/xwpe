@@ -20,9 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Change All could change text its own replacements had made into a hit: \<a
+  replaced by nothing took every a of "aaa b", and a+ searched backwards counted
+  each a by itself.  It now finds the hits of each line as the line stood,
+  whatever the direction, as VS Code and Vim do.  Prompt on Replace still asks
+  about the text you see.  Rows: tests/test_change_all_table.py.
 * Change All with "Regular expression" or "Whole words only" on a very long line
-  with many occurrences took minutes; it now answers in about a second (a regular
-  expression searched backwards is as before).  Rows:
+  with many occurrences took minutes; it now answers in about a second.  Rows:
   tests/test_replace_long_line.py.
 * On macOS and the BSDs, and on Linux when it came from another disk, r wrote an
   old text over a file of yours that a command had moved in its place, and only

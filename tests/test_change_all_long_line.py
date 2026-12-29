@@ -46,7 +46,6 @@ CHANGES = {
     "no word begins at a wrap": ("abcde" * 30 + "\n", [], r"\ba", "A", [REGEX], "A" + ("abcde" * 30)[1:] + "\n"),
     "a row that grows into many":("aaaaaaaaaa\n", [], "a", "b cdefg ", [], "b cdefg " * 10 + "\n"),
 }
-FROM_ONE_ROW = ("a row that grows into many",)
 
 
 def change_all(s, find, new, options):
@@ -90,11 +89,8 @@ def test_a_long_line_is_changed_once(tmp_path, name):
         win = change_all(s, find, new, options)
         assert win.disk() == want.encode(), "every occurrence, and nothing else"
         changed_lines = sum(1 for old, now in zip(text.split("\n"), want.split("\n")) if old != now)
-        # an occurrence that still fits a line of one row is changed where it stands
-        bound = changed_lines + (name in FROM_ONE_ROW)
-        if not {REGEX, WHOLE_WORDS} & set(options):     # a plain text: the line is rewritten once
-            assert len(win.recs_ud) <= bound, \
-                "one record a changed line, not one an occurrence: %d" % len(win.recs_ud)
+        assert len(win.recs_ud) <= changed_lines, \
+            "one record a changed line, not one an occurrence: %d" % len(win.recs_ud)
         assert win.lines == rows_of_the_file(tmp_path, win.disk()), "the rows the reader makes"
         after = (win.lines, win.cursor)
         assert s.send([UNDO], replay="undo").win.lines == before, "one Ctrl-U gives the rows back"
@@ -141,13 +137,20 @@ def test_the_block_is_whole_after_redo_and_undo(tmp_path):
 QUESTION = "Replace this occurrence"
 ASKS_AT_MOST = 40
 
-# name: (line, find, replacement, options, the line it becomes)
-BY_THE_TEXT_AS_IT_IS = {
-    "back, the longest match": ("abc ddddddddd ac", "a.*c", "x", [REGEX, BACKWARD], "x ddddddddd x"),
-    "back, a run of blanks": ("ab  cc ddddd ddd", " +", "-", [REGEX, BACKWARD], "ab--cc-ddddd-ddd"),
-    "back, a run of letters": ("xaaay ddddd ddd", "a+", "b", [REGEX, BACKWARD], "xbbby ddddd ddd"),
-    "where a word begins": ("ddddd abab dddd", r"\bab", "", [REGEX, GLOBAL], "ddddd  dddd"),
-    "whole words next to each other": ("ddddd a     a dddd", " ", "x", [WHOLE_WORDS, GLOBAL], None),
+# At once, the hits are those of the line as it stood, from its start to its end.
+# Asking, each search reads the text the user sees by then, the way it was told to go.
+# name: (line, find, replacement, options, the line at once, the line asking)
+ONE_ROW_OR_MANY = {
+    "back, the longest match": ("abc ddddddddd ac", "a.*c", "x", [REGEX, BACKWARD],
+                                "x", "x ddddddddd x"),
+    "back, a run of blanks": ("ab  cc ddddd ddd", " +", "-", [REGEX, BACKWARD],
+                              "ab-cc-ddddd-ddd", "ab--cc-ddddd-ddd"),
+    "back, a run of letters": ("xaaay ddddd ddd", "a+", "b", [REGEX, BACKWARD],
+                               "xby ddddd ddd", "xbbby ddddd ddd"),
+    "where a word begins": ("ddddd abab dddd", r"\bab", "", [REGEX, GLOBAL],
+                            "ddddd ab dddd", "ddddd  dddd"),
+    "whole words next to each other": ("ddddd a     a dddd", " ", "x", [WHOLE_WORDS, GLOBAL],
+                                       "ddddd a xxx a dddd", "ddddd a x x a dddd"),
 }
 
 
@@ -166,7 +169,7 @@ def change_all_asking(s, find, new, options):
 
 
 def changed(tmp_path, name, width, asking):
-    line, find, new, options, _want = BY_THE_TEXT_AS_IT_IS[name]
+    line, find, new, options, _at_once, _asking = ONE_ROW_OR_MANY[name]
     where = tmp_path / ("%d%s" % (width, "asking" if asking else ""))
     where.mkdir()
     with EditSession(str(where), line + "\n", xwperc="[General]\nMaxColumn : %d\n" % width) as s:
@@ -175,14 +178,13 @@ def changed(tmp_path, name, width, asking):
 
 
 @pytest.mark.parametrize("asking", [False, True], ids=["at once", "asking"])
-@pytest.mark.parametrize("name", sorted(BY_THE_TEXT_AS_IT_IS))
+@pytest.mark.parametrize("name", sorted(ONE_ROW_OR_MANY))
 def test_the_width_of_the_window_never_decides_the_result(tmp_path, name, asking):
-    want = BY_THE_TEXT_AS_IT_IS[name][4]
+    want = ONE_ROW_OR_MANY[name][5 if asking else 4]
     wide = changed(tmp_path, name, 60, asking)
     narrow = changed(tmp_path, name, 8, asking)
     assert narrow == wide, "8 columns: %r, wide: %r" % (narrow, wide)
-    if want is not None:
-        assert wide == want + "\n", repr(wide)
+    assert wide == want + "\n", repr(wide)
 
 
 def test_the_selected_text_ends_the_change_inside_a_line(tmp_path):

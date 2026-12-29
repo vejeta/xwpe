@@ -2468,62 +2468,6 @@ static void engine_give_back(RowfindCache *c, int eng_len)
  jit_stack_release();
 }
 
-/* A character lent to the engine's text for one call, and what stood there. */
-typedef struct {
- unsigned char *at;      /* NULL: nothing is lent */
- unsigned char was[4];
- int len;
-} LentChar;
-
-/* A character of a word and one of none, of one to four bytes. */
-static const char *const LENT_WORD[] = { "a", "\xc3\xa9", "\xe4\xb8\x80", "\xf0\xa0\x80\x80" };
-static const char *const LENT_NOWORD[] = { ".", "\xc2\xb7", "\xe2\x80\x94", "\xf0\x9f\x98\x80" };
-
-/**
- * lend_char - Make the character of the engine's text that starts at byte @at
- * one of a word, or one of none, without moving a byte behind it.
- * @l: receives what give_back_char puts there again.
- */
-static void lend_char(LentChar *l, const RowSearch *x, int at, int word)
-{
- int n = 1;
-
- while (at + n < x->eng_len && (x->eng[at + n] & 0xC0) == 0x80 && n < 4)
-  n++;
- l->at = (unsigned char *)x->eng + at;
- l->len = n;
- memcpy(l->was, l->at, (size_t)n);
- memcpy(l->at, (word ? LENT_WORD : LENT_NOWORD)[n - 1], (size_t)n);
-}
-
-/** give_back_char - Put back what stood where lend_char wrote. */
-static void give_back_char(const LentChar *l)
-{
- if (l->at != NULL)
-  memcpy(l->at, l->was, (size_t)l->len);
-}
-
-/**
- * lend_neighbours - Do what WPE_ROWFIND_AFTER_* and BEFORE_* in @x->how ask
- * for the characters before @from and at @to.
- */
-static void lend_neighbours(LentChar l[2], const RowSearch *x, int from, int to)
-{
- int at;
-
- l[0].at = l[1].at = NULL;
- if ((x->how & (WPE_ROWFIND_AFTER_WORD | WPE_ROWFIND_AFTER_NOWORD)) &&
-     (at = engine_column(x, from)) > 0)
- {
-  for (at--; at > 0 && (x->eng[at] & 0xC0) == 0x80; at--)
-   ;
-  lend_char(&l[0], x, at, (x->how & WPE_ROWFIND_AFTER_WORD) != 0);
- }
- if ((x->how & (WPE_ROWFIND_BEFORE_WORD | WPE_ROWFIND_BEFORE_NOWORD)) &&
-     (at = engine_column(x, to)) < x->eng_len)
-  lend_char(&l[1], x, at, (x->how & WPE_ROWFIND_BEFORE_WORD) != 0);
-}
-
 /**
  * wpe_rowfind_row - See we_rowfind.h.
  *
@@ -2538,7 +2482,6 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
                     unsigned kind, int from, int to, unsigned how, WpeRowHit *hit)
 {
  RowSearch x;
- LentChar lent[2];
  int found;
 
  g_run_has_error = 0;
@@ -2570,13 +2513,10 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  if (!row_for_engine(&g_cache, row, row_len, &x))
   return(0);
  meter_start(x.eng_len);
- lend_neighbours(lent, &x, from, to);
  if (how & WPE_ROWFIND_BACKWARD)
   found = search_backward(&g_cache, &x, from, to, hit);
  else
   found = walk(&g_cache, &x, from, from, to, 0, hit);
- give_back_char(&lent[0]);
- give_back_char(&lent[1]);
  if (!(how & WPE_ROWFIND_SAME_TEXT))
   engine_give_back(&g_cache, x.eng_len);
  return(found);
