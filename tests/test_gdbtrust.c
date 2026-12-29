@@ -214,6 +214,49 @@ static void case_too_much_ground_trusts_nothing(void)
  wpe_gdbtrust_ground_free(&g);
 }
 
+/* When it cannot be told where the project lies, no entry is given. */
+static void case_ground_that_cannot_be_told_trusts_nothing(void)
+{
+ static const char *const doubt = "the project's folders could not all be compared with it";
+ WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUGGER, "gdb");
+ WpeGdbGround g;
+
+ ground_of_the_project(&g);
+ wpe_gdbtrust_ground_add(&g, NULL);
+ wpe_gdbtrust_ground_add_file(&g, NULL, at("home/dl/proj/build"));
+ wpe_gdbtrust_ground_add_file(&g, "not-built-yet", at("home/dl/proj/build"));
+ admitted("no folder is no doubt", &g, "~/printers", at("home/printers"));
+ wpe_gdbtrust_ground_add(&g, at("home/dl/gone"));
+ left_out("a folder that is gone", &g, "~/printers", doubt);
+ wpe_gdbtrust_ground_free(&g);
+
+ ground_of_the_project(&g);
+ wpe_gdbtrust_ground_add_file(&g, "gone/program", at("home/dl/proj/build"));
+ left_out("a program whose folder is gone", &g, "~/printers", doubt);
+ wpe_gdbtrust_ground_free(&g);
+
+ wpe_gdbtrust_ground_start(&g, NULL);
+ left_out("no HOME", &g, at("home/printers"), doubt);
+ wpe_gdbtrust_admit(p, &g, at("home/printers"));
+ expect_int("no HOME gives nothing", p->ntrust, 0);
+ expect_int("and is said once", p->nleft, 1);
+ expect_int("without HOME gdb is not asked", wpe_gdbtrust_list(NULL) == NULL, 1);
+ wpe_gdbtrust_ground_free(&g);
+ wpe_startplan_free(p);
+}
+
+/* The program is a link: what lies beside the file it leads to is the project's too. */
+static void case_the_programs_links_are_followed(void)
+{
+ WpeGdbGround g;
+
+ ground_of_the_project(&g);
+ wpe_gdbtrust_ground_add_file(&g, "linked", at("home/dl/proj/build"));
+ left_out("beside the real program", &g, at("home/other/scripts"), "it is in the project");
+ admitted("the user's own, still", &g, "~/printers", at("home/printers"));
+ wpe_gdbtrust_ground_free(&g);
+}
+
 static void case_the_plan_receives_the_judgement(void)
 {
  WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUGGER, "gdb");
@@ -273,6 +316,10 @@ static void setup(void)
  make_link("home/we*ird", "home/to-weird");
  make_link("home/printers", "home/to-printers");
  make_link("home/dl/proj/scripts", "home/to-scripts");
+ make_dir("home/other", 0755);
+ make_dir("home/other/scripts", 0755);
+ make_file("home/other/program", 0755);
+ make_link("home/other/program", "home/dl/proj/build/linked");
  make_dir("open", 0777);
  make_dir("open/mine", 0755);
  make_file("open/mine.py", 0644);
@@ -288,6 +335,8 @@ int main(void)
  case_a_sticky_folder_is_not_but_one_below_it_is();
  case_what_gdb_would_read_otherwise_is_not();
  case_too_much_ground_trusts_nothing();
+ case_ground_that_cannot_be_told_trusts_nothing();
+ case_the_programs_links_are_followed();
  case_the_plan_receives_the_judgement();
  case_the_answer_is_read_as_gdb_writes_it();
  nftw(base, remove_one, 16, FTW_DEPTH | FTW_PHYS);

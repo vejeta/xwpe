@@ -72,7 +72,12 @@ static int gdbtrust_holds(const char *outer, const char *inner)
  return 0;
 }
 
-/** wpe_gdbtrust_ground_start - Begin the ground; @home: the user's HOME, or NULL. */
+/**
+ * wpe_gdbtrust_ground_start - Begin the ground.
+ * @g: the ground; @home: the user's HOME, or NULL.
+ *
+ * Without a home nobody can tell which files are the user's: nothing is admitted.
+ */
 void wpe_gdbtrust_ground_start(WpeGdbGround *g, const char *home)
 {
  memset(g, 0, sizeof *g);
@@ -81,6 +86,7 @@ void wpe_gdbtrust_ground_start(WpeGdbGround *g, const char *home)
  {
   g->home[0] = '\0';
   g->home_real[0] = '\0';
+  g->unsure = 1;
  }
 }
 
@@ -94,7 +100,7 @@ static void gdbtrust_ground_keep(WpeGdbGround *g, const char *real)
    return;
  if (g->n >= WPE_GDBTRUST_GROUND_MAX || !(g->folder[g->n] = strdup(real)))
  {
-  g->full = 1;
+  g->unsure = 1;
   return;
  }
  g->n++;
@@ -116,14 +122,22 @@ static int gdbtrust_is_checkout(const char *folder)
 /**
  * wpe_gdbtrust_ground_add - A folder the project's files may lie in, and the
  * top of every checkout that holds it.
- * @g: the ground; @folder: the folder, or NULL.  One that is not there holds nothing.
+ * @g: the ground; @folder: the folder, or NULL for none.
+ *
+ * A folder that is gone, or that cannot be reached, may have been the one an
+ * entry lies in: in doubt nothing is admitted.
  */
 void wpe_gdbtrust_ground_add(WpeGdbGround *g, const char *folder)
 {
  char real[WPE_PATH_SIZE];
 
- if (!folder || !folder[0] || !realpath(folder, real))
+ if (!folder || !folder[0])
   return;
+ if (!realpath(folder, real))
+ {
+  g->unsure = 1;
+  return;
+ }
  gdbtrust_ground_keep(g, real);
  while (gdbtrust_cut(real))
   if (gdbtrust_is_checkout(real))
@@ -132,14 +146,23 @@ void wpe_gdbtrust_ground_add(WpeGdbGround *g, const char *folder)
 
 /**
  * wpe_gdbtrust_ground_add_file - The folder a file really lies in, its links followed.
- * @g: the ground; @file: the program, or NULL.
+ * @g: the ground; @file: the program, or NULL for none; @dir: the folder a
+ * relative name is read from.
+ *
+ * A program that is not built yet lies in the folder its name gives.
  */
-void wpe_gdbtrust_ground_add_file(WpeGdbGround *g, const char *file)
+void wpe_gdbtrust_ground_add_file(WpeGdbGround *g, const char *file, const char *dir)
 {
  char real[WPE_PATH_SIZE];
 
- if (file && file[0] && realpath(file, real) && gdbtrust_cut(real))
-  wpe_gdbtrust_ground_add(g, real);
+ if (!file || !file[0])
+  return;
+ if (wpe_startplan_resolve(file, dir, real, sizeof real) < 0 || !gdbtrust_cut(real))
+ {
+  g->unsure = 1;
+  return;
+ }
+ wpe_gdbtrust_ground_add(g, real);
 }
 
 /** wpe_gdbtrust_ground_free - Give back what the ground keeps. */
@@ -161,7 +184,7 @@ static const char *gdbtrust_ground_refusal(const WpeGdbGround *g, const char *re
 {
  int i;
 
- if (g->full)
+ if (g->unsure)
   return "the project's folders could not all be compared with it";
  for (i = 0; i < g->n; i++)
  {
@@ -248,9 +271,14 @@ void wpe_gdbtrust_admit(WpeStartPlan *p, const WpeGdbGround *g, const char *list
  char *copy, *entry, *next;
  int given = 0, said;
 
+ if (!g->home_real[0])
+ {
+  wpe_startplan_trust_left(p, "", "HOME names no folder");
+  return;
+ }
  if (!list)
  {
-  wpe_startplan_trust_left(p, "", "gdb did not say what ~/.gdbinit trusts");
+  wpe_startplan_trust_left(p, "", "gdb did not say which they are");
   return;
  }
  if (!(copy = strdup(list)))
@@ -375,7 +403,7 @@ static int gdbtrust_unchanged(const WpeSeen *then, const int *was, const WpeSeen
 
 /**
  * wpe_gdbtrust_list - The safe-path of the user's own gdb set-up.
- * @home: the user's HOME.
+ * @home: the user's HOME, or NULL: then there is nothing of the user's to ask for.
  *
  * gdb is asked, outside the project's folder and with that folder's init file
  * off, since only gdb knows what an init file and the files it sources set.
@@ -391,6 +419,8 @@ const char *wpe_gdbtrust_list(const char *home)
  WpeSeen now[GDBTRUST_INITS];
  int is[GDBTRUST_INITS], status = 0;
 
+ if (!home || home[0] != '/')
+  return NULL;
  gdbtrust_look(home, now, is);
  if (asked && gdbtrust_unchanged(then, was, now, is))
   return answered ? list : NULL;

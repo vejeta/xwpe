@@ -29,6 +29,7 @@
 #include "we_startcmd.h"
 #include "we_rundir.h"
 #include "we_startplan.h"
+#include "we_gdbtrust.h"
 #include "we_platform.h"
 #include "we_waitline.h"
 #include "we_progrow.h"
@@ -10571,6 +10572,50 @@ static char *e_d_named_source(char *file, char *out, size_t n)
 }
 
 /**
+ * e_d_gdb_trust_ground - Where a file of the project may lie, for one start of gdb.
+ * @g: receives it, the caller frees it; @p: the plan, its folders set;
+ * @program: the program, or NULL.
+ *
+ * The program's folder, the one its links lead to, the editor's own, the one
+ * whose options are used and the project's.  A plan that knows no folder of
+ * its program leaves the ground in doubt, so nothing is trusted.
+ */
+static void e_d_gdb_trust_ground(WpeGdbGround *g, const WpeStartPlan *p, const char *program)
+{
+ const char *dir = p->program_dir ? p->program_dir : p->cwd;
+ char project[WPE_PATH_SIZE];
+
+ wpe_gdbtrust_ground_start(g, getenv("HOME"));
+ if (!dir)
+  g->unsure = 1;
+ wpe_gdbtrust_ground_add(g, dir);
+ wpe_gdbtrust_ground_add(g, p->folder);
+ wpe_gdbtrust_ground_add_file(g, program, dir);
+ wpe_gdbtrust_ground_add(g, ".");
+ wpe_gdbtrust_ground_add(g, e_opt_start_folder());
+ e_prj_folder(project, sizeof project);
+ wpe_gdbtrust_ground_add(g, project);
+}
+
+/**
+ * e_d_gdb_trust_fill - Give a start of gdb the folders the user trusts in his
+ * own gdb settings, but for those the project can reach.
+ * @p: the plan; @program: the program, or NULL.
+ *
+ * What the user gets: his pretty-printers, kept in a folder of his and trusted
+ * in ~/.gdbinit, load in the editor as they do at the shell.  The start plan's
+ * owner calls this once for each plan (wpe_startplan_set_trust_hook).
+ */
+static void e_d_gdb_trust_fill(WpeStartPlan *p, const char *program)
+{
+ WpeGdbGround ground;
+
+ e_d_gdb_trust_ground(&ground, p, program);
+ wpe_gdbtrust_admit(p, &ground, wpe_gdbtrust_list(getenv("HOME")));
+ wpe_gdbtrust_ground_free(&ground);
+}
+
+/**
  * e_d_plan_contain - Give the debugger's plan its working folder, and for a
  * debugger that starts apart its program and the commands that load it.
  * @f: the source window; @p: the plan; @type: the debugger the plan is for;
@@ -10588,6 +10633,7 @@ static void e_d_plan_contain(FENSTER *f, WpeStartPlan *p, int type, const char *
  char *dir = e_build_dir(f);
 
  e_d_program_folder_keep(dir);
+ wpe_startplan_set_trust_hook(e_d_gdb_trust_fill);
  wpe_startplan_program_origin(p, e_d_prog_origin, E_D_PLAN_SOURCE_PROG);
  if (type == DEB_JDB)
  {
@@ -13495,6 +13541,7 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
 
  e_d_dap_plan_cancelled = 0;
  wpe_startplan_last_refusal_clear();
+ wpe_startplan_set_trust_hook(e_d_gdb_trust_fill);
  e_dap_set_planner(e_d_dap_plan);
  if (e_d_dap_takes_terminal(adapter[0]))
   e_d_pty_open();

@@ -30,7 +30,7 @@ typedef struct {
  char home_real[WPE_PATH_SIZE]; /* and resolved                                      */
  char *folder[WPE_GDBTRUST_GROUND_MAX];
  int n;
- int full;                   /* a folder could not be kept: admit nothing            */
+ int unsure;                 /* a folder could not be told or kept: admit nothing    */
 } WpeGdbGround;
 
 /* What the judge says of one entry. */
@@ -40,7 +40,7 @@ typedef struct {
 
 void wpe_gdbtrust_ground_start(WpeGdbGround *g, const char *home);
 void wpe_gdbtrust_ground_add(WpeGdbGround *g, const char *folder);
-void wpe_gdbtrust_ground_add_file(WpeGdbGround *g, const char *file);
+void wpe_gdbtrust_ground_add_file(WpeGdbGround *g, const char *file, const char *dir);
 void wpe_gdbtrust_ground_free(WpeGdbGround *g);
 int wpe_gdbtrust_judge(const WpeGdbGround *g, const char *entry, char *real, size_t n,
                        const char **why);
