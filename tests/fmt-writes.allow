@@ -449,7 +449,7 @@ FMT|we_fl_unix.c|WpeOverwriteBitsLine|2|move
 FMT|we_fl_unix.c|WpeOverwriteQuestion|1|move
 FMT|we_fl_unix.c|WpePrintFile|1|move
 FMT|we_lineend.c|e_eol_nul_sentence|2|move
-FMT|we_lsp.c|e_lsp_diagnostics_watch|2|move
+FMT|we_lsp.c|e_lsp_diagnostics_watch|1|move
 FMT|we_lsp.c|e_lsp_open_async|1|move
 FMT|we_lsp.c|lsp_abspath|1|move
 FMT|we_lsp.c|lsp_action_execute|1|move
@@ -461,7 +461,7 @@ FMT|we_lsp.c|lsp_request_work|1|move
 FMT|we_lsp.c|lsp_say_given_up|1|move
 FMT|we_lsp.c|lsp_session_new|2|move
 FMT|we_lsp.c|lsp_text_pos|1|move
-FMT|we_lsp.c|lsp_typed_at|2|move
+FMT|we_lsp.c|lsp_typed_at|1|move
 FMT|we_lsp_sync.c|lsp_sync_location_told|1|move
 FMT|we_opt.c|e_add_wrstr|1|move
 FMT|we_opt.c|e_info_wrap|1|move

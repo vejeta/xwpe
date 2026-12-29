@@ -7765,6 +7765,23 @@ static int e_d_nreal;
 static long e_d_ga_now_ms(void *io);   /* the editor's clock (below) */
 
 /**
+ * e_d_real_forget - Forget where the files are; they are read again.
+ */
+static void e_d_real_forget(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_nreal; i++)
+ {
+  FREE(e_d_real[i].file);
+  FREE(e_d_real[i].real);
+ }
+ FREE(e_d_real);
+ e_d_real = NULL;
+ e_d_nreal = 0;
+}
+
+/**
  * e_d_paths_forget - Forget which folders were silent and where the files
  * are; the next start asks again.
  */
@@ -7774,16 +7791,10 @@ static void e_d_paths_forget(void)
 
  for (i = 0; i < e_d_nsilent; i++)
   FREE(e_d_silent[i]);
- for (i = 0; i < e_d_nreal; i++)
- {
-  FREE(e_d_real[i].file);
-  FREE(e_d_real[i].real);
- }
  FREE(e_d_silent);
- FREE(e_d_real);
  e_d_silent = NULL;
- e_d_real = NULL;
- e_d_nsilent = e_d_nreal = 0;
+ e_d_nsilent = 0;
+ e_d_real_forget();
 }
 
 /**
@@ -7815,15 +7826,19 @@ static int e_d_file_is_silent(const char *file)
 /**
  * e_d_silent_ask_each - Ask the @n paths of @path all at once and keep the
  * silent ones, so several cost one wait.
+ * Return: 1 when all that is silent is known now, 0 out of memory: then
+ * nothing that was asked about may be touched.
  */
-static void e_d_silent_ask_each(const char *const *path, int n)
+static int e_d_silent_ask_each(const char *const *path, int n)
 {
- char *yes = n > 0 ? MALLOC((size_t)n) : NULL;
+ char *yes;
  char **more;
  int i;
 
- if (!yes)
-  return;
+ if (n < 1)
+  return(1);
+ if (!(yes = MALLOC((size_t)n)))
+  return(0);
  wpe_far_answers_each(path, n, WPE_FAR_ANSWER_MS, yes);
  for (i = 0; i < n; i++)
  {
@@ -7833,10 +7848,12 @@ static void e_d_silent_ask_each(const char *const *path, int n)
   if (!more)
    break;
   e_d_silent = more;
-  if ((more[e_d_nsilent] = WpeStrdup(path[i])) != NULL)
-   e_d_nsilent++;
+  if (!(more[e_d_nsilent] = WpeStrdup(path[i])))
+   break;
+  e_d_nsilent++;
  }
  FREE(yes);
+ return(i == n);
 }
 
 /**
@@ -7861,10 +7878,11 @@ static int e_d_file_answers(const char *file)
 
  if (e_d_file_is_silent(file) || e_d_file_folder(file, dir, sizeof dir))
   return(0);
- e_d_silent_ask_each(&ask, 1);
- if (!e_d_silent_has(dir) && e_d_is_link(file))
-  e_d_silent_ask_each(&file, 1);
- return(!e_d_file_is_silent(file));
+ if (!e_d_silent_ask_each(&ask, 1) || e_d_silent_has(dir))
+  return(0);
+ if (e_d_is_link(file) && !e_d_silent_ask_each(&file, 1))
+  return(0);
+ return(!e_d_silent_has(file));
 }
 
 /**
@@ -7895,23 +7913,38 @@ static E_D_REAL_PATH *e_d_real_entry(const char *file)
 }
 
 /**
+ * e_d_real_read - Read where the file of @e is from the disk, which was seen
+ * to answer.
+ * @e: its entry, or NULL (out of memory).
+ */
+static void e_d_real_read(E_D_REAL_PATH *e)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!e || e->real)
+  return;
+ if (realpath(e->file, real))
+  e->real = WpeStrdup(real);
+ e->read_ms = e_d_ga_now_ms(NULL);
+}
+
+/**
  * e_d_real_of - Where @file really is, without links.  The margins and the
  * debugger's stops ask all the time; a folder that fell silent never holds
  * the editor here.
- * Return: the path, good until the next session starts, or NULL when the
- * file is not there or does not answer.
+ * Return: the path, good until the next session starts or a file is opened,
+ * or NULL when the file is not there or does not answer.
  */
 static const char *e_d_real_of(const char *file)
 {
  E_D_REAL_PATH *e = e_d_real_entry(file);
- char real[WPE_PATH_SIZE];
 
  if (!e)
   return(NULL);
  if (e->real || e_d_ga_now_ms(NULL) - e->read_ms < E_D_REAL_AGAIN_MS)
   return(e->real);
- if (e_d_file_answers(file) && realpath(file, real))
-  e->real = WpeStrdup(real);
+ if (e_d_file_answers(file))
+  e_d_real_read(e);
  e->read_ms = e_d_ga_now_ms(NULL);
  return(e->real);
 }
@@ -7950,37 +7983,68 @@ static int e_d_ask_once(const char **ask, int n, const char *path)
 }
 
 /**
- * e_d_silent_ask - Ask the folders of the user's breakpoint files all at once,
- * before anything of the session touches those files, then the links among
- * the files, and keep the silent ones.  Several dead folders cost the start
- * of the debugger one wait.
+ * e_d_brk_may_answer - Does the entry @i name a file with its folder that is
+ * not known to be silent?
  */
-static void e_d_silent_ask(void)
+static int e_d_brk_may_answer(int i)
+{
+ return(!e_d_brk_is_start_entry(i) && strchr(e_d_sbrpts[i], DIRC) != NULL &&
+        !e_d_file_is_silent(e_d_sbrpts[i]));
+}
+
+/**
+ * e_d_places_ask - Ask the folders of the user's breakpoint files all at once,
+ * then the links among the files, and keep the silent ones.  Several dead
+ * folders cost one wait.
+ * @dir, @ask: room for one of each a breakpoint.
+ * Return: 1 when the files that are not known to be silent may be read.
+ */
+static int e_d_places_ask(char (*dir)[WPE_PATH_SIZE], const char **ask)
+{
+ int i, n = 0;
+
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (e_d_brk_may_answer(i) &&
+      !e_d_file_folder(e_d_sbrpts[i], dir[i], sizeof *dir))
+   n = e_d_ask_once(ask, n, dir[i]);
+ if (!e_d_silent_ask_each(ask, n))
+  return(0);
+ for (i = n = 0; i < e_d_nbrpts; i++)
+  if (e_d_brk_may_answer(i) && e_d_is_link(e_d_sbrpts[i]))
+   n = e_d_ask_once(ask, n, e_d_sbrpts[i]);
+ return(e_d_silent_ask_each(ask, n));
+}
+
+/**
+ * e_d_places_read - Note where the user's breakpoint files really are now.
+ * What is known to be silent is left alone.
+ */
+static void e_d_places_read(void)
 {
  char (*dir)[WPE_PATH_SIZE];
  const char **ask;
- int i, n = 0;
+ int i;
 
- e_d_paths_forget();
  if (e_d_nbrpts < 1)
   return;
  dir = MALLOC((size_t)e_d_nbrpts * sizeof *dir);
  ask = MALLOC((size_t)e_d_nbrpts * sizeof *ask);
- if (dir && ask)
- {
+ if (dir && ask && e_d_places_ask(dir, ask))
   for (i = 0; i < e_d_nbrpts; i++)
-   if (!e_d_brk_is_start_entry(i) && strchr(e_d_sbrpts[i], DIRC) &&
-       !e_d_file_folder(e_d_sbrpts[i], dir[i], sizeof *dir))
-    n = e_d_ask_once(ask, n, dir[i]);
-  e_d_silent_ask_each(ask, n);
-  for (i = n = 0; i < e_d_nbrpts; i++)
-   if (!e_d_brk_is_start_entry(i) && strchr(e_d_sbrpts[i], DIRC) &&
-       !e_d_file_is_silent(e_d_sbrpts[i]) && e_d_is_link(e_d_sbrpts[i]))
-    n = e_d_ask_once(ask, n, e_d_sbrpts[i]);
-  e_d_silent_ask_each(ask, n);
- }
+   if (e_d_brk_may_answer(i))
+    e_d_real_read(e_d_real_entry(e_d_sbrpts[i]));
  FREE(dir);
  FREE(ask);
+}
+
+/**
+ * e_d_silent_ask - A session starts: find out which folders of the user's
+ * breakpoint files answer, before anything of it touches those files.
+ */
+static void e_d_silent_ask(void)
+{
+ e_d_paths_forget();
+ e_d_places_read();
 }
 
 /**
@@ -9185,7 +9249,8 @@ static int e_d_brk_list_add_line(const char *file, int line)
  *
  * What the user gets: a breakpoint a project or an earlier session had on
  * line 5 is marked on line 5 of the file, not on the fifth row, when a long
- * line above is shown in several rows.
+ * line above is shown in several rows.  Where the files are is read again,
+ * so one set through a link is marked in the file the link leads to now.
  */
 void e_d_brk_rows_of_lines(FENSTER *f)
 {
@@ -9194,6 +9259,8 @@ void e_d_brk_rows_of_lines(FENSTER *f)
 
  if (b == NULL)
   return;
+ e_d_real_forget();
+ e_d_places_read();
  for (i = 0; i < e_d_nbrpts; i++)
   if (!e_d_brk_is_start_entry(i) && e_d_brk_window_shows(f, e_d_sbrpts[i]) &&
       e_d_lbrpts[i] > 0)
@@ -37989,15 +38056,15 @@ static void e_lsp_conv_end(e_lsp_conv *c)
  */
 static int e_lsp_same_file(const char *p, const char *q)
 {
- char a[WPE_PATH_SIZE], b[WPE_PATH_SIZE];
+ const char *a, *b;
 
  if (!p || !q)
   return(0);
  if (!strcmp(p, q))
   return(1);
- if (!realpath(p, a) || !realpath(q, b))
-  return(0);
- return(!strcmp(a, b));
+ a = e_d_real_of(p);
+ b = a ? e_d_real_of(q) : NULL;
+ return(b && !strcmp(a, b));
 }
 
 /**

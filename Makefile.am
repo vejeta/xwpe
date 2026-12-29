@@ -3440,6 +3440,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ga68_debug.py \
   tests/test_go_dap.py \
   tests/test_brk_closed_window.py \
+  tests/test_break_places.py \
   tests/test_java_packages.py \
   tests/test_java_places.py \
   tests/test_pause_unanswered.py \

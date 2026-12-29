@@ -35,7 +35,9 @@ Bugs fixed in 1.6.x:
   the start of the debugger.  The start waits once for all such folders, and
   Messages names each breakpoint.  A folder that dies later, or while no
   program is debugged, no longer hangs the editor either.  Rows:
-  tests/test_dead_mount.py.
+  tests/test_dead_mount.py, tests/test_break_places.py.
+* Typing in a file with a language server hung the editor for good when the
+  file's folder stopped answering.  Rows: tests/test_break_places.py.
 * Java: a library named with -cp in the compiler options and the program's
   other packages are both found, and breakpoints stop in a file whose main has
   no class around it and in classes with accents in their names.  Two blanks
