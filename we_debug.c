@@ -1881,7 +1881,7 @@ typedef struct
     for a backend whose reader keeps no answer across reads. */
  void (*answer_reset)(void);
  /* Nonzero when the program shares the debugger's process and can take
-    the interrupt for itself with a SIGINT handler of its own (pdb); gdb's
+    the interrupt for itself with a SIGURG handler of its own (pdb); gdb's
     and a68g's programs never see it. */
  int program_takes_sigint;
  /* At a stop the debugger made: is it a breakpoint the user has removed
@@ -2601,10 +2601,10 @@ static int e_d_pdb_signal_when_taken(int sig);             /* (below) */
  * e_d_pdb_interrupt - Pause or a breakpoint change under pdb.
  *
  * The script runs in pdb's own process, and Ctrl-C's signal is pdb's only
- * while a "continue" runs: during a step or Finish it would reach the
- * script as a KeyboardInterrupt.  Those runs are stopped by SIGURG, which
- * the hand-over at the start gives to pdb's own handler
- * (E_D_PDB_HAND_FMT) and which does nothing to a process that has none.
+ * while a "continue" runs and the script sets no handler of its own: else it
+ * would reach the script.  So every run is stopped by SIGURG, which the
+ * hand-over at the start gives to pdb (E_D_PDB_HAND_FMT) and which does
+ * nothing to a process that has no handler for it.
  * The user gets the script stopped on its next line, whatever key set it
  * going, and his Ctrl-C handler is left alone.
  * A signal that met pdb before it had read that command would be answered at
@@ -2615,7 +2615,7 @@ static int e_d_pdb_signal_when_taken(int sig);             /* (below) */
  */
 static int e_d_pdb_interrupt(void)
 {
- return(e_d_pdb_signal_when_taken(e_d_run.cont ? SIGINT : SIGURG));
+ return(e_d_pdb_signal_when_taken(SIGURG));
 }
 
 /**
@@ -3131,7 +3131,7 @@ static void e_d_pause_report(ECNT *cn)
 }
 
 #define E_D_OWN_SIGINT_LINE \
- " The program handles Ctrl-C itself: breakpoint changes wait for its stops"
+ " The program handles SIGURG itself: breakpoint changes wait for its stops"
 
 /**
  * e_d_run_counts_interrupts - Does the backend that runs the program keep
@@ -31401,9 +31401,12 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      It runs free, as under gdb (child).  When its script is over it comes
      back into pdb.py, whose first word there ends it with the status it has
      in a terminal (over).
-   - SIGURG runs pdb's own Ctrl-C handler, so Pause stops a step or Finish
-     on its next line without sending Ctrl-C into the script
-     (e_d_pdb_interrupt); a forked child gets the default back.
+   - SIGURG runs pdb's own Ctrl-C handler, so Pause stops the script on its
+     next line without sending Ctrl-C into it (e_d_pdb_interrupt); a forked
+     child gets the default back.  From the moment pdb begins a stop to the
+     command that ends it (here) nothing is left to interrupt: at the prompt
+     the signal is Ctrl-C's there, and before the prompt is out urg writes the
+     same words, so the editor counts it as answered by that stop.
    - Python 3.14 ignores set_trace while pdb is still inside a stop, and
      the script has been told to go on there before it has left: the signal
      that lands then would be lost with one press.  From the command that
@@ -31458,11 +31461,19 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " sys.breakpointhook=m.set_trace=lambda *a,**k: None\\n" \
  " if getattr(s.getsignal(s.SIGINT),'__self__',0) is d: s.signal(s.SIGINT,s.default_int_handler)\\n" \
  " s.signal(s.SIGURG,s.SIG_DFL)\\n" \
- "ed=[]\\n" \
+ "ed,here=[],[]\\n" \
+ "def urg(n,frame):\\n" \
+ " if not here: d.sigint_handler(n,frame)\\n" \
+ " elif here[0].allow_kbdint: raise KeyboardInterrupt\\n" \
+ " else: os.write(d.stdout.fileno(),b'" E_D_PDB_INT_AT_PROMPT "'+bytes([10]))\\n" \
  "def own(p):\\n" \
- " c,l,u,t=p.postcmd,p.postloop,p.setup,p.set_trace\\n" \
+ " c,l,u,t,v=p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line\\n" \
+ " def line(frame):\\n" \
+ "  here[:]=[p]\\n" \
+ "  try: return v(frame)\\n" \
+ "  finally: here.clear()\\n" \
  " def up(*a,**k):\\n" \
- "  p.left=0\\n" \
+ "  p.left,here[:]=0,[p]\\n" \
  "  return u(*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \
  "  f=frame or sys._getframe().f_back\\n" \
@@ -31473,7 +31484,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  finally: p.enterframe=e\\n" \
  " def after(stop,line):\\n" \
  "  stop=c(stop,line)\\n" \
- "  if stop: p.allow_kbdint,p.goes,p.left=False,1,1\\n" \
+ "  if stop: p.allow_kbdint,p.goes,p.left,here[:]=False,1,1,[]\\n" \
  "  if stop and not getattr(p,'trace_opcodes',True):\\n" \
  "   for g in p.stack: g[0].f_trace_opcodes=False\\n" \
  "  if ed: ed.clear(); sys.stdin=tty()\\n" \
@@ -31483,7 +31494,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  if p.__dict__.pop('goes',0):\\n" \
  "   d.stdout.flush()\\n" \
  "   os.write(d.stdout.fileno(),b'(pdb goes on)'+bytes([10]))\\n" \
- " p.postcmd,p.postloop,p.setup,p.set_trace=after,last,up,again\\n" \
+ " p.postcmd,p.postloop,p.setup,p.set_trace,p.user_line=after,last,up,again,line\\n" \
  "if d.use_rawinput:\\n" \
  " d.use_rawinput=0\\n" \
  " d.stdin=tty()\\n" \
@@ -31491,7 +31502,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " for n in 0,1,2: os.dup2(%d,n)\\n" \
  " os.close(%d)\\n" \
  " s=__import__('signal')\\n" \
- " s.signal(s.SIGURG,d.sigint_handler)\\n" \
+ " s.signal(s.SIGURG,urg)\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
  " ends_crash(d.interaction)\\n" \

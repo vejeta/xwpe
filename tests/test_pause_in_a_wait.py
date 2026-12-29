@@ -372,6 +372,46 @@ def test_pause_as_pdb_leaves_its_loop_never_shows_a_running_script_as_stopped(tm
                           PAUSE_STOP_S, what="the Pause's stop on a marked line"), _text(w)
 
 
+# The signal of a Pause, or of a breakpoint set while the script runs, reaches pdb when it has begun a stop
+# of the script's own and has not shown its prompt.  That stop is the user's: his script gets no
+# KeyboardInterrupt, the row does not say that his script handles the signal, the breakpoint holds.
+HELD_BEFORE_ITS_PROMPT = ("real = pdb.Pdb.setup\n"
+                          "def held(self, *a):\n"
+                          "    if os.path.exists('armed'):\n"
+                          "        %s\n"
+                          "    real(self, *a)\n"
+                          "pdb.Pdb.setup = held\n")
+PY_FOUR_LINES = "a = 1\nb = 2\nc = 3\nd = 4\n"
+FOUR_STOP_LINE = 2
+FOUR_LATER_LINE = 3
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("why", ["pause", "breakpoint"])
+def test_an_interrupt_before_pdbs_prompt_leaves_the_scripts_own_stop(tmp_path, why):
+    require("python3")
+    env, gate = _python_held(tmp_path, HELD_BEFORE_ITS_PROMPT)
+    with WpeSession(str(tmp_path), PY_FOUR_LINES, filename="p.py", wait=2.0, env_extra=env) as w:
+        w.key(DOWN, delay=0.3)
+        w.key(CTRL_G, "b", delay=0.3)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
+        (tmp_path / "armed").write_text("")
+        w.key(CTRL_G, "r", delay=0.5)
+        _pdb_waits_there(w, gate)
+        w.key("\033[1;5H", *[DOWN] * (FOUR_LATER_LINE - 1), delay=0.3)
+        w.key(CTRL_G, "i" if why == "pause" else "b", delay=1.0)     # the signal reaches pdb there
+        (tmp_path / "armed").unlink()
+        gate.open(1)
+        assert wait_until(w, lambda: w.mark_line() == FOUR_STOP_LINE, PAUSE_STOP_S,
+                          what="the script's own stop"), _text(w)
+        w._drain(1.0)
+        assert "KeyboardInterrupt" not in _text(w) and "itself" not in w.display()[-1], _text(w)
+        w.key(F8 if why == "pause" else CTRL_G + "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == FOUR_LATER_LINE, PAUSE_STOP_S,
+                          what="the next line, by the new breakpoint or a step"), _text(w)
+
+
 # A library (below a site-packages folder) that calls his function once and then waits for ever.
 SERVES = "def serve(f):\n    f()\n    while True:\n        pass\n\n\ndef spin():\n    while True:\n        pass\n"
 CALLS_A_SERVER = ("import sys\nsys.path.insert(0, 'site-packages')\nimport helper\n\n"
