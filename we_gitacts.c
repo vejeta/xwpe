@@ -64,22 +64,27 @@ static int ga_has_short(const GaLine *l, const char *letters)
  return 0;
 }
 
-/** ga_takes_next - Does the option @word take the next word as its value: one of @valued, or short ones joined
+/** ga_takes_letter - Is the short option @letter one of @valued? */
+static int ga_takes_letter(char letter, const char *valued)
+{
+ const char one[] = { '-', letter, '\0' };
+
+ return ga_is(one, valued);
+}
+
+/** ga_takes_next -Does the option @word take the next word as its value: one of @valued, or short ones joined
  *  to one word ("-qb dev") of which the last does?  "-bdev" carries its value itself. */
 static int ga_takes_next(const char *word, const char *valued)
 {
- char one[3] = { '-', '\0', '\0' };
  const char *p;
 
  if (ga_is(word, valued))
   return 1;
  if (word[1] == '-')
   return 0;
- for (p = word + 1; *p; p++) {
-  one[1] = *p;
-  if (ga_is(one, valued))
+ for (p = word + 1; *p; p++)
+  if (ga_takes_letter(*p, valued))
    return p[1] == '\0';
- }
  return 0;
 }
 
