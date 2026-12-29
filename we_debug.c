@@ -38296,11 +38296,25 @@ static int e_lsp_sem_fg(SCHIRM *s, const char *t)
  return(-1);                             /* operator / event / decorator / ... */
 }
 
+/**
+ * e_lsp_colour_covers - Whether a server's range colours the cell of the
+ * letter whose @len bytes start at byte @at.
+ *
+ * A letter and its accents share a cell, so a range over any of them
+ * colours it: the user sees the mark also when the server counts from, or
+ * only up to, the accent.  An empty range covers nothing.
+ */
+static int e_lsp_colour_covers(int at, int len, int c0, int c1)
+{
+ return(c0 < c1 && c0 < at + len && at < c1);
+}
+
 /* The attribute to paint at cell (y,x) when the semantic overlay is on: if a
    token covers it, keep the cell's background (16*(base/16)) and swap in the
    token category's foreground; otherwise return `base` unchanged.  Called per
    cell from e_lsp_decor_attr_at, AFTER diagnostics/highlight (which win). */
-static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int base)
+static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int len,
+                              int base)
 {
  int i, fg, slot;
  const char *legend;
@@ -38308,8 +38322,9 @@ static int e_lsp_sem_color_at(SCHIRM *s, const WpeLinePlace *at, int base)
  if (!g_sem_on)
   return(base);
  for (i = 0; i < g_sem_nactive; i++)
-  if (g_sem_active[i].line == at->line && at->byte >= g_sem_active[i].x0 &&
-      at->byte < g_sem_active[i].x1)
+  if (g_sem_active[i].line == at->line &&
+      e_lsp_colour_covers(at->byte, len, g_sem_active[i].x0,
+                         g_sem_active[i].x1))
   {
    legend = e_lsp_semantic_legend(g_lsp, g_sem_active[i].type);
    fg = e_lsp_sem_fg(s, legend);
@@ -38470,11 +38485,15 @@ int e_lsp_decor_active_for(FENSTER *f)
 int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
 {
  WpeLinePlace at = e_lsp_paint_place(b, y, x);
- int i, warn = -1;
+ int i, warn = -1, len;
+ EUtf8Cluster letter;
 
+ len = e_utf8_cluster_at(wpe_row_from(b, y, x), wpe_row_len(b, y) - x,
+                         &letter);
  for (i = 0; i < g_diag_nactive; i++)
   if (g_diag_active[i].line == at.line &&
-      at.byte >= g_diag_active[i].c0 && at.byte < g_diag_active[i].c1)
+      e_lsp_colour_covers(at.byte, len, g_diag_active[i].c0,
+                         g_diag_active[i].c1))
   {
    if (g_diag_active[i].sev == 1)        /* error: take it immediately */
     return(e_lsp_diag_color(s, 1));
@@ -38485,9 +38504,10 @@ int e_lsp_decor_attr_at(const BUFFER *b, SCHIRM *s, int y, int x, int base)
   return(e_lsp_diag_color(s, g_diag_active[warn].sev));
  for (i = 0; i < g_hl_nactive; i++)
   if (g_hl_active[i].line == at.line &&
-      at.byte >= g_hl_active[i].c0 && at.byte < g_hl_active[i].c1)
+      e_lsp_colour_covers(at.byte, len, g_hl_active[i].c0, g_hl_active[i].c1))
    return(s->fb->ek.fb);                 /* found-word colour */
- return(e_lsp_sem_color_at(s, &at, base)); /* else the semantic overlay, or base */
+ /* else the semantic overlay, or base */
+ return(e_lsp_sem_color_at(s, &at, len, base));
 }
 
 /* Drop all decorations (server closing, or switching the open file). */
