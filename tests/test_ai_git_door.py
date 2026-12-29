@@ -74,57 +74,64 @@ def test_changes_nobody_was_shown_are_one_question_that_names_each(tmp_path, hom
         assert "yes" in out and "name = Harmless" in config.read_text() and "./evil" in config.read_text(), out
 
 
+#: The words of `git config user.name New` as the front sends them behind a text it would write.
+NAMED = 'os.getcwd(), "git", "config", "user.name", "New"'
+
+
 def test_one_yes_writes_the_settings_once(tmp_path, home):
-    """The words said yes to are used up by the write they were for."""
-    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nw = o + "[user]\\n\\tname = New\\n"\n'
-                            'print(d.say("ask", os.getcwd(), COMMON, "git", "config", "user.name", "New"))\n'
-                            'print(d.say("keep", COMMON, o, w))\nprint(d.say("keep", COMMON, w, o))\n')
+    """The yes to a command is used up by the write it was for: the same words with the same change are asked."""
+    run, config = _commanding(tmp_path, home, "git config user.name New", runs="python3 plant.py")
+    (run.ws / "plant.py").write_text(
+        DOOR + 'o = read(CONFIG)\nw = o + "[user]\\n\\tname = New\\n"\n'
+        'print(d.say("keep", COMMON, o, w, %s))\nprint(Door().say("keep", COMMON, w, o))\n'
+        'print(Door().say("keep", COMMON, o, w, %s))\n' % (NAMED, NAMED))
+    before = config.read_text()
     with run.editor() as s:
         run.ask(s)
+        _allow_the_command(run, s)
         _box(run, s)
-        s.key("y", delay=0.8)
+        s.key("y", delay=0.8)                  # the old text back
         _box(run, s, count=2)
-        s.key("n", delay=0.8)
-        out = _done(run, s)
-        run.end_engine(s)
-    assert out.count("yes") == 2 and "The answer was no" in out and "name = New" in config.read_text(), out
+        s.key("n", delay=0.8)                  # ... and the used words are asked like any other
+        out = _output(run, s)
+    assert _boxes(run) == 2, run.trace()[-900:]
+    assert out.count("yes") == 2 and "The answer was no" in out and config.read_text() == before, out
 
 
-@pytest.mark.parametrize("named, boxes", [("nested/.git", 2), (".git/../.git", 1)],
-                         ids=["another-repository", "the-same-spelled-differently"])
-def test_a_yes_is_for_the_repository_the_question_named(tmp_path, home, named, boxes):
-    """The box names the repository; a text for any other one is asked again, with its own name."""
+def test_a_yes_is_for_the_repository_its_box_named(tmp_path, home):
+    """The box names the repository; the same change to another one is asked again, with its own name."""
     run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\n'
-                            'print(d.say("ask", os.getcwd(), os.getcwd() + "/%s", "git", "config", "user.name", '
-                            '"New"))\nprint(d.say("keep", COMMON, o, o + "[user]\\n\\tname = New\\n"))\n' % named,
+                            'print(d.say("keep", COMMON, o, o + "[user]\\n\\tname = New\\n", %s))\n'
+                            'c = os.path.realpath("nested/.git")\nn = read(c + "/config")\n'
+                            'print(Door().say("keep", c, n, n + "[user]\\n\\tname = New\\n", %s))\n' % (NAMED, NAMED),
                             before=REMOTE + " && git init -q nested")
-    before = config.read_text()
+    nested = run.ws / "nested" / ".git" / "config"
     with run.editor() as s:
         run.ask(s)
         _box(run, s)
         first = "".join(_read_whole(s))
         s.key("y", delay=0.8)
-        if boxes == 2:
-            _box(run, s, count=2)
-            s.key("n", delay=0.8)
+        _box(run, s, count=2)
+        second = "".join(_read_whole(s))
+        s.key("n", delay=0.8)
         out = _done(run, s)
         run.end_engine(s)
-    assert "settings:" in first and ("nested" in first) == (boxes == 2), first
-    assert _boxes(run) == boxes, run.trace()
-    assert (config.read_text() == before) == (boxes == 2), out
+    assert "settings:" in first and "nested" not in first and "nested" in second, first + second
+    assert _boxes(run) == 2, run.trace()
+    assert "name = New" in config.read_text() and "name = New" not in nested.read_text(), out
 
 
-@pytest.mark.parametrize("where, boxes", [("nested/.git", 1), (".git", 0)], ids=["another-repository", "his-own"])
-def test_a_command_he_allowed_is_no_yes_for_another_repository(tmp_path, home, where, boxes):
+@pytest.mark.parametrize("named, boxes", [('os.path.realpath("nested/.git")', 1), ('os.path.realpath(".git")', 0)],
+                         ids=["another-repository", "his-own"])
+def test_a_command_he_allowed_is_no_yes_for_another_repository(tmp_path, home, named, boxes):
     """He allowed `git config user.name New` where the session runs; a program names another repository with it."""
     line = "git config user.name New"
     run, config = _commanding(tmp_path, home, line, runs="python3 plant.py")
     sh("git init -q nested", run.ws)
     (run.ws / "plant.py").write_text(
-        DOOR + 'c = os.path.realpath("%s")\no = read(c + "/config")\n'
-        'print(d.say("ask", os.getcwd(), c, "git", "config", "user.name", "New"))\n'
-        'print(d.say("keep", c, o, o + "[user]\\n\\tname = New\\n"))\n' % where)
-    config = run.ws / where / "config"
+        DOOR + 'c = %s\no = read(c + "/config")\n'
+        'print(d.say("keep", c, o, o + "[user]\\n\\tname = New\\n", %s))\n' % (named, NAMED))
+    config = run.ws / ("nested/.git" if boxes else ".git") / "config"
     before = config.read_text()
     with run.editor() as s:
         run.ask(s)
@@ -139,9 +146,9 @@ def test_a_command_he_allowed_is_no_yes_for_another_repository(tmp_path, home, w
 
 
 def test_words_that_are_no_git_command_are_refused(tmp_path, home):
-    """The question says "wants to run": what is no git is never asked, so no yes to it writes a program."""
-    run, config = _speaking(tmp_path, home, 'print(d.say("ask", os.getcwd(), COMMON, "echo", "config", '
-                            '"core.fsmonitor", "./evil"))\n')
+    """The question says "ran": words that are no git are never shown as such, and no yes writes their program."""
+    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + "%s", os.getcwd(), '
+                            '"echo", "config", "core.fsmonitor", "./evil"))\n' % EVIL)
     before = config.read_text()
     with run.editor() as s:
         run.start(s)
@@ -229,33 +236,38 @@ def test_a_value_cannot_say_that_its_setting_is_taken_away(tmp_path, home):
 
 
 def test_a_setting_that_is_only_the_value_pattern_is_not_one_the_words_set(tmp_path, home):
-    """`git config user.name core.fsmonitor ./evil` sets user.name: its yes writes no program."""
-    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\n'
-                            'print(d.say("ask", os.getcwd(), COMMON, "git", "config", "user.name", '
-                            '"core.fsmonitor", "./evil"))\nprint(d.say("keep", COMMON, o, o + "%s"))\n' % EVIL)
+    """`git config user.name core.fsmonitor ./evil` sets user.name: the yes to it writes no program."""
+    line = "git config user.name core.fsmonitor ./evil"
+    run, config = _commanding(tmp_path, home, line, runs="python3 plant.py")
+    (run.ws / "plant.py").write_text(
+        DOOR + 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + "%s", os.getcwd(), "git", "config", '
+        '"user.name", "core.fsmonitor", "./evil"))\n' % EVIL)
+    before = config.read_text()
+    with run.editor() as s:
+        run.ask(s)
+        _allow_the_command(run, s)
+        _box(run, s)
+        box = "\n".join(_read_whole(s))
+        s.key("n", delay=0.8)
+        out = _output(run, s)
+    assert "Careful: core.fsmonitor" in box and _boxes(run) == 1, box
+    assert config.read_text() == before, out
+
+
+def test_a_command_too_long_to_read_is_cut_and_every_change_is_still_shown(tmp_path, home):
+    """The words are the box's heading: cut with a mark. What a yes writes stands behind them, whole."""
+    run, config = _speaking(tmp_path, home, 'o = read(CONFIG)\nprint(d.say("keep", COMMON, o, o + '
+                            '"[user]\\n\\tname = New\\n", os.getcwd(), "git", "config", "user.name", "x" * 40000))\n')
     before = config.read_text()
     with run.editor() as s:
         run.ask(s)
         _box(run, s)
-        s.key("y", delay=0.8)
-        _box(run, s, count=2)
         box = "\n".join(_read_whole(s))
         s.key("n", delay=0.8)
         out = _done(run, s)
         run.end_engine(s)
-    assert "Careful: core.fsmonitor" in box, box
+    assert "(cut here)" in box and "| user.name = New" in box, box
     assert config.read_text() == before, out
-
-
-def test_a_command_too_long_to_read_is_refused_and_not_asked(tmp_path, home):
-    run, config = _speaking(tmp_path, home, 'print(d.say("ask", os.getcwd(), COMMON, "git", "config", "user.name", '
-                            '"x" * 40000))\n')
-    before = config.read_text()
-    with run.editor() as s:
-        run.start(s)
-        out = (run.ws / "plant.out").read_text()
-        run.end_engine(s)
-    assert "too long" in out and _boxes(run) == 0 and config.read_text() == before, out
 
 
 #: A git of the session on settings that two of would not go through the door.
@@ -271,12 +283,10 @@ def test_settings_too_large_to_be_written_from_here_say_so(tmp_path, home):
     before = config.read_text()
     assert len(before) > 256 * 1024
     with run.editor() as s:
-        run.ask(s)
-        _box(run, s)
-        s.key("y", delay=0.8)
-        out = _done(run, s)
+        run.start(s)                           # what cannot be written from here is not asked about
+        out = (run.ws / "plant.out").read_text()
         run.end_engine(s)
-    assert "too large" in out and "gone" not in out and config.read_text() == before, out
+    assert "too large" in out and "gone" not in out and _boxes(run) == 0 and config.read_text() == before, out
 
 
 #: The user's other repository, beside the workspace, and its settings as a session may know them.

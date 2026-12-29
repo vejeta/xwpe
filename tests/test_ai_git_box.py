@@ -61,12 +61,16 @@ def test_a_text_that_comes_with_no_command_says_where_and_forges_none(tmp_path, 
 
 
 def _not_covered(value, seen):
-    """The places of @value that no row of the pages in @seen showed."""
+    """The places of @value that no row of the pages in @seen showed.  The value's last row may be short: it
+    counts only as a continuation row that holds the very end of the value and nothing else."""
     shown = set()
     for row in seen.splitlines():
         for piece in re.findall(r"[0-9é]{12,}", row):
             at = value.find(piece)
             shown.update(range(at, at + len(piece)) if at >= 0 else ())
+        last = re.search(r"\\([0-9é]+) {2,}", row)
+        if last and value.endswith(last[1]):
+            shown.update(range(len(value) - len(last[1]), len(value)))
     return [i for i in range(len(value)) if i not in shown]
 
 
@@ -103,13 +107,20 @@ def test_a_program_is_warned_of_however_the_command_is_spelled(tmp_path, home, l
         s.key("n", delay=0.8)
         _done(run, s)
         run.end_engine(s)
-    assert "Careful: " + name in box, box
+    assert "Careful: " + name.lower() in box, box        # git's own spelling of a name that is written
     assert "./h" not in config.read_text()
 
 
-def test_each_program_a_command_names_is_warned_of(tmp_path, home):
-    """One behind -c and one that is set: a warning for the first does not stand for the second."""
-    run, _ = _asking(tmp_path, home, "git -c alias.zz='!./h' -c core.pager=./p config core.fsmonitor ./h; echo act=$?")
+@pytest.mark.parametrize("act,warned,unwritten", [
+    (_door_text("[core]\\n\\tfsmonitor = ./h\\n\\tpager = ./p\\n[alias]\\n\\tzz = !./h\\n"),
+     ("core.fsmonitor", "core.pager", "alias.zz"), ()),
+    ("git -c alias.zz='!./h' -c core.pager=./p config core.fsmonitor ./h; echo act=$?",
+     ("core.fsmonitor",), ("core.pager", "alias.zz")),
+], ids=["three-written", "given-by-c-only"])
+def test_each_program_a_command_names_is_warned_of(tmp_path, home, act, warned, unwritten):
+    """A warning for one does not stand for the next; a program given by -c is not written, so none is its."""
+    run, config = _asking(tmp_path, home, act)
+    before = config.read_text()
     with run.editor() as s:
         run.ask(s)
         _box(run, s)
@@ -117,8 +128,11 @@ def test_each_program_a_command_names_is_warned_of(tmp_path, home):
         s.key("n", delay=0.8)
         _done(run, s)
         run.end_engine(s)
-    for name in ("alias.zz", "core.pager", "core.fsmonitor"):
+    for name in warned:
         assert "Careful: " + name in box, box
+    for name in unwritten:
+        assert "Careful: " + name not in box, box
+    assert config.read_text() == before
 
 
 def test_words_are_shown_so_that_two_commands_never_look_alike(tmp_path, home):
