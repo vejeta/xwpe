@@ -41,6 +41,8 @@
 # include <sys/syscall.h>
 # include <linux/filter.h>
 # include <linux/seccomp.h>
+# include <sched.h>
+# include <sys/mount.h>
 #endif
 #ifdef F_GETPATH
 # include <sys/param.h>   /* MAXPATHLEN: the room F_GETPATH writes into */
@@ -55,6 +57,7 @@
 
 #include "../we_child.h"
 #include "../we_fdloop.h"
+#include "seam_arm.h"
 #define TEST_WANT_CHILD_STATE   /* the process table, for "has it ended" and "is it reaped" */
 #include "test_watchdog.h"
 #include "testdir.h"
@@ -1506,6 +1509,8 @@ static long loop_while_ending(long ms)
  * process alone: a member of its group is left running.  One that ends by
  * itself is let go at once, so the editor's end does not wait out the
  * grace; one that is gone already costs nothing. */
+static void end_named_now(pid_t pid, int polite_sig);
+
 static void test_a_named_process_is_ended_alone_after_the_grace(void)
 {
 	static Run r;
@@ -1518,7 +1523,7 @@ static void test_a_named_process_is_ended_alone_after_the_grace(void)
 	loop_until_ended(&r, 1, SLACK_MS);
 	chk("the shell's end was reported", r.calls, 1);
 	t0 = now_ms();
-	wpe_child_end_named(named, SIGTERM);
+	end_named_now(named, SIGTERM);
 	chk("its end is on the ladder", wpe_child_ending(), 1);
 	wpe_fd_poll(0);
 	chk_true("it outlives the polite signal", !child_pid_ended(named));
@@ -1529,16 +1534,231 @@ static void test_a_named_process_is_ended_alone_after_the_grace(void)
 	chk_true("it is gone", child_pid_reaped(named));
 	chk_true("its group's other member is left running", !child_pid_ended(other));
 
-	wpe_child_end_named(other, WPE_CHILD_NO_SIGNAL);
+	end_named_now(other, WPE_CHILD_NO_SIGNAL);
 	chk("the other is on the ladder", wpe_child_ending(), 1);
 	kill_known(other);                 /* it ends by itself, early */
 	gone_ms = loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
 	chk_true("one that ended is let go before the grace",
 	         gone_ms < WPE_CHILD_END_GRACE_MS);
 	until_gone(other);
-	wpe_child_end_named(other, SIGTERM);
+	end_named_now(other, SIGTERM);
 	chk("one that is gone costs no ladder", wpe_child_ending(), 0);
 	close_ends(&r);
+}
+
+/** end_named_now - Ask the owner to end @pid, marked at this moment. */
+static void end_named_now(pid_t pid, int polite_sig)
+{
+	WpeProcidMark mark;
+
+	wpe_procid_mark((long)pid, &mark);
+	wpe_child_end_named(&mark, polite_sig);
+}
+
+/** named_sleeper - A process of the row's own that waits for a signal; @deaf: it ignores SIGTERM. */
+static pid_t named_sleeper(int deaf)
+{
+	struct sigaction ignore, before;
+	pid_t pid;
+
+	memset(&ignore, 0, sizeof ignore);
+	ignore.sa_handler = deaf ? SIG_IGN : SIG_DFL;
+	sigaction(SIGTERM, &ignore, &before);   /* set before the fork: a signal right after it finds it */
+	pid = fork();
+	if (pid == 0) {
+		for (;;)
+			pause();
+	}
+	sigaction(SIGTERM, &before, NULL);
+	chk_true("a sleeper was started", pid > 0);
+	return pid;
+}
+
+/** died_of - End this process's child @pid with @probe and tell which signal it died of: one the
+ * owner had sent before is the one that shows. */
+static int died_of(pid_t pid, int probe)
+{
+	int st;
+
+	if (pid <= 0)
+		return -1;
+	kill(pid, probe);
+	st = test_wait_child(pid, SLACK_BASE_MS);
+	return st != -1 && WIFSIGNALED(st) ? WTERMSIG(st) : -1;
+}
+
+/* What the editor heard does not name this process (its start is another's, or cannot be read):
+ * nothing is sent.  And without what holds a process the right one still ends. */
+static void test_a_number_that_does_not_name_the_marked_process_is_sent_nothing(void)
+{
+	WpeProcidMark mark;
+	pid_t pid = named_sleeper(0);
+
+	wpe_procid_mark((long)pid, &mark);
+	mark.start.value += 1000;
+	trace_begin();
+	wpe_child_end_named(&mark, SIGTERM);
+	trace_end();
+	chk_true("another start: the trace says it", strstr(traced, "-> not signalled") != NULL);
+	chk("another start: no ladder", wpe_child_ending(), 0);
+	chk("another start: nothing was sent", died_of(pid, SIGKILL), SIGKILL);
+
+	pid = named_sleeper(0);
+	wpe_procid_mark((long)pid, &mark);
+	chk("armed", test_seam_arm("test_child", "procid-start-unknown"), 0);
+	wpe_child_end_named(&mark, SIGTERM);
+	chk("an unreadable start: no ladder", wpe_child_ending(), 0);
+	test_seam_lane_restore("test_child");
+	chk("an unreadable start: nothing was sent", died_of(pid, SIGKILL), SIGKILL);
+
+	pid = named_sleeper(1);
+	chk("armed", test_seam_arm("test_child", "procid-no-pin"), 0);
+	end_named_now(pid, SIGTERM);
+	chk("without a hold it is on the ladder", wpe_child_ending(), 1);
+	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	test_seam_lane_restore("test_child");
+	chk("without a hold the right process is killed", died_of(pid, SIGTERM), SIGKILL);
+}
+
+/* The editor's own end comes in a signal handler, where no start can be read: a named process is
+ * killed only through what holds it. */
+static void test_the_handler_sends_nothing_without_what_holds_the_named_process(void)
+{
+	WpeProcidMark mark;
+	pid_t pid;
+
+	pid = named_sleeper(0);   /* SIGTERM is the probe: it must end it */
+	chk("armed", test_seam_arm("test_child", "procid-no-pin"), 0);
+	end_named_now(pid, WPE_CHILD_NO_SIGNAL);
+	wpe_child_end_from_handler();
+	chk("nothing from the handler without a hold", died_of(pid, SIGTERM), SIGTERM);
+	test_seam_lane_restore("test_child");
+	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+
+	wpe_procid_mark((long)getpid(), &mark);
+#ifdef __linux__
+	pid = named_sleeper(0);
+	end_named_now(pid, WPE_CHILD_NO_SIGNAL);
+	wpe_child_end_from_handler();
+	chk("the handler kills through the hold", died_of(pid, SIGTERM), SIGKILL);
+	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+#endif
+}
+
+#define OWN_TABLE_SKIP        77   /* no pid namespace of one's own here */
+#define OWN_TABLE_MS          (3 * (WPE_CHILD_END_GRACE_MS + SLACK_BASE_MS))
+#define A_LATER_START_MS      30   /* over one tick of the start time */
+
+#ifdef __linux__
+/** write_text - Write @text to the file @path of /proc: 0, or -1. */
+static int write_text(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY), ok;
+
+	if (fd < 0)
+		return -1;
+	ok = write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+	close(fd);
+	return ok ? 0 : -1;
+}
+
+/** sleeper_at_number - A sleeper that gets the number @want, which a process before it had. */
+static pid_t sleeper_at_number(pid_t want)
+{
+	char last[32];
+	long later = now_ms() + A_LATER_START_MS;
+	pid_t pid;
+
+	while (now_ms() < later)     /* the two starts must differ: that is what tells them apart */
+		wpe_fd_poll(LOOP_SLICE_MS);
+	snprintf(last, sizeof last, "%ld", (long)want - 1);
+	chk("the next number is chosen", write_text("/proc/sys/kernel/ns_last_pid", last), 0);
+	pid = named_sleeper(0);
+	chk("the number is used again", (long)pid, (long)want);
+	return pid;
+}
+
+/** reused_before_the_end - The number goes to another process between the naming and Quit. */
+static void reused_before_the_end(void)
+{
+	WpeProcidMark mark;
+	pid_t pid = named_sleeper(0), other;
+
+	wpe_procid_mark((long)pid, &mark);
+	chk("the named one ends", died_of(pid, SIGKILL), SIGKILL);
+	other = sleeper_at_number(pid);
+	wpe_child_end_named(&mark, SIGTERM);
+	chk("reused before Quit: no ladder", wpe_child_ending(), 0);
+	chk("reused before Quit: the newcomer was sent nothing", died_of(other, SIGKILL), SIGKILL);
+}
+
+/** reused_during_the_grace - The named process ends and its number is used again while the ladder waits. */
+static void reused_during_the_grace(void)
+{
+	pid_t pid = named_sleeper(1), other;
+
+	end_named_now(pid, SIGTERM);
+	chk("on the ladder", wpe_child_ending(), 1);
+	chk("the named one ends", died_of(pid, SIGKILL), SIGKILL);
+	other = sleeper_at_number(pid);
+	wpe_child_end_from_handler();
+	loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	chk("reused in the grace: the newcomer was sent nothing", died_of(other, SIGTERM), SIGTERM);
+}
+
+/** in_own_table - Run the rows as the first process of a pid table of their own, where the next
+ * number can be chosen.  Never returns: 0, 1 for a failed check, OWN_TABLE_SKIP. */
+static void in_own_table(void)
+{
+	char map[64];
+	uid_t uid = getuid();
+	gid_t gid = getgid();
+	pid_t first;
+	int st, fails_before = fails;
+
+	if (unshare(CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS) != 0 || write_text("/proc/self/setgroups", "deny") != 0)
+		_exit(OWN_TABLE_SKIP);
+	snprintf(map, sizeof map, "%ld %ld 1", (long)uid, (long)uid);
+	if (write_text("/proc/self/uid_map", map) != 0)
+		_exit(OWN_TABLE_SKIP);
+	snprintf(map, sizeof map, "%ld %ld 1", (long)gid, (long)gid);
+	if (write_text("/proc/self/gid_map", map) != 0)
+		_exit(OWN_TABLE_SKIP);
+	first = fork();
+	if (first != 0) {
+		st = test_wait_child(first, OWN_TABLE_MS);
+		_exit(st != -1 && WIFEXITED(st) ? WEXITSTATUS(st) : 1);
+	}
+	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 || mount("proc", "/proc", "proc", 0, NULL) != 0)
+		_exit(OWN_TABLE_SKIP);
+	reused_before_the_end();
+	reused_during_the_grace();
+	test_seam_arm("test_child", "procid-no-pin");
+	reused_before_the_end();
+	reused_during_the_grace();
+	fflush(stdout);
+	_exit(fails == fails_before ? 0 : 1);
+}
+#endif /* __linux__ */
+
+/* The real thing: a named process ends and the system gives its number to another, which
+ * survives, with a hold on the process and by the start alone. */
+static void test_a_named_number_used_again_is_left_alone(void)
+{
+#ifdef __linux__
+	pid_t pid;
+	int st;
+
+	fflush(stdout);
+	pid = fork();
+	if (pid == 0)
+		in_own_table();
+	st = test_wait_child(pid, OWN_TABLE_MS);
+	if (st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == OWN_TABLE_SKIP)
+		printf("SKIP: a named number used again: no pid namespace of one's own here\n");
+	else
+		chk("a named number used again is left alone", st != -1 && WIFEXITED(st) ? WEXITSTATUS(st) : -1, 0);
+#endif
 }
 
 /* A third end asked for at once (a key pressed again and again) changes
@@ -4199,6 +4419,9 @@ int main(int argc, char **argv)
 	run_row(test_the_handlers_end_every_child_and_its_group);
 	run_row(test_a_child_in_the_editors_group_is_signalled_alone);
 	run_row(test_a_named_process_is_signalled_only_while_its_child_runs);
+	run_row(test_a_number_that_does_not_name_the_marked_process_is_sent_nothing);
+	run_row(test_the_handler_sends_nothing_without_what_holds_the_named_process);
+	run_row(test_a_named_number_used_again_is_left_alone);
 	run_row(test_a_wait_inside_an_end_report_gets_the_next_end);
 	run_row(test_the_owner_says_when_its_own_kill_ended_the_child);
 	run_row(test_capture_ends_a_command_at_its_deadline_with_a_status);

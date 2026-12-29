@@ -168,6 +168,7 @@
  X(LEASE_NO_BOUND, "lease-no-bound", 0, WPE_SEAM_ALWAYS, "a start that waits for a command the editor let go sets no timer for the wait's bound, so the wait ends only when the command has left (we_contain.c)") \
  X(CHILD_NO_KILL, "child-no-kill", 0, WPE_SEAM_ALWAYS, "the end ladder leaves out its last step, SIGKILL, once: what ignores the polite signal stays alive until the test ends it (we_child.c)") \
  X(PROCID_START_UNKNOWN, "procid-start-unknown", 0, WPE_SEAM_ALWAYS, "the system's process table refuses every read, so no start time and no state is known (we_procid.c)") \
+ X(PROCID_NO_PIN, "procid-no-pin", 0, WPE_SEAM_ALWAYS, "a marked process cannot be held by a descriptor, as on a system without the call, so the start alone is compared (we_procid.c)") \
  X(PROCID_BOOT_UNKNOWN, "procid-boot-unknown", 0, WPE_SEAM_ALWAYS, "the boot id cannot be read this time, so the boot word is empty (we_procid.c)") \
  X(PROCID_MACHINE_UNKNOWN, "procid-machine-unknown", 0, WPE_SEAM_ALWAYS, "the machine id cannot be read, so this machine has no id (we_procid.c)") \
  X(FAR_AGAIN, "far-again", 0, WPE_SEAM_ALWAYS, "N milliseconds stand for the age of the newest asking child from which a request of the user's sends one more (we_far.c)") \

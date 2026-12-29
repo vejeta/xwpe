@@ -16,6 +16,7 @@
 #include <sys/types.h>
 
 #include "we_path.h"
+#include "we_procid.h"
 
 struct WpeStartPlan;
 
@@ -396,7 +397,7 @@ void wpe_child_rest_look(void);
 int  wpe_child_group_gone(int pgid);
 int  wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data);
 int  wpe_child_process_exists(long long pid);
-void wpe_child_end_named(int pid, int polite_sig);
+void wpe_child_end_named(const WpeProcidMark *mark, int polite_sig);
 int  wpe_child_wake_fd(void);
 void wpe_child_release(WpeChild *c);
 int  wpe_child_ended(const WpeChild *c, int *status);

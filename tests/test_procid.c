@@ -152,6 +152,9 @@ static void test_the_linux_stat_line_is_read_from_its_last_parenthesis(void)
 	chk("a zombie parses", parsed(line, &state, &start), 1);
 	chk("a zombie has ended", state, WPE_PROCID_ENDED);
 	chk("and keeps its start", (long)start, 99);
+	chk("a process whose main thread alone ended parses",
+	    parsed("4242 (x) Z 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 3 0 99 123456 789\n", &state, &start), 1);
+	chk("and runs", state, WPE_PROCID_RUNNING);
 	stat_line(line, sizeof line, "x", 'X', "98");
 	chk("a dead process parses", parsed(line, &state, &start), 1);
 	chk("a dead process has ended", state, WPE_PROCID_ENDED);
