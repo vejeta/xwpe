@@ -45,6 +45,11 @@ Bugs fixed in 1.6.x:
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:
   tests/test_child.c.
+* When the editor is the only program of a container (docker run -it image wpe)
+  and bubblewrap is not there, a background program that a command of the
+  assistant's left running in a session of its own now ends with the command,
+  as it does everywhere else.  Before, it ran on and could still change your
+  files.  Rows: tests/test_ai_contain_end_all.py.
 * What a crashed editor left is recovered at the next start also when the
   program that started that editor has not taken notice of its end yet (a
   terminal or a container that waits for nobody).  Before, the editor counted as

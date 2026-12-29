@@ -2642,6 +2642,8 @@ static int contain_argv_lock(ContainVec *a, const WpeContainView *v)
   return -1;
  if (v->lock == WPE_CONTAIN_LOCK_HOST && contain_vec_add2(a, WPE_LOCK_OPT_STEP, WPE_LOCK_STEP_NOBWRAP))
   return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_HOST && getpid() == WPE_CONTAIN_INIT_PID && contain_vec_add(a, WPE_CONTAIN_OPT_PARENT_FIRST))
+  return -1;
  if (v->lock_net_off && contain_vec_add(a, WPE_LOCK_OPT_NET_OFF))
   return -1;
  if (v->lock_no_unix && contain_vec_add(a, WPE_LOCK_OPT_NO_UNIX))
