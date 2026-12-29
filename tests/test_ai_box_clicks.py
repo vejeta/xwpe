@@ -226,7 +226,7 @@ def test_a_box_of_40_columns_has_a_place_for_each_answer_it_shows(tmp_path, kind
             words = rows[y][x:x + w]
             assert words.lower().startswith(key.lower()), (key, words, rows[y])
             assert 0 < x and x + w < NARROW, rows[y]
-        first = next(k for k in shown if k in ("y", "a"))
+        first = next(k for k in shown if k in ("y", "a", "A"))        # as the row writes it
         x, y, _ = shown[first]
         s.key_at_his_pace("\x07", pace=CLICK_PACE_S)       # a key it does not know: its second begins again
         click(s, (x, y))
