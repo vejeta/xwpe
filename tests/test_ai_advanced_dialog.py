@@ -33,8 +33,8 @@ def test_advanced_dialog_sets_fallback(tmp_path):
         s.key("\033m", delay=0.4)                           # focus Model fallback field
         for ch in "BACKUPMODEL9":
             s.key(ch, delay=0.03)
-        s.key("\033o", delay=0.7)                           # Ok (advanced) -> apply + save
-        s.key("\033", delay=0.4)                            # leave the main dialog
+        s.key("\033o", delay=0.7)                           # Ok (advanced): kept for the main dialog
+        s.key("\033o", delay=0.7)                           # Ok (main) -> apply + save; Esc takes it back
     txt = open(os.path.join(cfg, "xwperc")).read()
     assert "AIModelFallback : BACKUPMODEL9" in txt, \
         "the fallback model was not applied/saved:\n" + txt

@@ -52,7 +52,7 @@ def test_the_command_limit_is_a_field_of_the_advanced_dialog(tmp_path, typed, ke
         if said:
             assert wait_screen(s, "whole seconds, 1 to 86400"), "\n".join(s.display())
             s.key("\r", delay=0.6)
-        s.key("\033", delay=0.5)
+        s.key("\033o", delay=0.8)               # the main dialog's Ok saves; its Esc takes the field back
     lines = [ln for ln in rc.read_text().split("\n") if KEY in ln]
     # The number typed, as it is: it is no wait of the row.  The default is never written.
     assert lines == ([] if said else [gui_owner.product_option_malformed(KEY, kept).strip()]), lines

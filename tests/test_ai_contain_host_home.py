@@ -429,8 +429,8 @@ def _save_host_folders(tmp_path, home, read, write):
         hosts._open_advanced(s)
         _type_into_field(s, ADVANCED_READ_KEY, str(read))
         _type_into_field(s, ADVANCED_WRITE_KEY, str(write))
-        s.key("\033o", delay=0.7)                       # Ok (advanced): apply and save
-        s.key("\033", delay=0.4)                        # leave the main dialog
+        s.key("\033o", delay=0.7)                       # Ok (advanced): kept for the main dialog
+        s.key("\033o", delay=0.7)                       # Ok (main): apply and save; Esc takes it back
     return project
 
 

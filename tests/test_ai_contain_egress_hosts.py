@@ -478,8 +478,8 @@ def _type_hosts_and_confirm(s, text):
     s.key(FIELD_KEY, delay=0.4)
     for ch in text:
         s.key(ch, delay=0.03)
-    s.key("\033o", delay=0.7)                            # Ok (advanced) -> apply + save
-    s.key("\033", delay=0.4)                             # leave the main dialog
+    s.key("\033o", delay=0.7)                            # Ok (advanced): kept for the main dialog
+    s.key("\033o", delay=0.7)                            # Ok (main) -> apply + save; Esc takes it back
 
 
 def _env_for_options(home):
