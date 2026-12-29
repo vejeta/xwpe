@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A click on an answer of one of the assistant's questions counts once a full
+  second has passed, also where you clicked before and another answer has come
+  to lie: it is no longer refused with "again in a second".  Rows:
+  tests/test_askkey.c, tests/test_ai_pane_clicks.py.
 * The errors and warnings counted at the end of a build are the build's own.
   The lines a review of the assistant's changes left in Messages are no longer
   counted, so a build that succeeds says "0 errors, 0 warnings", and a failed

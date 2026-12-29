@@ -10,7 +10,9 @@ import pytest
 from wcwidth import wcwidth
 from build_config import requires
 from gui_owner import REVIEW_SETTLED
-from test_ai_box_clicks import RACE_PACE_S, cell_of, click, press, release
+from test_ai_box_clicks import (RACE_PACE_S, answered, cell_of, click, opened, places, press, quiet_since,
+                                release)
+from test_ai_second_kinds import Run
 from test_ai_box_clicks_aim import LEFT, MOTION, report
 from test_ai_consent import ENV
 from test_ai_review_typed import RETURN, T_NEW, T_ORIG, _env, _read, _trace_path, _workspace
@@ -143,3 +145,28 @@ def test_each_file_is_answered_by_a_click_behind_its_name(tmp_path, name):
         click(s, (sum(max(wcwidth(ch), 0) for ch in before), y))
         assert screen_holds(s, lambda t: t.count("?  y = keep") >= 2 or "review done" in t, ANSWER_S)
         assert (work / name).read_text() == T_ORIG, "\n".join(s.display())
+
+
+HALF_PAUSE_S = 0.65                                       # twice this is past the question's second
+
+
+def test_the_click_that_opened_a_question_does_not_refuse_the_next_one(tmp_path):
+    """The click on "Alt-A O to answer" opens it; a second click on that cell, after a full quiet second,
+    is the answer that now lies there."""
+    r = Run(tmp_path, "write", cols=100)
+    with r.s as s:
+        opened(r)
+        yes_x, yes_y, _ = places(r.ai())["y"]
+        s.key_at_his_pace("x", pace=RACE_PACE_S)          # a letter for something else: the box sleeps
+        assert wait_until(s, lambda: cell_of(s, "O to answer"), ANSWER_S, what="the sleeping row"), r.scr()
+        quiet_since(r, "unarmed")
+        x, y, width = places(r.ai())["opens"]
+        at = (yes_x, yes_y)                               # the yes will lie here again
+        assert y == yes_y and x <= yes_x < x + width, r.ai()[-600:]
+        click(s, at)
+        assert wait_until(s, lambda: cell_of(s, "y allow"), ANSWER_S, what="the answers"), r.scr()
+        quiet_since(r, "question armed")
+        s.pause_at_his_pace(HALF_PAUSE_S)
+        s.pause_at_his_pace(HALF_PAUSE_S)
+        click(s, at)
+        assert wait_until(s, lambda: answered(r), ANSWER_S, what="the answer"), r.scr() + r.ai()[-600:]
