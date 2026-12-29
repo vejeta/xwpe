@@ -1031,6 +1031,7 @@ def test_a_link_at_the_shared_folders_name_is_not_followed(farms, tmp_path):
     farm = farms()
     assert farm._shared is None and os.path.islink(path)
     assert os.path.realpath(farm.deny_folder()).startswith(str(tmp_path / "farm1"))
+    os.chmod(str(elsewhere / "bin"), 0o700)             # so this row's own folder can be removed
 
 
 # @scenario SC-test-real-tools-36
