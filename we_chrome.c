@@ -48,6 +48,25 @@ static void chrome_rect(int x, int y, int w, int h, int ci)
  chrome_touch(x, y, w, h);
 }
 
+/**
+ * chrome_arrow_size - The size of a bar's end arrow that stays on the bar.
+ * @wanted: the size that looks right, in pixels.
+ *
+ * An arrow is drawn around the middle of one cell and reaches @wanted pixels
+ * from it.  The bar paints that cell's background again before each paint,
+ * and nothing outside it: a tip that reached the next cell would be laid over
+ * itself there, and its soft edge would change shade each time a box or a
+ * menu made the screen paint.
+ * Return: @wanted, or half the cell's smaller side when that is less.
+ */
+static int chrome_arrow_size(int wanted)
+{
+ int side = WpeRender.font_width < WpeRender.font_height ?
+            WpeRender.font_width : WpeRender.font_height;
+
+ return(wanted < side / 2 ? wanted : side / 2);
+}
+
 static void chrome_arrow_up(int cx, int cy, int sz, int ci)
 {
  chrome_color(ci, 1.0);
@@ -122,7 +141,7 @@ static void chrome_vscrollbar(FENSTER *f, int ci_bg, int ci_fg)
  int h = bot - top;
  int bar_w = fw > 8 ? 5 : 4;
  int bar_x = col_x + (fw - bar_w) / 2;
- int arrow_sz = fw > 8 ? 5 : 3;
+ int arrow_sz = chrome_arrow_size(fw > 8 ? 5 : 3);
  int track_top, track_h, thumb_h, thumb_y;
 
  if (h < fh * 3)
@@ -183,7 +202,7 @@ static void chrome_hscrollbar(FENSTER *f, int ci_bg, int ci_fg)
  int w = right - left;
  int bar_h = fh > 12 ? 5 : 4;
  int bar_y = row_y + (fh - bar_h) / 2;
- int arrow_sz = fh > 12 ? 5 : 3;
+ int arrow_sz = chrome_arrow_size(fh > 12 ? 5 : 3);
  int track_left, track_w, thumb_w, thumb_x;
 
  if (w < fw * 5)
