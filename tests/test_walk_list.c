@@ -23,7 +23,7 @@
 #define HANG_SECONDS 90
 #define PATH_ROOM    1024
 #define FOLDERS      6          /* each holds in/f.txt, looked at after every folder of the top */
-#define SLEEPER_S    60         /* a sleeper of a test that broke off ends by itself */
+#define SLEEPER_MS   60000        /* a sleeper of a test that broke off ends by itself */
 #define LISTED_MS    20000      /* at most, for a walk that must find everything */
 #define LOOK_MS      300        /* long enough for a child to be known as asleep */
 #define LOOKS        5          /* more than may sleep in one folder */
@@ -35,11 +35,8 @@ static pid_t tester;
 /** sleep_as_dead - Never answer; a second process keeps the pipe open when this one is ended. */
 static void sleep_as_dead(void)
 {
- unsigned int left = SLEEPER_S;
-
  (void)fork();
- while (left > 0)
-  left = sleep(left);
+ test_sleep_ms(SLEEPER_MS);
  _exit(0);
 }
 
