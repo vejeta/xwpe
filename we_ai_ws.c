@@ -17562,6 +17562,7 @@ static int ws_commit_signing_settle(FENSTER *f, int *signing)
  WsSignSettings set;
  WpeAiWaitScope scope;
  WsGitReply reply;
+ int ended;
 
  *signing = WPE_CONTAIN_SIGN_NONE;
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0) {
@@ -17570,7 +17571,8 @@ static int ws_commit_signing_settle(FENSTER *f, int *signing)
  }
  wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
  reply = ws_commit_signing_read(q, &set);
- if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE || (reply != WS_GIT_YES && ws_git_last_stopped)) {
+ ended = wpe_ai_wait_scope_leave(&scope);
+ if (ended == WPE_AI_WAIT_STOPPED || ended == WPE_AI_WAIT_ENDING || (reply != WS_GIT_YES && ws_git_last_stopped)) {
   ws_commit_stopped_say(f);
   return 0;
  }
