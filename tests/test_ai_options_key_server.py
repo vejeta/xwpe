@@ -8,9 +8,7 @@ name moves address, model and key at once.  The stand-in servers record every ke
 import json
 import os
 import resource
-import subprocess
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -848,7 +846,8 @@ def test_a_claude_refusal_says_again_that_the_key_stayed_behind(tmp_path, server
 BOX = "Message"                                  # the title of the box that says why nothing was saved
 NOTHING = "Nothing was saved."
 UNTIL_QUIT = "until you quit"                    # the question where the settings file is locked
-FULL_ROOM = 10                                   # a full disk: no file takes more bytes than this
+NO_PID = 4999999                                 # above the highest number a process can have
+FULL_ROOM = 10                                  # a full disk: no file takes more bytes than this
 
 
 def _files(config):
@@ -1022,13 +1021,11 @@ def test_an_end_between_the_two_files_sends_the_old_key_nowhere_new(tmp_path, se
 # @scenario SC-ai-options-key-server
 def test_the_start_removes_a_key_an_ended_editor_left_beside_its_place(tmp_path):
     config = Config(tmp_path, keys=[(None, SAVED)])
-    ended = subprocess.Popen(["true"])
-    ended.wait()
-    old = time.time() - 3600
-    left = [config.folder / ("%s.xwpe-new.%d.0" % (leaf, ended.pid))
+    old = config.key_path().stat().st_mtime - 3600
+    left = [config.folder / ("%s.xwpe-new.%d.0" % (leaf, NO_PID))
             for leaf in ("openai-api-key", "openai-api-key-never-saved", "anthropic-api-key")]
     alive = config.folder / ("openai-api-key.xwpe-new.%d.0" % os.getpid())
-    young = config.folder / ("openai-api-key.xwpe-new.%d.1" % ended.pid)
+    young = config.folder / ("openai-api-key.xwpe-new.%d.1" % NO_PID)
     own = config.folder / "openai-api-key-notes.xwpe-new.txt"
     for path in left + [alive, young, own]:
         path.write_text(KEY + "\n")
