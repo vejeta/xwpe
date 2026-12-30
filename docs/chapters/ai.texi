@@ -2060,7 +2060,16 @@ is too deep for the sandbox's private copy of git and to move the workspace to
 a shorter path), shows the repository's own folders read-write (a
 workspace inside a bigger repository or a worktree keeps its index and
 objects) and your own git settings read-only; a signed commit also reaches the
-ssh agent's socket, or gpg's folder and agent.  A command the assistant runs
+ssh agent's socket, or gpg's folder and agent.  The program that signs is the
+one your own or the system's git settings name, or git's usual one, and there
+is no question then.  When the repository's own settings name a program
+(@code{gpg.program}, @code{gpg.openpgp.program}, @code{gpg.x509.program},
+@code{gpg.ssh.program} or @code{gpg.ssh.defaultKeyCommand}, in its config or
+in a file the config includes), @key{c} shows the program and asks first,
+because it could use your keys while it runs: @kbd{y} signs with it, and
+@key{Esc} makes no commit.  A yes holds for that program in that project while
+the editor runs.  The hooks in the private copy are shown no agent.  A command
+the assistant runs
 reads your repositories and cannot change them, unless the assistant marks it
 as git work with a leading @samp{[git] }.  Git work can add, commit, switch,
 branch and stash, and fetch while the web switch is on.  Even then the config,

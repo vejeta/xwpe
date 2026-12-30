@@ -11855,19 +11855,47 @@ static const char *ws_path_under_root(const char *path, const char *root)
  return path;
 }
 
-/* The words of the question "does this repository sign its commits with
-   ssh?": git itself reads commit.gpgsign as a boolean (true, yes, on, 1, a
-   bare key) and answers true or false, and names gpg.format. */
+/* The words of the question "how does this repository sign its commits?": git
+   itself reads commit.gpgsign as a boolean (true, yes, on, 1, a bare key) and
+   answers true or false, names gpg.format, and says for the programs that
+   form runs which settings file named each.  `w NAME PATTERN` writes the
+   scope and the value that win among the keys of PATTERN; a line break in a
+   value is made another byte, so a value cannot pass for a line of the
+   answer.  format= comes last for the same reason. */
 #define WS_SIGN_SETTINGS_FMT \
  "cd %s || exit 3; " \
  "S=$(" WS_GIT_WORD " config --type=bool --get commit.gpgsign 2>/dev/null); R=$?; [ $R -le 1 ] || exit 3; " \
  "F=$(" WS_GIT_WORD " config --get gpg.format 2>/dev/null); R=$?; [ $R -le 1 ] || exit 3; " \
- "echo sign=\"$S\"; echo format=\"$F\""
+ "B=$(printf '\\001'); L=\"$" WS_ROOM_OUT_VAR "/programs\"; " \
+ "w() { s=; v=; if [ -n \"$2\" ]; then " \
+ WS_GIT_WORD " config --show-scope --null --get-regexp \"$2\" > \"$L\"; R=$?; [ $R -le 1 ] || exit 3; " \
+ "tr '\\n\\0' '\\001\\n' < \"$L\" > \"$L.lines\" || exit 3; " \
+ "while IFS= read -r a && IFS= read -r b; do s=$a; v=${b#*\"$B\"}; done < \"$L.lines\"; fi; " \
+ "echo \"$1_scope=$s\"; echo \"$1=$v\"; }; " \
+ "case \"$F\" in " \
+ "ssh) P='^gpg[.]ssh[.]program$'; K='^gpg[.]ssh[.]defaultkeycommand$';; " \
+ "x509) P='^gpg[.]x509[.]program$'; K=;; " \
+ "*) P='^gpg[.](openpgp[.])?program$'; K=;; esac; " \
+ "echo sign=\"$S\"; w program \"$P\"; w keycommand \"$K\"; echo format=\"$F\""
 #define WS_SIGN_KEY      "sign="
 #define WS_SIGN_FORMAT_KEY "format="
 #define WS_SIGN_ON       "true"
 #define WS_SIGN_SSH      "ssh"
 #define WS_SIGN_WORD_MAX 128
+
+/** A program git runs to sign, and which kind of settings file named it. */
+typedef struct {
+ char scope[WS_SIGN_WORD_MAX];    /* "system", "global", "command", "local", "worktree", or "" for none named */
+ char program[WPE_PATH_SIZE];
+} WsSignProgram;
+
+/** How a repository signs, as git answered. */
+typedef struct {
+ char sign[WS_SIGN_WORD_MAX];
+ char format[WS_SIGN_WORD_MAX];
+ WsSignProgram program;           /* the program of the form in use */
+ WsSignProgram key_command;       /* gpg.ssh.defaultKeyCommand, for ssh */
+} WsSignSettings;
 
 /**
  * ws_sign_kind_of - The kind of signing the two settings of a repository name.
@@ -11880,12 +11908,19 @@ static int ws_sign_kind_of(const char *sign, const char *format)
  return strcmp(format, WS_SIGN_SSH) == 0 ? WPE_CONTAIN_SIGN_SSH : WPE_CONTAIN_SIGN_GPG;
 }
 
+/** ws_sign_program_line - Read the two lines of one program from git's answer.  Return: 0, or -1. */
+static int ws_sign_program_line(const char *out, const char *scope_key, const char *key, WsSignProgram *p)
+{
+ if (ws_line_value(out, scope_key, p->scope, sizeof p->scope) != 0) return -1;
+ return ws_line_value(out, key, p->program, sizeof p->program);
+}
+
 /**
- * ws_commit_signing_read - Ask git for the two settings that say how this repository signs.
- * @q: the shell-quoted repository folder; @sign/@format/@sz: receive the two values.
- * Return: YES when both were read, else the reply of a git that did not answer.
+ * ws_commit_signing_read - Ask git for the settings that say how this repository signs.
+ * @q: the shell-quoted repository folder; @set: receives them.
+ * Return: YES when all were read, else the reply of a git that did not answer.
  */
-static WsGitReply ws_commit_signing_read(const char *q, char *sign, char *format, size_t sz)
+static WsGitReply ws_commit_signing_read(const char *q, WsSignSettings *set)
 {
  char cmd[WS_GIT_COMMAND_SIZE(1)], *out;
  int status = 0;
@@ -11895,31 +11930,23 @@ static WsGitReply ws_commit_signing_read(const char *q, char *sign, char *format
  out = ws_git_run(WS_GITQ_SIGNING, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
  reply = ws_git_reply_of_done(status);
  if (reply == WS_GIT_YES &&
-     (ws_line_value(out, WS_SIGN_KEY, sign, sz) != 0 || ws_line_value(out, WS_SIGN_FORMAT_KEY, format, sz) != 0))
+     (ws_line_value(out, WS_SIGN_KEY, set->sign, sizeof set->sign) != 0 ||
+      ws_line_value(out, WS_SIGN_FORMAT_KEY, set->format, sizeof set->format) != 0 ||
+      ws_sign_program_line(out, "program_scope=", "program=", &set->program) != 0 ||
+      ws_sign_program_line(out, "keycommand_scope=", "keycommand=", &set->key_command) != 0))
   reply = WS_GIT_UNANSWERED;
  free(out);
  return reply;
 }
 
 /**
- * ws_commit_signing - How does git sign this repository's commits?
- * @q: the shell-quoted repository folder.
- *
- * Only a signed commit needs an agent, and which one decides what the commit
- * is shown: the ssh agent's socket for ssh, gpg's folder and agent otherwise.
- * Every other commit and every stage runs without any.
- *
- * A repository whose settings could not be read (the sandbox would not start, git did not answer) is
- * taken as one that does not sign: the commit is made unsigned, as it has always been.  This is the one
- * place that reads it so, and the trace names the unread question (git question signing).
- * Return: WPE_CONTAIN_SIGN_SSH, WPE_CONTAIN_SIGN_GPG or WPE_CONTAIN_SIGN_NONE.
+ * ws_sign_program_is_the_repositorys - Did the repository's own settings name the program?
+ * @p: the program.  Return: 1 for a program of any file but the system's, the user's own or the command line.
  */
-static int ws_commit_signing(const char *q)
+static int ws_sign_program_is_the_repositorys(const WsSignProgram *p)
 {
- char sign[WS_SIGN_WORD_MAX], format[WS_SIGN_WORD_MAX];
-
- if (ws_commit_signing_read(q, sign, format, sizeof sign) != WS_GIT_YES) return WPE_CONTAIN_SIGN_NONE;
- return ws_sign_kind_of(sign, format);
+ if (p->program[0] == '\0') return 0;
+ return strcmp(p->scope, "system") != 0 && strcmp(p->scope, "global") != 0 && strcmp(p->scope, "command") != 0;
 }
 
 /* ---- the user's hooks at `c`, in a private copy ------------------------------------------
@@ -11979,6 +12006,7 @@ typedef struct {
  char parent[WS_OBJECT_ID_ROOM];
  char sym[WPE_PATH_SIZE];
  char prefix[WPE_PATH_SIZE];       /* the workspace's folder below the repository's top, "" at the top, with its slash */
+ int  signing;                     /* WPE_CONTAIN_SIGN_*: the agent the commit is shown, settled before it starts */
 } WsCommitWhere;
 
 /* Each value is taken by its own command, and a value git does not have (exit 1: no commit yet, no parent,
@@ -16951,19 +16979,17 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  char q[WS_QUOTED_PATH_SIZE], qold[WS_OBJECT_ID_ROOM + 8], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
  char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM], seam_moved[WS_SEAM_ROOM];
  WsGitRoom use;
- int signing;
 
  memset(made, 0, sizeof *made);
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0) return -1;
- signing = ws_commit_signing(q);
- if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, signing == WPE_CONTAIN_SIGN_NONE ? "" : "-S",
+ if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, w->signing == WPE_CONTAIN_SIGN_NONE ? "" : "-S",
                 ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref),
                 ws_commit_seam("moved", seam_moved, sizeof seam_moved)) != WPE_FMT_OK)
   return -1;
  memset(&use, 0, sizeof use);
  use.held = &s->room;
  ws_identity_hand(ck_rdir, WS_IDENTITY_THIS_ONE);      /* after the last question to git: the next start takes it */
- out = ws_git_run_with(WS_GITQ_COMMIT, cmd, &made->status, WS_GIT_KIND_COMMIT, signing, &use);
+ out = ws_git_run_with(WS_GITQ_COMMIT, cmd, &made->status, WS_GIT_KIND_COMMIT, w->signing, &use);
  ws_output_reason(out, made->status, made->reason, sizeof made->reason);
  if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
   WPE_FMT_SHOWN(made->reason, "%s", ws_git_reply_words(WS_GIT_REFUSED));
@@ -17448,6 +17474,106 @@ static void ws_commit_stopped_say(FENSTER *f)
  wpe_ai_pane_note(f, "commit stopped, nothing was committed");
 }
 
+/* The signing programs he said yes to, while the editor runs: the repository's folder, a line break,
+   the program. */
+static char **ws_sign_allowed;
+static size_t ws_sign_allowed_n;
+
+/** ws_sign_allowed_has - Has he said yes to @entry? */
+static int ws_sign_allowed_has(const char *entry)
+{
+ size_t i;
+
+ for (i = 0; i < ws_sign_allowed_n; i++)
+  if (strcmp(ws_sign_allowed[i], entry) == 0) return 1;
+ return 0;
+}
+
+/** ws_sign_allowed_keep - Remember his yes to @entry; with no memory for it he is asked again. */
+static void ws_sign_allowed_keep(const char *entry)
+{
+ char *copy = ws_strdup(entry), **more;
+
+ if (!copy) return;
+ more = realloc(ws_sign_allowed, (ws_sign_allowed_n + 1) * sizeof *more);
+ if (!more) {
+  free(copy);
+  return;
+ }
+ ws_sign_allowed = more;
+ ws_sign_allowed[ws_sign_allowed_n++] = copy;
+}
+
+/** ws_sign_one_line - Copy a program as it is shown in the question: every control byte a blank. */
+static void ws_sign_one_line(const char *program, char *shown, size_t sz)
+{
+ size_t i;
+
+ for (i = 0; i + 1 < sz && program[i]; i++)
+  shown[i] = (unsigned char)program[i] < ' ' ? ' ' : program[i];
+ shown[i] = '\0';
+}
+
+#define WS_SIGN_QUESTION_FMT \
+ "This repository names its own program to sign commits: %s. It could use your keys while it runs. Sign with it?"
+
+/**
+ * ws_sign_program_agreed - May the commit run this program with his keys in reach?
+ * @f: any window of the editor; @p: a program git would run to sign.
+ * Return: 1 when the user or the system named it, or none is named, or he says yes; else 0 (said).
+ */
+static int ws_sign_program_agreed(FENSTER *f, const WsSignProgram *p)
+{
+ char entry[2 * WPE_PATH_SIZE], shown[WPE_PATH_SIZE], question[sizeof WS_SIGN_QUESTION_FMT + WPE_PATH_SIZE];
+
+ if (!ws_sign_program_is_the_repositorys(p)) return 1;
+ if (WPE_FMT_WHOLE(entry, "%s\n%s", ck_dir, p->program) != WPE_FMT_OK) {
+  ws_say_failed(f, "commit", "the changeset", WS_NAME_TOO_LONG);
+  return 0;
+ }
+ if (ws_sign_allowed_has(entry)) return 1;
+ ws_sign_one_line(p->program, shown, sizeof shown);
+ WPE_FMT_SHOWN(question, WS_SIGN_QUESTION_FMT, shown);
+ wpe_ai_trace("changeset signing asked");
+ if (e_message_default_no(question, f) != 'Y') {
+  ws_say_notice(f, "[AI] not committed: you did not let this repository's program sign.");
+  return 0;
+ }
+ ws_sign_allowed_keep(entry);
+ return 1;
+}
+
+/**
+ * ws_commit_signing_settle - How does git sign this repository's commits, and may it be so?
+ * @f: any window of the editor; @signing: receives WPE_CONTAIN_SIGN_SSH, _GPG or _NONE.
+ * Return: 1 when the commit may go on, 0 when it must not be made (said).
+ *
+ * What the user gets: a commit is signed as his own are, with no extra step, when the program is his own,
+ * the system's or git's usual one.  A program the repository's settings name runs only after his yes.  Only
+ * a signed commit is shown an agent, and which one decides what it is shown: the ssh agent's socket for
+ * ssh, gpg's folder and agent otherwise.
+ *
+ * A repository whose settings could not be read is taken as one that does not sign: the commit is made
+ * unsigned.
+ */
+static int ws_commit_signing_settle(FENSTER *f, int *signing)
+{
+ char q[WS_QUOTED_PATH_SIZE];
+ WsSignSettings set;
+ WpeAiWaitScope scope;
+ WsGitReply reply;
+
+ *signing = WPE_CONTAIN_SIGN_NONE;
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0) return 1;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
+ reply = ws_commit_signing_read(q, &set);
+ (void)wpe_ai_wait_scope_leave(&scope);
+ if (reply != WS_GIT_YES) return 1;
+ *signing = ws_sign_kind_of(set.sign, set.format);
+ if (*signing == WPE_CONTAIN_SIGN_NONE) return 1;
+ return ws_sign_program_agreed(f, &set.program) && ws_sign_program_agreed(f, &set.key_command);
+}
+
 /**
  * ws_hooks_no_copy_say - Where no private copy can be made, look for a hook and say why the commit is not made.
  * @f: any window of the editor.
@@ -17570,7 +17696,8 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
 
  wpe_ai_trace("changeset hooks run=1");
  if (!ws_commit_folder_silent(f) && ws_git_new_enough(f) && ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
-  made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
+  if (ws_commit_signing_settle(f, &where.signing))
+   made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
   ws_stage_drop(&stage);
  }
  wpe_contain_git_attrs_ignore(ignored);   /* the commit alone read the attributes it had asked about */

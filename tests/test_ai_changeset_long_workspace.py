@@ -291,7 +291,8 @@ def test_c_signs_the_commit_of_a_1500_byte_workspace(tmp_path):
     ws = _commit_repo(tmp_path, 1500)
     (ws / "fakegpg").write_text(FAKE_GPG)
     (ws / "fakegpg").chmod(0o755)
-    _git(ws, "config", "gpg.program", str(ws / "fakegpg"))
+    # the user's own program: the session's HOME is the workspace, and a program the repository names is asked about
+    _git(ws, "config", "--file", str(ws / ".gitconfig"), "gpg.program", str(ws / "fakegpg"))
     _git(ws, "config", "commit.gpgsign", "true")
     _git(ws, "config", "user.signingkey", "ABC")
     _, trace = _run_c(tmp_path, ws, RUN_EDIT)

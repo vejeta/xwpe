@@ -9,6 +9,7 @@
 # maps from this list.  A file that stays here is a file whose behaviour is
 # still undocumented.
 tests/test_ai_claudecli_init_gate.py
+tests/test_ai_contain_signing_program.py
 tests/test_ai_compose_paste.py
 tests/test_ai_place_held.py
 tests/wayland/test_ai_compose_paste.py

@@ -2809,6 +2809,7 @@ EXTRA_DIST = \
   tests/check-contain-floor.sh \
   tests/contain_lock_probe.py \
   tests/contain_floor_probe.py \
+  tests/test_ai_contain_signing_program.py \
   tests/test_ai_contain_stage2.py \
   tests/test_ai_contain_stage2_editor.py \
   tests/test_ai_contain_floor.py \

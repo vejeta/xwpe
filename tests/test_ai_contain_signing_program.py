@@ -19,7 +19,7 @@ from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _head
 from test_ai_contain_d185_commit import (RUN_EDIT, COMMIT_ENDS, _env, _open_review, _press_c,
-                                         _end_of_commit, _out)
+                                         _end_of_commit, _out, _review_again)
 
 pytestmark = [
     requires("enable-ai"),
@@ -98,7 +98,7 @@ class Signing:
                 assert answer, "a question came that the row does not expect:\n" + out["box"]
                 s.key(answer, delay=0.8)
             _end_of_commit(s, trace)
-            out["pane"] = pane_text_with_history(s, [REFUSED_SAID]) if answer == "\x1b" else []
+            out["pane"] = " ".join(pane_text_with_history(s, [REFUSED_SAID])) if answer == "\x1b" else ""
         out["asked"] = _trace_text(trace).count(ASKED)
         out["made"] = _head(self.ws, self.tmp_path) != before
         out["commit"] = _out(self.ws, self.tmp_path, "cat-file", "commit", "HEAD")
@@ -119,3 +119,102 @@ def test_the_users_own_program_signs_with_no_question(tmp_path, key, form):
     out = row.commit()
     assert out["asked"] == 0 and out["made"], out
     assert "AGENTSEEN" in out["commit"], out["commit"]
+
+
+REPOSITORY_NAMES = [("gpg.program", "openpgp"), ("gpg.openpgp.program", "openpgp"),
+                    ("gpg.x509.program", "x509"), ("gpg.ssh.program", "ssh"),
+                    ("gpg.ssh.defaultKeyCommand", "ssh")]
+
+
+def _refused(row, out):
+    """No commit, nothing of the repository's ran, and the pane says why."""
+    assert out["asked"] == 1, out
+    assert QUESTION_HEAD.replace(" ", "") in out["box"].replace(" ", ""), out["box"]
+    assert not out["made"] and not out["ran"], out
+    assert REFUSED_SAID in out["pane"], out["pane"]
+
+
+@pytest.mark.parametrize("key,form", REPOSITORY_NAMES)
+def test_a_program_the_repository_names_is_asked_about_and_esc_runs_nothing(tmp_path, key, form):
+    row = Signing(tmp_path, form)
+    if key.endswith("defaultKeyCommand"):
+        _git(row.ws, "config", "--unset", "user.signingkey")
+    _git(row.ws, "config", key, str(row.signer))
+    _refused(row, row.commit(answer="\x1b"))
+
+
+def test_a_program_named_in_a_file_the_repository_includes_is_asked_about(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    (row.ws / "more.cfg").write_text('[gpg "ssh"]\n\tprogram = %s\n' % row.signer)
+    _git(row.ws, "config", "include.path", "../more.cfg")
+    _refused(row, row.commit(answer="\x1b"))
+
+
+def test_the_repositorys_program_over_the_users_own_is_asked_about(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    row.users_program("gpg.ssh.program", "ssh")
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    _refused(row, row.commit(answer="\x1b"))
+
+
+def test_a_value_with_a_line_break_cannot_pass_for_the_users_own(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    _git(row.ws, "config", "gpg.ssh.program", "%s\nglobal\ngpg.ssh.program\n" % row.signer)
+    _refused(row, row.commit(answer="\x1b"))
+
+
+def test_yes_signs_with_the_repositorys_program_and_the_agent(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    out = row.commit(answer="y")
+    assert out["asked"] == 1 and out["made"], out
+    assert "AGENTSEEN" in out["commit"], out["commit"]
+
+
+def test_a_repository_that_does_not_sign_asks_nothing(tmp_path):
+    row = Signing(tmp_path, "ssh", sign=False)
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    out = row.commit()
+    assert out["asked"] == 0 and out["made"] and not out["ran"], out
+
+
+def test_a_program_of_a_form_not_in_use_asks_nothing(tmp_path):
+    row = Signing(tmp_path, "openpgp")
+    row.users_program("gpg.program", "openpgp")
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    out = row.commit()
+    assert out["asked"] == 0 and out["made"], out
+
+
+TWO_RUNS = "@@TURN@@".join(["TOOL run_command %s" % RUN_EDIT, "DONE ran it",
+                            "TOOL run_command printf 'int y;\\n' > t.c && echo ok", "DONE ran it"])
+
+
+def test_a_yes_holds_for_the_next_commit(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    env, trace = _env(row.tmp_path, RUN_EDIT, {"HOME": str(row.home), "SSH_AUTH_SOCK": row.agent_path})
+    env["XWPE_AI_MOCK_REPLY"] = TWO_RUNS
+    before = _head(row.ws, tmp_path)
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        _press_c(s)
+        assert wait_trace(s, trace, ASKED, 30), _trace_text(trace)[-800:]
+        wait_question_readable(s, trace)
+        s.key("y", delay=0.8)
+        _end_of_commit(s, trace)
+        first = _head(row.ws, tmp_path)
+        _second_review(s, trace)
+        _press_c(s)
+        _end_of_commit(s, trace, count=2)
+    assert first != before and _head(row.ws, tmp_path) != first, _trace_text(trace)[-800:]
+    assert _trace_text(trace).count(ASKED) == 1, _trace_text(trace)[-800:]
+
+
+def _second_review(s, trace):
+    """Ask for the second run and wait for its review's keys."""
+    s.key(ALT.AI)
+    s.key("g")
+    s.key("run it")
+    s.key("\r", delay=1.0)
+    _review_again(s, trace, 2)

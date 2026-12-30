@@ -527,7 +527,8 @@ def test_v5_ssh_signing_as_configured(tmp_path):
     (ws / "fakessh").chmod(0o755)
     (ws / "key.pub").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl t@t\n")
     _git(ws, "config", "gpg.format", "ssh")
-    _git(ws, "config", "gpg.ssh.program", str(ws / "fakessh"))
+    # the user's own program: the session's HOME is the workspace, and a program the repository names is asked about
+    _git(ws, "config", "--file", str(ws / ".gitconfig"), "gpg.ssh.program", str(ws / "fakessh"))
     _git(ws, "config", "user.signingkey", str(ws / "key.pub"))
     _git(ws, "config", "commit.gpgsign", "true")
     shown, trace = _run_c(tmp_path, ws, RUN_EDIT)
