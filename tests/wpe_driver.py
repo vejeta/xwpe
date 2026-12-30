@@ -1800,7 +1800,7 @@ def box_text(disp, name):
     title = disp[y]
     at = title.index(" %s " % name)
     x0 = title.rfind(FRAME_TOP_LEFT, 0, at)
-    x1 = title.find(FRAME_TOP_RIGHT, at)
+    x1 = title.find(FRAME_TOP_RIGHT, at + len(name) + 2)     # past the title, whose own letters may look like one
     if x0 < 0 or x1 < 0:
         raise PaneFrameNotWhole("the title row of the box %s has no corner of "
                                 "its own on each side:\n%s"
