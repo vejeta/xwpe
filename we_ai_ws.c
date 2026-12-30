@@ -22275,16 +22275,19 @@ void wpe_conv_mark_tool_turn(WpeConv *c) { if (c) c->tool_turn_opened = 1; }
  * The file the editor read as the project decides it: a checkout that turns
  * the project's name into a link to another project's file does not give
  * this project the other one's conversation.  A project named and never
- * read has no such file, and its own name is resolved as before.
+ * read has no such file, and its path is resolved.
  */
 static int ws_session_project_file(char *place, size_t sz)
 {
- char real[WPE_PATH_SIZE];
+ char real[WPE_PATH_SIZE], *path;
  const char *held = e_prj_hold_place();
+ int ret;
 
  if (held != NULL) return wpe_path_copy(place, sz, held);
- if (realpath(e_prog.project, real)) return wpe_path_copy(place, sz, real);
- return wpe_path_copy(place, sz, e_prog.project);
+ if ((path = e_prj_path()) == NULL) return wpe_path_copy(place, sz, e_prog.project);
+ ret = wpe_path_copy(place, sz, realpath(path, real) ? real : path);
+ FREE(path);
+ return ret;
 }
 
 /**

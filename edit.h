@@ -1841,6 +1841,7 @@ int e_d_session_runs(void);
 int e_d_brk_drawn_hollow(const FENSTER *f, int line);
 const char *e_d_brk_project_name(const char *file);
 char *e_prj_dir(void);
+char *e_prj_path(void);
 int e_bar_offers_goto_cursor(FENSTER *f);
 int e_debug_switch(FENSTER *f, int c);
 int e_d_putchar(int c);
