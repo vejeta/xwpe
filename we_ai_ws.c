@@ -1754,8 +1754,7 @@ static int ws_gitq_walks(WsGitQ q)
 static void ws_git_silent_note(const char *point, void *data)
 {
  (void)data;
- if (ws_git_silent_folder[0]) return;
- if (wpe_path_copy(ws_git_silent_folder, sizeof ws_git_silent_folder, point)) ws_git_silent_folder[0] = '\0';
+ if (!ws_git_silent_folder[0]) WPE_FMT_SHOWN(ws_git_silent_folder, "%s", point);
 }
 
 /**

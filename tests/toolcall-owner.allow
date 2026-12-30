@@ -117,6 +117,7 @@ T2|we_ai_ui.c|host_program_note|g_host_program|1|fixed|no program is a NUL at 0
 T2|we_ai_ui.c|e_ai_plan|task|1|fixed|nothing typed yet is a NUL at 0
 T3|we_ai_ui.c|e_ai_prompt|out|1|fixed|a field that does not fit is a NUL at 0
 T2|we_ai_ui.c|wpe_ai_flash|msg|2|checked|shown: a line of the bottom row stops at the screen's width
+T2|we_ai_ws.c|ws_git_would_sleep|ws_git_silent_folder|1|fixed|no silent folder is a NUL at 0
 T2|we_ai_ws.c|ck_clear|ck_alt_objects|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|ck_clear|ck_leaf|1|fixed|no checkpoint is a NUL at 0
 T2|we_ai_ws.c|ck_clear|ck_priv_index|1|fixed|no checkpoint is a NUL at 0

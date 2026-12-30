@@ -6,12 +6,12 @@ The folder is the FUSE folder of tests/deadfs.py, as in tests/test_dead_mount.py
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_dead_mount_work.py
 """
 import os
-import subprocess
 
 import pytest
 
 pytest.importorskip("pyte")
 
+import host_git  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants  # noqa: E402
 from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A_FOLDER, END_DEADLINE_S,  # noqa: E402
@@ -139,8 +139,7 @@ def test_build_again_after_the_mount_was_made_anew(tmp_path, monkeypatch):
 def _git_project_over(tmp_path, tracked):
     """A repository in the working folder; with @tracked its index names a file of the folder that is mounted."""
     def git(*words):
-        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=T", "-c", "user.email=t@example.org"] + list(words),
-                       check=True, stdout=subprocess.DEVNULL)
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-C", str(tmp_path), *words], check=True)
 
     names = ["keep.txt"] + (["mnt/a.txt"] if tracked else [])
     for name in names:
