@@ -588,6 +588,7 @@ typedef struct {
  char *txt;
  struct dirfile **df;
  WpeFieldMemory mem;   /* a resize in the middle of an edit leaves the edit as it was */
+ unsigned edits;       /* visits in which the user changed the text, since the program last put it there */
 } W_O_WRSTR;
 
 typedef struct {
@@ -934,6 +935,8 @@ int e_schreib_zif(char *text, int x, int y, int max, int ft, int fs, WpeFieldMem
 int e_schreib_leiste(char *s, int x, int y, int n, int max, int ft, int fs);
 int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft, int fs,
                            int lines_key, WpeFieldMemory *m);
+void e_field_note_edit(void);
+int e_field_take_edit(void);
 int e_schr_nzif(int num, int x, int y, int max, int col);
 int e_pr_str_wsd(int x, int y, char *str, int col, int b2, int n2, int col2,
   int bg, int nd);

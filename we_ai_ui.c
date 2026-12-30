@@ -20949,14 +20949,13 @@ static void ai_opt_key_hold(const char *provider, int claude, const char *key, c
  k->at = at ? strdup(at) : NULL;
 }
 
-/* What the key field was last given to show, NULL for empty: only a text that differs from it was typed. */
-static char *g_ai_opt_shown_key;
+/* The key field's count of edits when the key in it was last taken: a higher one, and he has typed it again. */
+static unsigned g_ai_opt_key_taken;
 
-/** ai_opt_key_show - Note @key as what the key field shows. */
-static void ai_opt_key_show(const char *key)
+/** ai_opt_key_anew - The key field was given another key to show, or none: nothing typed in it is taken yet. */
+static void ai_opt_key_anew(void)
 {
- free(g_ai_opt_shown_key);
- g_ai_opt_shown_key = key ? strdup(key) : NULL;
+ g_ai_opt_key_taken = 0;
 }
 
 /**
@@ -21027,7 +21026,7 @@ static void ai_opt_keys_drop(void)
  g_ai_opt_keys = NULL;
  free(g_ai_opt_saved_as);
  g_ai_opt_saved_as = NULL;
- ai_opt_key_show(NULL);
+ ai_opt_key_anew();
  ai_opt_opened_at(-1, NULL);
  ai_opt_listed_at(NULL);
 }
@@ -21098,16 +21097,11 @@ static void ai_set_cafile(const char *text)
  e_ai_cafile = (*ca) ? strdup(ca) : NULL;
 }
 
-/** ai_opt_key_typed - The key typed into the field reading @text (free it), or NULL: it is blank, or still
-    shows what it was given to show. */
-static char *ai_opt_key_typed(const char *text)
+/** ai_opt_key_typed - The key typed into the field @w (free it), or NULL: it is blank, or the user has not
+    touched what it was given to show.  Typed or pasted over with the same key, it counts as typed. */
+static char *ai_opt_key_typed(const W_O_WRSTR *w)
 {
- char *typed = ai_opt_typed(text);
- if (typed && g_ai_opt_shown_key && strcmp(typed, g_ai_opt_shown_key) == 0) {
-  free(typed);
-  return NULL;
- }
- return typed;
+ return w->edits ? ai_opt_typed(w->txt) : NULL;
 }
 
 /* Adopt an API key typed in the dialog's key field as the session key, so it is
@@ -21116,14 +21110,16 @@ static char *ai_opt_key_typed(const char *text)
  * @claude, for the Claude API.  A field that was not typed in leaves the current
  * key untouched.  A key already adopted stays with its address while the
  * Endpoint field is not edited (@address_edited), so a server taken from the
- * list does not inherit it, and stays the kind it was adopted as.
+ * list does not inherit it, and stays the kind it was adopted as.  Typed or
+ * pasted once more, it is for the address and the kind that stand now.
  * Returns 1 if a key was typed. */
-static int ai_set_typed_key(const char *text, const char *at, int address_edited, int claude)
+static int ai_set_typed_key(const W_O_WRSTR *w, const char *at, int address_edited, int claude)
 {
- char *typed = ai_opt_key_typed(text);
+ char *typed = ai_opt_key_typed(w);
  int again;
  if (!typed) return 0;
- again = e_ai_key && e_ai_key_for && strcmp(e_ai_key, typed) == 0;
+ again = e_ai_key && e_ai_key_for && strcmp(e_ai_key, typed) == 0 && w->edits == g_ai_opt_key_taken;
+ g_ai_opt_key_taken = w->edits;
  if (again && (!address_edited || e_ai_key_claude != claude)) {
   free(typed);
   return 1;
@@ -21290,7 +21286,7 @@ static int ai_opt_commit_connection_fields(W_OPTSTR *o)
  if (o->wn > AI_OPT_CAFILE_WSTR)
   ai_set_cafile(o->wstr[AI_OPT_CAFILE_WSTR]->txt);
  if (o->wn > AI_OPT_KEY_WSTR)
-  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR]->txt, blank ? NULL : e_ai_endpoint, address_edited,
+  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR], blank ? NULL : e_ai_endpoint, address_edited,
                                ai_opt_dialog_claude(o));
  return key_typed;
 }
@@ -21363,7 +21359,7 @@ static void ai_opt_server_picked(W_OPTSTR *o)
  if (o->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(o->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  if (o->wn <= AI_OPT_KEY_WSTR) return;
- typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]->txt);
+ typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]);
  if (typed && (!e_ai_key || !e_ai_key_for || strcmp(e_ai_key, typed) != 0))
   ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
  else if (typed && !wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
@@ -21374,7 +21370,7 @@ static void ai_opt_server_picked(W_OPTSTR *o)
  free(typed);
  (void) ai_opt_drop_nobodys_key();
  e_opt_field_show(o->wstr[AI_OPT_KEY_WSTR], NULL);
- ai_opt_key_show(NULL);
+ ai_opt_key_anew();
 }
 
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
@@ -21436,7 +21432,7 @@ static void ai_opt_sync_widgets(void)
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
   char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE);
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
-  ai_opt_key_show(k);
+  ai_opt_key_anew();
   free(k);
  }
  ai_opt_mlabel();
@@ -22869,7 +22865,7 @@ int e_ai_options(FENSTER *f)
  { char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE); /* show the saved key */
    ai_opt_add_field(o, 5, 22, 14, 40, AltK,                                       /* wstr[2] */
                     ai_opt_variable_is_the_key() ? "API key (env):" : "API key (Alt-K):", k);
-   ai_opt_key_show(k); free(k); }
+   ai_opt_key_anew(); free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 
 #ifdef WPE_AI_AGENT_HOST

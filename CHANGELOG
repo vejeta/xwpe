@@ -947,6 +947,10 @@ Bugs fixed in 1.6.x:
   typed is never searched past: the message says that nothing answered at it.
   A server that answers without giving a model is named with the reason: it
   wants a key, or it has none yet (with Ollama: ollama pull <model>).
+* In Options > AI, a key typed or pasted for a new Endpoint is that server's,
+  also when it is the key the field already showed: you are not asked for it
+  again after Ok or "Save current as...".  A key the field only shows, and you
+  did not touch, is still not sent to a new address.
 * Cancel in Options > AI now takes back everything in the session: the
   Endpoint, model, provider and key that Alt-M or Alt-V had already set stayed
   in use, although the dialog was cancelled.

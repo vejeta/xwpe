@@ -948,7 +948,8 @@ Claude key from `ANTHROPIC_API_KEY` or a hand-made file goes to
 api.anthropic.com and `ANTHROPIC_BASE_URL` only, so a Claude proxy named only
 by `AIEndpoint` needs that variable or a typed key. A key held back is named in
 the pane with what to do. Type a key together with a new address and Ok moves
-both.
+both; it may be the key you already had, typed or pasted again. A key the field
+only shows stays with the address it was for.
 
 Host names are looked up before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
