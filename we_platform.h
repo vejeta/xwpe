@@ -157,7 +157,7 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 /**
  * WPE_PLATFORM_STATFS_KIND - How a program reads the name of a file system.
  *
- * Linux gives a magic number in f_type of statfs (<sys/vfs.h>); FreeBSD,
+ * Linux gives a magic number in f_type of statfs (<sys/vfs.h>);
  * FreeBSD, OpenBSD and macOS give the name in f_fstypename of statfs
  * (<sys/mount.h>); NetBSD has no statfs and gives it in f_fstypename of
  * statvfs (<sys/statvfs.h>).  Where none is there, a test says it cannot

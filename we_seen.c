@@ -1032,7 +1032,7 @@ int wpe_seen_named_fs_stamps_here(int os, const char *name)
  size_t i;
 
  for (i = 0; i < sizeof SEEN_DATED_BY_NAME / sizeof SEEN_DATED_BY_NAME[0]; i++)
-  if (SEEN_DATED_BY_NAME[i].os == os &&strcmp(SEEN_DATED_BY_NAME[i].name, name) == 0) return(1);
+  if (SEEN_DATED_BY_NAME[i].os == os && strcmp(SEEN_DATED_BY_NAME[i].name, name) == 0) return(1);
  return(0);
 }
 
