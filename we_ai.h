@@ -488,11 +488,15 @@ void        wpe_ai_key_held_tell(void);
 void        wpe_ai_note_ok(void);
 /** wpe_ai_provider_forget - Take the profile @name out of the list, as after a save of it that failed. */
 void        wpe_ai_provider_forget(const char *name);
-/* Persist a key to <config folder>/openai-api-key[-<provider>] (or anthropic-api-key when @claude) with the
- * server @address it is for, as a new file readable by you alone, never through a link at that name.  0, or -1
- * with @o saying why (no home folder, a link or another user's file in the way). */
-WPE_WRITE_RESULT int wpe_ai_write_key(int claude, const char *provider, const char *key,
-                                      const char *address, WpeWriteOutcome *o);
+/* Write a key for <config folder>/openai-api-key[-<provider>] (or anthropic-api-key when @claude) with the
+ * server @address it is for, beside its place, readable by you alone.  0, or -1 with @o saying why (no home
+ * folder, a link or another user's file in the way).  See wpe_write_own_aside_make. */
+WPE_WRITE_RESULT int wpe_ai_key_aside_make(WpeWriteAside *a, int claude, const char *provider, const char *key,
+                                           const char *address, WpeWriteOutcome *o);
+/** wpe_ai_cfg_marks - Which saved settings a variable of the environment still covers, one bit each. */
+unsigned    wpe_ai_cfg_marks(void);
+/** wpe_ai_cfg_marks_put_back - A save that did not happen: the covered settings are covered as before. */
+void        wpe_ai_cfg_marks_put_back(unsigned marks);
 /* Read the stored key file for a provider (NULL => generic) or for Claude; NULL if none. */
 char       *wpe_ai_read_key_file(int claude, const char *provider);
 /** wpe_ai_key_file_lacks_address - Is there a key file @leaf that does not name its server itself? */

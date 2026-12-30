@@ -7,6 +7,7 @@ name moves address, model and key at once.  The stand-in servers record every ke
 """
 import json
 import os
+import resource
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -17,7 +18,7 @@ from build_config import requires
 from find_stand_in import Server
 from host_tools import needs
 from loopback_room import ROOM_NEEDS, Room
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import WpeSession, box_says, box_text, wait_until
 
 SEED = "int main(void){return 0;}\n"
 KEY = "sk-typed-for-one-server"
@@ -26,6 +27,8 @@ UNNAMED = "sk-of-the-unnamed-file"
 SEEN_WAIT_S = 12.0
 QUIET = "http://127.0.0.1:1/v1"                  # nothing is ever asked there
 LONG_NAME = "a-very-long-provider-name"
+NEW_PORT = "127.0.0.1:2"
+NEW_URL = "http://%s/v1" % NEW_PORT               # nothing is asked there either
 
 pytestmark = [requires("enable-ai")]
 
@@ -295,14 +298,52 @@ def test_no_key_file_is_written_when_the_settings_were_not_saved(tmp_path, how, 
     with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
         s.key("\r", delay=0.5)                   # a box about the settings file, if the start showed one
         _open_dialog(s)
+        _type_endpoint(s, NEW_URL)
         _type_key(s)
         if button == "ok":
             s.key("\033o", delay=1.0)
         else:
             _save_as(s, 0, "mine")
-        s.key("\r", delay=0.8)                   # the box that says the settings were not saved
+        screen = _answer_box(s)                  # past the box that says the settings were not saved
         written = sorted(p.name for p in config.folder.glob("openai-api-key*"))
+        _cancel(s)
+        _open_dialog(s)
+        again = "\n".join(s.screen.display)
+        _cancel(s)
     assert written == [], written
+    assert NEW_PORT in screen, "the typed address is gone from the dialog:\n" + screen
+    assert NEW_PORT not in again, "Cancel did not put the session back:\n" + again
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("old", ["loose", "read-only-file", "link"])
+def test_the_key_file_after_ok(tmp_path, server, old):
+    config = Config(tmp_path, endpoint=server.url)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text(SAVED + "\n")
+    path = config.key_path()
+    if old == "link":
+        path.symlink_to(elsewhere)
+    else:
+        path.write_text(SAVED + "\n")
+        path.chmod(0o644 if old == "loose" else 0o400)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_key(s)
+        s.key("\033o", delay=1.0)
+        if old == "link":
+            said = _box(s, NOTHING)
+            _answer_box(s)
+            _cancel(s)
+        else:
+            _await(s, lambda t: "AI settings" not in t, "the closed settings")
+    assert sorted(p.name for p in config.folder.glob("*api-key*")) == ["openai-api-key"]
+    if old == "link":
+        assert path.is_symlink() and elsewhere.read_text() == SAVED + "\n"
+        assert "openai-api-key" in said, said
+        return
+    assert not path.is_symlink() and path.stat().st_mode & 0o7777 == 0o600
+    assert path.read_text() == "%s\n# for %s\n" % (KEY, server.url)
 
 
 # @scenario SC-ai-options-key-server
@@ -800,3 +841,101 @@ def test_a_claude_refusal_says_again_that_the_key_stayed_behind(tmp_path, server
     config.add("AIBackend : 2")
     screen = _ask_after_start(tmp_path, _env(config, ANTHROPIC_API_KEY=KEY), server)
     assert "Invalid API Key; ANTHROPIC_API_KEY was not sent to " + server.hostport in _words(screen), screen
+
+
+BOX = "Message"                                  # the title of the box that says why nothing was saved
+NOTHING = "Nothing was saved."
+FULL_ROOM = 10                                   # a full disk: no file takes more bytes than this
+
+
+def _files(config):
+    """Every file of the config folder with its bytes; a link with the place it names and what is there."""
+    found = {}
+    for path in sorted(config.folder.iterdir()):
+        if path.is_symlink():
+            found[path.name] = (os.readlink(str(path)), path.read_bytes() if path.exists() else None)
+        elif path.is_file() and path.name.startswith(("xwperc", "openai-api-key", "anthropic-api-key")):
+            found[path.name] = path.read_bytes()
+    return found
+
+
+def _box(s, phrase):
+    assert wait_until(s, lambda: box_says(s.screen.display, BOX, phrase), tmo=SEEN_WAIT_S), \
+        "no box says %r:\n%s" % (phrase, "\n".join(s.screen.display))
+    return box_text(s.screen.display, BOX)
+
+
+def _answer_box(s):
+    """Enter takes the box, and a second one about a copy that was kept; the settings dialog is under them,
+    with what was typed."""
+    s.key("\r", delay=0.8)
+    if any(" %s " % BOX in row for row in s.display()):
+        s.key("\r", delay=0.8)
+    return _await(s, lambda t: BOX not in t and "AI settings" in t, "the settings dialog again")
+
+
+def _new_address_and_key(s, url, button, name="mine"):
+    """In the open dialog: another address, another key, and Ok or "Save current as..."."""
+    _type_endpoint(s, url)
+    _type_key(s)
+    if button == "ok":
+        s.key("\033o", delay=1.0)
+    else:
+        _save_as(s, 0, name)
+
+
+def _leave_little_room(s):
+    """From now on the running editor, and only it, can write no file longer than FULL_ROOM bytes."""
+    _, hard = resource.prlimit(s.proc.pid, resource.RLIMIT_FSIZE)
+    resource.prlimit(s.proc.pid, resource.RLIMIT_FSIZE, (FULL_ROOM, hard))
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("button", ["ok", "save-as"])
+def test_a_refused_key_file_changes_nothing(tmp_path, server, button):
+    config = Config(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text(SAVED + "\n")
+    config.key_path("mine" if button == "save-as" else None).symlink_to(elsewhere)
+    before = _files(config)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _new_address_and_key(s, server.url, button)
+        said = _box(s, NOTHING)
+        screen = _answer_box(s)
+        during = _files(config)
+        _cancel(s)
+    assert "openai-api-key" in said, said
+    assert during == before and _files(config) == before, (before, during, _files(config))
+    assert server.hostport in screen, "the typed address is gone from the dialog:\n" + screen
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        again = "\n".join(s.screen.display)
+        _cancel(s)
+    assert server.hostport not in again and server.sent == [], (again, server.sent)
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read only folder")
+@pytest.mark.parametrize("button", ["ok", "save-as"])
+@pytest.mark.parametrize("why", ["read_only_folder", "full_folder"])
+def test_nothing_is_saved_in_a_read_only_or_full_folder(tmp_path, server, why, button):
+    config = Config(tmp_path, keys=[(None, SAVED)])
+    before = _files(config)
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+            _open_dialog(s)
+            if why == "read_only_folder":
+                config.folder.chmod(0o500)
+            else:
+                _leave_little_room(s)
+            _new_address_and_key(s, server.url, button)
+            _box(s, "api-key")
+            _box(s, NOTHING)
+            screen = _answer_box(s)
+            during = _files(config)
+            _cancel(s)
+    finally:
+        config.folder.chmod(0o700)
+    assert during == before, (before, during)
+    assert server.hostport in screen, screen

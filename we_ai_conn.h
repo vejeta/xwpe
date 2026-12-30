@@ -66,6 +66,9 @@ const char *wpe_ai_key_pick(const WpeAiKeyFacts *f, const char *url, WpeAiKeyHel
 /** wpe_ai_note_set - Note @address ("" for nobody) as the one @source (a variable or key file) goes to. */
 void wpe_ai_note_set(const char *source, const char *address);
 
+/** wpe_ai_note_forget - Nothing is noted for @source again. */
+void wpe_ai_note_forget(const char *source);
+
 /** wpe_ai_note_get - The address noted for @source, "" for nobody, or NULL when nothing was noted. */
 const char *wpe_ai_note_get(const char *source);
 

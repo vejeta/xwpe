@@ -400,8 +400,12 @@ profile (address, model, CA file) and then its key file at once, and the
 @samp{Provider} button says @samp{(saved)}.  Under the name that is already
 active it also moves the address, model and key of the running settings, and
 @samp{Cancel} keeps them.  Under a name whose key belongs to another address it
-asks you to type the key first.  A key file is written only after the settings
-file was saved, so a settings file that cannot be written leaves no key behind.
+asks you to type the key first.  @samp{Ok} and @samp{Save current as...} save
+the settings file and the key file both or neither.  When one of them cannot be
+written (a link at the key file's name, a read-only or full folder), a box says
+which file and why, nothing changes, and the dialog stays open with what you
+typed.  In the rare case that the key file cannot take its place after the
+settings were saved, a box says so and the key still serves this session.
 
 @cindex AI, which server gets an API key
 A key goes to the server it was typed for, and its key file remembers that
@@ -3938,8 +3942,8 @@ file.  Each profile's API key lives in
 and so on can each carry their own key.  A named provider never uses the
 generic @file{openai-api-key} or @env{OPENAI_API_KEY}: those serve the settings
 with no provider name.  A key you type in the settings is written as a new file
-readable by you alone; a link at that name is not written through, and the
-dialog says the key was not kept.  A relative @env{XDG_CONFIG_HOME} is
+readable by you alone; a link at that name is not written through, and then
+nothing is saved.  A relative @env{XDG_CONFIG_HOME} is
 ignored, so a key is never read from a folder under the one you started in.
 @item AIProviderName
 The active profile's name (empty for an ad-hoc endpoint typed into the field).

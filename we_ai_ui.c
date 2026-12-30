@@ -20789,6 +20789,7 @@ typedef struct ai_opt_held_key {
  char *at;                      /* the address the key was typed for */
  int claude;                    /* typed for the Claude API; its provider is "" */
  ai_opt_profile_was moved;      /* its profile as it was, while Ok saves the new address */
+ WpeWriteAside *aside;          /* its file, made beside its place, while Ok saves */
 } ai_opt_held_key;
 
 static ai_opt_held_key *g_ai_opt_keys;
@@ -20871,16 +20872,41 @@ static void ai_opt_opened_at(int backend, const char *address)
 static void ai_opt_listed_at(const char *address);
 
 /** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
-static void ai_opt_keys_drop(void)
+static void ai_opt_keys_free(ai_opt_held_key *keys)
 {
- while (g_ai_opt_keys) {
-  ai_opt_held_key *k = g_ai_opt_keys;
-  g_ai_opt_keys = k->next;
+ while (keys) {
+  ai_opt_held_key *k = keys;
+  keys = k->next;
   free(k->provider);
   free(k->key);
   free(k->at);
   free(k);
  }
+}
+
+/** ai_opt_keys_copy - The same held keys again (free them with ai_opt_keys_free), or NULL for none. */
+static ai_opt_held_key *ai_opt_keys_copy(const ai_opt_held_key *keys)
+{
+ ai_opt_held_key *first = NULL, **end = &first;
+
+ for (; keys; keys = keys->next) {
+  ai_opt_held_key *k = calloc(1, sizeof *k);
+  if (!k)
+   break;
+  k->provider = strdup(keys->provider);
+  k->key = keys->key ? strdup(keys->key) : NULL;
+  k->at = keys->at ? strdup(keys->at) : NULL;
+  k->claude = keys->claude;
+  *end = k;
+  end = &k->next;
+ }
+ return first;
+}
+
+static void ai_opt_keys_drop(void)
+{
+ ai_opt_keys_free(g_ai_opt_keys);
+ g_ai_opt_keys = NULL;
  free(g_ai_opt_saved_as);
  g_ai_opt_saved_as = NULL;
  ai_opt_key_show(NULL);
@@ -21306,22 +21332,46 @@ static void ai_opt_sync_widgets(void)
 }
 
 /**
- * ai_opt_save_key - Keep a key typed in the settings, and say when it is not kept.
- * @claude: 1 for a Claude API key; @provider: the profile the key belongs to (NULL or "" for the generic one);
- * @key: the key typed; @address: the server it was typed for.
+ * ai_opt_key_make - The first half of saving a key: write it beside its file, before any setting is saved.
+ * @f: the window; @claude: 1 for a Claude API key; @provider: the profile the key belongs to (NULL or "" for the
+ * generic one); @key: the key typed; @address: the server it was typed for.
  *
- * The key stays in use for this session either way.  When the file cannot be
- * made (no home folder, a link or another user's file at its name) a box says
- * which file and why, so a key that will not survive the session is never a
- * surprise at the next start.
+ * What the user gets: a key that cannot be kept (a link or another user's file at its name, a read-only or full
+ * folder, no home folder) is said in a box, with the file and why, while nothing has been saved yet.
+ * Return: the side file (finish it with ai_opt_key_place), or NULL after the box.
  */
-static void ai_opt_save_key(int claude, const char *provider, const char *key, const char *address)
+static WpeWriteAside *ai_opt_key_make(FENSTER *f, int claude, const char *provider, const char *key,
+                                      const char *address)
+{
+ WpeWriteOutcome o;
+ WpeWriteAside *a = calloc(1, sizeof *a);
+
+ if (!a) {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  return NULL;
+ }
+ if (wpe_ai_key_aside_make(a, claude, provider, key, address, &o) == 0)
+  return a;
+ free(a);
+ wpe_write_say(f, &o, WPE_WRITE_THEN_NOTHING_SAVED);
+ return NULL;
+}
+
+/**
+ * ai_opt_key_place - The second half: put the key file in place when the settings were saved, else remove it.
+ * @f: the window; @a: from ai_opt_key_make (freed here), or NULL; @saved: 1 when the settings were saved.
+ */
+static void ai_opt_key_place(FENSTER *f, WpeWriteAside *a, int saved)
 {
  WpeWriteOutcome o;
 
- if (wpe_ai_write_key(claude, provider, key, address, &o) == 0 || !WpeEditor)
+ if (!a)
   return;
- wpe_write_say(WpeEditor->f[WpeEditor->mxedt], &o, WPE_WRITE_THEN_NOTHING_MORE);
+ if (!saved)
+  wpe_write_aside_drop(a);
+ else if (wpe_write_own_aside_commit(a, &o) != 0)
+  wpe_write_say(f, &o, WPE_WRITE_THEN_KEY_NOT);
+ free(a);
 }
 
 /**
@@ -21450,8 +21500,7 @@ static void ai_opt_active_release(struct ai_opt_opened *other);
  * ai_opt_write_profile - Save the profile @name with its address and key.
  * @f: the window; @name: the profile; @key: its key, or NULL.
  *
- * What the user gets: the settings file first and the key file only after it was written, so the one never
- * lands without the other.  Under the name that is active, the settings and the session take the address, model
+ * What the user gets: the settings file and the key file are saved both or neither.  Under the name that is active, the settings and the session take the address, model
  * and key at once, and Cancel leaves them.  A profile the file cannot hold is not saved: no key file is written
  * for it and the dialog never calls it saved.  Return: 1 when saved; on 0 no profile and no key has changed.
  */
@@ -21460,8 +21509,12 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  ai_opt_profile_was was;
  struct ai_opt_opened *active;
  char *provider_was = e_ai_provider;
+ WpeWriteAside *aside = NULL;
+ unsigned marks = wpe_ai_cfg_marks();
  int saved;
 
+ if (key && !(aside = ai_opt_key_make(f, 0, name, key, e_ai_endpoint)))
+  return 0;
  ai_opt_profile_keep(&was, name);
  wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile);
  e_ai_provider = strdup(name);
@@ -21470,16 +21523,16 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  saved = ai_opt_save_committed(f) == 0 && e_opt_provider_fits(name);    /* the save said which it left out */
  if (saved) {
   free(provider_was);
-  if (key) {
+  if (key)
    ai_opt_key_hold(name, 0, key, e_ai_endpoint);
-   ai_opt_save_key(0, name, key, e_ai_endpoint);
-  }
  } else {
+  wpe_ai_cfg_marks_put_back(marks);
   ai_opt_active_exchange(active);
   ai_opt_profile_put_back(&was);
   free(e_ai_provider);
   e_ai_provider = provider_was;
  }
+ ai_opt_key_place(f, aside, saved);
  ai_opt_active_release(active);
  ai_opt_profile_release(&was);
  return saved;
@@ -21905,39 +21958,43 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
  * ai_opt_save_with_keys - Ok: save the settings, then the keys typed in the dialog.
  * @f: the window.
  *
- * What the user gets: a key file is written only when the settings that name its address were saved.  A profile
- * whose key was typed for a new address takes that address in the same save.
+ * What the user gets: every key file is made beside its place first, then the settings are saved, then the keys
+ * take their places.  A key that cannot be kept, or settings that cannot be saved, leave every file as it was.
+ * A profile whose key was typed for a new address takes that address in the same save.
+ * Return: 0 when the settings were saved, -1 when nothing was.
  */
-static void ai_opt_save_with_keys(FENSTER *f)
+static int ai_opt_save_with_keys(FENSTER *f)
 {
  ai_opt_held_key *k;
- int saved, noted;
+ int made = 1, saved, noted, variable;
 
+ for (k = g_ai_opt_keys; made && k; k = k->next)
+  made = (k->aside = ai_opt_key_make(f, k->claude, k->provider, k->key, k->at)) != NULL;
  for (k = g_ai_opt_keys; k; k = k->next)
   ai_opt_move_profile(k, &k->moved);
  noted = wpe_ai_same_server(wpe_ai_note_get(WPE_AI_VAR_OPENAI), e_ai_endpoint);
  wpe_ai_note_ok();       /* before the save: the line it writes is this Ok's */
- if (!noted && ai_opt_variable_is_the_key())
+ variable = !noted && ai_opt_variable_is_the_key();
+ saved = made && e_save_opt(f) == 0;
+ if (saved && variable)
   ai_opt_say_server(WPE_AI_VAR_OPENAI " now goes to", e_ai_endpoint);
- saved = e_save_opt(f) == 0;
  for (k = g_ai_opt_keys; k; k = k->next) {
-  if (saved)
-   ai_opt_save_key(k->claude, k->provider, k->key, k->at);
-  else if (k->moved.name)
+  ai_opt_key_place(f, k->aside, saved);
+  k->aside = NULL;
+  if (!saved && k->moved.name)
    ai_opt_profile_put_back(&k->moved);
   ai_opt_profile_release(&k->moved);
+  memset(&k->moved, 0, sizeof k->moved);
  }
+ return saved ? 0 : -1;
 }
 
 /**
  * ai_opt_opened_take - Remember the values shown when the dialog opens.
  */
-static void ai_opt_opened_take(struct ai_opt_opened *was)
+/** ai_opt_session_copy - Keep in @was every value the dialog and its boxes set. */
+static void ai_opt_session_copy(struct ai_opt_opened *was)
 {
- ai_opt_keys_drop();
- ai_opt_say_forget();
- ai_opt_opened_at(e_ai_backend, e_ai_endpoint);
- g_ai_opt_opened = was;
  was->key_claude   = e_ai_key_claude;
  was->backend      = e_ai_backend;
  was->policy       = e_ai_policy;
@@ -21957,10 +22014,17 @@ static void ai_opt_opened_take(struct ai_opt_opened *was)
  was->host_write   = ai_opt_kept(wpe_contain_host_write_file());
 }
 
-/**
- * ai_opt_opened_drop - Release what ai_opt_opened_take kept.
- */
-static void ai_opt_opened_drop(struct ai_opt_opened *was)
+static void ai_opt_opened_take(struct ai_opt_opened *was)
+{
+ ai_opt_keys_drop();
+ ai_opt_say_forget();
+ ai_opt_opened_at(e_ai_backend, e_ai_endpoint);
+ g_ai_opt_opened = was;
+ ai_opt_session_copy(was);
+}
+
+/** ai_opt_session_free - Release what ai_opt_session_copy kept. */
+static void ai_opt_session_free(struct ai_opt_opened *was)
 {
  free(was->endpoint);
  free(was->model);
@@ -21974,6 +22038,14 @@ static void ai_opt_opened_drop(struct ai_opt_opened *was)
  free(was->egress_hosts);
  free(was->host_read);
  free(was->host_write);
+}
+
+/**
+ * ai_opt_opened_drop - Release what ai_opt_opened_take kept.
+ */
+static void ai_opt_opened_drop(struct ai_opt_opened *was)
+{
+ ai_opt_session_free(was);
  ai_opt_keys_drop();
  g_ai_opt_opened = NULL;
 }
@@ -22201,15 +22273,24 @@ static const char *ai_opt_lookups_label(void)
  * XWPE_AI_CONTAIN_LOOKUPS never turns that value into configuration by pressing Ok.  The choice is
  * read again at every command, so it holds from the next one.
  */
-static void ai_opt_lookups_apply(FENSTER *f, int chosen, int opened)
+static void ai_opt_lookups_apply(int chosen, int opened)
+{
+ int on = chosen != 0;
+
+ if (on == opened)
+  return;
+ wpe_contain_lookups_set(on);
+ wpe_ai_trace("options lookups=%s", wpe_contain_lookups_name(on));
+}
+
+/** ai_opt_lookups_say - Once the change of the box is saved, say in the pane when it holds. */
+static void ai_opt_lookups_say(FENSTER *f, int chosen, int opened)
 {
  int on = chosen != 0;
  char line[AI_OPT_LOOKUPS_NOTE_MAX];
 
  if (on == opened)
   return;
- wpe_contain_lookups_set(on);
- wpe_ai_trace("options lookups=%s", wpe_contain_lookups_name(on));
  if (ai_opt_lookups_env_set())
   WPE_FMT_SHOWN(line, AI_OPT_LOOKUPS_ENV_NOTE_FMT, wpe_contain_lookups_name(wpe_contain_lookups()),
                 wpe_contain_lookups_name(on));
@@ -22408,6 +22489,140 @@ static void ai_opt_enable_apply(FENSTER *f, int on)
   e_opt_ai_bit_clicked(f->ed);
 }
 
+/* The session as it was when Ok was pressed: an Ok that cannot save puts it back. */
+typedef struct {
+ struct ai_opt_opened session;
+ ai_opt_held_key *keys;
+ char *note_variable, *note_file;   /* NULL: nothing was noted */
+ unsigned marks;                    /* wpe_ai_cfg_marks */
+ int enabled, web, lookups, contain;
+} ai_opt_before_ok;
+
+/** ai_opt_before_take - Keep in @was everything Ok may change. */
+static void ai_opt_before_take(ai_opt_before_ok *was, const FENSTER *f)
+{
+ const char *note;
+
+ memset(was, 0, sizeof *was);
+ ai_opt_session_copy(&was->session);
+ was->keys = ai_opt_keys_copy(g_ai_opt_keys);
+ note = wpe_ai_note_get(WPE_AI_VAR_OPENAI);
+ was->note_variable = note ? strdup(note) : NULL;
+ note = wpe_ai_note_get(WPE_AI_FILE_OPENAI);
+ was->note_file = note ? strdup(note) : NULL;
+ was->marks = wpe_ai_cfg_marks();
+ was->enabled = (f->ed->edopt & ED_AI_ENABLE) != 0;
+ was->web = e_ai_web;
+ was->lookups = wpe_contain_lookups_file();
+ was->contain = wpe_contain_mode_file();
+}
+
+/** ai_opt_note_put_back - @source is noted as it was: @address, or not at all. */
+static void ai_opt_note_put_back(const char *source, const char *address)
+{
+ if (address)
+  wpe_ai_note_set(source, address);
+ else
+  wpe_ai_note_forget(source);
+}
+
+/** ai_opt_before_put_back - Nothing was saved: the session is as before the Ok, the dialog keeps its fields. */
+static void ai_opt_before_put_back(ai_opt_before_ok *was, FENSTER *f)
+{
+ ai_opt_enable_apply(f, was->enabled);
+ e_ai_web = was->web;
+ wpe_contain_lookups_set(was->lookups);
+ wpe_contain_mode_set(was->contain);
+ e_ai_policy = was->session.policy;
+ e_ai_agent_engine = was->session.agent_engine;
+ ai_opt_swap_pending(&was->session);
+ ai_opt_keys_free(g_ai_opt_keys);
+ g_ai_opt_keys = was->keys;
+ was->keys = NULL;
+ ai_opt_note_put_back(WPE_AI_VAR_OPENAI, was->note_variable);
+ ai_opt_note_put_back(WPE_AI_FILE_OPENAI, was->note_file);
+ wpe_ai_cfg_marks_put_back(was->marks);
+ ai_opt_say_forget();
+}
+
+/** ai_opt_before_release - Free what ai_opt_before_take kept. */
+static void ai_opt_before_release(ai_opt_before_ok *was)
+{
+ ai_opt_session_free(&was->session);
+ ai_opt_keys_free(was->keys);
+ free(was->note_variable);
+ free(was->note_file);
+}
+
+/**
+ * ai_opt_apply_fields - Take every field of the dialog into the session.
+ * @f: the window; @o: the dialog; @opened: the session as the dialog opened; @contain_group: its radio's number.
+ * Return: 1 when the agent followed the backend.
+ */
+static int ai_opt_apply_fields(FENSTER *f, W_OPTSTR *o, const struct ai_opt_opened *opened, int contain_group)
+{
+ int new_be, follows = 0;
+
+ ai_opt_enable_apply(f, o->sstr[0]->num);
+ (void)ai_opt_web_apply(o->sstr[1]->num);
+ ai_opt_lookups_apply(o->sstr[AI_OPT_SSTR_LOOKUPS]->num, wpe_contain_lookups() ? 1 : 0);
+ e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
+ ai_opt_contain_apply(o->pstr[contain_group]->num, wpe_contain_mode());
+ new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
+ ai_opt_hold_typed_key(o);
+#ifdef WPE_AI_AGENT_HOST
+ follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, opened);
+#else
+ (void)opened;
+#endif
+ if (new_be != e_ai_backend) {
+  /* Model names are backend-specific, so a backend switch drops the old model;
+     the new backend then auto-picks one (or the user reopens and Alt-M's it). */
+  e_ai_backend = new_be;
+  free(e_ai_model); e_ai_model = NULL;
+ }
+ (void)ai_opt_ollama_address();
+ return follows;
+}
+
+/**
+ * ai_opt_ok - Ok read: apply every field, then save once.
+ * @f: the window; @o: the dialog; @opened: the session as it opened; @contain_group: that radio's number.
+ *
+ * What the user gets: all of it is saved and the dialog closes, or nothing is: the files and the session stay as
+ * they were, a box has said why, and the dialog keeps what was typed.
+ * (A Model pick happens in place: the Model button floats the picker over the dialog and never returns here.)
+ * Return: 0 when saved, the dialog freed; -1 when not.
+ */
+static int ai_opt_ok(FENSTER *f, W_OPTSTR *o, struct ai_opt_opened *opened, int contain_group)
+{
+ ai_opt_before_ok before;
+ int follows, edopt = f->ed->edopt, lookups = wpe_contain_lookups() ? 1 : 0;
+ int web_was_on = wpe_ai_web_state() == WPE_AI_WEB_ON;
+
+ ai_opt_before_take(&before, f);
+ follows = ai_opt_apply_fields(f, o, opened, contain_group);
+ ai_opt_report_user_changes(opened);
+ wpe_ai_trace("options backend=%s model=%s policy=%s enable=%d",
+              wpe_ai_backend_name(e_ai_backend), e_ai_model ? e_ai_model : "-",
+              wpe_ai_policy_name(e_ai_policy), (f->ed->edopt & ED_AI_ENABLE) ? 1 : 0);
+ if (ai_opt_save_with_keys(f) != 0) {   /* Ok persists the working mode -- no separate save */
+  ai_opt_before_put_back(&before, f);
+  ai_opt_before_release(&before);
+  return -1;
+ }
+ ai_opt_before_release(&before);
+ if (f->ed->edopt != edopt) {
+  e_switch_blst(f->ed); e_refresh_editor_bars(f->ed); e_repaint_desk(f);
+ }
+ ai_opt_lookups_say(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups);
+ ai_opt_opened_drop(opened);
+ g_ai_opt_dlg = NULL;
+ freeostr(o);
+ ai_opt_after_close(follows, web_was_on);
+ return 0;
+}
+
 int e_ai_options(FENSTER *f)
 {
  static const char *bklab[4] = { "Claude CLI (login)", "Ollama (local)   ",
@@ -22415,7 +22630,7 @@ int e_ai_options(FENSTER *f)
  static const char *pol[3] = { "Ask each action ", "Auto-accept edits", "Auto (skip asks)" };
  W_OPTSTR *o;
  struct ai_opt_opened opened;
- int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group, lookups_opened, agent_follows = 0, web_was_on;
+ int i, bcur, ret, contain_group, lookups_opened;
 
  /* The dialog shows the CURRENT model on a button; the (unbounded) model list
     lives in a scrollable picker floated over the dialog by the Model button, so
@@ -22428,7 +22643,6 @@ int e_ai_options(FENSTER *f)
  g_ai_opt_dlg = o;                              /* the Model button's fkt refreshes it */
  ai_opt_opened_take(&opened);
  ai_opt_leave_address(e_ai_backend == WPE_AI_OLLAMA ? NULL : e_ai_endpoint);
- contain_opened = wpe_contain_mode();
  lookups_opened = wpe_contain_lookups() ? 1 : 0;
  bcur = ai_opt_backend_row(e_ai_backend);
  ai_opt_mlabel();
@@ -22518,48 +22732,19 @@ int e_ai_options(FENSTER *f)
  e_add_bttstr(40, 19, -1, WPE_ESC, "Cancel", NULL, o);
 #endif
 
- edopt_before = f->ed->edopt;
- ret = e_opt_kst(o);
- ai_opt_probe_dialog_ends();
- if (ret == WPE_ESC) {
-  ai_opt_opened_cancel(&opened);
-  g_ai_opt_dlg = NULL;
-  freeostr(o);
-  return 0;
+ /* An Ok that cannot save all of it saves nothing and leaves the dialog open with what was typed. */
+ for (;;) {
+  ret = e_opt_kst(o);
+  ai_opt_probe_dialog_ends();
+  if (ret == WPE_ESC) {
+   ai_opt_opened_cancel(&opened);
+   break;
+  }
+  if (ai_opt_ok(f, o, &opened, contain_group) == 0)
+   return 0;
  }
-
- /* Ok read: apply EVERY field, then save once.  (A Model pick happens in place:
-    the Model button floats the picker over the dialog and never returns here.) */
- ai_opt_enable_apply(f, o->sstr[0]->num);
- web_was_on = ai_opt_web_apply(o->sstr[1]->num);
- ai_opt_lookups_apply(f, o->sstr[AI_OPT_SSTR_LOOKUPS]->num, lookups_opened);
- e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
- ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
- new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
- ai_opt_hold_typed_key(o);
-#ifdef WPE_AI_AGENT_HOST
- agent_follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, &opened);
-#endif
- if (f->ed->edopt != edopt_before) {
-  e_switch_blst(f->ed); e_refresh_editor_bars(f->ed); e_repaint_desk(f);
- }
- if (new_be != e_ai_backend) {
-  /* Model names are backend-specific, so a backend switch drops the old model;
-     the new backend then auto-picks one (or the user reopens and Alt-M's it). */
-  e_ai_backend = new_be;
-  free(e_ai_model); e_ai_model = NULL;
- }
- (void)ai_opt_ollama_address();
- ai_opt_report_user_changes(&opened);
-
- wpe_ai_trace("options backend=%s model=%s policy=%s enable=%d",
-              wpe_ai_backend_name(e_ai_backend), e_ai_model ? e_ai_model : "-",
-              wpe_ai_policy_name(e_ai_policy), (f->ed->edopt & ED_AI_ENABLE) ? 1 : 0);
- ai_opt_save_with_keys(f);   /* Ok persists the working mode -- no separate save */
- ai_opt_opened_drop(&opened);
  g_ai_opt_dlg = NULL;
  freeostr(o);
- ai_opt_after_close(agent_follows, web_was_on);
  return 0;
 }
 

@@ -16,7 +16,7 @@ we_ai_ui.c ai_edit_done 102
 we_ai_ui.c ai_edit_launch 83
 we_ai_ui.c ai_plan_finish 66
 we_ai_ui.c ai_plan_launch 62
-we_ai_ui.c e_ai_options 152
+we_ai_ui.c e_ai_options 122
 we_ai_ui.c wpe_ai_box_ask 68
 we_block.c e_replace 70
 we_block.c e_show_clipboard 81

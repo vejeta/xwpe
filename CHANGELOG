@@ -964,6 +964,11 @@ Bugs fixed in 1.6.x:
   Ok names the new server it goes to.
 * Ok with a settings file that cannot be written left the typed key in its
   file; key files are now written only after the settings.
+* Ok and "Save current as..." in Options > AI save the settings and the key
+  both or neither.  When one cannot be written (a link at the key file, a
+  read-only or full folder) a box says why, nothing changes and the dialog
+  keeps what you typed.  Before, the new address could be saved without its
+  key.
 * "Save current as..." under the active name, then Cancel, left the new key
   with the old address.  It now saves address, model and key together.
 * A long provider name no longer cuts off "(saved)".

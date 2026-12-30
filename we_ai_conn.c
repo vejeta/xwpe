@@ -163,6 +163,17 @@ void wpe_ai_note_set(const char *source, const char *address)
  g_nnotes++;
 }
 
+void wpe_ai_note_forget(const char *source)
+{
+ ai_conn_note *n = source ? ai_conn_note_find(source) : NULL;
+
+ if (!n)
+  return;
+ free(n->source);
+ free(n->address);
+ *n = g_notes[--g_nnotes];
+}
+
 const char *wpe_ai_note_get(const char *source)
 {
  const ai_conn_note *n = source ? ai_conn_note_find(source) : NULL;

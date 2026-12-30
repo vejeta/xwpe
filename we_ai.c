@@ -1739,6 +1739,23 @@ void wpe_ai_cfg_user_changed(enum wpe_ai_cfg_key key)
  g_ai_file[key].shadowed = 0;
 }
 
+unsigned wpe_ai_cfg_marks(void)
+{
+ unsigned marks = 0;
+ int key;
+ for (key = 0; key < WPE_AI_CFG_KEYS; key++)
+  if (g_ai_file[key].shadowed)
+   marks |= 1u << key;
+ return marks;
+}
+
+void wpe_ai_cfg_marks_put_back(unsigned marks)
+{
+ int key;
+ for (key = 0; key < WPE_AI_CFG_KEYS; key++)
+  g_ai_file[key].shadowed = (marks & (1u << key)) != 0;
+}
+
 /**
  * ai_config_bake_defaults - Give the keys a value an empty config can run with.
  */
@@ -2304,31 +2321,38 @@ static int ai_config_file(const char *leaf, char *out, size_t n)
 #define AI_KEY_FOR_LEAD "# for "
 
 /**
- * wpe_ai_write_key - Keep a key typed in the settings dialog, with the address it was typed for.
+ * wpe_ai_key_aside_make - Write a key typed in the settings dialog beside its file, with the address it was
+ * typed for.
+ * @a: the side file, put in place with wpe_write_own_aside_commit or removed with wpe_write_aside_drop;
  * @claude: 1 for a Claude API key; @provider: the profile (NULL or "" for none); @key: the key;
- * @address: the server it is for; @o: receives why it was not kept.
- * Return: 0 when the file holds the key, -1 when not.
+ * @address: the server it is for; @o: receives why it cannot be kept.
+ * Return: 0 when the key is on the disk beside its place, -1 when not.
  *
- * What the user gets: the key is in <config folder>/openai-api-key[-<provider>] or anthropic-api-key,
- * a new file readable by you alone from its first byte, and it says which server the key may go to.
- * A link at that name, or a file of another user, is never written through (the key would land in
- * whatever file the link names), and the dialog says so.
+ * What the user gets: a key that cannot be kept is known before any setting is saved. In place it is
+ * <config folder>/openai-api-key[-<provider>] or anthropic-api-key, readable by you alone from its first
+ * byte, and it says which server the key may go to. A link at that name, or a file of another user, is
+ * never written through.
  */
-int wpe_ai_write_key(int claude, const char *provider, const char *key, const char *address, WpeWriteOutcome *o)
+int wpe_ai_key_aside_make(WpeWriteAside *a, int claude, const char *provider, const char *key,
+                          const char *address, WpeWriteOutcome *o)
 {
- char leaf[WPE_NAME_SIZE], *text;
+ char leaf[WPE_NAME_SIZE], path[WPE_PATH_SIZE], *text;
  int rc, addressed = address && *address && !strpbrk(address, "\r\n");
+ memset(a, 0, sizeof *a);
+ a->fd = -1;
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  o->err = EINVAL;
  if (!key || ai_key_leaf(claude, provider, leaf, sizeof leaf) != 0) return -1;
+ if (ai_config_file(leaf, path, sizeof path) == 0)  /* what an editor that ended left beside it */
+  (void)wpe_write_aside_sweep(path, wpe_child_process_exists, NULL, 0);
  text = wpe_fmt_dup("%s\n%s%s%s", key, addressed ? AI_KEY_FOR_LEAD : "", addressed ? address : "",
                     addressed ? "\n" : "");
  if (!text) {
   o->err = ENOMEM;
   return -1;
  }
- rc = wpe_write_own_bytes(WPE_OWN_CONFIG, NULL, leaf, text, strlen(text), o);
+ rc = wpe_write_own_aside_make(a, WPE_OWN_CONFIG, leaf, text, o);
  free(text);
  return rc;
 }
