@@ -56,9 +56,9 @@ we_ai_ckrec.c|a:wpe_ckrec_stays_line|1|keep|the words of the review's last line 
 we_ai_ws.c|a:ws_run_git_where|2|keep|opens and closes the wait of one question to git (where HEAD stands); the waiter's own clean-up is what is reached, and the checkpoint's record is not touched
 we_ai_ws.c|b:ws_run_git_where|2|keep|the same wait
 we_ai_ws.c|e:ws_run_git_where|2|keep|the same wait; it walks no folder of the checkpoint
-we_ai_ws.c|a:ws_run_git_log|2|keep|opens and closes the wait of one question to git (which commits lie between two heads); the checkpoint's record is not touched
-we_ai_ws.c|b:ws_run_git_log|2|keep|the same wait
-we_ai_ws.c|e:ws_run_git_log|2|keep|the same wait; it walks no folder of the checkpoint
+we_ai_ws.c|a:ws_run_git_asked|2|keep|opens and closes the wait of one question to git (which commits lie between two heads); the checkpoint's record is not touched
+we_ai_ws.c|b:ws_run_git_asked|2|keep|the same wait
+we_ai_ws.c|e:ws_run_git_asked|2|keep|the same wait; it walks no folder of the checkpoint
 we_ai_ws.c|e:ws_hookcmt_settle_pending|1|keep|asks the children's owner whether the stopped hooks' group has ended, before it settles the run at his next act; it walks no folder of the checkpoint
 we_ai_ws.c|e:ws_commit_from_stage|1|keep|asks the containment owner only whether the hooks' private copy can be made on this system; it walks no folder of the checkpoint
 we_ai_ws.c|a:ws_hookcmt_settle|1|keep|puts the user's index right after the commit with his hooks: `git reset -q` of the listed paths only (index entries, never a file of the work tree), so a formatter hook's staging does not stay, and takes the intent-to-add entries of new files back
