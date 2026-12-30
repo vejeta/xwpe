@@ -2528,6 +2528,7 @@ static void paint_question_paste_over(void)
  end.paste_end = 1;
  end.window = newest->window;
  end.for_text = newest->for_text;
+ end.window_gone = newest->window_gone;
  paint_kept_add(&end);
 }
 
