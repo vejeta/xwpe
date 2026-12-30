@@ -2341,8 +2341,8 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  "T=$(" WS_GIT_WORD " write-tree) && C=$(" WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\") && " \
  "{ " WS_GIT_WORD " rev-list --objects --no-object-names \"$C\" --not HEAD 2>/dev/null | " \
  WS_GIT_WORD " pack-objects -q --stdout > \"$S/" WS_CHECKPOINT_BASE "\" 2>/dev/null; :; } && " \
- "echo ref=\"$C\" && echo alt=\"$A\" && echo head=\"$(" WS_GIT_WORD " rev-parse -q --verify HEAD)\" && " \
- "echo sym=\"$(" WS_GIT_WORD " symbolic-ref -q HEAD)\""
+ "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD) && { Y=$(" WS_GIT_WORD " symbolic-ref -q HEAD); R=$?; " \
+ "[ $R -le 1 ]; } && echo ref=\"$C\" && echo alt=\"$A\" && echo head=\"$H\" && echo sym=\"$Y\""
 #define WS_CHECKPOINT_REF_KEY "ref="     /* the line of the checkpoint's output that holds its commit */
 #define WS_CHECKPOINT_ALT_KEY "alt="     /* the line that holds the repository's object folder */
 
@@ -12276,7 +12276,7 @@ static const WpeAiWaitWords ws_words_history = {
 static struct {
  char   then_head[WS_OBJECT_ID_ROOM], then_sym[WPE_PATH_SIZE];   /* at the checkpoint, "" when not taken */
  char   from_head[WS_OBJECT_ID_ROOM], from_sym[WPE_PATH_SIZE];   /* before the git-work command now running */
- int    open;                  /* such a command started and has not been settled */
+ int    running;               /* such a command started and has not been settled */
  int    moved;                 /* such a command changed where HEAD stands */
  int    elsewhere;             /* and after the last of them it did not stand as at the checkpoint */
  char   own[WS_OWN_COMMITS_MAX][WS_OBJECT_ID_ROOM];
@@ -12382,8 +12382,8 @@ static void ws_run_git_settle(void)
  WsLogLine l;
  char *out, *at;
 
- if (!ws_run_git.open) return;
- ws_run_git.open = 0;
+ if (!ws_run_git.running) return;
+ ws_run_git.running = 0;
  if (!ws_run_git_where(&now)) return;
  ws_run_git.elsewhere = strcmp(now.head, ws_run_git.then_head) != 0 || strcmp(now.sym, ws_run_git.then_sym) != 0;
  if (strcmp(now.head, ws_run_git.from_head) == 0 && strcmp(now.sym, ws_run_git.from_sym) == 0) return;
@@ -12406,7 +12406,7 @@ void wpe_ai_git_work_begins(void)
  if (ck_mode != WS_CK_GIT || !ws_run_git.then_head[0] || !ws_run_git_where(&where)) return;
  if (wpe_path_copy(ws_run_git.from_head, sizeof ws_run_git.from_head, where.head) == 0 &&
      wpe_path_copy(ws_run_git.from_sym, sizeof ws_run_git.from_sym, where.sym) == 0)
-  ws_run_git.open = 1;
+  ws_run_git.running = 1;
 }
 
 /** wpe_ai_git_work_ends - See we_ai.h. */

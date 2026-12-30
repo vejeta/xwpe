@@ -16,6 +16,7 @@
 #include "we_ai_ckrec.h"
 #include "we_ai_lines.h"
 #include "we_ai_ownnames.h"
+#include "we_utf8.h"
 #include "we_fmt.h"
 
 /** The noun of the read owner's sentences for what the walk opens. */
@@ -3909,12 +3910,10 @@ int wpe_ckrec_unseen_line(char *out, size_t n, int unseen)
 /** ck_subject_cut - How many bytes of @subject are shown, never half a UTF-8 character. */
 static int ck_subject_cut(const char *subject)
 {
- size_t l = strlen(subject);
+ int l = (int)strlen(subject);
 
- if (l <= CK_SUBJECT_SHOWN) return (int)l;
- for (l = CK_SUBJECT_SHOWN; l > 0 && ((unsigned char)subject[l] & 0xc0) == 0x80; l--)
-  ;
- return (int)l;
+ if (l <= CK_SUBJECT_SHOWN) return l;
+ return e_utf8_cluster_before((const unsigned char *)subject, CK_SUBJECT_SHOWN + 1, l);
 }
 
 /** wpe_ckrec_commits_line - Under the review's head: the commits of the run, which r does not take back. */

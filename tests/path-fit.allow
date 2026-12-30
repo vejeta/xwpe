@@ -11,3 +11,4 @@
 
 # Site 15: the language server's name on the bottom bar.
 F4|we_bars.c|keep, server, mark|1|site 15
+F1|we_ai_ws.c|#define WS_RUN_LOG_FMT|1|site 16
