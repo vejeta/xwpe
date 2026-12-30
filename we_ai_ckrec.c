@@ -799,6 +799,7 @@ void wpe_ckrec_silent_folder(WpeCkRecord *r, WpeCkSide side, const char *folder)
  CkEntry *e;
 
  if (ckrec_spell(folder, dir, sizeof dir) != 0) return;
+ if (!ck_admit_tool_name(r, side, dir, 1)) return;
  e = ck_find(r, side, dir);
  if (!e) e = ck_put(r, side, dir, NULL);          /* git's lists name no folder */
  if (e) e->is_folder = 1;
