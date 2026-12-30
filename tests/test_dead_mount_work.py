@@ -305,21 +305,29 @@ def test_a_stopped_look_does_not_say_the_instructions_are_gone(tmp_path, monkeyp
     flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
     env = _assistant_in_the_project(tmp_path, "true", "none")
     env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
-    with _session(tmp_path, "AGENTS.md", env=env) as w:
-        def ends(count):
-            assert wait_until(w, lambda: _trace(tmp_path).count("agent done") >= count, END_DEADLINE_S,
-                              what="the task's end"), _screen(w) + _trace(tmp_path)[-3000:]
 
+    def ends(w, count):
+        assert wait_until(w, lambda: _trace(tmp_path).count("agent done") >= count, END_DEADLINE_S,
+                          what="the task's end"), _screen(w) + _trace(tmp_path)[-3000:]
+
+    def written_and_run(w, count):
         w.key("be brief")
         w.key(F2, delay=1.0)
         _task(w, "one")
         w.key("\r", delay=0.3)
-        ends(1)
+        ends(w, count)
+
+    with _session(tmp_path, "AGENTS.md", env=env) as w:      # the session that records what the file holds
+        written_and_run(w, 1)
         assert "project memory AGENTS.md" in _trace(tmp_path), _trace(tmp_path)
+        _hang_up(w, END_DEADLINE_S)
+    with _session(tmp_path, "AGENTS.md", env=env) as w:      # the folder is mounted anew: the same file again
+        w.key("be brief")
+        w.key(F2, delay=1.0)
         _stop_the_reading(w, tmp_path, flag, lambda: _task(w, "two"))
         _task(w, "")                         # the kept words are in the box
         w.key("\r", delay=0.3)
-        ends(2)
+        ends(w, 2)
         assert CHANGED not in _trace(tmp_path), _trace(tmp_path)
         _hang_up(w, END_DEADLINE_S)
 
