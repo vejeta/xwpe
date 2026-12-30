@@ -565,7 +565,7 @@ static void test_only_a_commit_signed_with_ssh_keeps_the_agent_socket(void)
 /* Every profile the owner exports; tests/check-contain-env-names.sh fails when one is missing here. */
 static const WpeContainProfile *const every_profile[] = {
 	&wpe_contain_tool, &wpe_contain_tool_web, &wpe_contain_tool_git, &wpe_contain_tool_web_git,
-	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks, &wpe_contain_git_hooks_own,
+	&wpe_contain_hook, &wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_hooks, &wpe_contain_git_names_own,
 	&wpe_contain_git_commit_ssh, &wpe_contain_git_commit_gpg, &wpe_contain_git_facts,
 	&wpe_contain_git_facts_user, &wpe_contain_probe, &wpe_contain_cli_text,
 	&wpe_contain_host_claude, &wpe_contain_cli_text_web, &wpe_contain_host_claude_web,
@@ -668,10 +668,10 @@ static void test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says
 	chk_true("closed as it comes: no network, no home",
 	         wpe_contain_git_hooks.net == WPE_CONTAIN_NET_OFF && !wpe_contain_git_hooks.home_read);
 	chk_true("the run the user asks for differs by the network and the home alone: the same copy, the same form",
-	         wpe_contain_git_hooks_own.net == WPE_CONTAIN_NET_USER && wpe_contain_git_hooks_own.home_read &&
-	         wpe_contain_git_hooks_own.git_form == wpe_contain_git_hooks.git_form &&
-	         wpe_contain_git_hooks_own.view == wpe_contain_git_hooks.view &&
-	         wpe_contain_git_hooks_own.signing == wpe_contain_git_hooks.signing);
+	         wpe_contain_git_names_own.net == WPE_CONTAIN_NET_USER && wpe_contain_git_names_own.home_read &&
+	         wpe_contain_git_names_own.git_form == wpe_contain_git_hooks.git_form &&
+	         wpe_contain_git_names_own.view == wpe_contain_git_hooks.view &&
+	         wpe_contain_git_names_own.signing == wpe_contain_git_hooks.signing);
 }
 
 /* @scenario SC-ai-contain-05 */
@@ -13113,7 +13113,7 @@ static void test_a_hook_the_settings_name_is_switched_off(void)
 		snprintf(key, sizeof key, "hook.n%d.command", i);
 		at = listed(answer, at, cfg, key, "x");
 	}
-	chk("the names are taken", wpe_contain_git_hooks_take(answer, at, "/tmp"), 0);
+	chk("the names are taken", wpe_contain_git_names_take(answer, at, "/tmp"), 0);
 	for (sandboxed = 0; sandboxed < 2; sandboxed++) {
 		v = wpe_contain_test_env_make(&wpe_contain_git, (char *const *)from, "/nonexistent-ws", sandboxed);
 		chk_true("a name with dots, blanks and capitals", told_setting(v, "hook.A b.c.D.enabled") != NULL);
@@ -13125,18 +13125,18 @@ static void test_a_hook_the_settings_name_is_switched_off(void)
 		chk_true("the folder's hooks stay off", told_setting(v, "core.hooksPath") != NULL);
 		wpe_contain_env_free(v);
 	}
-	chk("nothing changed yet", wpe_contain_git_hooks_unchanged(), 1);
+	chk("nothing changed yet", wpe_contain_git_names_unchanged(), 1);
 	mk_file(cfg, "[hook \"new\"]\n\tcommand = x\n");
-	chk("a changed settings file is seen", wpe_contain_git_hooks_unchanged(), 0);
-	chk("an answer cut short is refused", wpe_contain_git_hooks_take(answer, at - 1, "/tmp"), -1);
-	chk("and no answer", wpe_contain_git_hooks_take(NULL, 0, "/tmp"), -1);
+	chk("a changed settings file is seen", wpe_contain_git_names_unchanged(), 0);
+	chk("an answer cut short is refused", wpe_contain_git_names_take(answer, at - 1, "/tmp"), -1);
+	chk("and no answer", wpe_contain_git_names_take(NULL, 0, "/tmp"), -1);
 	at = 1;
 	for (i = 0; i < 300; i++) {
 		snprintf(key, sizeof key, "hook.m%d.command", i);
 		at = listed(answer, at, cfg, key, "x");
 	}
-	chk("more names than fit are refused", wpe_contain_git_hooks_take(answer, at, "/tmp"), -1);
-	wpe_contain_git_hooks_forget();
+	chk("more names than fit are refused", wpe_contain_git_names_take(answer, at, "/tmp"), -1);
+	wpe_contain_git_names_forget();
 	unlink(cfg);
 }
 

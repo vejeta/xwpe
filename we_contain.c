@@ -204,7 +204,7 @@ const WpeContainProfile wpe_contain_git_hooks = {
  .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
  .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
-const WpeContainProfile wpe_contain_git_hooks_own = {
+const WpeContainProfile wpe_contain_git_names_own = {
  .name = "git-hooks-own", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
  .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS, .home_read = 1,
@@ -12000,8 +12000,8 @@ static size_t contain_hook_names_n;
 static ContainHookFile contain_hook_files[CONTAIN_HOOK_FILES_MAX];
 static size_t contain_hook_files_n;
 
-/** wpe_contain_git_hooks_forget - See we_contain.h. */
-void wpe_contain_git_hooks_forget(void)
+/** wpe_contain_git_names_forget - See we_contain.h. */
+void wpe_contain_git_names_forget(void)
 {
  while (contain_hook_names_n)
   free(contain_hook_names[--contain_hook_names_n]);
@@ -12066,8 +12066,8 @@ static int contain_hook_watch(const char *path)
  return 0;
 }
 
-/** wpe_contain_git_hooks_unchanged - See we_contain.h. */
-int wpe_contain_git_hooks_unchanged(void)
+/** wpe_contain_git_names_unchanged - See we_contain.h. */
+int wpe_contain_git_names_unchanged(void)
 {
  ContainHookFile now;
  size_t i;
@@ -12186,13 +12186,13 @@ static int contain_hook_watch_lines(const char *lines, size_t len)
  return 0;
 }
 
-/** wpe_contain_git_hooks_take - See we_contain.h. */
-int wpe_contain_git_hooks_take(const char *answer, size_t len, const char *dir)
+/** wpe_contain_git_names_take - See we_contain.h. */
+int wpe_contain_git_names_take(const char *answer, size_t len, const char *dir)
 {
  const char *listing;
  size_t lines, rest;
 
- wpe_contain_git_hooks_forget();
+ wpe_contain_git_names_forget();
  listing = answer ? memchr(answer, '\0', len) : NULL;
  if (!listing)
   return -1;
@@ -12202,7 +12202,7 @@ int wpe_contain_git_hooks_take(const char *answer, size_t len, const char *dir)
  if (contain_hook_watch_lines(answer, lines) == 0 && contain_hook_watch_usual() == 0 &&
      contain_hook_names_read(listing, rest) == 0 && contain_hook_watch_read(listing, rest, dir) == 0)
   return 0;
- wpe_contain_git_hooks_forget();
+ wpe_contain_git_names_forget();
  return -1;
 }
 
