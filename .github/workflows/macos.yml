@@ -680,7 +680,7 @@ jobs:
           fi
           $PY tests/harness/suite_plan.py plan plan/plan.json \
             --record tests/harness/macos-timings.json --collected plan/ids.txt \
-            --jobs-max "$SHARDS_MAX" --target-min 60--workers 3 --scale "$XWPE_TEST_WAIT_SCALE" \
+            --jobs-max "$SHARDS_MAX" --target-min 60 --workers 3 --scale "$XWPE_TEST_WAIT_SCALE" \
             > plan/summary.txt || { cat plan/summary.txt; exit 1; }
           cat plan/summary.txt
           # A plan over its target may be cut before its last rows: said on the run's page, before it is.

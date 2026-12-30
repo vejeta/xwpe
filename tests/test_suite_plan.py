@@ -9,6 +9,8 @@ and no CI; the commands run as the workflow runs them, as child processes.
 import importlib.util
 import json
 import os
+import re
+import shlex
 import sys
 
 import pytest
@@ -1407,6 +1409,42 @@ def test_fit_exits_0_when_half_the_rows_are_new_to_the_record(tmp_path):
     suite_plan.save_record(run_record({node: 60.0 for node in ids[:20]}, 7), str(recfile))
     status, text = run_cli(tmp_path, "fit", "--record", recfile, "--collected", idfile)
     assert status == 0 and "every layer fits" in text, text
+
+
+def planner_commands(text):
+    """The argument lists a workflow's steps give the planner, its shell variables read as 1."""
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    joined = re.sub(r"\\\n\s*", " ", "\n".join(lines))
+    found = []
+    for line in joined.splitlines():
+        call = re.search(r"(?:suite_plan\.py|\$PLAN) +([a-z].*)", line)
+        if call is None:
+            continue
+        words = re.sub(r"\$\{\{.*?\}\}|\$\{?\w+\}?", "1", call.group(1))
+        lexer = shlex.shlex(words, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        arguments = []
+        for word in lexer:
+            if word[0] in "();<>|&":
+                break
+            arguments.append(word)
+        found.append(arguments)
+    return found
+
+
+@pytest.mark.parametrize("workflow, commands", [("linux.yml", {"plan", "verdict", "record"}),
+                                                ("macos.yml", {"plan"})])
+def test_the_planner_takes_every_command_line_a_workflow_gives_it(workflow, commands):
+    """A word the planner refuses ends every shard of the run before its first row."""
+    with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", workflow),
+              encoding="utf-8") as fh:
+        calls = planner_commands(fh.read())
+    assert commands <= {call[0] for call in calls}, calls
+    for call in calls:
+        try:
+            suite_plan.build_parser().parse_args(call)
+        except SystemExit:
+            pytest.fail("%s: the planner refuses: %s" % (workflow, " ".join(call)))
 
 
 def test_the_record_step_gives_the_run_the_commit_it_built():
