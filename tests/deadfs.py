@@ -16,7 +16,7 @@ the middle of a Save.  With "nolist" in it everything is answered but the readin
 that dies in the middle of a list.  With DEADFS_OUTLIVES set the
 server stays after the command has ended, up to SECONDS, for a child the command left
 writing.  DEADFS_MODE gives a.txt another mode (octal)."""
-import ctypes, errno, os, signal, stat, struct, sys, time
+import ctypes, errno, os, select, signal, stat, struct, sys, time
 
 FUSE_DEVICE = "/dev/fuse"
 PR_SET_PDEATHSIG = 1
@@ -55,28 +55,12 @@ libc = ctypes.CDLL(None, use_errno=True)
 MNT_DETACH = 2
 
 
-class Anew(Exception):
-    """The folder is to be mounted anew (SIGUSR1)."""
-
-
-def ask_anew(signum, frame):
-    raise Anew
-
-
-class Release(Exception):
-    """The requests kept are to be answered (SIGUSR2)."""
-
-
-def ask_release(signum, frame):
-    raise Release
-
-
-held = []                               # requests of a slow folder, not answered yet
+held = []                              # requests of a slow folder, not answered yet
 
 
 def mounted():
     """The folder mounted at @mnt, and the descriptor its requests come on."""
-    got = os.open(FUSE_DEVICE, os.O_RDWR)
+    got = os.open(FUSE_DEVICE, os.O_RDWR | os.O_NONBLOCK)
     opts = "fd=%d,rootmode=40000,user_id=0,group_id=0" % got
     if libc.mount(b"deadfs", mnt.encode(), b"fuse.deadfs", 0, opts.encode()) != 0:
         sys.exit("mount: " + os.strerror(ctypes.get_errno()))
@@ -182,6 +166,18 @@ def answer(op, ino, body):
     return -errno.ENOSYS
 
 
+def signals_kept():
+    """The descriptor on which the two signals come, a byte each.
+
+    They are taken between two requests: one that broke into the read lost the request just read,
+    and its caller slept until the server ended."""
+    told, tell = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    signal.set_wakeup_fd(tell, warn_on_full_buffer=False)
+    for one in (signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(one, lambda signum, frame: None)
+    return told
+
+
 def serve():
     """Answer the kernel until the command ends or the time is up."""
     if os.environ.get("DEADFS_OUTLIVES"):
@@ -192,19 +188,19 @@ def serve():
     for std in (0, 1, 2):
         os.dup2(quiet, std)             # the command's terminal is not held open
     signal.alarm(secs)
-    signal.signal(signal.SIGUSR1, ask_anew)
-    signal.signal(signal.SIGUSR2, ask_release)
+    told = signals_kept()
     global fd
     old = []                            # held open: a request of a mount taken away stays unanswered
     while True:
-        try:
+        ready, _, _ = select.select([told, fd], [], [])
+        if told not in ready:
             answer_one()
-        except Anew:
+        elif os.read(told, 1)[0] == signal.SIGUSR1:
             libc.umount2(mnt.encode(), MNT_DETACH)
             old.append(fd)
             fd = mounted()
             os.unlink(flag)
-        except Release:
+        else:
             os.unlink(flag)
             while held:
                 reply(held.pop(0))
@@ -215,7 +211,7 @@ def answer_one():
     try:
         req = os.read(fd, 1 << 18)
     except OSError as e:
-        if e.errno in (errno.ENOENT, errno.EINTR):
+        if e.errno in (errno.ENOENT, errno.EINTR, errno.EAGAIN):
             return
         os._exit(0)
     op = struct.unpack_from("<I", req, 4)[0]
