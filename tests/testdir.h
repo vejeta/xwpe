@@ -583,6 +583,13 @@ static int test_folder_takes_bits(const char *dir, mode_t bits)
  return(holds);
 }
 
+/** test_premise_folder_takes_bits - The premise of a row whose special bits go on a folder:
+ * a system may refuse a user the sticky bit on a file and give it to a folder. */
+static int test_premise_folder_takes_bits(const char *dir, mode_t bits)
+{
+ return(test_folder_takes_bits(dir, bits));
+}
+
 /**
  * test_special_bits_answer - Say which of three things the system does with these bits on a file.
  *
