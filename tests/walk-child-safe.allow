@@ -28,4 +28,5 @@ fstatat|SAFE|in the list: the look where the system cannot tell a mount point|!d
 fdopendir|SYSCALL|where there is no getdents64: it allocates, and the libc of these systems makes its allocator ready for a fork|!defined(__linux__)
 readdir|SYSCALL|the same reader, one entry at a time|!defined(__linux__)
 closedir|SYSCALL|the same reader, closed|!defined(__linux__)
+__openat_2|SAFE|openat with a check that no mode was needed, under _FORTIFY_SOURCE|optional
 __stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|optional
