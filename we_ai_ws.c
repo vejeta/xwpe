@@ -2798,6 +2798,8 @@ static int ws_image_store_ready(FENSTER *f)
 #define WS_OPEN_BASE_MAX  (64u * 1024u * 1024u)
 /** The digests of the files that steered git at the checkpoint. */
 #define WS_OPEN_STEER_LEAF "steer"
+/** There when he quit after the run was over and git had not told of it: a review left for later, no editor cut off. */
+#define WS_OPEN_LEFT_LEAF "left"
 /** The permission bits of the files git tracked then (we_ai_bits.h). */
 #define WS_OPEN_BITS_LEAF "bits"
 /** Which objects those files were. */
@@ -2835,6 +2837,7 @@ static struct {
  long       pid;                     /* the editor that ended, by the name of its folder */
  WpeKeptList seen;                   /* the list of the last look the other editor made, if it made one: how the run
                                         had left each file then */
+ int        left;                    /* he quit that editor after the run: nothing was cut off */
  int        waits;                   /* what it changed was not looked at yet: its list is still to be made */
  int        dated;                   /* a change may be dated against its times of work (we_ai_openrun.h) */
  int        shown;                   /* the review that is held is of such a run */
@@ -2849,6 +2852,7 @@ static void ws_cut_forget(void)
 {
  wpe_openrun_free(&ws_cut.run);
  wpe_kept_free(&ws_cut.seen);
+ ws_cut.left = 0;
  ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = ws_cut.lost = ws_cut.no_room = 0;
  ws_cut.unread = NULL;
  ws_cut.pid = 0;
@@ -3092,9 +3096,29 @@ static void ws_open_end(void)
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_GONE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_STEER_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_LEFT_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BITS_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_OBJECTS_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_FOLDERS_LEAF);
+}
+
+/** ws_open_left_say - He quits and nothing of the run is at work: the next start says that a review was left. */
+static void ws_open_left_say(void)
+{
+ char path[WPE_PATH_SIZE];
+
+ if ((ws_open_run_over || ws_open_rests) && ws_open_path(WS_OPEN_LEFT_LEAF, path, sizeof path) == 0 &&
+     wpe_journal_write_whole(path, "\n", 1) != 0)
+  wpe_ai_trace("open run: that it was left could not be written");
+}
+
+/** ws_open_was_left - Did the editor that had this run end by a Quit, with nothing of the run at work? */
+static int ws_open_was_left(void)
+{
+ char path[WPE_PATH_SIZE];
+ WpeSeen s;
+
+ return ws_open_path(WS_OPEN_LEFT_LEAF, path, sizeof path) == 0 && wpe_seen_look_name(path, 0, &s) == 0;
 }
 
 /** wpe_ai_checkpoint_run_over - See we_ai.h. */
@@ -3127,6 +3151,7 @@ static void ws_open_rest_over(void)
  if (ws_open_rest_said) ws_open_add(wpe_openrun_line_quiet(0), WS_OPEN_NOW);
  if (ws_open_rest_said && !ws_open_stands && ck_kept.n == 0) ws_open_end();      /* it would say that nothing was changed; /runs names the folder */
  ws_open_rests = ws_open_rest_said = 0;
+ if (ck_leaf[0]) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_LEFT_LEAF);      /* the Quit was called off */
 }
 
 /** wpe_ai_checkpoint_engine - See we_ai.h. */
@@ -21202,7 +21227,10 @@ int wpe_ai_changeset_unkept(char *first, size_t sz)
 
  (void)wpe_fmt_shown(first, sz, "%s", "");
  if (!wpe_ai_changeset_unseen() || ck_mode == WS_CK_KEPT) return 0;
- if (ck_kept.n == 0 && ws_open_stands && ws_open_whole) return 0;      /* no list yet: the next start makes it from the open run's file */
+ if (ck_kept.n == 0 && ws_open_stands && ws_open_whole) {      /* no list yet: the next start makes it from the open run's file */
+  ws_open_left_say();
+  return 0;
+ }
  if (ck_kept.n == 0)                     /* no list at all: no memory for it, or git said nothing since the run */
   return ck_look_files > 0 ? ck_look_files : ws_round_git_silent();
  for (i = 0; i < ck_kept.n; i++) {
@@ -22053,6 +22081,8 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
   ws_cut_begin();
   left->cut_off = !ws_cut.run.quiet;
   left->files = ws_cut_files();
+  ws_cut.left = ws_open_was_left();
+  left->unread = left->cut_off && ws_cut.left;
   if (left->cut_off || left->files > 0) return 1;
   ws_cut.waits = 0;                      /* the run was at rest, and the last look of the other editor told it all */
  } else if (ws_look(f, WS_LOOK_ONLY)) {
@@ -22100,7 +22130,10 @@ static void ws_say_cut_off(FENSTER *f, int files)
 {
  char line[WPE_CK_SENTENCE_MAX];
 
- wpe_ckrec_cut_off_line(line, sizeof line, files);
+ if (ws_cut.left)
+  WPE_FMT_SHOWN(line, "[AI] the review you left for later: %d file%s changed", files, files == 1 ? "" : "s");
+ else
+  wpe_ckrec_cut_off_line(line, sizeof line, files);
  wpe_ai_message(line, f);
 }
 
