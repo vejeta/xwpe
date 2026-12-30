@@ -1117,14 +1117,22 @@ static int a_sandbox_is_there(void);
 /* @scenario SC-ai-contain-108 */
 static void test_the_report_says_whether_git_may_write(void)
 {
-	char line[600];
+	char line[600], here[PATH_MAX];
 
 	if (!a_sandbox_is_there())
 		return;
+	/* The report is about the folder it is asked in, and the folder the test
+	 * was started in may lie inside somebody's repository. */
+	if (!getcwd(here, sizeof here) || chdir(root) != 0) {
+		fails++;
+		return;
+	}
 	wpe_contain_report_line(&wpe_contain_tool_git, line, sizeof line);
 	chk_true("git work is git=rw", strstr(line, " git=rw") != NULL);
 	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
 	chk_true("any other command is git=ro", strstr(line, " git=ro") != NULL);
+	if (chdir(here) != 0)
+		fails++;
 }
 
 /* @scenario SC-ai-contain-107 */
