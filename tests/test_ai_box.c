@@ -290,6 +290,41 @@ static void test_measure_equals_layout_and_costs_its_section_only(void)
  wpe_box_rows_free(b);
 }
 
+/* A question written in sentences: a row ends before a word that does not fit, a word wider than a row is cut,
+   and what the box measures is what it lays. */
+static void test_prose_breaks_between_words(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec, width, same = 1;
+ char got[200], want[200];
+
+ wpe_box_prose(b);
+ sec = wpe_box_section(b, NULL);
+ put(b, sec, "alpha beta gamma");
+ wpe_box_wrap(b, 9);
+ rows_text(b, 0, wpe_box_row_count(b), got, sizeof got);
+ snprintf(want, sizeof want, "alpha|%cbeta|%cgamma", WPE_BOX_CONT_MARK, WPE_BOX_CONT_MARK);
+ check(strcmp(got, want) == 0, "prose: a word that does not fit starts the next row whole");
+ wpe_box_rows_free(b);
+
+ b = wpe_box_rows_new();
+ wpe_box_prose(b);
+ sec = wpe_box_section(b, NULL);
+ put(b, sec, "to abcdefghijklmnop");
+ wpe_box_wrap(b, 9);
+ rows_text(b, 0, wpe_box_row_count(b), got, sizeof got);
+ snprintf(want, sizeof want, "to abcdef|%cghijklmn|%cop", WPE_BOX_CONT_MARK, WPE_BOX_CONT_MARK);
+ check(strcmp(got, want) == 0, "prose: a word wider than a row is cut");
+ for (width = 5; width <= 24; width++) {
+  int measured = wpe_box_section_rows_at(b, sec, width);
+
+  wpe_box_wrap(b, width);
+  if (measured != wpe_box_section_rows(b, sec)) same = 0;
+ }
+ check(same, "prose: the rows measured are the rows laid, at every width");
+ wpe_box_rows_free(b);
+}
+
 int main(void)
 {
  if (!setlocale(LC_ALL, "C.UTF-8")) setlocale(LC_ALL, "en_US.UTF-8");
@@ -303,6 +338,7 @@ int main(void)
  test_sections();
  test_empty_line_and_natural_width();
  test_measure_equals_layout_and_costs_its_section_only();
+ test_prose_breaks_between_words();
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;
 }
