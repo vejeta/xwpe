@@ -83,9 +83,8 @@ def test_f9_after_browsing_builds_the_project_in_its_own_folder(tmp_path, how):
         _name_the_project(s, how)
         _browse_to_sub(s)
         s.key(F9, delay=0.5)
-        wait_until(s, lambda: _answered_and_there(s, os.path.join(wd, MARK)), BUILD_S,
-                   what="the project's program")
-        assert os.path.exists(os.path.join(wd, MARK)), _screen(s)
+        assert wait_until(s, lambda: _answered_and_there(s, os.path.join(wd, MARK)),
+                          BUILD_S, what="the project's program"), _screen(s)
         assert os.listdir(os.path.join(wd, "sub")) == [], _screen(s)
 
 
@@ -129,7 +128,6 @@ def test_a_name_typed_in_save_as_is_a_file_of_the_folder_it_was_typed_in(tmp_pat
         s.key(CLEAR_NAME + "../\r", delay=2.0)
         s.key("\x1b", delay=1.2)
         s.key(F9, delay=0.5)
-        wait_until(s, lambda: _answered_and_there(s, os.path.join(sub, MARK)), BUILD_S,
-                   what="the project's program")
-        assert os.path.exists(os.path.join(sub, MARK)), _screen(s)
+        assert wait_until(s, lambda: _answered_and_there(s, os.path.join(sub, MARK)),
+                          BUILD_S, what="the project's program"), _screen(s)
         assert not os.path.exists(os.path.join(wd, MARK)), _screen(s)
