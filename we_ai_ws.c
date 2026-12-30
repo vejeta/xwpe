@@ -12599,14 +12599,14 @@ static int ws_outside_listed(const char *lines, const char *name, size_t n)
 /** ws_outside_top - The repository's top: the workspace's real path without @prefix, its folder below it.  Return: 0. */
 static int ws_outside_top(const char *prefix, char *top)
 {
+ char here[WPE_PATH_SIZE];
  size_t n = strlen(prefix), len;
 
  while (n && prefix[n - 1] == '/') n--;
- if (!n || !realpath(ck_dir, top)) return -1;
- len = strlen(top);
- if (len < n + 2 || top[len - n - 1] != '/' || strncmp(top + len - n, prefix, n) != 0) return -1;
- top[len - n - 1] = '\0';
- return 0;
+ if (!n || !realpath(ck_dir, here)) return -1;
+ len = strlen(here);
+ if (len < n + 2 || here[len - n - 1] != '/' || strncmp(here + len - n, prefix, n) != 0) return -1;
+ return wpe_fmt_whole(top, WPE_PATH_SIZE, "%.*s", (int)(len - n - 1), here) == WPE_FMT_OK ? 0 : -1;
 }
 
 /** ws_outside_stands -Is there still something at @name, @n bytes long, below the top @top? */
@@ -12629,7 +12629,7 @@ static int ws_outside_left(const char *moved, const char *edited, const char *to
  size_t len, n, used = 0;
  int count = 0, left;
 
- names[0] = '\0';
+ wpe_fmt_shown(names, room, "%s", "");
  for (at = moved; *at; at += len + (at[len] == '\n')) {
   len = strcspn(at, "\n");
   if (len <= WS_OUTSIDE_NAME_AT)
@@ -12748,7 +12748,7 @@ void wpe_ai_git_work_never_ran(void)
 /** wpe_ai_git_work_ends - See we_ai.h. */
 const char *wpe_ai_git_work_ends(const char *output)
 {
- ws_outside_note[0] = '\0';
+ WPE_FMT_SHOWN(ws_outside_note, "%s", "");
  ws_run_git_settle(output);
  return ws_outside_note[0] ? ws_outside_note : NULL;
 }
