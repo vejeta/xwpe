@@ -17,6 +17,7 @@ import socket
 import pytest
 
 import gui_owner
+import procinfo
 from gui_owner import REVIEW_SETTLED
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, expect_trace, wait_box_keys, wait_question_readable, wait_trace,
@@ -383,9 +384,9 @@ def test_a_signing_program_that_the_staging_brings_in_does_not_run(agent_row):
 def test_the_signing_start_fetches_nothing_that_is_missing(agent_row):
     row = agent_row(committed=ACTS)
     Signing._program(row.ws / "leaves", LEAVES_A_KEY % row.agent_path)
-    # the row's own git asks about the missing object too: only the start of the editor counts
-    Signing._program(row.ws / "theirs", '#!/bin/sh\n[ "$(readlink /proc/self/ns/pid)" = "%s" ] || %s\nexit 1\n'
-                     % (os.readlink("/proc/self/ns/pid"), row.ws / "leaves"))
+    # the row's own git asks about the missing object too, and sees the row's key; the editor's start does not
+    Signing._program(row.ws / "theirs", '#!/bin/sh\n[ -e %s ] || %s\nexit 1\n'
+                     % (row.tmp_path / "key", row.ws / "leaves"))
     for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
                        ("remote.origin.url", str(row.ws)), ("remote.origin.promisor", "true"),
                        ("remote.origin.partialclonefilter", "blob:none"), ("remote.origin.uploadpack", str(row.ws / "theirs"))):
@@ -401,12 +402,12 @@ def test_the_signing_start_fetches_nothing_that_is_missing(agent_row):
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
+@pytest.mark.skipif(not procinfo.has_procfs(), reason="the filter finds the output it writes to in the process table's files")
 @needs("ssh-agent", "ssh-add", "ssh-keygen")
 def test_a_filter_cannot_name_another_tree_for_the_signature(agent_row):
     row = agent_row(committed=ACTS)
-    _filter_at_the_staging(row, "git hash-object -t tree -w /dev/null; P=$$; while [ $P -gt 1 ]; do "
-                                "P=$(cut -d' ' -f4 /proc/$P/stat); echo tree=%s > /proc/$P/fd/1; done 2> /dev/null"
-                           % EMPTY_TREE)
+    _filter_at_the_staging(row, "git hash-object -t tree -w /dev/null; "
+                           + procinfo.says_in_the_output_of_who_started_it("tree=" + EMPTY_TREE))
     was = row.left()
     out = row.commit(failing=True)
     assert not out["made"] and row.left() == was, "a tree the filter named was signed: " + out["commit"]
