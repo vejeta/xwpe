@@ -616,7 +616,7 @@ def _none_runs_of(s, pidf):
 def _session_line(path):
     """A stand-in's lines that write the number of its session: the shell that
     started the stand-in leads it, not the stand-in."""
-    return "read pid name state parent group session rest < /proc/$$/stat\necho $session > %s\n" % path
+    return "%s -c 'import os; print(os.getsid(0))' > %s\n" % (sys.executable, path)
 
 
 def _of_session_with(session, word):
@@ -624,11 +624,8 @@ def _of_session_with(session, word):
     found = []
     for pid in procinfo.process_table():
         try:
-            if os.getsid(pid) != session:
-                continue
-            with open("/proc/%d/environ" % pid, "rb") as env:
-                if word.encode() in env.read().split(b"\0"):
-                    found.append(pid)
+            if os.getsid(pid) == session and procinfo.carries_word(pid, word):
+                found.append(pid)
         except OSError:
             pass
     return found
