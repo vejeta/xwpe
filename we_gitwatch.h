@@ -36,6 +36,7 @@
 #define WE_GITWATCH_H
 
 #include <stddef.h>
+#include "we_seen.h"        /* WpeSeen */
 
 typedef struct WpeGitWatch WpeGitWatch;
 

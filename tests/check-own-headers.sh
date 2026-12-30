@@ -9,6 +9,10 @@
 # A file is asked for the header itself, not for a header that happens to
 # bring it: who includes what changes, and the build then breaks far away.
 #
+# And each header of the editor must compile with nothing before it.  we_procid.h
+# used pid_t and brought no header for it (2026-12-30): a file that included it
+# first built on Linux and ended the build on FreeBSD.
+#
 #   check-own-headers.sh [--selftest]
 #
 # Exit: 0 clean, 1 a file lacks a header or the scan is blind.
@@ -42,6 +46,25 @@ scan() {
   done
 }
 
+# Headers that say in their first lines that they need edit.h before them.
+NEEDS_EDIT_H="we_bars.h"
+
+# alone HEADER... - each header that does not compile with only config.h before it.
+# One that asks for a library's header this machine does not have is not judged.
+alone() {
+  config=
+  [ -f config.h ] && config='-include config.h'
+  for h in "$@"; do
+    case " $NEEDS_EDIT_H " in *" ${h##*/} "*) continue ;; esac
+    printf '#include "%s"\n' "${h##*/}" > "$WORK/alone_probe.c"
+    # shellcheck disable=SC2086
+    ${CC:-cc} -std=gnu17 -DHAVE_CONFIG_H $config $NCURSESW_CFLAGS $HEADER_CFLAGS -I. -I"$(dirname "$h")" \
+      -fsyntax-only "$WORK/alone_probe.c" 2> "$WORK/alone_words" && continue
+    grep -q 'fatal error:' "$WORK/alone_words" && continue
+    echo "$h: does not compile with nothing before it: $(grep -m1 'error:' "$WORK/alone_words")"
+  done
+}
+
 # selftest - a scan that sees nothing is not a check: each fault is named, and
 # a comment, a string and a file with its header are not.
 selftest() {
@@ -52,7 +75,11 @@ selftest() {
   scan "$WORK"/*.c > "$WORK/found"
   grep -q 'wait_bad.c:2: .*sys/wait.h' "$WORK/found" &&
     grep -q 'select_bad.c:2: .*sys/select.h' "$WORK/found" &&
-    [ "$(wc -l < "$WORK/found")" -eq 2 ]
+    [ "$(wc -l < "$WORK/found")" -eq 2 ] || return 1
+  printf 'int f(pid_t target);\n' > "$WORK/alone_bad.h"
+  printf '#include <sys/types.h>\nint f(pid_t target);\n' > "$WORK/alone_good.h"
+  alone "$WORK/alone_bad.h" "$WORK/alone_good.h" > "$WORK/found"
+  grep -q 'alone_bad.h: .*pid_t' "$WORK/found" && [ "$(wc -l < "$WORK/found")" -eq 1 ]
 }
 
 if ! selftest; then
@@ -63,8 +90,9 @@ fi
 [ "$1" = "--selftest" ] && { echo "check-own-headers: selftest ok"; exit 0; }
 
 scan "$SRCDIR"/*.c "$SRCDIR"/tests/*.c > "$WORK/lacking"
+alone "$SRCDIR"/we_*.h >> "$WORK/lacking"
 if [ -s "$WORK/lacking" ]; then
-  echo "check-own-headers: FAIL: these build on Linux only:"
+  echo "check-own-headers: FAIL: these may build on Linux only:"
   cat "$WORK/lacking"
   exit 1
 fi

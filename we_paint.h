@@ -17,8 +17,9 @@
 #ifndef WE_PAINT_H
 #define WE_PAINT_H
 
+#include <stddef.h>
 #include <stdint.h>
-#include "we_click.h"       /* when a kept click was made */
+#include "we_click.h"      /* when a kept click was made */
 
 /* Distinct paints kept while a box is up; one more is refused, and the
    status row names it once the editor is back. */

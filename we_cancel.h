@@ -27,6 +27,8 @@
 #ifndef WE_CANCEL_H
 #define WE_CANCEL_H
 
+#include <stddef.h>
+
 struct FNST;
 
 /* The keys a claim may list.  Esc is every claim's; Ctrl-C is the one

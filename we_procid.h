@@ -15,6 +15,7 @@
 #define WE_PROCID_H
 
 #include <stddef.h>
+#include <sys/types.h>   /* pid_t */
 
 #define WPE_PROCID_BOOT_MAX    64      /* the boot id the system gives, with its NUL */
 #define WPE_PROCID_NO_BOOT     "-"     /* this system gives no boot id */
