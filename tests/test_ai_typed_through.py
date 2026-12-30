@@ -31,7 +31,7 @@ from test_ai_contain_d185_hooks import SLOW as SLOW_HOOK
 from test_ai_contain_round13 import _hooks
 from test_ai_queue import SLOW, _start_agent
 from wpe_driver import (ALT, OwnWaySession, arm_the_open_question, go_to_the_pane, wait_box_keys, wait_screen,
-                        wait_until)
+                        wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -443,6 +443,46 @@ def test_the_question_about_a_reply_that_would_empty_his_file_takes_none_of_his_
         assert wait_screen(s, "xyz" + SEED.strip(), 20), shown(s)
         assert "edit reply declined" in trace(), trace()[-600:]
         assert s.saved_text(SAVE) == "xyz" + seed, shown(s)
+
+
+def open_the_emptying_reply_question(s, said):
+    """Ask for an edit whose reply would empty his file, and press nothing until its question has settled.
+    It does not wait for the quiet second: a row that answers at once, or after it, says so itself."""
+    s.key(ALT.AI, delay=0.5)
+    s.key("e", delay=0.6)
+    s.key("do it", delay=0.3)
+    s.key("\r", delay=0.1)
+    assert wait_trace(s, said, gui_owner.box_settled("edit-reply-short"), 60)
+
+
+def test_a_y_as_the_emptying_reply_question_opens_answers_nothing_and_the_next_one_opens_the_review(tmp_path):
+    """The question comes by itself; a y that falls as it opens is not his answer to it.  The box says to press it
+    again, and the same y after a quiet second opens the review."""
+    env, trace = environment(tmp_path, "I cannot do that\n", {gui_owner.KEEP_ANSWER_SILENCE: "1"})
+    said = str(tmp_path.parent / (tmp_path.name + ".ai"))
+    with OwnWaySession(str(tmp_path), SEED + "int b;\nint c;\n", env_extra=env, filename="t.c") as s:
+        open_the_emptying_reply_question(s, said)
+        os.write(s.master_fd, b"y")
+        s._drain(0.3)
+        assert "answer=" not in trace(), "the y as the box opened answered it:\n" + shown(s)
+        assert "Press y again in a second" in " ".join(shown(s).split()), shown(s)
+        assert "Proposed change" not in shown(s), shown(s)
+        gui_owner.hold_for(1.4, "a second in which no key is typed")
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "Proposed change", 20), shown(s)
+        s.key("q", delay=0.8)
+
+
+def test_a_user_who_waits_opens_the_review_of_an_emptying_reply_with_his_first_y(tmp_path):
+    env, trace = environment(tmp_path, "I cannot do that\n", {gui_owner.KEEP_ANSWER_SILENCE: "1"})
+    said = str(tmp_path.parent / (tmp_path.name + ".ai"))
+    with OwnWaySession(str(tmp_path), SEED + "int b;\nint c;\n", env_extra=env, filename="t.c") as s:
+        open_the_emptying_reply_question(s, said)
+        assert wait_trace(s, said, gui_owner.QUESTION_QUIET, 20), trace()[-600:]
+        s.key("y", delay=0.8)
+        assert wait_screen(s, "Proposed change", 20), shown(s)
+        assert "Press y again" not in shown(s), shown(s)
+        s.key("q", delay=0.8)
 
 
 def uncover_messages(s):
