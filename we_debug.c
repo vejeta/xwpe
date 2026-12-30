@@ -8750,6 +8750,25 @@ static void e_d_gdb_unnote_last(void)
 }
 
 /**
+ * e_d_gdb_unnote - gdb took @file's shorter name to another file: it is
+ * asked by its whole path again.
+ */
+static void e_d_gdb_unnote(const char *file)
+{
+ int i;
+
+ for (i = 0; i < e_d_gdb_names.n; i++)
+  if (!strcmp(e_d_gdb_names.file[i], file))
+  {
+   FREE(e_d_gdb_names.file[i]);
+   e_d_gdb_names.n--;
+   memmove(e_d_gdb_names.file + i, e_d_gdb_names.file + i + 1,
+           sizeof(char *) * (e_d_gdb_names.n - i));
+   return;
+  }
+}
+
+/**
  * e_d_gdb_by_name - Did this session's gdb not know @file by its whole path?
  * Return: 1 when it did not, so it is told the shorter name.
  */
@@ -30289,6 +30308,8 @@ static struct
  char file[WPE_PATH_SIZE];
  int line;
  int asked;                  /* "b file:line" went out and is not answered */
+ int look;                   /* gdb's number of the one whose file is asked */
+ int drop;                   /* gdb's number of the one to take out again */
 } e_d_gb_late;
 
 /**
@@ -30540,11 +30561,47 @@ static void e_d_gb_note_asked(int i)
  e_d_gb_late.asked = 1;
 }
 
+/* What gdb is asked about a breakpoint it took by a shorter name: its
+   machine interface names the file of every place by its whole path, and the
+   line interface can ask it too. */
+#define E_D_GDBMI_BRK_INFO  "-break-info %d"
+#define E_D_GDB_BRK_INFO    "interpreter-exec mi \"-break-info %d\""
+
+/**
+ * e_d_gb_look_cmd - The command that follows a breakpoint taken by a shorter
+ * name: the question which file it went to, or its removal.
+ * @cmd, @n: the command.
+ * Return: 1 when there is one.
+ */
+static int e_d_gb_look_cmd(char *cmd, size_t n)
+{
+ E_D_BRK_GONE gone;
+
+ if (e_d_gb_late.drop)
+ {
+  memset(&gone, 0, sizeof gone);
+  gone.file = e_d_gb_late.file;
+  gone.line = e_d_gb_late.line;
+  gone.id = e_d_gb_late.drop;
+  return(e_d_ga.be->brk_remove_cmd(&gone, cmd, n));
+ }
+ if (!e_d_gb_late.look)
+  return(0);
+ if (e_d_gdbmi_on())
+  snprintf(cmd, n, E_D_GDBMI_BRK_INFO, e_d_gb_late.look);
+ else
+  snprintf(cmd, n, E_D_GDB_BRK_INFO, e_d_gb_late.look);
+ return(1);
+}
+
 static int e_d_gb_add_cmd(char *cmd, size_t n, void *ctx)
 {
- int i = e_d_gb_next_unsent();
+ int i;
 
  (void)ctx;
+ if (e_d_gb_look_cmd(cmd, n))
+  return(1);
+ i = e_d_gb_next_unsent();
  while (i >= 0)
  {
   if (e_d_ga.be->brk_add_cmd(i, cmd, n))
@@ -30581,6 +30638,23 @@ static int e_d_gdb_brk_add_cmd(int i, char *cmd, size_t n)
  */
 static void e_d_gb_add_given_up(void)
 {
+ int id = e_d_gb_late.look ? e_d_gb_late.look : e_d_gb_late.drop;
+ int i;
+
+ if (id)
+ {
+  /* Not known to be in the marked file: out it goes, and a mark that was
+     still looked at is set again at the next chance. */
+  i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
+  if (e_d_ga.live)
+   e_d_gb_gone_keep(e_d_gb_late.file, e_d_gb_late.line, id);
+  if (e_d_gb_late.look && i >= 0 && e_d_nrbrpts[i] == id)
+  {
+   e_d_nrbrpts[i] = 0;
+   e_d_brk_set_state(i, E_D_BRK_PENDING, NULL);
+  }
+  e_d_gb_late.look = e_d_gb_late.drop = 0;
+ }
  if (!e_d_gb_late.asked)
   return;
  e_d_gb_late.asked = 0;
@@ -30710,10 +30784,105 @@ static int e_d_gdb_again_by_name(const char *file, const E_D_ANSWER *ans)
  return(e_d_gdb_note_by_name(file));
 }
 
+static int e_d_gdb_told_short(const char *file, int line);   /* (below) */
+
+/* How gdb's machine interface names a file, and a record that holds one
+   such string alone, for the reader to take its escapes off. */
+#define E_D_GDBMI_FULLNAME  "fullname=\""
+#define E_D_GDBMI_QUOTE     '"'      /* the quote that ends the file name */
+#define E_D_GDBMI_STRING_REC  "^done,f=\"%.*s\""
+#define E_D_GDBMI_STRING_MAX  (4 * WPE_PATH_SIZE + 16)
+
+/**
+ * e_d_gdb_next_fullname - The next file @*p names as fullname="...".
+ * @p: where to go on in gdb's answer; @file, @n: receives the name.
+ * Return: 1 when there is one more.
+ */
+static int e_d_gdb_next_fullname(const char **p, char *file, size_t n)
+{
+ char rec[E_D_GDBMI_STRING_MAX];
+ E_GDBMI_RECORD r;
+ const char *at, *end;
+ int found = 0;
+
+ e_gdbmi_record_init(&r);
+ while (!found && (at = strstr(*p, E_D_GDBMI_FULLNAME)) != NULL)
+ {
+  at += strlen(E_D_GDBMI_FULLNAME);
+  for (end = at; *end && *end != E_D_GDBMI_QUOTE; end++)
+   if (*end == '\\' && end[1])
+    end++;
+  *p = end;
+  found = *end &&
+          wpe_fmt_whole(rec, sizeof rec, E_D_GDBMI_STRING_REC,
+                        (int)(end - at), at) == WPE_FMT_OK &&
+          e_gdbmi_parse_line(rec, &r) == E_GDBMI_OK &&
+          e_gdbmi_get(&r, "f") != NULL &&
+          wpe_path_copy(file, n, e_gdbmi_get(&r, "f")) == 0;
+ }
+ e_gdbmi_record_free(&r);
+ return(found);
+}
+
+/**
+ * e_d_gdb_in_another_file - Did gdb set a breakpoint in a file that is on
+ * this disk and is not @file?  @text: its answer to E_D_GDBMI_BRK_INFO.
+ *
+ * A name that is not on this disk is where the program was built, and says
+ * nothing against @file.  Links are followed.
+ * Return: 1 when one of the breakpoint's places is in another file.
+ */
+static int e_d_gdb_in_another_file(const char *text, const char *file)
+{
+ struct stat marked, named;
+ char name[WPE_PATH_SIZE];
+ const char *p = text ? text : "";
+ int here = !stat(file, &marked);
+
+ while (e_d_gdb_next_fullname(&p, name, sizeof name))
+  if (!stat(name, &named) && (!here || named.st_dev != marked.st_dev ||
+                              named.st_ino != marked.st_ino))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_gb_look_answered - gdb said which file a breakpoint taken by a shorter
+ * name went to, or took one out again.  One in another file than the marked
+ * one is refused, as gdb refused the file's whole path, and goes.
+ * @ans: the answer.
+ * Return: 1 when the answer was one of these two.
+ */
+static int e_d_gb_look_answered(const E_D_ANSWER *ans)
+{
+ char words[E_D_BRK_ANSWER_MAX];
+ int i, id = e_d_gb_late.look;
+
+ if (e_d_gb_late.drop)
+ {
+  e_d_gb_late.drop = 0;
+  return(1);
+ }
+ if (!id)
+  return(0);
+ e_d_gb_late.look = 0;
+ i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
+ if (i >= 0 && e_d_nrbrpts[i] == id &&
+     e_d_gdb_in_another_file(ans->text, e_d_gb_late.file))
+ {
+  e_d_gb_late.drop = id;
+  e_d_gdb_unnote(e_d_gb_late.file);
+  WPE_FMT_SHOWN(words, E_D_GDB_NO_FILE " %s.", e_d_gb_late.file);
+  e_d_gb_refuse_entry(i, words);
+ }
+ return(1);
+}
+
 /**
  * e_d_gb_add_take - Keep what the debugger answered to the breakpoint just
  * set: the number it gave, or its words when it refused, and listen for a
- * refusal gdb writes just after its prompt.
+ * refusal gdb writes just after its prompt.  One gdb took by a shorter name
+ * is looked at next (e_d_gb_look_cmd).
  * @ans: the answer.
  * Return: the list entry it was for, or -1 when the user took it off
  * meanwhile (the debugger is then told to remove it at the next chance) or
@@ -30730,6 +30899,9 @@ static int e_d_gb_add_take(const E_D_ANSWER *ans)
  if (i < 0 || id == 0 && e_d_gdb_again_by_name(e_d_gb_late.file, ans))
   return(-1);
  e_d_ga.be->brk_verdict(i, id, ans);
+ if (id > 0 && e_deb_type == DEB_GDB && e_d_gb_late.file[0] == DIRC &&
+     e_d_gdb_told_short(e_d_gb_late.file, e_d_gb_late.line))
+  e_d_gb_late.look = id;
  if (e_d_ga.be->reads_errors)
   e_d_req_set_late_error(&e_d_ga.rq, e_d_gb_on_late_error, NULL);
  return(i);
@@ -30742,10 +30914,13 @@ static int e_d_gb_add_take(const E_D_ANSWER *ans)
  */
 static int e_d_gb_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
- int i = e_d_gb_add_take(ans);
+ int i;
 
  (void)how;
  (void)ctx;
+ if (e_d_gb_look_answered(ans))
+  return(E_D_STEP_AGAIN);
+ i = e_d_gb_add_take(ans);
  if (i >= 0)
   e_d_brk_say_refusal(e_d_ga_window(), i);
  return(E_D_STEP_AGAIN);
@@ -30757,10 +30932,13 @@ static int e_d_gb_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  */
 static int e_d_gu_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
- int i = e_d_gb_add_take(ans);
+ int i;
 
  (void)how;
  (void)ctx;
+ if (e_d_gb_look_answered(ans))
+  return(E_D_STEP_AGAIN);
+ i = e_d_gb_add_take(ans);
  if (i >= 0)
   e_d_brk_say_if_refused(e_d_ga_window(), i);
  return(E_D_STEP_AGAIN);
@@ -32355,8 +32533,6 @@ static int e_d_gg_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
 /* How a frame of gdb's names its source: a record of the machine interface
    has fullname="...", a row of the line interface ends "at FILE:LINE". */
-#define E_D_GDBMI_FULLNAME  "fullname=\""
-#define E_D_GDBMI_QUOTE     '"'      /* the quote that ends the file name */
 #define E_D_GDBMI_NEXT_FRAME "frame={"   /* where the next frame's record starts */
 #define E_D_GDB_ROW_AT      " at "
 #define E_D_GDB_FRAME_REC_MAX 2048

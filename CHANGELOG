@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* gdb: a breakpoint in a file that is not part of the program no longer stops
+  it in another file of the same name, such as b.c stopping in a/b.c.  The mark
+  stays hollow and gdb's "No source file named ..." is shown.  A program that
+  was built in another place, or moved since, stops as before.
+  Rows: tests/test_debugger_integration.py, tests/test_brk_closed_window.py.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and
