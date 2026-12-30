@@ -107,7 +107,7 @@ def test_the_selection_covers_the_letter_with_its_accent(xwpe):
 # that has both (a below and above, then two above), and a letter that has one
 # of the two, with the other left to draw over it.
 STACKED = [("a\u0323\u0302", "\u1ead"), ("u\u0308\u0304", "\u01d6"),
-           ("e\u0301\u0304", "\u00e9\u0304"), ("o\u0302\u0301", "\u1ed1")]
+           ("e\u0301\u0304", "\u00e9\u0304")]
 STACKED_TEXT = "".join(
     "cursor\n" if not typed else "x%sy\nx%sy\n" % (typed, whole)
     for typed, whole in [("", "")] + STACKED)

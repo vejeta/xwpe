@@ -359,6 +359,7 @@ static void e_xft_copy_cell_area(int x1, int y1, int x2, int y2);
 /* The marks that only choose how the letter before them looks: no ink. */
 #define X_VARIATION_FIRST 0xFE00
 #define X_VARIATION_LAST 0xFE0F
+#define X_ASCII_END 128
 
 /**
  * e_xft_font_for - The font a character is drawn with: the editor's own, or
@@ -436,9 +437,9 @@ static int e_xft_compose(const int *scalars, int n, int *base)
  * @sc: the cell; @px, @py: its top left; @cells_px: its width in pixels.
  *
  * What the user gets: as wpe_glyph_show_text on the other renderer, a letter
- * with accents leaves no ink in the cell beside it, and an accent alone is
- * drawn in its own cell.  A letter and accents the font has as one character
- * are drawn as that character.
+ * with accents or a symbol wider than its cells leaves no ink in the cell
+ * beside it, and an accent alone is drawn in its own cell.  A letter and
+ * accents the font has as one character are drawn as that character.
  */
 static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_idx)
 {
@@ -447,8 +448,10 @@ static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_id
  int i = e_xft_compose(scalars, n, &letter);
  FcChar32 base = (FcChar32)letter;
  XRectangle cell = { px, py, cells_px, WpeXInfo.font_height };
+ /* one ASCII letter fits the fixed-width font by itself */
+ int clipped = n > 1 || scalars[0] >= X_ASCII_END;
 
- if (n > 1)
+ if (clipped)
   XftDrawSetClipRectangles(WpeXInfo.xftdraw, 0, 0, &cell, 1);
  XftDrawString32(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
                  e_xft_font_for(scalars[0]), px, py + WpeXInfo.xftfont->ascent,
@@ -456,7 +459,7 @@ static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_id
  for (; i < n; i++)
   if (e_xft_mark_has_ink(scalars[i]))
    e_xft_draw_mark(scalars[i], px, py, cells_px, fg_idx);
- if (n > 1)
+ if (clipped)
   XftDrawSetClip(WpeXInfo.xftdraw, NULL);
 }
 
