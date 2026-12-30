@@ -112,8 +112,8 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 }
 
 /** The letters of the list, and the same for a file that may be the user's own doing. */
-#define KEPT_LETTERS      "endxmglfoktuvw"
-#define KEPT_LETTERS_ASKS "ENDXMGLFOKTUVW"
+#define KEPT_LETTERS      "endxmglfoktuvwi"
+#define KEPT_LETTERS_ASKS "ENDXMGLFOKTUVWI"
 /** The letters of a name with an old text, and in the same order those of a name that was a link: its copy holds where it led. */
 #define KEPT_OLD_FILE     "ekdo"
 #define KEPT_OLD_LINK     "tuvw"
@@ -121,7 +121,8 @@ WpeKeptFile *wpe_kept_find(const WpeKeptList *l, const char *path)
 #define KEPT_HIS_OVER     'o'          /* WPE_KEPT_CHANGED: the run put a file of his in the place of the old one */
 #define KEPT_IN_GIT       'g'          /* WPE_KEPT_ALONE with its old text still in git */
 #define KEPT_LINKED_IN    'l'          /* WPE_KEPT_MADE, a name for a file that has another one elsewhere */
-#define KEPT_SHUT_FOLDER  'f'          /* WPE_KEPT_BITS of a folder, with its mark */
+#define KEPT_MADE_LINK    'i'          /* WPE_KEPT_MADE, and what was made is a link: @after is that link's */
+#define KEPT_SHUT_FOLDER  'f'         /* WPE_KEPT_BITS of a folder, with its mark */
 
 /** kept_letter - The letter that says what the run did to a file. */
 static char kept_letter(const WpeKeptFile *f)
@@ -130,6 +131,7 @@ static char kept_letter(const WpeKeptFile *f)
 
  if (f->pending && f->what == WPE_KEPT_ALONE) at = strchr(KEPT_LETTERS, KEPT_IN_GIT);
  if (f->linked_in && f->what == WPE_KEPT_MADE) at = strchr(KEPT_LETTERS, KEPT_LINKED_IN);
+ if (f->link && f->after[0] && f->what == WPE_KEPT_MADE) at = strchr(KEPT_LETTERS, KEPT_MADE_LINK);
  if (f->mark[0] && f->what == WPE_KEPT_BITS) at = strchr(KEPT_LETTERS, KEPT_SHUT_FOLDER);
  if (f->his_over && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_HIS_OVER);
  if (f->link && f->after[0] && f->what == WPE_KEPT_CHANGED) at = strchr(KEPT_LETTERS, KEPT_LINK_OVER);
@@ -155,8 +157,8 @@ static int kept_letter_read(WpeKeptFile *f, const char *word)
  if (f->linked_in) f->what = WPE_KEPT_MADE;
  f->his_over = (char)f->what == KEPT_HIS_OVER;
  if (f->his_over) f->what = WPE_KEPT_CHANGED;
- f->link = (char)f->what == KEPT_LINK_OVER;
- if (f->link) f->what = WPE_KEPT_CHANGED;
+ f->link = (char)f->what == KEPT_LINK_OVER || (char)f->what == KEPT_MADE_LINK;
+ if (f->link) f->what = (char)f->what == KEPT_MADE_LINK ? WPE_KEPT_MADE : WPE_KEPT_CHANGED;
  return 0;
 }
 
