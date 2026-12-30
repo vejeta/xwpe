@@ -11,6 +11,7 @@ its own folder with a marker file) and asserts the command cannot reach it.
 """
 import os
 import shutil
+import sys
 
 import tool_result
 from host_tools import fact_holds   # the host facts' owner asks, once
@@ -331,6 +332,16 @@ def home_outside_emptied(request):
     path = tempfile.mkdtemp(prefix="home-", dir=base)
     request.addfinalizer(lambda: shutil.rmtree(path, ignore_errors=True))
     return path
+
+
+def stand_in_python():
+    """The Python for a stand-in program that starts inside a sandbox.
+
+    The view empties /tmp, and a suite may run from a virtual environment made
+    there, whose own python the sandbox then cannot find.  A stand-in needs the
+    standard library only, so it takes the interpreter behind the environment.
+    """
+    return os.path.realpath(getattr(sys, "_base_executable", None) or sys.executable)
 
 
 def python_command(workspace, *args):

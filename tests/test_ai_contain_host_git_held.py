@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from build_config import requires
-from contain_support import home_outside_emptied, read_text
+from contain_support import home_outside_emptied, read_text, stand_in_python
 import gui_owner
 import host_git
 from host_tools import needs
@@ -123,11 +123,11 @@ class Session:
             bin_dir = tmp_path / "bin"
             bin_dir.mkdir()
             (bin_dir / "claude").write_text("#!/bin/sh\ncase \"$*\" in *--version*) echo '2.1.0 (Claude Code)'; "
-                                            "exit 0;; esac\nexec %s %s\n" % (sys.executable, engine))
+                                            "exit 0;; esac\nexec %s %s\n" % (stand_in_python(), engine))
             (bin_dir / "claude").chmod(0o755)
             self.env["PATH"] = "%s:%s" % (bin_dir, os.environ["PATH"])
         else:
-            self.env["XWPE_AI_HOST_CMD"] = "%s %s" % (sys.executable, engine)
+            self.env["XWPE_AI_HOST_CMD"] = "%s %s" % (stand_in_python(), engine)
         self.env.update(env_more or {})
 
     def editor(self, **size):
@@ -950,7 +950,7 @@ def test_two_editors_on_one_repository_hold_the_names_until_the_last_ends(tmp_pa
     engine.write_text(read_text(run.ws / "engine.py").replace("/plant.", "/plant2.").replace("stop.now", "stop2.now")
                       .replace("engine.up", "engine2.up"))
     (run.ws / "plant2.sh").write_text(_later("cp t.c .git/hooks/pre-commit; echo x > .git/config.worktree"))
-    other.env = dict(run.env, XWPE_AI_HOST_CMD="%s %s" % (sys.executable, engine), XWPE_AI_TRACE=str(tmp_path / "two.trace"))
+    other.env = dict(run.env, XWPE_AI_HOST_CMD="%s %s" % (stand_in_python(), engine), XWPE_AI_TRACE=str(tmp_path / "two.trace"))
     os.mkfifo(run.ws / "go")
 
     def tidy():
