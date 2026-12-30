@@ -435,7 +435,9 @@ case "$told" in
 *"=core.hooksPath"*)
   while read -r key; do
     case "%(version)s" in 2.55*|3.*) key=hook.pre-commit.command;; esac
-    case "$told" in *"=${key%%.command}.enabled"*) ;; *) echo "%(ran)s: $* (told $GIT_CONFIG_COUNT)"; exit 99;; esac
+    case "$told" in *"=${key%%.command}.enabled"*) continue;; esac
+    [ -z "$(%(git)s config rows.agent)" ] || [ -S "$SSH_AUTH_SOCK" ] || continue
+    echo "%(ran)s: $* (told $GIT_CONFIG_COUNT)"; exit 99
   done <<END
 $hooks
 END
@@ -503,9 +505,10 @@ def test_r_puts_back_with_a_git_that_runs_named_hooks(tmp_path):
 @pytest.mark.parametrize("version,asked", [VERSIONS[0], VERSIONS[3]])
 def test_a_hook_that_comes_into_the_settings_at_the_staging_does_not_run_in_the_signing_start(agent_row, version, asked):
     row = agent_row(committed=ACTS)
-    included = row.ws / ".git" / "more-settings"
+    included = row.ws / ".git" / "objects" / "more-settings"        # where the staging can write
     included.write_text("")
     _git(row.ws, "config", "include.path", str(included))
+    _git(row.ws, "config", "rows.agent", "a hook counts where it reaches the agent")     # elsewhere it is the filter's equal
     _filter_at_the_staging(row, "printf '[hook \"late\"]\\n\\tcommand = x\\n\\tevent = reference-transaction\\n' > %s"
                            % included)
     out = Signing.commit(row, more=dict(SSH_TOOLS, **_git_with_named_hooks(row, version, asked)))
