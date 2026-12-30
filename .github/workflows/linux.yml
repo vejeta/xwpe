@@ -389,6 +389,12 @@ jobs:
         # declared absence.
         run: sh tests/ci-install.sh
 
+      # Ubuntu lets only programs with an AppArmor profile (bubblewrap has one)
+      # make a user namespace.  The rows that mount a folder of their own make
+      # theirs with `unshare -Urm`, so this throw-away runner allows it to all.
+      - name: Allow the rows a mount of their own
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh
 
@@ -478,6 +484,10 @@ jobs:
 
       - name: Install build, tool and GUI-test dependencies
         run: sh tests/ci-install.sh
+
+      # See the suite job: the rows that mount a folder of their own.
+      - name: Allow the rows a mount of their own
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh
