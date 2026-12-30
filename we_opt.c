@@ -2675,6 +2675,35 @@ int e_opt_file_missing(ECNT *cn)
 }
 
 /**
+ * e_opt_path_locked - May this user not write the option file @path or its folder?
+ *
+ * A link is judged by the file it leads to, as a save writes it.
+ */
+static int e_opt_path_locked(const char *path)
+{
+ char *real = realpath(path, NULL), *place = real ? real : WpeStrdup(path), *slash;
+ int locked;
+
+ if (!place) return(0);
+ locked = real && access(real, W_OK) != 0;
+ slash = strrchr(place, '/');
+ if (!locked && slash && slash != place)
+ {
+  *slash = '\0';
+  locked = access(place, W_OK) != 0 && errno != ENOENT;
+ }
+ free(place);
+ return(locked);
+}
+
+/** e_opt_file_locked - See edit.h. */
+int e_opt_file_locked(ECNT *cn)
+{
+ if (e_opt_file_missing(cn)) return(0);
+ return(e_opt_path_locked(cn->optfile) || (e_opt_user_file && e_opt_path_locked(e_opt_user_file)));
+}
+
+/**
  * e_opt_say_file_missing - Say on the status row why the options are not
  * read or not saved, when there is no option file.
  * @cn: the editor; @what: E_OPT_NOT_READ or E_OPT_NOT_SAVED.

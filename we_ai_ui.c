@@ -20871,7 +20871,7 @@ static void ai_opt_opened_at(int backend, const char *address)
 
 static void ai_opt_listed_at(const char *address);
 
-/** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
+/** ai_opt_keys_free - Free a list of held keys. */
 static void ai_opt_keys_free(ai_opt_held_key *keys)
 {
  while (keys) {
@@ -20903,6 +20903,7 @@ static ai_opt_held_key *ai_opt_keys_copy(const ai_opt_held_key *keys)
  return first;
 }
 
+/** ai_opt_keys_drop - The dialog ends: forget what was held for it. */
 static void ai_opt_keys_drop(void)
 {
  ai_opt_keys_free(g_ai_opt_keys);
@@ -21497,12 +21498,27 @@ static void ai_opt_active_exchange(struct ai_opt_opened *other);
 static void ai_opt_active_release(struct ai_opt_opened *other);
 
 /**
+ * ai_opt_profile_fits - Can the settings file hold the profile @name as it is now?
+ * @f: the window.
+ *
+ * Asked before a save, which would leave the profile out and write the rest.  Return: 1, or 0 after a box.
+ */
+static int ai_opt_profile_fits(FENSTER *f, const char *name)
+{
+ if (e_opt_provider_fits(name))
+  return 1;
+ e_message(0, "Nothing was saved. The address, model or CA file of a provider is too long or has a '|' in it.", f);
+ return 0;
+}
+
+/**
  * ai_opt_write_profile - Save the profile @name with its address and key.
  * @f: the window; @name: the profile; @key: its key, or NULL.
  *
- * What the user gets: the settings file and the key file are saved both or neither.  Under the name that is active, the settings and the session take the address, model
- * and key at once, and Cancel leaves them.  A profile the file cannot hold is not saved: no key file is written
- * for it and the dialog never calls it saved.  Return: 1 when saved; on 0 no profile and no key has changed.
+ * What the user gets: the settings file and the key file are saved both or neither.  Under the name that is
+ * active, the settings and the session take the address, model and key at once, and Cancel leaves them.  A
+ * profile the file cannot hold is refused before anything is written, and the dialog never calls it saved.
+ * Return: 1 when saved; on 0 no file, no profile and no key has changed.
  */
 static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
 {
@@ -21520,7 +21536,7 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  e_ai_provider = strdup(name);
  active = ai_opt_active_to_become(name, key);
  ai_opt_active_exchange(active);
- saved = ai_opt_save_committed(f) == 0 && e_opt_provider_fits(name);    /* the save said which it left out */
+ saved = ai_opt_profile_fits(f, name) && ai_opt_save_committed(f) == 0;
  if (saved) {
   free(provider_was);
   if (key)
@@ -21546,21 +21562,23 @@ static int ai_opt_variable_is_the_key(void);
  *
  * What the user gets: a key they keep in OPENAI_API_KEY is never written to a file for them.  A named provider
  * does not use the variable, so a box says that the new one has no key yet.
+ * Return: 1 when saved, 0 after a box that says why not.
  */
-static void ai_opt_save_named(FENSTER *f, const char *name)
+static int ai_opt_save_named(FENSTER *f, const char *name)
 {
  char *key = ai_opt_key_to_save();
- int variable_left = !key && ai_opt_variable_is_the_key();
+ int saved = 0, variable_left = !key && ai_opt_variable_is_the_key();
 
  if (ai_opt_would_strand_key(name, key))
   e_error("Not saved: type the key for this address in API key, then save again", 0, f->fb);
- else if (ai_opt_write_profile(f, name, key)) {
+ else if ((saved = ai_opt_write_profile(f, name, key)) != 0) {
   free(g_ai_opt_saved_as);
   g_ai_opt_saved_as = strdup(name);
   if (variable_left)
    e_error("Saved without a key: OPENAI_API_KEY is not copied, type one in API key", 0, f->fb);
  }
  free(key);
+ return saved;
 }
 
 /**
@@ -21573,21 +21591,22 @@ static void ai_opt_save_named(FENSTER *f, const char *name)
  * showing it.  A name that cannot be stored, or one whose stored key belongs
  * to another address with no key typed for this one, is refused with a
  * message and nothing changes.
+ * Return: 1 when saved.
  */
-static void ai_opt_save_provider_as(FENSTER *f)
+static int ai_opt_save_provider_as(FENSTER *f)
 {
  char name[E_ARG_FIELD_MAX + 1] = "";
  /* field sw must differ from the dialog's confirm key (AltO) or Ok is shadowed */
  if (!e_add_arguments(name, sizeof name, "Save provider as", f, 0, AltN, NULL))
-  return;
+  return 0;
  ai_strip_blanks(name);
  if (!name[0])
-  return;
+  return 0;
  if (!wpe_ai_provider_name_usable(name)) {
   ai_opt_refuse_provider_name(f);
-  return;
+  return 0;
  }
- ai_opt_save_named(f, name);
+ return ai_opt_save_named(f, name);
 }
 
 /* Provider button (Alt-V): pick a saved OpenAI-compatible provider profile, or
@@ -21620,8 +21639,10 @@ static int e_ai_opt_pick_provider(FENSTER *f)
   key_typed = 0;
  if (sel < np)
   ai_opt_switch_provider(wpe_ai_provider_get(sel), key_typed);
- else
-  ai_opt_save_provider_as(f);
+ else if (!ai_opt_save_provider_as(f)) {        /* not saved: the fields keep what was typed, the key too */
+  fk_cursor(0);
+  return -1;
+ }
  ai_opt_sync_widgets();
  fk_cursor(0);
  return -1;
@@ -21955,6 +21976,21 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
 }
 
 /**
+ * ai_opt_until_he_quits - Nothing was saved: shall the settings hold for this session all the same?
+ * @f: the window.
+ *
+ * What the user gets: with a settings file he may not write (a managed home, a file made by a configuration
+ * tool) he can still choose another model or server.  Asked only there: after a full disk or a refused key
+ * file he corrects the cause and presses Ok again.
+ * Return: 1 for yes.
+ */
+static int ai_opt_until_he_quits(FENSTER *f)
+{
+ return e_opt_file_locked(f->ed) &&
+        e_message_default_no("Your settings file is read-only. Use these settings until you quit?", f) == 'Y';
+}
+
+/**
  * ai_opt_save_with_keys - Ok: save the settings, then the keys typed in the dialog.
  * @f: the window.
  *
@@ -21962,8 +21998,8 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
  * take their places.  A key that cannot be kept, or settings that cannot be saved, leave every file as it was.
  * A profile whose key was typed for a new address takes that address in the same save.
  * Where there is no settings file at all (no home folder) there is nothing to save half of: the box says so
- * and Ok holds for this session.
- * Return: 0 when the settings were saved or can never be, -1 when nothing was saved and Ok is to be refused.
+ * and Ok holds for this session.  Where the file is locked he is asked whether it shall.
+ * Return: 0 when the settings were saved or hold for the session, -1 when nothing was saved and Ok is refused.
  */
 static int ai_opt_save_with_keys(FENSTER *f)
 {
@@ -21972,8 +22008,11 @@ static int ai_opt_save_with_keys(FENSTER *f)
 
  for (k = g_ai_opt_keys; !nowhere && made && k; k = k->next)
   made = (k->aside = ai_opt_key_make(f, k->claude, k->provider, k->key, k->at)) != NULL;
- for (k = g_ai_opt_keys; k; k = k->next)
+ for (k = g_ai_opt_keys; k; k = k->next) {
   ai_opt_move_profile(k, &k->moved);
+  if (made && k->moved.name)
+   made = ai_opt_profile_fits(f, k->provider);
+ }
  noted = wpe_ai_same_server(wpe_ai_note_get(WPE_AI_VAR_OPENAI), e_ai_endpoint);
  wpe_ai_note_ok();       /* before the save: the line it writes is this Ok's */
  variable = !noted && ai_opt_variable_is_the_key();
@@ -21988,12 +22027,9 @@ static int ai_opt_save_with_keys(FENSTER *f)
   ai_opt_profile_release(&k->moved);
   memset(&k->moved, 0, sizeof k->moved);
  }
- return saved || nowhere ? 0 : -1;
+ return saved || nowhere || ai_opt_until_he_quits(f) ? 0 : -1;
 }
 
-/**
- * ai_opt_opened_take - Remember the values shown when the dialog opens.
- */
 /** ai_opt_session_copy - Keep in @was every value the dialog and its boxes set. */
 static void ai_opt_session_copy(struct ai_opt_opened *was)
 {
@@ -22016,6 +22052,9 @@ static void ai_opt_session_copy(struct ai_opt_opened *was)
  was->host_write   = ai_opt_kept(wpe_contain_host_write_file());
 }
 
+/**
+ * ai_opt_opened_take - Remember the values shown when the dialog opens.
+ */
 static void ai_opt_opened_take(struct ai_opt_opened *was)
 {
  ai_opt_keys_drop();

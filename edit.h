@@ -1325,6 +1325,8 @@ void e_keys_first_run(ECNT *cn);
 #define E_OPT_NOT_READ  "Options not read"
 #define E_OPT_NOT_SAVED "Options not saved"
 int e_opt_file_missing(ECNT *cn);
+/** Is an option file, or the folder it is in, one this user may not write?  Return: 1 when no save can work. */
+int e_opt_file_locked(ECNT *cn);
 int e_opt_say_file_missing(ECNT *cn, const char *what);
 /* The program keys a start-folder xwperc sets, against the user's own. */
 #define E_OPT_DEBUGGER_UNSET (-1)

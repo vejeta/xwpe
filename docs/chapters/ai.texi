@@ -404,7 +404,8 @@ asks you to type the key first.  @samp{Ok} and @samp{Save current as...} save
 the settings file and the key file both or neither.  When one of them cannot be
 written (a link at the key file's name, a read-only or full folder), a box says
 which file and why, nothing changes, and the dialog stays open with what you
-typed.  In the rare case that the key file cannot take its place after the
+typed.  Where you may not write your settings file at all (a managed home), a
+second box asks whether @samp{Ok} shall hold until you quit.  In the rare case that the key file cannot take its place after the
 settings were saved, a box says so and the key still serves this session.
 
 @cindex AI, which server gets an API key

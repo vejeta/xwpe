@@ -935,7 +935,9 @@ uses. **Save current as...** in the provider list is a save: it writes the
 profile and its key at once, and the button says `(saved)`; under the active
 name the running address, model and key move with it. Ok and Save current as...
 save the settings and the key both or neither: when one cannot be written, a box
-says why, nothing changes and the dialog keeps what you typed.
+says why, nothing changes and the dialog keeps what you typed. With a read-only
+settings file (a managed home) Ok then asks whether to use the settings until
+you quit.
 
 **Which server gets a key.** A key goes to the server it was typed for, and its
 key file remembers that address. A named provider uses only its own key file,

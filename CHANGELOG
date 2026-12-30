@@ -968,7 +968,12 @@ Bugs fixed in 1.6.x:
   both or neither.  When one cannot be written (a link at the key file, a
   read-only or full folder) a box says why, nothing changes and the dialog
   keeps what you typed.  Before, the new address could be saved without its
-  key.
+  key.  With a settings file you may not write, Ok asks whether to use the
+  settings until you quit.
+* A "Save current as..." that was refused no longer forgets the typed key, and
+  a provider the file cannot hold is refused before the file is written.
+* A key that an editor killed during a save left in a side file is removed at
+  a later start.
 * "Save current as..." under the active name, then Cancel, left the new key
   with the old address.  It now saves address, model and key together.
 * A long provider name no longer cuts off "(saved)".
