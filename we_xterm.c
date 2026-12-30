@@ -13,6 +13,7 @@
 #include "we_childsig.h"
 #include "we_cancel.h"
 #include "we_clip.h"
+#include "we_compose.h"
 #include "we_fmt.h"
 #include "we_keymap.h"
 #include "we_layout.h"
@@ -403,19 +404,48 @@ static void e_xft_draw_mark(int mark, int px, int py, int cells_px, int fg_idx)
 }
 
 /**
+ * e_xft_compose - Put as many of a cell's marks into its letter as the font
+ * has a character for.
+ * @scalars/@n: the cell's letter and marks; @base: set to the character to
+ * draw first.
+ *
+ * What the user gets: an accent where the font designer put it, not centred
+ * over the letter.  Marks are taken in the order typed and the first one that
+ * makes nothing ends the run.  A composition the font lacks may still lead to
+ * one it has.
+ * Return: the index of the first mark still to be drawn over @base.
+ */
+static int e_xft_compose(const int *scalars, int n, int *base)
+{
+ XftFont *font = e_xft_font_for(scalars[0]);
+ int i, whole = scalars[0], next = 1;
+
+ *base = scalars[0];
+ for (i = 1; i < n && (whole = wpe_compose(whole, scalars[i])); i++)
+  if (XftCharExists(WpeXInfo.display, font, whole))
+  {
+   *base = whole;
+   next = i + 1;
+  }
+ return(next);
+}
+
+/**
  * e_xft_draw_cell_text - Draw the text of one cell with the Xft renderer, on
  * the background already painted.
  * @sc: the cell; @px, @py: its top left; @cells_px: its width in pixels.
  *
  * What the user gets: as wpe_glyph_show_text on the other renderer, a letter
  * with accents leaves no ink in the cell beside it, and an accent alone is
- * drawn in its own cell.
+ * drawn in its own cell.  A letter and accents the font has as one character
+ * are drawn as that character.
  */
 static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_idx)
 {
  int scalars[WPE_CELL_SCALARS_MAX];
- int i, n = wpe_cell_scalars(sc, scalars);
- FcChar32 base = (FcChar32)scalars[0];
+ int letter, n = wpe_cell_scalars(sc, scalars);
+ int i = e_xft_compose(scalars, n, &letter);
+ FcChar32 base = (FcChar32)letter;
  XRectangle cell = { px, py, cells_px, WpeXInfo.font_height };
 
  if (n > 1)
@@ -423,7 +453,7 @@ static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_id
  XftDrawString32(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
                  e_xft_font_for(scalars[0]), px, py + WpeXInfo.xftfont->ascent,
                  &base, 1);
- for (i = 1; i < n; i++)
+ for (; i < n; i++)
   if (e_xft_mark_has_ink(scalars[i]))
    e_xft_draw_mark(scalars[i], px, py, cells_px, fg_idx);
  if (n > 1)

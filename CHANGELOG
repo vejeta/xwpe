@@ -4765,7 +4765,8 @@ Changes
 1.7.0 (AI assistant -- experimental, opt-in)
 
 * With subpixel smoothing (common on LCD screens) a wide symbol made smaller to
-  fit its cell no longer leaves a faint pixel in the cell beside it.
+  fit its cell no longer leaves a faint pixel in the cell beside it.  Built
+  without Cairo, a letter and its accent are drawn as the font's own letter.
 
 * In a project on a slow folder, a task, a question or a hosted session no
   longer starts with a long silence: "reading the project" shows with its
