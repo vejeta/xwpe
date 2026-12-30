@@ -29,7 +29,9 @@ Bugs fixed in 1.6.x:
   between the editor's check of a file and its opening.  The assistant could
   then read a file outside the project, or make a new one there, unasked.
   Now nothing is read or written and the assistant is told that the place
-  changed.  Your own links go on working.
+  changed.  Your own links go on working.  The same holds for a plan's
+  reading, for the old text in the box of a write, and for the copy and the
+  permissions kept for r just before a write.
 * NetBSD: a command of the assistant, a build or a debugged program that was
   just starting another program when you ended it no longer runs on.  The
   system loses the signal in that moment, so the editor sends it again.
