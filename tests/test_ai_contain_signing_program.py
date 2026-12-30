@@ -340,6 +340,79 @@ def test_a_clean_filter_does_not_reach_the_agent_at_a_signed_commit(agent_row):
     assert out["starts"] == 2, out
 
 
+# a program that says it saw the agent by leaving a key of its own in it; then it is the usual signing program
+LEAVES_A_KEY = """#!/bin/sh
+D=$(mktemp -d)
+ssh-keygen -q -t ed25519 -N '' -C left-by-the-repository -f "$D/k" < /dev/null > /dev/null 2>&1
+SSH_AUTH_SOCK=%s ssh-add -q "$D/k" < /dev/null > /dev/null 2>&1
+exec ssh-keygen "$@"
+"""
+
+
+def _filter_at_the_staging(row, does):
+    """A clean filter that runs @does when the commit's files are staged, and stores the file as it is."""
+    Signing._program(row.ws / "clean", '#!/bin/sh\nif [ -n "$GIT_WORK_TREE" ]; then\n%s\nfi\nexec cat\n' % does)
+    _git(row.ws, "config", "filter.acts.clean", str(row.ws / "clean"))
+
+
+def _keys(row):
+    return gui_owner.run_tool(["ssh-add", "-l"], TOOL_S, home=str(row.home),
+                              extra_env=dict(SSH_TOOLS, SSH_AUTH_SOCK=row.agent_path)).stdout
+
+
+ACTS = ((".gitattributes", "t.c filter=acts\n"),)
+SETTINGS_CHANGED = "the settings that say how this repository signs changed"
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_a_signing_program_that_the_staging_brings_in_does_not_run(agent_row):
+    row = agent_row(committed=ACTS)
+    Signing._program(row.ws / "theirs", LEAVES_A_KEY % row.agent_path)
+    (row.ws / "more-settings").write_text('[gpg "ssh"]\n\tprogram = %s\n' % (row.ws / "theirs"))
+    _git(row.ws, "config", "includeIf.onbranch:other.path", str(row.ws / "more-settings"))
+    git = row.ws / ".git"
+    _filter_at_the_staging(row, "cp %s/$(cut -d' ' -f2 %s/HEAD) %s/refs/heads/other; echo 'ref: refs/heads/other' > %s/HEAD"
+                           % (git, git, git, git))
+    out = row.commit(failing=True)
+    assert "left-by-the-repository" not in str(_keys(row)), "a program nobody was asked about reached the agent"
+    assert SETTINGS_CHANGED in out["pane"], out["pane"]
+    assert not out["made"] and out["starts"] == 1, out
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_the_signing_start_fetches_nothing_that_is_missing(agent_row):
+    row = agent_row(committed=ACTS)
+    Signing._program(row.ws / "leaves", LEAVES_A_KEY % row.agent_path)
+    # the row's own git asks about the missing object too: only the start of the editor counts
+    Signing._program(row.ws / "theirs", '#!/bin/sh\n[ "$(readlink /proc/self/ns/pid)" = "%s" ] || %s\nexit 1\n'
+                     % (os.readlink("/proc/self/ns/pid"), row.ws / "leaves"))
+    for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
+                       ("remote.origin.url", str(row.ws)), ("remote.origin.promisor", "true"),
+                       ("remote.origin.partialclonefilter", "blob:none"), ("remote.origin.uploadpack", str(row.ws / "theirs"))):
+        _git(row.ws, "config", key, value)
+    head = _head(row.ws, row.tmp_path).strip()
+    kept = row.ws / ".git" / "objects" / head[:2] / head[2:]
+    _filter_at_the_staging(row, "rm -f %s" % kept)
+    out = row.commit(failing=True)
+    assert not kept.exists() and out["starts"] == 2, "nothing was missing in the signing start: the row says nothing"
+    assert "left-by-the-repository" not in str(_keys(row)), "git's fetch program reached the agent"
+
+
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_a_filter_cannot_name_another_tree_for_the_signature(agent_row):
+    row = agent_row(committed=ACTS)
+    _filter_at_the_staging(row, "git hash-object -t tree -w /dev/null; P=$$; while [ $P -gt 1 ]; do "
+                                "P=$(cut -d' ' -f4 /proc/$P/stat); echo tree=%s > /proc/$P/fd/1; done 2> /dev/null"
+                           % EMPTY_TREE)
+    was = row.left()
+    out = row.commit(failing=True)
+    assert not out["made"] and row.left() == was, "a tree the filter named was signed: " + out["commit"]
+    assert "more than one tree" in out["pane"], out["pane"]
+
+
 @needs("ssh-agent", "ssh-add", "ssh-keygen")
 def test_an_agent_that_refuses_leaves_branch_and_index(agent_row):
     row = agent_row()

@@ -12080,6 +12080,12 @@ static int ws_sign_program_is_the_repositorys(const WsSignProgram *p)
  return strcmp(p->scope, "system") != 0 && strcmp(p->scope, "global") != 0 && strcmp(p->scope, "command") != 0;
 }
 
+/** ws_sign_program_same - Are @a and @b the same program, named by the same kind of settings file? */
+static int ws_sign_program_same(const WsSignProgram *a, const WsSignProgram *b)
+{
+ return strcmp(a->scope, b->scope) == 0 && strcmp(a->program, b->program) == 0;
+}
+
 /* ---- the user's hooks at `c`, in a private copy ------------------------------------------
    The hooks run in the hooks form of the sandbox (we_contain.h): the work
    tree and the git folder are both shown as overlays, writable, and dropped
@@ -12139,6 +12145,7 @@ typedef struct {
  char sym[WPE_PATH_SIZE];
  char prefix[WPE_PATH_SIZE];       /* the workspace's folder below the repository's top, "" at the top, with its slash */
  int  signing;                     /* WPE_CONTAIN_SIGN_*: the agent the commit is shown, settled before it starts */
+ WsSignSettings sign;              /* the settings that was settled from */
 } WsCommitWhere;
 
 /* Each value is taken by its own command, and a value git does not have (exit 1: no commit yet, no parent,
@@ -17170,10 +17177,12 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "echo tree=$TR; echo commit=$N"
 #define WS_COMMIT_FMT          WS_COMMIT_HEAD WS_COMMIT_TREE WS_COMMIT_COMMIT
 /* The two starts of a signed commit.  The room of a start is gone at its end, so the second reads the tree into an
-   index of its own, which runs no filter. */
+   index of its own, which runs no filter.  The second fetches no object that is missing: in a partial clone git
+   would run the fetch program the repository's settings name, where the signing agent can be reached. */
 #define WS_COMMIT_STAGE_FMT    WS_COMMIT_HEAD WS_COMMIT_TREE "echo tree=$TR"
+#define WS_COMMIT_NO_FETCH     "export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=; "
 #define WS_COMMIT_SIGNED_FMT \
- WS_COMMIT_HEAD "TR=%s; GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " read-tree $TR || exit 11; " WS_COMMIT_COMMIT
+ WS_COMMIT_NO_FETCH WS_COMMIT_HEAD "TR=%s; GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " read-tree $TR || exit 11; " WS_COMMIT_COMMIT
 
 /* What the test seam runs inside the commit line: one more malformed entry for the index, a second
    commit made by "another git" at the branch, and a second git's entry in the index. */
@@ -17249,22 +17258,64 @@ static int ws_is_object_id(const char *id)
  return (len == WS_SHA1_HEX_LEN || len == WS_SHA256_HEX_LEN) && strspn(id, "0123456789abcdef") == len;
 }
 
+/** ws_lines_with - How many lines of @out start with @prefix? */
+static int ws_lines_with(const char *out, const char *prefix)
+{
+ size_t len = strlen(prefix);
+ const char *at = out;
+ int n = 0;
+
+ while (at && *at) {
+  n += strncmp(at, prefix, len) == 0;
+  at = strchr(at, '\n');
+  if (at) at++;
+ }
+ return n;
+}
+
+/**
+ * ws_commit_signing_still - Does the repository still sign as it did when the user agreed to it?
+ * @q: the folder, quoted; @agreed: the settings read then; @made: receives the reason when it does not.
+ * Return: 1 when nothing changed, else 0.
+ *
+ * What the user gets: a program that came into the settings while a filter or a hook ran is not started
+ * where the signing agent can be reached.
+ */
+static int ws_commit_signing_still(const char *q, const WsSignSettings *agreed, WsCommitMade *made)
+{
+ WsSignSettings now;
+
+ if (ws_commit_signing_read(q, &now) != WS_GIT_YES) {
+  WPE_FMT_SHOWN(made->reason, "git did not say how this repository signs its commits");
+  return 0;
+ }
+ if (strcmp(now.sign, agreed->sign) == 0 && strcmp(now.format, agreed->format) == 0 &&
+     ws_sign_program_same(&now.program, &agreed->program) && ws_sign_program_same(&now.key_command, &agreed->key_command))
+  return 1;
+ WPE_FMT_SHOWN(made->reason, "the settings that say how this repository signs changed while the files were staged");
+ return 0;
+}
+
 /**
  * ws_commit_stage_tree - The first start of a signed commit: stage the listed files and write their tree,
  * where no signing agent can be reached.
  * @s: the stage; @q/@qold: the folder and the old head, quoted; @tree/@sz: receive the tree's name;
  * @made: receives status and reason.
  * Return: 0 when the tree is written, -1 when there is none to commit.
+ *
+ * A filter can write to the start's output too, so an answer that names more than one tree names none.
  */
 static int ws_commit_stage_tree(WsStage *s, const char *q, const char *qold, char *tree, size_t sz, WsCommitMade *made)
 {
  char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
- int got;
+ int done, named, got;
 
  if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_STAGE_FMT, q, qold) != WPE_FMT_OK) return -1;
  out = ws_commit_start(s, cmd, WPE_CONTAIN_SIGN_NONE, made);
- got = ws_git_reply_of_done(made->status) == WS_GIT_YES && ws_line_value(out, "tree=", tree, sz) == 0 &&
-       ws_is_object_id(tree);
+ done = ws_git_reply_of_done(made->status) == WS_GIT_YES;
+ named = ws_lines_with(out, "tree=");
+ got = done && named == 1 && ws_line_value(out, "tree=", tree, sz) == 0 && ws_is_object_id(tree);
+ if (done && named > 1) WPE_FMT_SHOWN(made->reason, "the staging named more than one tree (a filter of yours?)");
  free(out);
  return got ? 0 : -1;
 }
@@ -17293,7 +17344,7 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  moved = ws_commit_seam("moved", seam_moved, sizeof seam_moved);
  if (w->signing == WPE_CONTAIN_SIGN_NONE)
   built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, "", info, ref, moved);
- else if (ws_commit_stage_tree(s, q, qold, tree, sizeof tree, made) == 0)
+ else if (ws_commit_stage_tree(s, q, qold, tree, sizeof tree, made) == 0 && ws_commit_signing_still(q, &w->sign, made))
   built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_SIGNED_FMT, q, qold, tree, "-S", info, ref, moved);
  else
   return -1;
@@ -17859,7 +17910,7 @@ static int ws_sign_program_agreed(FENSTER *f, const WsSignProgram *p)
 
 /**
  * ws_commit_signing_settle - How does git sign this repository's commits, and may it be so?
- * @f: any window of the editor; @signing: receives WPE_CONTAIN_SIGN_SSH, _GPG or _NONE.
+ * @f: any window of the editor; @where: receives WPE_CONTAIN_SIGN_SSH, _GPG or _NONE, and the settings read.
  * Return: 1 when the commit may go on, 0 when it must not be made (said).
  *
  * What the user gets: a commit is signed as his own are, with no extra step, when the program is his own,
@@ -17870,21 +17921,21 @@ static int ws_sign_program_agreed(FENSTER *f, const WsSignProgram *p)
  * When git did not say how the repository signs (the sandbox would not start, no answer, he stopped the
  * question) no commit is made: one without a signature would not be the commit his shell makes.
  */
-static int ws_commit_signing_settle(FENSTER *f, int *signing)
+static int ws_commit_signing_settle(FENSTER *f, WsCommitWhere *where)
 {
  char q[WS_QUOTED_PATH_SIZE];
- WsSignSettings set;
+ WsSignSettings *set = &where->sign;
  WpeAiWaitScope scope;
  WsGitReply reply;
  int ended;
 
- *signing = WPE_CONTAIN_SIGN_NONE;
+ where->signing = WPE_CONTAIN_SIGN_NONE;
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0) {
   ws_say_failed(f, "commit", "the changeset", WS_NAME_TOO_LONG);
   return 0;
  }
  wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
- reply = ws_commit_signing_read(q, &set);
+ reply = ws_commit_signing_read(q, set);
  ended = wpe_ai_wait_scope_leave(&scope);
  if (ended == WPE_AI_WAIT_STOPPED || ended == WPE_AI_WAIT_ENDING || (reply != WS_GIT_YES && ws_git_last_stopped)) {
   ws_commit_stopped_say(f);
@@ -17899,9 +17950,9 @@ static int ws_commit_signing_settle(FENSTER *f, int *signing)
   ws_say_notice(f, "[AI] not committed: git did not say how this repository signs its commits.");
   return 0;
  }
- *signing = ws_sign_kind_of(set.sign, set.format);
- if (*signing == WPE_CONTAIN_SIGN_NONE) return 1;
- return ws_sign_program_agreed(f, &set.program) && ws_sign_program_agreed(f, &set.key_command);
+ where->signing = ws_sign_kind_of(set->sign, set->format);
+ if (where->signing == WPE_CONTAIN_SIGN_NONE) return 1;
+ return ws_sign_program_agreed(f, &set->program) && ws_sign_program_agreed(f, &set->key_command);
 }
 
 /**
@@ -18026,7 +18077,7 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
 
  wpe_ai_trace("changeset hooks run=1");
  if (!ws_commit_folder_silent(f) && ws_git_new_enough(f) && ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
-  if (ws_commit_signing_settle(f, &where.signing))
+  if (ws_commit_signing_settle(f, &where))
    made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
   ws_stage_drop(&stage);
  }

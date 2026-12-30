@@ -62,7 +62,8 @@ Bugs fixed in 1.6.x:
   keys.  Esc makes no commit.  Your own signing program is not asked about.
 * A signed commit made with `c` no longer lets your clean filters reach your
   ssh or gpg agent: they stage the files first, and only then is the commit
-  made and signed.
+  made and signed.  When the settings that say how the repository signs
+  changed meanwhile, no commit is made and the pane says why.
 * `c` no longer makes an unsigned commit when git did not say how the
   repository signs.  It makes none and says so.
 * A program the assistant left running could put a link in place of a folder
