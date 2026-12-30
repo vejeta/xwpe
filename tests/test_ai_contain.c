@@ -2971,6 +2971,32 @@ static void test_the_last_stage_is_told_what_the_commands_errors_become(void)
 
 static int helper_reports(const char *what);
 
+/** children_skip_the_leak_look - A sanitizer build of a child started from here
+ * on does not look for leaks: that look needs ptrace, the sandbox denies it,
+ * and its complaint lands on the command's error stream.  Every other check of
+ * the sanitizer stays.  Return: what to give children_look_for_leaks_again. */
+static char *children_skip_the_leak_look(void)
+{
+	const char *had = getenv("ASAN_OPTIONS");
+	char *kept = had ? strdup(had) : NULL;
+	char with[512];
+
+	snprintf(with, sizeof with, "%s:detect_leaks=0", had ? had : "");
+	setenv("ASAN_OPTIONS", with, 1);
+	setenv(WPE_CONTAIN_ENV_KEEP, "ASAN_OPTIONS", 1);
+	return kept;
+}
+
+static void children_look_for_leaks_again(char *had)
+{
+	unsetenv(WPE_CONTAIN_ENV_KEEP);
+	if (had)
+		setenv("ASAN_OPTIONS", had, 1);
+	else
+		unsetenv("ASAN_OPTIONS");
+	free(had);
+}
+
 /** errors_through - A start of OWN_ERRORS_SCRIPT by @p that asks for the
  * command's error stream: each stream holds the command's words alone, and
  * the sandbox's (@sandbox_words: the seam asked for them) are in the trace. */
@@ -2980,6 +3006,7 @@ static void errors_through(const WpeContainProfile *p, const char *force,
 	WpeChildSpec spec;
 	char *argv[4];
 	char out[256], err[512], row[160];
+	char *options;
 	size_t len = 0;
 	ssize_t n;
 	Run r;
@@ -2995,7 +3022,9 @@ static void errors_through(const WpeContainProfile *p, const char *force,
 	spec.stderr_to_stdout = 0;
 	spec.command_stderr_pipe = 1;
 	snprintf(row, sizeof row, "%s: the command's errors: started", what);
+	options = children_skip_the_leak_look();
 	chk(row, wpe_contain_start(p, &spec, &r.c, on_ended, &r), 0);
+	children_look_for_leaks_again(options);
 	if (!r.c.pid && !r.calls)
 		return;
 	wait_for_end(&r, "the end of the child with an error stream of its own");
