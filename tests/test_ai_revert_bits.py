@@ -644,8 +644,8 @@ def _store(tmp_path, names):
 def test_files_linked_in_from_a_store_go_and_a_moved_one_stays(tmp_path, git):
     """A package tool links thousands of older files into the project: the store still has them, so r clears them
     away.  The one that was moved has no other name.  The way back brings the names, and the next r takes them again.
-    Where the system does not tell when a file was made, all of them read as new ones, and r takes them.  There the
-    second name of p3 is another file to r once the first is gone, for its change time moved: it may stay, and is named."""
+    Where the system does not tell when a file was made, all of them read as new ones, and r takes them, both names of
+    p3 too: that its change time moved when the first went is r's own doing."""
     told = proves_age(tmp_path)
     names = ["p1", "p2", "p3"]
     ws = _with_folder(tmp_path, git, "mkdir -p m/q; ln ../out/p1 m/; ln ../out/p2 m/q/; ln ../out/p3 .; ln ../out/p3 m/again; mv ../out/his d/")
@@ -658,7 +658,7 @@ def test_files_linked_in_from_a_store_go_and_a_moved_one_stays(tmp_path, git):
         if not told:
             screen = _r_and_its_last_line(ws, 1)
             assert not (ws.dir / "m" / "p1").exists() and not (ws.dir / "m" / "q").exists(), screen
-            assert not (ws.dir / "p3").exists() or ("p3: " in screen and ALL not in screen), screen
+            assert not (ws.dir / "p3").exists() and not (ws.dir / "m").exists(), screen
             assert [(out / n).read_text() for n in names] == [HIS_NOTES + n for n in names]
             return
         for count in (1, 3):

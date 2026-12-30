@@ -5112,7 +5112,7 @@ static void test_the_assistants_write_refuses_a_file_that_is_not_regular(void)
  master = posix_openpt(O_RDWR | O_NOCTTY);
  if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 || (slave_name = ptsname(master)) == NULL)
  {
-  printf("SKIP: the assistant's write refuses a non-regular file: no pty here\n");
+  (void)test_premise(0, "the assistant's write refuses a non-regular file", "no pty here");
   if (master >= 0)
    close(master);
   return;

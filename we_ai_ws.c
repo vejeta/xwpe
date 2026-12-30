@@ -9416,6 +9416,10 @@ static int ws_take_away_snapshot(FENSTER *f, const char *path)
  rc = ws_take_judged(f, path, dirfd, leaf, &judged, wpe_ckrec_is_linked_in(ck_rec, path) ||
                      (now.what == WS_ID_FILE && ws_ident_look_same(&now, &judged) && wpe_ckrec_is_wrote(ck_rec, path, now.sha)));
  close(dirfd);
+ if (rc == 0) {
+  wpe_ckrec_name_taken(ck_rec, &judged, ws_heap_took);
+  if (wpe_seen_nlink(&judged) > 1) wpe_ai_mock_hold("name-taken");
+ }
  return rc;
 }
 

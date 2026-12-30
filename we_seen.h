@@ -207,6 +207,10 @@ WpeSeenIs wpe_seen_judge_proved(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_contradicted(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_after_own_change(const WpeSeen *before, const WpeSeen *after);
 WpeSeenIs wpe_seen_name_judge(const WpeSeenName *then, const WpeSeenName *now);
+/* 1 when an object of which the editor just took one name differs, at another name, in nothing but that: @seen is
+   what was remembered for the other name, @before the look right before the removal, @after the look at the other
+   name now, @held 1 when the removal was a move, which leaves as many names. */
+int  wpe_seen_only_lost_a_name(const WpeSeen *seen, const WpeSeen *before, const WpeSeen *after, int held);
 
 int  wpe_seen_same_now(const struct stat *a, const struct stat *b);
 int  wpe_seen_names_same_now(const char *a, const char *b);

@@ -1247,6 +1247,22 @@ WpeSeenIs wpe_seen_judge_after_own_change(const WpeSeen *before, const WpeSeen *
 }
 
 /**
+ * wpe_seen_only_lost_a_name - Did an object change in nothing but the name that was just taken from it?
+ *
+ * What the user gets: r takes every name a run gave one file, also where only the change time tells files apart and
+ * taking the first name moved it.  The count of names had to be the remembered one and has to have dropped by the one
+ * taken; bits, owner, size and text time have to be as they were.
+ */
+int wpe_seen_only_lost_a_name(const WpeSeen *seen, const WpeSeen *before, const WpeSeen *after, int held)
+{
+ if (seen->seen_nlink != before->seen_nlink || before->seen_mode != after->seen_mode)
+  return(0);
+ if (wpe_seen_judge_after_own_change(before, after) != WPE_SEEN_SAME)
+  return(0);
+ return(after->seen_nlink + 1 == before->seen_nlink || (held && after->seen_nlink == before->seen_nlink));
+}
+
+/**
  * wpe_seen_name_judge - Is the name now the link or file that was seen there?
  *
  * ONLY WORDS A SENTENCE.  The same target text at the same name can lead

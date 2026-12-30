@@ -116,6 +116,7 @@ static void skip(const char *why)
 static int shim_statx_mode = SHIM_PASS;
 static int shim_readlink_short;
 static int shim_fstat_lie_fd = SHIM_NO_FD;
+static int shim_fstat_lied;             /* a row of a failing fstat proves nothing when this one was not asked */
 
 /** The errno a failing statx mode plays, or 0 when the mode is not a failure. */
 static int shim_errno_of(int mode)
@@ -196,6 +197,7 @@ int fstat(int fd, struct stat *st)
 
  if (rc == 0 && fd == shim_fstat_lie_fd)
  {
+  shim_fstat_lied++;
   errno = ESTALE;
   return(-1);
  }
@@ -1388,6 +1390,7 @@ static void test_a_held_folder_that_does_not_answer(const char *base)
  shim_fstat_lie_fd = h.fd;
  chk_int("an fstat that fails, with the real numbers, is not the folder", wpe_seen_held_is(&h, dir), 0);
  shim_fstat_lie_fd = SHIM_NO_FD;
+ chk_int("the look went through the fstat that fails", shim_fstat_lied, 1);
  chk_int("it answers again", wpe_seen_held_is(&h, dir), 1);
  chk_int("hold the folder again", wpe_seen_hold_dir(dir, &closed), 0);
  close(closed.fd);
