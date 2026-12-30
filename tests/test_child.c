@@ -4563,6 +4563,25 @@ static void run_named_row(const char *name, void (*row)(void))
 }
 #define run_row(row) run_named_row(#row, row)
 
+/* The keeper is a helper program that only a build with the assistant has, as
+   only an assistant command is given one. */
+#ifdef WPE_AI
+#define BUILD_HAS_A_KEEPER 1
+#else
+#define BUILD_HAS_A_KEEPER 0
+#endif
+
+/** run_keeper_named_row - Run a row that needs a kept group, or say by name
+ * that this build has nothing that keeps one. */
+static void run_keeper_named_row(const char *name, void (*row)(void))
+{
+	if (BUILD_HAS_A_KEEPER)
+		run_named_row(name, row);
+	else
+		printf("SKIP: %s: no keeper in a build without the assistant\n", name);
+}
+#define run_keeper_row(row) run_keeper_named_row(#row, row)
+
 /* A program named by a fifo is never opened to look for its interpreter: a
    plain open of a fifo with no writer waits for ever, and the editor looks at
    every program it says a sentence for.  The watchdog ends a row that waits. */
@@ -4617,8 +4636,9 @@ int main(int argc, char **argv)
 		return same_number_main();
 #endif
 	self_path = realpath(argv[0], resolved) ? strdup(resolved) : argv[0];
-	chk_true("the keeper's helper is built beside the test",
-	         realpath(KEEPER_HELPER, keeper_path) != NULL);
+	if (BUILD_HAS_A_KEEPER)
+		chk_true("the keeper's helper is built beside the test",
+		         realpath(KEEPER_HELPER, keeper_path) != NULL);
 	bound_the_descriptor_table();
 	WpeChildWakeOpen();
 	wpe_child_say_set(on_say);
@@ -4627,7 +4647,7 @@ int main(int argc, char **argv)
 	   handler exists), and every row after it relies on that one. */
 	run_row(test_a_reaper_for_the_loop_wakes_it_when_a_child_ends);
 	/* Early: no other row's timers or children wake the loop for it yet. */
-	run_row(test_the_editors_end_goes_when_a_left_job_has_ended);
+	run_keeper_row(test_the_editors_end_goes_when_a_left_job_has_ended);
 	run_row(test_an_end_with_no_room_for_its_timer_kills_at_once);
 
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
@@ -4705,21 +4725,21 @@ int main(int argc, char **argv)
 	run_row(test_a_start_made_inside_a_start_takes_a_slot_of_its_own);
 	run_row(test_a_child_the_owner_no_longer_follows_is_not_signalled);
 	run_row(test_a_number_given_to_another_program_is_never_signalled);
-	run_row(test_a_stopped_group_never_holds_the_editor);
-	run_row(test_an_end_asked_reaches_a_stopped_group);
+	run_keeper_row(test_a_stopped_group_never_holds_the_editor);
+	run_keeper_row(test_an_end_asked_reaches_a_stopped_group);
 	run_row(test_a_record_dropped_lets_its_keeper_go_and_ends_nothing);
-	run_row(test_a_silent_keeper_keeps_what_left_the_group);
-	run_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
+	run_keeper_row(test_a_silent_keeper_keeps_what_left_the_group);
+	run_keeper_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
 	run_row(test_a_later_child_with_a_commands_number_does_not_end_its_job);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
-	run_row(test_a_lost_keeper_signals_nothing);
-	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);
+	run_keeper_row(test_a_lost_keeper_signals_nothing);
+	run_keeper_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);
 	run_row(test_a_command_of_the_users_has_no_keeper);
 	run_row(test_the_keeper_is_no_child_of_the_command_and_holds_no_output);
 	run_row(test_the_keeper_holds_nothing_of_the_editors);
 	run_row(test_a_command_that_stops_its_group_can_be_ended);
 	run_row(test_the_keepers_socket_is_in_no_other_program);
-	run_row(test_a_commit_and_its_hook_end_with_a_killed_editor);
+	run_keeper_row(test_a_commit_and_its_hook_end_with_a_killed_editor);
 	run_row(test_a_child_that_has_no_group_of_its_own_gets_no_keeper);
 
 	if (fails) {
