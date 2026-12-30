@@ -2127,9 +2127,13 @@ record of what it saw (a @file{j-@var{pid}-@var{n}} file in the @file{ai-watch}
 folder of its state folder, written whole and then renamed into place, tied to
 the editor's process, its start time and the boot).  The next editor to start
 reads it when the assistant is first opened or its first command runs, does the
-check the dead one never did, and says so in the pane.  Because you may have
-made files after the editor ended, the pane adds that you can release what it
-set aside in the review.  A record that is cut short, larger than 64 MiB, not
+check the dead one never did, and says so in the pane.  A @file{.git} you made
+yourself more than about four seconds after the editor was killed stays where it
+is, when the command ran under bubblewrap, the file system says when the folder
+was made, and nothing in it names a program (a hook, a setting that runs one).
+Because you may have
+made other files after the editor ended, the pane adds that you can move back or
+release what it set aside.  A record that is cut short, larger than 64 MiB, not
 yours, or that does not parse is never acted on: the pane says that workspace
 was not checked and nothing was moved, and you should look at its @file{.git},
 hooks and config yourself.  Tying the record to the editor's start time

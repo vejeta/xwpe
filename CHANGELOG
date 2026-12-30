@@ -34,6 +34,12 @@ Bugs fixed in 1.6.x:
   assistant's links back too, not only its files, and r after that makes
   yours again.  A link you led elsewhere in between is named and left.
   Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
+* Assistant: when the editor was killed while a command worked and you then
+  began a repository of your own there (git init), the next start left you
+  without it: it was set aside, and with git the review was offered at every
+  start and never opened.  Your .git now stays and the review opens.  One with
+  hooks in it is still set aside, and the pane says how to put it back.
+  Rows: tests/test_ai_open_run_dated.py.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project
