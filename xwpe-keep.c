@@ -80,11 +80,17 @@ static int keep_alone(pid_t group)
 /**
  * keep_signal - Send @sig to every member of the keeper's group, itself
  * included, and to nobody else: only while the keeper is in that group.
+ *
+ * Where a SIGKILL has to be sent more than once the keeper steps out first, or
+ * the first one would end it and leave a member that lost it running.
  */
 static void keep_signal(pid_t group, int sig)
 {
- if (getpgrp() == group)
-  kill(0, sig);
+ if (getpgrp() != group)
+  return;
+ if (WPE_PLATFORM_KILL_TRIES > 1 && sig == SIGKILL && setpgid(0, 0) == 0)
+  (void)wpe_procid_kill(-group, sig);
+ kill(0, sig);
 }
 
 #if WPE_PLATFORM_PINNED_SIGNAL

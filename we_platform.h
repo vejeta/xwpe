@@ -299,6 +299,7 @@ typedef struct {
  long long start_s, start_us;    /* the start as the system gives it */
  long long boot_s, boot_us;      /* the boot time read with it, where the start needs it */
  int       boot_moved;           /* the boot time differed before and after the row */
+ int       in_exec;              /* the process is replacing its program: its start is not told now */
 } WpePlatformProcRow;
 
 #if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
@@ -404,7 +405,8 @@ static inline int wpe_platform_stat_ended(int stat)
  *
  * p_stat is the state of the process's LWP and a dying process still reads asleep there;
  * p_realstat is the process's own.  A zombie keeps no start (p_ustart_sec is 0), which the
- * owner reads as unknown.
+ * owner reads as unknown.  A process in the middle of an exec is held by the kernel, which then
+ * gives the row without the start too, though the process runs: in_exec says so.
  */
 static inline void wpe_platform_proc_fill(const struct kinfo_proc2 *kp, size_t len, WpePlatformProcRow *row)
 {
@@ -413,6 +415,7 @@ static inline void wpe_platform_proc_fill(const struct kinfo_proc2 *kp, size_t l
  row->want_len = sizeof *kp;
  row->pid = kp->p_pid;
  row->ended = wpe_platform_stat_ended(kp->p_realstat);
+ row->in_exec = !row->ended && kp->p_ustart_sec == 0;
  row->start_s = kp->p_ustart_sec;
  row->start_us = kp->p_ustart_usec;
 }
@@ -895,6 +898,19 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 0
 #else
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 1
+#endif
+
+/**
+ * WPE_PLATFORM_KILL_TRIES - How many times is SIGKILL sent, a pause apart, before it can be taken as sent?
+ *
+ * NetBSD (10.1) loses it when it comes while the process replaces its program: kill() answers 0, nothing is left
+ * pending and the new program runs on (11 of 120 with a process that does nothing but exec, none of 120 without;
+ * FreeBSD 16 and OpenBSD 8.0 lost none of 200).  A second one a moment later ends it.
+ */
+#if defined(__NetBSD__)
+# define WPE_PLATFORM_KILL_TRIES 5
+#else
+# define WPE_PLATFORM_KILL_TRIES 1
 #endif
 
 /**

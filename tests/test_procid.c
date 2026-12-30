@@ -392,6 +392,38 @@ static void test_a_boot_time_that_keeps_moving_gives_no_start(void)
 	chk("on the first row's start", (long)p.start.value, (long)(PLANT_UP_VALUE + PROCID_USEC_PER_S));
 }
 
+static int planted_execs;
+
+/** reader_in_exec - A reader whose process replaces its program under the first @planted_execs attempts. */
+static void reader_in_exec(long pid, WpePlatformProcRow *row)
+{
+	planted_calls++;
+	plant(row, pid, PLANT_BOOT_S + PLANT_UP_S, PLANT_UP_US + PLANT_BOOT_US, PLANT_BOOT_S, PLANT_BOOT_US);
+	row->in_exec = planted_calls <= planted_execs;
+	if (row->in_exec)
+		row->start_s = row->start_us = 0;
+}
+
+/** test_a_process_in_the_middle_of_an_exec_is_read_again - The system does not tell the start of a
+ * process that is replacing its program (NetBSD): it is asked again, not taken for unknown. */
+static void test_a_process_in_the_middle_of_an_exec_is_read_again(void)
+{
+	WpePlatformProcRow row;
+	WpeProcid p;
+
+	planted_execs = 2;
+	planted_calls = 0;
+	chk("the row settles", procid_read_settled(reader_in_exec, PLANT_PID, &row), 1);
+	procid_from_row(WPE_PLATFORM_PROC_KINFO2_WALL, PLANT_PID, &row, &p);
+	chk("the process runs", p.state, WPE_PROCID_RUNNING);
+	chk_true("its start is known", p.start.value != 0);
+	chk("it was read until the exec was over", planted_calls, planted_execs + 1);
+	planted_execs = PROCID_EXEC_TRIES * PROCID_BOOT_TRIES;
+	planted_calls = 0;
+	(void)procid_read_settled(reader_in_exec, PLANT_PID, &row);
+	chk("an exec that does not end is not waited for without end", planted_calls, PROCID_EXEC_TRIES);
+}
+
 /** boot_word_is_this_systems - Is @boot what procid_expect.h says this system gives: a real id, or the word of no id? */
 static int boot_word_is_this_systems(const char *boot)
 {
@@ -965,6 +997,7 @@ int main(void)
 	test_a_start_kept_as_uptime_does_not_move_with_the_clock();
 	test_a_read_the_system_refuses_is_unknown();
 	test_a_boot_time_that_keeps_moving_gives_no_start();
+	test_a_process_in_the_middle_of_an_exec_is_read_again();
 	test_a_boot_id_that_cannot_be_read_now_is_not_a_missing_one();
 	test_a_start_of_another_shape_is_never_compared();
 	test_a_start_is_written_and_read_as_its_word();

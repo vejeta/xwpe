@@ -735,14 +735,14 @@ static void kill_known(pid_t pid)
 {
 	chk_true("a pid was read to be killed", pid > 0);
 	if (pid > 0)
-		kill(pid, SIGKILL);
+		wpe_procid_kill(pid, SIGKILL);   /* the member may be on its way to its last program */
 }
 
 static void kill_group_known(pid_t id)
 {
 	chk_true("a group was read to be killed", id > 1);
 	if (id > 1)
-		kill(-id, SIGKILL);
+		wpe_procid_kill(-id, SIGKILL);
 }
 
 static void on_nothing(int fd, void *data)
@@ -3924,6 +3924,52 @@ static void test_an_end_with_no_room_for_its_timer_kills_at_once(void)
 	trace_end();
 }
 
+#define EXEC_CHAIN_ARG     "--exec-chain"
+#define EXEC_CHAIN_LENGTH  400     /* programs one after the other: busy with it all through a round */
+#define EXEC_CHAIN_ROUNDS  30
+#define EXEC_CHAIN_STEP_MS 1
+
+/** exec_chain_main - Replace this program by itself @left times, then wait for a signal. */
+static int exec_chain_main(const char *self, const char *left)
+{
+	char next[16];
+	int n = atoi(left);
+
+	if (n <= 0)
+		for (;;)
+			pause();
+	snprintf(next, sizeof next, "%d", n - 1);
+	execl(self, self, EXEC_CHAIN_ARG, next, (char *)NULL);
+	return 1;
+}
+
+/* A program ended in the very moment it starts another in its place does not
+ * run on: NetBSD loses a SIGKILL that comes then. */
+static void test_a_program_that_is_replacing_itself_is_ended_all_the_same(void)
+{
+	static Run r;
+	char command[PATH_MAX + 64];
+	int i, left = 0;
+
+	snprintf(command, sizeof command, "exec '%s' %s %d", self_path, EXEC_CHAIN_ARG, EXEC_CHAIN_LENGTH);
+	for (i = 0; i < EXEC_CHAIN_ROUNDS; i++) {
+		pid_t pid;
+
+		chk("start", start_sh(&r, command), 0);
+		pid = r.c.pid;
+		loop_for(LOOP_SLICE_MS + i * EXEC_CHAIN_STEP_MS);
+		wpe_child_end(&r.c, WPE_CHILD_NO_SIGNAL);
+		wpe_child_end(&r.c, WPE_CHILD_NO_SIGNAL);   /* a second end kills now */
+		loop_until_ended(&r, 1, SLACK_MS);
+		if (!child_pid_ended(pid)) {
+			left++;
+			kill_known(pid);
+		}
+		close_ends(&r);
+	}
+	chk("programs that ran on after their end", left, 0);
+}
+
 /* Signals that come closer together than one read of a keeper waits, for two
  * seconds and no longer. */
 #define SIGNAL_EVERY_US    20000
@@ -4631,6 +4677,8 @@ int main(int argc, char **argv)
 		return tty_probe_main();
 	if (argc > 1 && strcmp(argv[1], WAIT_ALL_PROBE_ARG) == 0)
 		return wait_all_probe_main();
+	if (argc > 2 && strcmp(argv[1], EXEC_CHAIN_ARG) == 0)
+		return exec_chain_main(argv[0], argv[2]);
 #ifdef __linux__
 	if (argc > 1 && strcmp(argv[1], SAME_NUMBER_ARG) == 0)
 		return same_number_main();
@@ -4650,6 +4698,7 @@ int main(int argc, char **argv)
 	run_keeper_row(test_the_editors_end_goes_when_a_left_job_has_ended);
 	run_row(test_an_end_with_no_room_for_its_timer_kills_at_once);
 
+	run_row(test_a_program_that_is_replacing_itself_is_ended_all_the_same);
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
 	run_row(test_a_child_that_ignores_sigterm_is_killed_after_the_grace);
 	run_row(test_the_ladder_traces_its_signals_on_the_editors_clock);

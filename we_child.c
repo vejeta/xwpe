@@ -1819,6 +1819,8 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
   (void)wpe_child_keeper_tell(r, SIGKILL);
 }
 
+static void wpe_child_kill_all_once(void);
+
 /**
  * wpe_child_end_from_handler - End every child the editor follows, at once.
  *
@@ -1832,6 +1834,19 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
  * Async-signal-safe: reads sig_atomic_t fields and makes plain system calls.
  */
 void wpe_child_end_from_handler(void)
+{
+ int tries;
+
+ wpe_child_kill_all_once();
+ for (tries = 1; tries < WPE_PLATFORM_KILL_TRIES; tries++)   /* all together, so the end waits once */
+ {
+  wpe_procid_exec_pause();
+  wpe_child_kill_all_once();
+ }
+}
+
+/** wpe_child_kill_all_once - One SIGKILL to all that wpe_child_end_from_handler ends. */
+static void wpe_child_kill_all_once(void)
 {
  int i;
 
@@ -2407,7 +2422,7 @@ static void wpe_child_rest_signal_group(const WpeChildRest *r, int sig)
  if (by_number)
  {
   wpe_child_trace_end_signal(sig, target);
-  kill(-target, sig);
+  (void)wpe_procid_kill(-target, sig);
  }
  else if (wpe_child_keeper_tell(r, sig))
   wpe_child_trace_end_signal(sig, target);
@@ -5436,8 +5451,8 @@ int wpe_child_signal(WpeChild *c, int sig)
   ret = 0;
   /* a supervised child's helper passes the signal to the command's group */
   if (!wpe_child_channel_signal(c, sig) &&
-      (!c->leads_group || kill(-c->pid, sig) < 0))
-   kill(c->pid, sig);
+      (!c->leads_group || wpe_procid_kill(-c->pid, sig) < 0))
+   (void)wpe_procid_kill(c->pid, sig);
  }
  WpeChildSignalRestore(&saved);
  return(ret);

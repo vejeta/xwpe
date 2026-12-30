@@ -156,6 +156,16 @@ int  wpe_procid_hold_marked(const WpeProcidMark *mark);
    such hold.  What is held is what was asked, whatever became of the number since the walk. */
 int  wpe_procid_hold_tagged(long pid, const char *entry, WpeProcidMark *mark);
 
+/* Send @sig to @target, a process or, negated, a group, as kill() does: 0 when it was sent, else -1
+   and errno.  SIGKILL is sent again for some hundredths of a second where the system loses one that
+   comes while the program is being replaced (NetBSD), so what the user ended does not run on.  The
+   caller knows that the number is its own to signal.  Async-signal-safe. */
+int  wpe_procid_kill(pid_t target, int sig);
+
+/* The moment between two looks, or two signals, while a process replaces its program.
+   Async-signal-safe. */
+void wpe_procid_exec_pause(void);
+
 /* Send @sig to the marked process, @held as wpe_procid_hold_marked gave it: 0 when it was sent,
    -1 when nothing was. */
 int  wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig);

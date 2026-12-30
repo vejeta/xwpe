@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "we_fmt.h"
@@ -22,6 +23,8 @@
 
 #define PROCID_WHAT           "process record"
 #define PROCID_BOOT_TRIES     3      /* reads of a row while the boot time moves under them */
+#define PROCID_EXEC_TRIES     10     /* reads of a row while its process replaces its program */
+#define PROCID_EXEC_PAUSE_NS  1000000L   /* between two: the system rounds it up to its clock's tick */
 #define PROCID_USEC_PER_S     1000000LL
 #define PROCID_DECIMAL_BASE   10ULL
 #define PROCID_SLACK_NONE     0ULL     /* two reads of one process give the same start */
@@ -478,6 +481,54 @@ static void procid_from_row(int table, long pid, const WpePlatformProcRow *row, 
 typedef void (*ProcidRowReader)(long pid, WpePlatformProcRow *row);
 
 /**
+ * wpe_procid_exec_pause - See we_procid.h.
+ *
+ * The system tells nobody when an exec is over: the one thing to do is to look or send again.
+ */
+void wpe_procid_exec_pause(void)
+{
+ const struct timespec moment = { 0, PROCID_EXEC_PAUSE_NS };
+
+ (void)nanosleep(&moment, NULL);
+}
+
+/** wpe_procid_kill - See we_procid.h. */
+int wpe_procid_kill(pid_t target, int sig)
+{
+ int tries, sent = kill(target, sig);
+
+ if (sent != 0 || sig != SIGKILL)
+  return sent;
+ for (tries = 1; tries < WPE_PLATFORM_KILL_TRIES; tries++) {
+  wpe_procid_exec_pause();
+  if (kill(target, sig) != 0)
+   break;                               /* nobody is left: the one before was enough */
+ }
+ return sent;
+}
+
+/**
+ * procid_read_past_exec - Read a row, again while the process is replacing its program.
+ * @reader: one attempt at one row; @pid: the process; @row: receives the last attempt's row.
+ *
+ * What the user gets: a program that is just starting another is not taken for one whose start
+ * cannot be read, which would be left running.
+ */
+static void procid_read_past_exec(ProcidRowReader reader, long pid, WpePlatformProcRow *row)
+{
+ int tries;
+
+ for (tries = 0; tries < PROCID_EXEC_TRIES; tries++) {
+  if (tries > 0)
+   wpe_procid_exec_pause();
+  memset(row, 0, sizeof *row);
+  reader(pid, row);
+  if (!row->in_exec)
+   return;
+ }
+}
+
+/**
  * procid_read_settled - Read a row while the boot time does not move under the read.
  * @reader: one attempt at one row.
  * @pid: the process.
@@ -493,8 +544,7 @@ static int procid_read_settled(ProcidRowReader reader, long pid, WpePlatformProc
  int tries;
 
  for (tries = 0; tries < PROCID_BOOT_TRIES; tries++) {
-  memset(row, 0, sizeof *row);
-  reader(pid, row);
+  procid_read_past_exec(reader, pid, row);
   if (!row->boot_moved)
    return 1;
  }
@@ -1006,7 +1056,7 @@ int wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig)
   return wpe_procid_signal_held(held, sig);
  if (held != WPE_PROCID_UNPINNED || !procid_still_marked(mark))
   return -1;
- return kill((pid_t)mark->pid, sig);
+ return wpe_procid_kill((pid_t)mark->pid, sig);
 }
 
 /** wpe_procid_marked_there - See we_procid.h. */

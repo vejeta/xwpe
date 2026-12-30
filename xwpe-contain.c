@@ -382,7 +382,7 @@ static void helper_order(pid_t pgid, int *open_channel)
   return;
  if (n <= 0) {
   *open_channel = 0;
-  kill(-pgid, SIGKILL);
+  (void)wpe_procid_kill(-pgid, SIGKILL);
   return;
  }
  for (i = 0; i < n; i++)
