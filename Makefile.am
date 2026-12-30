@@ -4287,6 +4287,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_run_ends.py \
   tests/test_run_folder.py \
   tests/test_run_kind.py \
+  tests/test_save_as_copy.py \
   tests/test_save_identity.py \
   tests/test_screen_owner_boxes.py \
   tests/test_screen_owner_callbacks.py \

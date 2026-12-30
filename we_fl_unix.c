@@ -1757,8 +1757,35 @@ static void WpeSaveAsCopySay(FENSTER *fe, const char *filen)
   char        say[WPE_NAME_SIZE + sizeof "saved a copy: "];
   const char *name = strrchr(filen, DIRC);
 
-  snprintf(say, sizeof say, "saved a copy: %s", name ? name + 1 : filen);
+  WPE_FMT_SHOWN(say, "saved a copy: %s", name ? name + 1 : filen);
   e_status_say(fe, say);
+}
+
+/** WpeSaveUnderName - Save As of a window the user edits: the file is written and the window takes its name. */
+static void WpeSaveUnderName(FENSTER *fe, char *filen)
+{
+  char *folder = fe->dirct, *title = e_window_title_detach(fe);   /* kept until the file is written */
+
+  WpeFilenameToPathFile(filen, &fe->dirct, &fe->datnam);
+  WpeSaveAsSettleName(fe, folder, title, wpe_write_save(fe, WPE_WRITE_THEN_NAME_KEPT, title));
+}
+
+/**
+ * WpeWriteAsAsked - Write what the open box is for: the block, a copy, or the window under its new name.
+ * @b: the box; @fe: the window; @se: its screen, with the marks; @filen: the name typed.
+ * Return: 1 when a copy of a read-only window was written, which the status row then says.
+ */
+static int WpeWriteAsAsked(const FLBFFR *b, FENSTER *fe, SCHIRM *se, char *filen)
+{
+  if(b->sw != 4)
+  {
+    (void)WpeWriteRangeToFile(fe, se->mark_begin, se->mark_end, filen);
+    return(0);
+  }
+  if(WpeSaveAsIsCopy(b, fe))
+    return(WpeSaveAsCopy(fe, filen));
+  WpeSaveUnderName(fe, filen);
+  return(0);
 }
 
 /* File Manager Handler */
@@ -1832,7 +1859,7 @@ int WpeHandleFileManager(ECNT * cn)
   int             winnum = 0, nco, fmode, len;
   POINT           mark_end;
   int             g[4], cold = AltN;
-  char            filen[WPE_NAME_SIZE], *ftmp, *dtp = NULL, *ftp = NULL, *svdir = NULL;
+  char            filen[WPE_NAME_SIZE], *ftmp, *svdir = NULL;
   char           *dirtmp = NULL;
   PIC            *outp = NULL;
   FILE           *fp;
@@ -2512,18 +2539,7 @@ int WpeHandleFileManager(ECNT * cn)
         }
         if(WpeSaveAsIsTranscript(b, fe))
           return(WpeSaveAsTranscript(f, fe, filen, &svdir));
-        if(WpeSaveAsIsCopy(b, fe))
-          copied = WpeSaveAsCopy(fe, filen);
-        else if(b->sw == 4) /* save as mode */
-        {
-          /* the window's own name, kept until the file is written */
-          dtp = fe->dirct;
-          ftp = e_window_title_detach(fe);
-          WpeFilenameToPathFile(filen, &fe->dirct, &fe->datnam);
-          WpeSaveAsSettleName(fe, dtp, ftp, wpe_write_save(fe, WPE_WRITE_THEN_NAME_KEPT, ftp));
-        }
-        else
-          WpeWriteRangeToFile(fe, se->mark_begin, se->mark_end, filen);
+        copied = WpeWriteAsAsked(b, fe, se, filen);
 
         if(b->sw == 4 && !WpeSaveAsIsCopy(b, fe) && (f->ed->edopt & ED_SYNTAX_HIGHLIGHT))
         {
