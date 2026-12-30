@@ -18541,6 +18541,25 @@ static int e_d_top_file_window(ECNT *cn)
  return(0);
 }
 
+/**
+ * e_d_text_window_raise - Bring the topmost text window that is not Messages to the front.
+ * @f: the window the key was pressed in; it is Messages when the cursor is there from a build.
+ * Return: that window, or @f when there is none.
+ */
+static FENSTER *e_d_text_window_raise(FENSTER *f)
+{
+ ECNT *cn = f->ed;
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_pane(cn->f[i]) != WPE_PANE_MESSAGES && DTMD_ISTEXT(cn->f[i]->dtmd))
+   break;
+ if (i == 0)
+  return(f);
+ e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+ return(cn->f[cn->mxedt]);
+}
+
 int e_start_debug(FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -18552,16 +18571,7 @@ int e_start_debug(FENSTER *f)
  rfildes[0] = rfildes[1] = -1;
  if (e_d_swtch)
   return(0);
- /* Find the source file window -- f may point to Messages if the
-    cursor is there from a previous compile.  Same fix as #45. */
- for (i = cn->mxedt; i > 0; i--)
-  if (e_window_pane(cn->f[i]) != WPE_PANE_MESSAGES && DTMD_ISTEXT(cn->f[i]->dtmd))
-   break;
- if (i > 0)
- {
-  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-  f = cn->f[cn->mxedt];
- }
+ f = e_d_text_window_raise(f);
  /* DAP-debugged languages (Go, ...) are built and launched by the adapter
     (e.g. `dlv dap` compiles the package itself), so we bypass xwpe's compiler
     pipeline entirely -- no e_p_make, no e_exec_deb.  Scan ALL windows for the
@@ -18570,6 +18580,8 @@ int e_start_debug(FENSTER *f)
     watch before pressing Run), so trusting the focused window would mis-route a
     .go session into the gdb path.  Find a .go window explicitly and debug it. */
  i = e_d_top_file_window(cn);
+ if ((i > 0 && e_build_window_silent(cn->f[i])) || e_build_source_silent(f))
+  return(-1);
  if (i > 0 && e_d_dap_lang_for(cn->f[i]))
   return(e_d_start_dap_session(cn->f[i]));
  if (!e_d_build_done)

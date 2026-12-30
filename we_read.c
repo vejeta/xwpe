@@ -963,11 +963,22 @@ FILE *wpe_read_stream_open(const char *path, const WpeReadAsk *ask, WpeReadOutco
 
 /** What tells whether a folder answers (wpe_read_set_far_hook). */
 static int (*read_folder_answers)(const char *folder, int ms);
+static int (*read_folder_answers_asked)(const char *folder, int ms);
 
-void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms))
+void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms),
+                           int (*answers_asked)(const char *folder, int ms))
 {
  read_folder_answers = answers;
+ read_folder_answers_asked = answers_asked;
 }
+
+/* How hard a mount is asked. */
+typedef enum {
+ READ_LATELY,        /* the answer of a second ago is good enough */
+ READ_AGAIN,         /* one remembered as silent is asked again */
+ READ_ASKED          /* every mount is asked now, for what the user pressed a key for: it may
+                        have died in the second since it last answered */
+} read_asking_t;
 
 int wpe_read_mount_silent(const char *path)
 {
@@ -980,14 +991,15 @@ int wpe_read_mount_silent(const char *path)
 
 /** read_mount_silent_lately - wpe_read_mount_silent, asked once a second for one mount.
  *
- * @path: the name; @again: 1 when a mount remembered as silent is asked again.
+ * @path: the name; @asking: how hard.
  * Many folders of one look lie on the same few mounts: a child is not sent to
  * the mount for each of them.
  */
-static int read_mount_silent_lately(const char *path, int again)
+static int read_mount_silent_lately(const char *path, read_asking_t asking)
 {
  static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } kept[READ_MOUNTS_KEPT];
  static int next;
+ int (*answers)(const char *folder, int ms) = asking == READ_ASKED ? read_folder_answers_asked : read_folder_answers;
  struct timespec now;
  int i;
 
@@ -996,14 +1008,15 @@ static int read_mount_silent_lately(const char *path, int again)
  (void)clock_gettime(CLOCK_MONOTONIC, &now);
  for (i = 0; i < READ_MOUNTS_KEPT && strcmp(kept[i].path, path); i++)
   ;
- if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && !(again && kept[i].silent))
+ if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && asking != READ_ASKED &&
+     !(asking == READ_AGAIN && kept[i].silent))
   return(kept[i].silent);
  if (i == READ_MOUNTS_KEPT)
  {
   i = next;
   next = (next + 1) % READ_MOUNTS_KEPT;
  }
- kept[i].silent = !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS);
+ kept[i].silent = !(*answers)(path, WPE_FAR_ANSWER_MS);
  (void)clock_gettime(CLOCK_MONOTONIC, &now);         /* a silent mount took its time */
  kept[i].when = now.tv_sec;
  if (wpe_path_copy(kept[i].path, sizeof kept[i].path, path))
@@ -1098,8 +1111,8 @@ static const char *read_whole_name(const char *path, char whole[WPE_PATH_SIZE])
  return(whole);
 }
 
-/** read_path_silent - wpe_read_path_silent; @again: 1 when a mount remembered as silent is asked again. */
-static int read_path_silent(const char *path, int again)
+/** read_path_silent - wpe_read_path_silent; @asking: how hard a mount on the way is asked. */
+static int read_path_silent(const char *path, read_asking_t asking)
 {
  char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
  struct timespec since;
@@ -1110,7 +1123,7 @@ static int read_path_silent(const char *path, int again)
   return(0);
  path = read_whole_name(path, whole);
  (void)clock_gettime(CLOCK_MONOTONIC, &since);
- above = read_above_covers(path, &since);
+ above = asking == READ_ASKED ? 0 : read_above_covers(path, &since);
  if (above > 0)
   since = read_above.when;
  if (wpe_path_copy(rest, sizeof rest, path + above) ||
@@ -1137,7 +1150,7 @@ static int read_path_silent(const char *path, int again)
   if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
       wpe_path_cat(way, sizeof way, name))
    return(0);
-  if (read_mount_silent_lately(way, again))
+  if (read_mount_silent_lately(way, asking))
    return(1);
   link = read_way_link(way, rest);
   if (link < 0 || (link && ++links > READ_LINKS_MAX))
@@ -1147,7 +1160,12 @@ static int read_path_silent(const char *path, int again)
 
 int wpe_read_path_silent(const char *path)
 {
- return(read_path_silent(path, 0));
+ return(read_path_silent(path, READ_LATELY));
+}
+
+int wpe_read_path_silent_asked(const char *path)
+{
+ return(read_path_silent(path, READ_ASKED));
 }
 
 char *wpe_read_real_name(const char *path, char out[WPE_PATH_SIZE])
@@ -1209,7 +1227,7 @@ int wpe_read_file_silent(const char *path)
  */
 static int read_name_refused_silent(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
 {
- if (ask->dirfd != AT_FDCWD || !read_path_silent(path, 1))
+ if (ask->dirfd != AT_FDCWD || !read_path_silent(path, READ_AGAIN))
   return(0);
  read_silent_met++;
  read_note_system(o, ETIMEDOUT);

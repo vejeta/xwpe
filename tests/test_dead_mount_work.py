@@ -9,9 +9,11 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from test_dead_mount import (ALT_X, END_DEADLINE_S, ESC, F3, _editor_over_dead_mount, _ended_with, _screen,  # noqa: E402
-                             _session, _type_into, dead_mount)
-from wpe_driver import wait_screen  # noqa: E402
+from host_tools import needs  # noqa: E402
+from test_dead_mount import (ALT_WINDOW, ALT_X, CHILDREN_A_FOLDER, END_DEADLINE_S, ESC, F3, F9,  # noqa: E402
+                             PAST_ASKED_AGAIN_S, _editor_over_dead_mount, _editor_over_python_files, _ended_with,
+                             _mount_anew, _screen, _session, _type_into, dead_mount)
+from wpe_driver import WpeSession, wait_screen  # noqa: E402
 
 SILENT = "not answering"
 
@@ -61,6 +63,71 @@ def test_start_with_a_file_of_a_dead_mount(tmp_path, monkeypatch, args):
         else:
             w.key(ALT_X)
             assert _ended_with(w) == 0, _screen(w)
+
+
+WORKS = {"make": F9, "run": "\x1b[20;5~", "debugger": "\x07r"}
+WORKED = {"make": "Success", "run": "Return-Code: 0", "debugger": "Starting program"}
+C_TEXT = "int main(void) { return 0; }"
+
+
+def _type_beside(w):
+    """The local window, number 2 beside the one of the mount, takes letters."""
+    w.key(ALT_WINDOW % 2, delay=0.5)
+    w.key("ONE", delay=0.5)
+    assert "ONE" in _screen(w), _screen(w)
+
+
+@dead_mount
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("work", sorted(WORKS))
+def test_build_and_run_a_file_of_a_dead_mount(tmp_path, monkeypatch, work):
+    """The editor slept in a look at the source.  F9 builds the file when the folder answers again."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/t.c",), C_TEXT)
+    with _session(tmp_path, "local.txt", ("mnt/t.c",), {"XWPE_TEST_TOOLS": "unshare gcc gdb"}) as w:
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        assert "int main" in _screen(w), _screen(w)
+        flag.touch()
+        w.key(WORKS[work])
+        _refusal_read_and_closed(w)
+        _type_beside(w)
+        flag.unlink()
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F9)
+        assert wait_screen(w, "Success", END_DEADLINE_S), _screen(w)
+        _leave(w)
+
+
+@dead_mount
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("work", sorted(WORKS))
+def test_build_and_run_a_local_file_beside_one_of_a_dead_mount(tmp_path, monkeypatch, work):
+    """Only the window behind it is of the dead mount: the local program is built, run and debugged."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/t.c",), C_TEXT)
+    with WpeSession(str(tmp_path), C_TEXT + "\n", filename="near.c", args=("mnt/t.c",), cols=100,
+                    env_extra={"XWPE_TEST_TOOLS": "unshare gcc gdb"}) as w:
+        assert "near.c" in _screen(w), _screen(w)
+        flag.touch()
+        w.key(WORKS[work])
+        assert wait_screen(w, WORKED[work], END_DEADLINE_S), _screen(w)
+        _type_beside(w)
+
+
+@dead_mount
+@needs("gcc")
+def test_build_again_after_the_mount_was_made_anew(tmp_path, monkeypatch):
+    """F9 pressed many times at a folder that hangs, then the folder is mounted anew: F9 builds."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/t.c",), C_TEXT)
+    with _session(tmp_path, "local.txt", ("mnt/t.c",), {"XWPE_TEST_TOOLS": "unshare gcc"}) as w:
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        flag.touch()
+        for _ in range(CHILDREN_A_FOLDER + 1):
+            w.key(F9)
+            _refusal_read_and_closed(w)
+        _mount_anew(w, flag)
+        w._read_for(PAST_ASKED_AGAIN_S, 0)           # the product's own ten seconds, not to be stretched
+        w.key(F9)
+        assert wait_screen(w, "Success", END_DEADLINE_S), _screen(w)
+        _leave(w)
 
 
 @dead_mount
