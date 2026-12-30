@@ -2365,11 +2365,17 @@ static void e_err_save_one_ahead(FENSTER *f, int i)
 /* No further copy is begun when those before it have taken this long. */
 #define E_ESV_AHEAD_MS 1000L
 
+/* A network folder is copied ahead of although it answered at once: the state folder's answer has
+   this long then, at the least. */
+#define E_ESV_HOME_ANSWER_LEAST_MS 50
+
 /** e_err_save_home_is_quick - Does the state folder answer in half of @ms, and take no time for a call? */
 static int e_err_save_home_is_quick(long ms)
 {
+ int wait = (ms / 2 > E_ESV_HOME_ANSWER_LEAST_MS ? (int)(ms / 2) : E_ESV_HOME_ANSWER_LEAST_MS);
+
  return(wpe_write_state_path(e_esv_far.state, sizeof e_esv_far.state) == 0 &&
-        wpe_far_answers(e_esv_far.state, (int)(ms / 2)) &&
+        wpe_far_answers(e_esv_far.state, wait) &&
         wpe_far_is_quick(e_esv_far.state, E_ESV_HOME_CALL_MS));
 }
 
@@ -2387,8 +2393,9 @@ static void e_err_save_all_ahead(ECNT *cn, const FENSTER *saving)
 }
 
 /**
- * e_err_save_ahead - Before a write goes to a slow folder: copy the text of
- * every window with unsaved changes, and of @saving, to the state folder.
+ * e_err_save_ahead - Before a write goes to a folder that was slow, or one that is
+ * not of this machine: copy the text of every window with unsaved changes, and of
+ * @saving, to the state folder.
  * @saving: the window that is written; @ms: how long its folder took to answer.
  *
  * What the user gets: every text is on his own disk before the editor goes into

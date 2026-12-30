@@ -10,10 +10,12 @@ anew at the same place and FLAGFILE is removed; what was asked of the old mount 
 unanswered.  With "hold" in FLAGFILE the folder is slow instead of dead: requests are kept,
 and on SIGUSR2 FLAGFILE is removed and they are answered.  With "slow S" in it each request
 is answered S seconds after it is taken up, as on a slow network, and with "slow S full" a write
-finds no space there.  With "nolist" in it everything is answered but the reading of a folder: a mount
+finds no space there.  With "at OP ..." the folder is quick until the first request of one of these
+FUSE opcodes (or OP/NODE: on that file only), which it keeps as with "hold", and writes "hold" into FLAGFILE: a folder that dies in
+the middle of a Save.  With "nolist" in it everything is answered but the reading of a folder: a mount
 that dies in the middle of a list.  With DEADFS_OUTLIVES set the
 server stays after the command has ended, up to SECONDS, for a child the command left
-writing."""
+writing.  DEADFS_MODE gives a.txt another mode (octal)."""
 import ctypes, errno, os, signal, stat, struct, sys, time
 
 FUSE_DEVICE = "/dev/fuse"
@@ -43,6 +45,8 @@ NODES = {ROOT: Node(0, b"", stat.S_IFDIR | 0o755),
          6: Node(ROOT, b"d2", stat.S_IFDIR | 0o755),
          7: Node(5, b"x", stat.S_IFREG | 0o644, b"delta one\n"),
          8: Node(6, b"x", stat.S_IFREG | 0o644, b"delta two\n")}
+if os.environ.get("DEADFS_MODE"):            # a.txt's mode, in octal; a node of this process, no file of the system's
+    NODES[2].mode = stat.S_IFREG | int(os.environ["DEADFS_MODE"], 8)
 for i in range(100):
     NODES[10 + i] = Node(MANY, b"f%d" % i, stat.S_IFREG | 0o644, b"x\n")
 next_ino = 200
@@ -220,6 +224,14 @@ def answer_one():
     if op != 26 and os.path.exists(flag):
         with open(flag) as fh:
             how = fh.read().split()
+        if how[:1] == ["at"]:
+            node = struct.unpack_from("<Q", req, 16)[0]
+            if not {"%d" % op, "%d/%d" % (op, node)} & set(how[1:]):
+                reply(req)                             # quick until the call it dies in
+                return
+            with open(flag, "w") as fh:
+                fh.write("hold")                       # the sign that the call is there
+            how = ["hold"]
         if how[:1] == ["hold"]:
             held.append(req)                           # answered when released
         if how[:1] == ["nolist"]:

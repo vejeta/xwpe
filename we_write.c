@@ -3865,9 +3865,10 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
    rename, so it is never short itself), a note says which Save is running, and then
    the Save goes on with what is left of the time.  A Save that ends takes the note
    and its own copy away; one that is cut leaves both, and the next start says so.
-   On a slow network folder one call can take a second, and no look comes in time: a
-   folder that was slow to answer is written only after the copies were made
-   (write_ahead_of_slow), so there the end has nothing left to keep. */
+   On a network folder one call can take a second, or never come back, and no look
+   comes in time: a folder that was slow to answer, or that is not on a disk of this
+   machine, is written only after the copies were made (write_ahead_of_far), so there
+   the end has nothing left to keep. */
 
 /** The folder below the state folder that holds the notes, and the longest note. */
 #define WRITE_CUT_SUB       "cut-saves"
@@ -3902,16 +3903,36 @@ void wpe_write_set_ahead_hook(void (*ahead)(const FENSTER *f, long ms))
 }
 
 /**
- * write_ahead_of_slow - The folder of @f answered after @ms milliseconds: if that is slow, have
- * the text of every window copied before the write goes there.
+ * write_may_fall_silent - May the folder of @f, which answered after @ms milliseconds, leave the
+ * editor waiting inside the write?
  *
- * What the user gets: whatever the slow folder does next, and however the editor ends meanwhile,
+ * It may when it was slow, and when the file lies on a mount that is not of this machine's own
+ * kinds (a network or FUSE folder): one that answered at once can die before the next call.
+ * Where the system has no table of mounts (macOS, the BSDs) the time alone decides.
+ */
+static int write_may_fall_silent(const FENSTER *f, long ms)
+{
+ char path[WPE_PATH_SIZE];
+
+ return(ms >= WRITE_SLOW_FOLDER_MS ||
+        (wpe_path_join(path, sizeof path, f->dirct, f->datnam) == 0 && !wpe_seen_path_is_local(path)));
+}
+
+/**
+ * write_ahead_of_far - The folder of @f answered after @ms milliseconds: if it may fall silent,
+ * have the text of every window copied before the write goes there.
+ * Return: 1 when it may.
+ *
+ * What the user gets: whatever the folder does next, and however the editor ends meanwhile,
  * the unsaved text of all windows is on his own disk.
  */
-static void write_ahead_of_slow(const FENSTER *f, long ms)
+static int write_ahead_of_far(const FENSTER *f, long ms)
 {
- if (ms >= WRITE_SLOW_FOLDER_MS && write_ahead != NULL)
+ if (!write_may_fall_silent(f, ms))
+  return(0);
+ if (write_ahead != NULL)
   (*write_ahead)(f, ms);
+ return(1);
 }
 
 /**
@@ -5629,8 +5650,7 @@ int wpe_write_window_silent(const FENSTER *f, int (*answers)(const char *folder,
   return(0);
  if (write_window_unanswered(f, answers, silent, n, &took))
   return(1);
- write_ahead_of_slow(f, took);
- if (took >= WRITE_SLOW_FOLDER_MS && write_end_asked != NULL && (*write_end_asked)() && write_end_keep != NULL)
+ if (write_ahead_of_far(f, took) && write_end_asked != NULL && (*write_end_asked)() && write_end_keep != NULL)
   (*write_end_keep)();             /* the end came during the question: before the write, not inside it */
  return(0);
 }
