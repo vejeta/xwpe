@@ -339,8 +339,12 @@ void  wpe_contain_told_set(WpeContainToldFn fn);
 void  wpe_contain_leaving(void);
 /* Is the workspace (NULL: the editor's) inside a bigger repository? Git work is refused there. */
 int wpe_contain_in_outer_repo(const char *workspace);
+/* The top folder of the repository the editor's workspace lies inside, into @buf of @n bytes.  Return: 1, or 0
+   when there is none above the workspace or its name does not fit or cannot be shown on one line. */
+int wpe_contain_outer_repo_top(char *buf, size_t n);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \
- "[AI] git work is not available yet in a folder inside a bigger repository; read-only git still works"
+ "[AI] git work is not available yet in a folder inside a bigger repository; commit with the review's c, " \
+ "or open the repository's top folder"
 #define WPE_CONTAIN_PARTIAL_REFUSAL \
  "[AI] git work is not available here: the workspace is larger than the editor can check for repositories, or has a folder of another disk or of the network in it."
 #define WPE_CONTAIN_REFTABLE_REFUSAL \

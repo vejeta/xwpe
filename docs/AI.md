@@ -2053,8 +2053,13 @@ project that leads out counts as outside) and judges where a path really lands:
   workspace that would show the state folder, or a part of it, makes the start
   refused. Git work is not
   available yet in a folder inside a
-  bigger repository (it would record the files outside as deleted); the
-  assistant is told, and read-only git still works there. The editor does not
+  bigger repository (it would record the files outside as deleted), and the
+  assistant is told. When you open a subfolder of your repository and git
+  finds nothing there, the assistant can ask you to show it the whole
+  repository, read only. After your yes to that folder, `git status`, `diff`,
+  `log` and `show` work. The assistant can then read the other files of the
+  repository too, also those git does not hold (a `.env`, build output). To
+  commit, press `c` in the review, or open the repository's top folder. The editor does not
   yet show what git work did to your
   branches or undo it, and a command that deletes commits by hand is not
   reported. Setting `safe.bareRepository` to `explicit`

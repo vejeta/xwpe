@@ -15,8 +15,10 @@ import subprocess
 import pytest
 import host_git
 from build_config import requires
-from contain_support import GIT_MARK, run_commands, SEED
+from contain_support import (GIT_MARK, RUN_TIMEOUT_S, SEED, agent_env, read_text, run_commands,
+                             tool_results)
 from host_tools import needs
+from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_question_readable, wait_until
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
@@ -167,3 +169,109 @@ def test_git_work_cannot_leave_a_rebase_that_runs_commands(tmp_path):
     _, _, ledger = _run(tmp_path, ws, [GIT_MARK + "mkdir .git/rebase-merge; echo 'exec touch pwned' > .git/rebase-merge/git-rebase-todo; echo done"])
     assert not (ws / ".git" / "rebase-merge").exists()
     assert "rebase-merge" in ledger, ledger
+
+
+BOX_TITLE = "Allow this read?"
+OFFER = "whose other files are not shown to commands"
+SECRET = "kept-beside-the-folder"
+
+
+def _subfolder(tmp_path):
+    """A repository "outer" with a file at its top and a folder "sub" to open; (outer, sub)."""
+    outer = tmp_path / "outer"
+    _repo(outer)
+    (outer / "top.txt").write_text("outside the workspace\n")
+    (outer / "sub").mkdir()
+    (outer / "sub" / "u.c").write_text(SEED)
+    _git(outer, "add", "-A")
+    _git(outer, "commit", "-q", "-m", "two")
+    return outer, outer / "sub"
+
+
+def _run_turns_answering(tmp_path, ws, turns, answer="n", env_extra=None, then=None):
+    """Run the mock agent in @ws through @turns, pressing @answer whenever the read box is on the screen;
+    (the tool results, the number of boxes).  @then: called with the session when the run is done."""
+    home = tmp_path / "home"    # apart from the workspace: a top that holds the home is never offered
+    home.mkdir(exist_ok=True)
+    env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE looked"]),
+                    **dict({"HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "state")}, **(env_extra or {})))
+    trace = tmp_path / "ai.trace"
+    boxes = []
+    with WpeSession(str(ws), SEED, env_extra=env) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("look"); s.key("\r", delay=0.4)
+
+        def answered_or_done():
+            if BOX_TITLE in "\n".join(s.display(drain=0)):
+                wait_question_readable(s, str(trace))   # a plain key counts after the editor's quiet second
+                boxes.append(1)
+                s.key(answer, delay=0.8)
+                return False
+            return "agent done" in read_text(trace)
+        assert wait_until(s, answered_or_done, RUN_TIMEOUT_S, what="the run to be done"), read_text(trace)[-800:]
+        if then:
+            then(s)
+    return tool_results(read_text(trace)), len(boxes)
+
+
+def test_git_in_a_folder_of_a_repository_says_how_to_show_it(tmp_path):
+    """Git finds no repository in a subfolder: the model and the pane are told the top and how to ask for
+    it, also when the command ends 0, and once in a task."""
+    outer, ws = _subfolder(tmp_path)
+    pane = []
+    results, _ = _run_turns_answering(
+        tmp_path, ws, ["TOOL run_command git status; echo x", "TOOL run_command git log; echo y"],
+        then=lambda s: pane.append(pane_text_with_history(s, [str(outer), OFFER])))
+    assert len(results) == 2, results
+    assert OFFER in results[0] and "List %s with list_dir" % outer in results[0], results[0]
+    assert OFFER not in results[1], results[1]
+    said = "\n".join(pane[0])
+    assert str(outer) in said and OFFER in said, said
+
+
+def test_after_yes_for_the_top_git_reads_and_nothing_is_deleted(tmp_path):
+    """Yes for this folder shows the whole repository read only: git lists the folder's change and no file
+    as deleted, and nothing outside the folder can be written."""
+    outer, ws = _subfolder(tmp_path)
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    results, boxes = _run_turns_answering(
+        tmp_path, ws, ["TOOL run_command git status -s; echo one", "TOOL list_dir %s" % outer,
+                       "TOOL run_command git status -s; echo two", "TOOL run_command echo z > ../top.txt; echo rc=$?"],
+        answer="f")
+    assert boxes == 1 and len(results) == 4, (boxes, results)
+    assert OFFER in results[0], results[0]
+    assert " M u.c" in results[2] and " D " not in results[2], results[2]
+    assert "Read-only file system" in results[3], results[3]
+    assert (outer / "top.txt").read_text() == "outside the workspace\n"
+
+
+def test_a_no_leaves_the_files_beside_unread(tmp_path):
+    """A no to the top keeps the files beside the folder out of a command's reach."""
+    outer, ws = _subfolder(tmp_path)
+    (outer / ".env").write_text(SECRET + "\n")
+    results, boxes = _run_turns_answering(
+        tmp_path, ws, ["TOOL run_command git status; echo x", "TOOL list_dir %s" % outer,
+                       "TOOL run_command cat ../.env; echo end"])
+    assert boxes == 1 and len(results) == 3, (boxes, results)
+    assert OFFER in results[0], results[0]
+    assert SECRET not in results[2] and "end" in results[2], results[2]
+
+
+def test_a_top_the_user_said_no_to_is_not_offered(tmp_path):
+    """A no to reading the top, given before git was tried, keeps the offer back."""
+    outer, ws = _subfolder(tmp_path)
+    results, boxes = _run_turns_answering(
+        tmp_path, ws, ["TOOL list_dir %s" % outer, "TOOL run_command git status; echo x"])
+    assert boxes == 1 and len(results) == 2, (boxes, results)
+    assert "not a git repository" in results[1] and OFFER not in results[1], results[1]
+
+
+def test_a_home_kept_as_a_repository_is_not_offered(tmp_path):
+    """The top is the user's home, which is never opened whole: no offer, and the next command runs."""
+    outer, ws = _subfolder(tmp_path)
+    results, _ = _run_turns_answering(
+        tmp_path, ws, ["TOOL run_command git status; echo x", "TOOL run_command echo next-ran"],
+        env_extra={"HOME": str(outer)})
+    assert len(results) == 2, results
+    assert "not a git repository" in results[0] and OFFER not in results[0], results[0]
+    assert "next-ran" in results[1], results[1]

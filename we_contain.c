@@ -13861,6 +13861,31 @@ int wpe_contain_in_outer_repo(const char *workspace)
  return contain_git_facts(workspace).outer;
 }
 
+/** contain_name_has_control - Does @name hold a control byte, a line break among them? */
+static int contain_name_has_control(const char *name)
+{
+ for (; *name; name++)
+  if (iscntrl((unsigned char)*name))
+   return 1;
+ return 0;
+}
+
+/** wpe_contain_outer_repo_top - See we_contain.h. */
+int wpe_contain_outer_repo_top(char *buf, size_t n)
+{
+ char here[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ char top[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+
+ if (!getcwd(here, sizeof here) || !realpath(here, real))
+  return 0;
+ if (!contain_git_repo_find(real, top, gitdir, common, sizeof top) || strcmp(top, real) == 0)
+  return 0;
+ if (contain_name_has_control(top) || strlen(top) >= n)
+  return 0;
+ memcpy(buf, top, strlen(top) + 1);
+ return 1;
+}
+
 /** wpe_contain_git_work_refusal - See we_contain.h. */
 const char *wpe_contain_git_work_refusal(const char *workspace)
 {

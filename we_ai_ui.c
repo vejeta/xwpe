@@ -12421,6 +12421,7 @@ struct ai_async_op {
  int      transport_failed;   /* the run ended because the connection died: the
                                 pane's last word is the error, no follow-up      */
  int      sel_y0, sel_y1;     /* Edit scope: selected line range, or -1 = whole file */
+ int      outer_repo_offered; /* the run was told how to show the repository above the workspace */
  /* multi-turn state (unused by single-turn Edit) */
  struct ai_mlist ml;         /* the running conversation                        */
  int      native;            /* the run sends the tools and reads the server's calls;
@@ -24365,6 +24366,22 @@ enum ai_scope_verdict {
  AI_SCOPE_USER_REFUSED          /* outside, and the user said no                               */
 };
 
+/* The top of the repository above the workspace, once the user said no to reading it: not offered again while
+   the editor runs. */
+static char ai_outer_repo_refused[WPE_PATH_SIZE];
+
+/** ai_outer_repo_note_no - The user said no to reading @folder: remember it when it is the top of the
+ * repository above the workspace. */
+static void ai_outer_repo_note_no(const char *folder)
+{
+ char top[WPE_PATH_SIZE], real[WPE_PATH_RESOLVED_MAX];
+
+ if (wpe_contain_outer_repo_top(top, sizeof top) &&
+     wpe_path_resolve(folder, real, sizeof real) == WPE_PATH_RESOLVED && strcmp(real, top) == 0 &&
+     WPE_FMT_WHOLE(ai_outer_repo_refused, "%s", top) == WPE_FMT_OK)
+  wpe_ai_trace("agent outer repository refused: not offered again %s", top);
+}
+
 /**
  * ai_scope_ask_read - Judge a read and, when it is outside the scope, ask the user.
  * @f: the window the pane belongs to; @tool: the tool, for the lines it leaves;
@@ -24392,7 +24409,10 @@ static enum ai_scope_verdict ai_scope_ask_read(FENSTER *f, const char *tool, con
   return AI_SCOPE_INSIDE_SCOPE;
  wpe_ai_scope_folder_of(path, folder, sz);
  answer = ai_scope_read_box(f, path, folder);
- if (answer == AI_SCOPE_NO) return AI_SCOPE_USER_REFUSED;
+ if (answer == AI_SCOPE_NO) {
+  ai_outer_repo_note_no(folder);
+  return AI_SCOPE_USER_REFUSED;
+ }
  if (answer == AI_SCOPE_ALWAYS) {
   if (wpe_ai_scope_keep(folder) == 0)
    ai_persist_settings(f);
@@ -27162,18 +27182,51 @@ static int ai_text_has_any(const char *text, const char *const *words)
  return 0;
 }
 
+/* What git prints when it found no repository, and the line that says how to show the one above the workspace. */
+#define AI_GIT_NO_REPO_WORDS "not a git repository"
+#define AI_GIT_OUTER_FMT \
+ "[AI] this folder is part of the repository at %s, whose other files are not shown to commands. List %s with " \
+ "list_dir: the user is asked, and after Yes for this folder git status, diff, log and show work here."
+/* Room for that line: the folder is named twice. */
+#define AI_GIT_HINT_MAX (sizeof AI_GIT_OUTER_FMT + 2 * WPE_PATH_SIZE)
+
 /**
- * ai_git_hint_line - Which line, if any, a failed command's output earns.
- * @output: what the command printed; @status: its exit status; @with_git: it was marked.
- * Return: AI_GIT_BLOCKED_NAME, AI_GIT_BLOCKED_FLAG, or NULL.
+ * ai_git_outer_line - The offer to show the repository above the workspace.
+ * @op: the run; @line: receives the offer, AI_GIT_HINT_MAX bytes.
+ * Return: @line, or NULL when there is nothing to offer: no repository above, its top cannot be opened for
+ * reading (the home, or a folder above it, among them), the user said no to it, or this run was told before.
+ */
+static const char *ai_git_outer_line(ai_async_op *op, char *line)
+{
+ char top[WPE_PATH_SIZE];
+
+ if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top))
+  return NULL;
+ if (!wpe_ai_scope_can_grant(top) || strcmp(top, ai_outer_repo_refused) == 0 ||
+     wpe_fmt_whole(line, AI_GIT_HINT_MAX, AI_GIT_OUTER_FMT, top, top) != WPE_FMT_OK)
+  return NULL;
+ op->outer_repo_offered = 1;
+ return line;
+}
+
+/**
+ * ai_git_hint_line - Which line, if any, a command's output earns.
+ * @op: the run; @line: room for a line made here, AI_GIT_HINT_MAX bytes; @output: what the command printed;
+ * @status: its exit status; @with_git: it was marked.
+ * Return: the offer to show the repository above the workspace, AI_GIT_BLOCKED_NAME, AI_GIT_BLOCKED_FLAG,
+ * or NULL.
  *
  * What the user and the model get: a refusal that says what to do next
  * (the flag, or the edit tool) instead of git's bare "Read-only file system".
  * A refusal in config, hooks or info is told the second line with or
  * without the flag, so an unflagged `git config` is not sent to retry.
+ * Git finding no repository is told of the one above, whatever the status:
+ * `git status; echo x` ends 0.
  */
-static const char *ai_git_hint_line(const char *output, int status, int with_git)
+static const char *ai_git_hint_line(ai_async_op *op, char *line, const char *output, int status, int with_git)
 {
+ if (output && strstr(output, AI_GIT_NO_REPO_WORDS) && ai_git_outer_line(op, line))
+  return line;
  if (status == 0 || !output || !strstr(output, ".git") || !ai_text_has_any(output, ai_git_blocked_words))
   return NULL;
  if (ai_text_has_any(output, ai_git_protected_names))
@@ -27188,7 +27241,8 @@ static const char *ai_git_hint_line(const char *output, int status, int with_git
  */
 static char *ai_result_with_git_hint(ai_async_op *op, char *result, int status, int with_git)
 {
- const char *line = ai_git_hint_line(result, status, with_git);
+ char made[AI_GIT_HINT_MAX];
+ const char *line = ai_git_hint_line(op, made, result, status, with_git);
 
  if (!line)
   return result;
