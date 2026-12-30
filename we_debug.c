@@ -31698,7 +31698,8 @@ static int e_d_ga_leave_unknown_source(ECNT *cn)
 #define E_D_GDB_PAGE_HEIGHT  "set height 0"
 /* A resume command: "r" with the program's arguments, or "advance" with a
    path. */
-#define E_D_GO_CMD_MAX       E_D_RUN_LINE_MAX   /* the run command with its Arguments */
+/* the longest request, and the run command with its Arguments */
+#define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + E_D_RUN_LINE_MAX)
 
 /* What a start or a resume is to do once the debugger has answered. */
 struct e_d_ga_go

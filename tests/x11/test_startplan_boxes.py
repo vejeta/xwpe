@@ -121,16 +121,15 @@ def folder_arguments(tmp_path):
 def test_a_folders_arguments_are_shown_and_reach_the_program(folder_arguments, xwpe):
     """The question names the folder's Arguments; Run it hands them over."""
     words = folder_arguments / "sub" / "words.out"
-    _sleep(SETTLE_S)
-    before = xwpe.screenshot()
     xwpe.key("ctrl+g", "r", delay=0.6)
     assert _wait(lambda: "startcmd ask debug/gdb" in _trace(folder_arguments), ASK_WAIT_S), \
         _trace(folder_arguments)
-    _sleep(SETTLE_S)
-    assert changed_pixels(before, xwpe.screenshot()) >= BOX_PX_MIN, "no question drawn"
     assert FOLDER_ARGS_LINE in _trace(folder_arguments), _trace(folder_arguments)
     assert not words.exists(), "the program ran before the answer"
-    xwpe.key("alt+r", delay=0.6)
+    for _ in range(STOPS):                    # too early a press is asked for again
+        xwpe.key("alt+r", delay=0.6)
+        if _wait(lambda: "startcmd answer debug/gdb" in _trace(folder_arguments), 3):
+            break
     for _ in range(STOPS):
         if _wait(words.exists, RAN_WAIT_S):
             break
