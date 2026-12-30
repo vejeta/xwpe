@@ -746,7 +746,7 @@ static void test_the_group_and_the_threads_are_read_from_the_stat_line(void)
 	chk("a cut line is not read", procid_parse_member("7 (a) Z 1 42 7", &group, &gone), 0);
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__NetBSD__)
 #define MEMBER_STEP_MS 5
 
 /** member_of - A child in the group @pgid (0: a group of its own) that runs until it is killed. */
@@ -770,6 +770,7 @@ static void until_ended(pid_t pid)
 		poll(NULL, 0, MEMBER_STEP_MS);
 }
 
+#ifdef __linux__
 static void *runs_on(void *unused)
 {
 	(void)unused;
@@ -792,12 +793,13 @@ static pid_t member_whose_main_thread_ended(void)
 	setpgid(pid, pid);
 	return pid;
 }
+#endif
 
 /* A group is ended when members are in the table and none of them runs. */
 /* @scenario SC-procid-group-ended */
 static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
 {
-	pid_t a = member_of(0), b = member_of(a), odd;
+	pid_t a = member_of(0), b = member_of(a);
 	long runs = 0;
 
 	chk("both run", wpe_procid_group_ended(a, &runs, 0), 0);
@@ -819,12 +821,16 @@ static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
 	chk("a group nobody knows is not said to have ended", wpe_procid_group_ended(a, &runs, 0), 0);
 	chk("nor is the group of no number", wpe_procid_group_ended(0, &runs, 0), 0);
 
-	odd = member_whose_main_thread_ended();
+#ifdef __linux__
+	/* Only Linux shows the main thread's end as the process's state. */
+	pid_t odd = member_whose_main_thread_ended();
+
 	while (!child_pid_ended(odd))
 		poll(NULL, 0, MEMBER_STEP_MS);
 	chk("a process whose main thread alone ended runs", wpe_procid_group_ended(odd, &runs, 0), 0);
 	kill(odd, SIGKILL);
 	waitpid(odd, NULL, 0);
+#endif
 }
 
 /* A member that does not count (the helper kept beside a command): a group

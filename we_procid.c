@@ -221,6 +221,33 @@ static ProcidGroupLook procid_look_at_member(long pid, long pgid)
  return ended ? PROCID_GROUP_ENDED : PROCID_GROUP_NOT_ENDED;
 }
 
+#if WPE_PLATFORM_GROUP_ROWS
+
+/**
+ * procid_look_at_group - One look at the rows the system gives for the group @pgid.
+ * @pgid: the group; @runs: receives a member that runs;
+ * @except: a member counted as ended whether it runs or not, 0 for none.
+ */
+static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
+{
+ WpePlatformProcRow *rows;
+ ProcidGroupLook all;
+ int i, n = wpe_platform_group_rows(pgid, &rows);
+
+ if (n < 0)
+  return PROCID_GROUP_NOT_ENDED;
+ all = n ? PROCID_GROUP_ENDED : PROCID_GROUP_NONE;
+ for (i = 0; i < n; i++)
+  if (!rows[i].ended && rows[i].pid != (long long)except) {
+   *runs = (long)rows[i].pid;
+   all = PROCID_GROUP_NOT_ENDED;
+  }
+ free(rows);
+ return all;
+}
+
+#else
+
 /**
  * procid_look_at_group - One walk over the table for the members of the group @pgid.
  * @pgid: the group; @runs: receives the member the walk stopped at, the first that runs;
@@ -251,6 +278,8 @@ static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
  closedir(d);
  return all;
 }
+
+#endif
 
 /**
  * procid_is_ours - Is @pid a process of the user this editor runs as?  The folder of a process
@@ -527,12 +556,14 @@ int wpe_procid_group_ended(long pgid, long *runs, long except)
 {
  WpeProcid first;
 
- if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE || pgid <= PROCID_FIRST_PID)
+ if ((WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE && !WPE_PLATFORM_GROUP_ROWS) ||
+     pgid <= PROCID_FIRST_PID)
   return 0;
  wpe_procid_read(PROCID_FIRST_PID, &first);
  if (first.state != WPE_PROCID_RUNNING)
   return 0;
- if (*runs > 0 && procid_look_at_member(*runs, pgid) == PROCID_GROUP_NOT_ENDED)
+ /* Only the walk over the table is long enough to be worth a look at the noted member first. */
+ if (!WPE_PLATFORM_GROUP_ROWS && *runs > 0 && procid_look_at_member(*runs, pgid) == PROCID_GROUP_NOT_ENDED)
   return 0;
  *runs = 0;
  return procid_look_at_group(pgid, runs, except) == PROCID_GROUP_ENDED &&

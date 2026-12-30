@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* NetBSD: a background job that has ended but that nobody has waited for yet
+  is no longer taken for one still at work.
 * Start the editor in your home folder and an engine installed in
   ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
   It was refused, because the folder lies inside the workspace, until you
