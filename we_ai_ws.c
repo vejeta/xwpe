@@ -117,6 +117,10 @@ void wpe_ai_free_list(char **list, int n)
 /* Test-only hook step: after a revert judged the way to its file, before it
    writes or removes there. */
 #define WS_TEST_SWAP_AFTER_REVERT_CHECK WPE_TEST_FAULT_REVERT_SWAP_AFTER_CHECK
+/* Test-only hook steps: after the checkpoint resolved a file it copies, and
+   before the door looks at a file about to be written. */
+#define WS_TEST_SWAP_BEFORE_COPY WPE_TEST_FAULT_AI_CHECKPOINT_SWAP_BEFORE_COPY
+#define WS_TEST_SWAP_BEFORE_DOOR WPE_TEST_FAULT_AI_DOOR_SWAP_BEFORE_LOOK
 
 /**
  * ws_test_value - The value a test run gave one of this layer's valued test variables.
@@ -162,6 +166,55 @@ static char *ws_read_file(const char *path, size_t maxlen)
 static char *ws_read_before_image(const char *path, size_t *len, WpeReadOutcome *o)
 {
  return wpe_path_read_judged(path, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, len, o);
+}
+
+/**
+ * ws_listed_place - Where one of the files the run may edit is, as the checkpoint judges it.
+ * @path: the file, as the editor names it.
+ *
+ * The folders on the way are resolved, the user's own links included; the
+ * file's own name is kept, so a link there is still refused at the read.  A
+ * folder that cannot be resolved leaves the name as it is, and the read, which
+ * follows no link, says why.
+ * Return: the malloc'd place, NULL when memory ran out.
+ */
+static char *ws_listed_place(const char *path)
+{
+ char folder[WPE_PATH_SIZE], real[WPE_PATH_RESOLVED_MAX], place[WPE_PATH_RESOLVED_MAX];
+ const char *leaf = strrchr(path, '/');
+
+ if (!leaf || WPE_FMT_WHOLE(folder, "%.*s", (int)(leaf - path + 1), path) != WPE_FMT_OK ||
+     wpe_path_resolve(folder, real, sizeof real) != WPE_PATH_RESOLVED ||
+     WPE_FMT_WHOLE(place, "%s%s", strcmp(real, "/") ? real : "", leaf) != WPE_FMT_OK)
+  return ws_strdup(path);
+ return ws_strdup(place);
+}
+
+/**
+ * ws_listed_places - ws_listed_place for every file of the list, before any of them is read.
+ * @scope/@nscope: the files.
+ *
+ * What the user gets: a folder swapped for a link while the checkpoint is
+ * taken brings no text from elsewhere into the copies.
+ * Return: the malloc'd places in the list's order (an entry is NULL when memory
+ * ran out), NULL when the list could not be made.
+ */
+static char **ws_listed_places(char **scope, int nscope)
+{
+ char **places = calloc(nscope > 0 ? (size_t)nscope : 1, sizeof *places);
+ int i;
+
+ for (i = 0; places && i < nscope; i++) places[i] = ws_listed_place(scope[i]);
+ return places;
+}
+
+/** ws_listed_places_free - Give back what ws_listed_places made. */
+static void ws_listed_places_free(char **places, int n)
+{
+ int i;
+
+ for (i = 0; places && i < n; i++) free(places[i]);
+ free(places);
 }
 
 /**
@@ -2675,11 +2728,12 @@ enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
 
 /**
  * ws_take_before_image - Keep one file as it is, for a revert to put back.
- * @f: any window of the editor; @path: the file; @told: set once the pane
- * has said that a copy could not be written; @then: the look the checkpoint
- * took of the file when the run began, or NULL when it took none; @when:
- * WS_IMAGE_AT_CHECKPOINT or WS_IMAGE_AT_WRITE, where @path is the judged
- * place the write goes to and is read without following a link; @taken: receives the look the
+ * @f: any window of the editor; @path: the file, as it is recorded and said;
+ * @place: where it is read, following no link (the place the write goes to, or
+ * the one ws_listed_places resolved; NULL when memory ran out); @told: set once
+ * the pane has said that a copy could not be written; @then: the look the
+ * checkpoint took of the file when the run began, or NULL when it took none;
+ * @when: WS_IMAGE_AT_CHECKPOINT or WS_IMAGE_AT_WRITE; @taken: receives the look the
  * copy was read under (NULL when the caller does not need it); @taken_text: receives the digest
  * of the copy's bytes (NULL when the caller does not need it).
  * Return: WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE (it is left out and said, and
@@ -2695,8 +2749,9 @@ enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
  * write says nothing about the checkpoint's own look: the door declares the
  * write instead, and a name that was not there is not said at all.
  */
-static int ws_take_before_image(FENSTER *f, const char *path, int *told, const WpeSeen *then,
-                                int when, WpeSeen *taken, WpeCkText *taken_text)
+static int ws_take_before_image(FENSTER *f, const char *path, const char *place, int *told,
+                                const WpeSeen *then, int when, WpeSeen *taken,
+                                WpeCkText *taken_text)
 {
  size_t tlen = 0;
  WpeReadOutcome ro;
@@ -2705,10 +2760,14 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  char *text;
  WpeCkText digest;
  int err;
- if (when == WS_IMAGE_AT_WRITE)        /* the copy is of the very file the write then changes */
-  text = wpe_path_read_place(path, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, &tlen, &ro);
- else
-  text = ws_read_before_image(path, &tlen, &ro);
+ if (when == WS_IMAGE_AT_CHECKPOINT) wpe_ai_test_swap_at(WS_TEST_SWAP_BEFORE_COPY);
+ if (place)
+  text = wpe_path_read_place(place, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, &tlen, &ro);
+ else {
+  memset(&ro, 0, sizeof ro);
+  wpe_read_outcome_errno(&ro, ENOMEM);
+  text = NULL;
+ }
  if (!text) {
   ws_say_left_out(f, path, &ro);
   if (when == WS_IMAGE_AT_CHECKPOINT) wpe_ckrec_then_asked(ck_rec, path, &ro);
@@ -2773,6 +2832,7 @@ static void ws_say_snapshot_once(FENSTER *f)
 static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
 {
  int failed = 0, told = 0, readable = 0, have_dir, i;
+ char **places;
  ws_checkpoint_sub(ck_leaf, sizeof ck_leaf, WS_CK_IMAGES);
  ck_snapdir[0] = '\0';
  /* without the folder no copy can exist, and the folder's own failure has
@@ -2780,11 +2840,14 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  have_dir = ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir) == 0;
  if (have_dir) ws_ck_claim();
  if (!have_dir) failed = nscope;
+ places = have_dir ? ws_listed_places(scope, nscope) : NULL;
  for (i = 0; have_dir && i < nscope && !wpe_ai_wait_scope_work(); i++) {
-  int how = ws_take_before_image(f, scope[i], &told, NULL, WS_IMAGE_AT_CHECKPOINT, NULL, NULL);
+  int how = ws_take_before_image(f, scope[i], places ? places[i] : NULL, &told, NULL,
+                                 WS_IMAGE_AT_CHECKPOINT, NULL, NULL);
   if (how != WS_IMAGE_UNREADABLE) readable++;
   if (how == WS_IMAGE_NOT_SAVED) failed++;
  }
+ ws_listed_places_free(places, nscope);
  if (have_dir) ws_ck_index_write();
  ws_watch_dirs(scope, nscope);
  ws_record_side(WPE_CK_THEN);
@@ -3316,7 +3379,28 @@ static void ws_door_facts(const char *real, WsDoorFacts *x)
 }
 
 /**
- * ws_door_copy - Copy the file about to be written, or declare that it has no copy.
+ * ws_door_facts_at_place - ws_door_facts for the file about to be written.
+ * @real: the place the write was judged for; @x: receives the facts.
+ *
+ * The folder is reached without following a link and the name is looked at in
+ * it.  What the user gets: the facts are those of the file that will be
+ * written; behind a link put on the way since, nothing is looked at.
+ */
+static void ws_door_facts_at_place(const char *real, WsDoorFacts *x)
+{
+ const char *leaf;
+ int by_link, dirfd = wpe_seen_place_folder(real, &leaf, &by_link);
+
+ memset(x, 0, sizeof *x);
+ if (dirfd >= 0) {
+  if (wpe_seen_look_at(dirfd, leaf, 0, &x->now) != 0) memset(&x->now, 0, sizeof x->now);
+  close(dirfd);
+ }
+ x->then = wpe_ckrec_then_of(ck_rec, real, wpe_seen_known(&x->now) ? &x->now : NULL, &x->seen, &x->why);
+}
+
+/**
+ * ws_door_copy -Copy the file about to be written, or declare that it has no copy.
  * @f: any window of the editor; @real: the file; @x: what ws_door_facts found.
  * Return: WPE_AI_COVER_HELD when a copy is kept now, WPE_AI_COVER_NO_COPY when it is not.
  *
@@ -3341,7 +3425,8 @@ static WpeAiCover ws_door_copy(FENSTER *f, const char *real, const WsDoorFacts *
   ws_open_say_path(real, WS_OPEN_NOW);
   return WPE_AI_COVER_NO_COPY;
  }
- if (ws_take_before_image(f, real, &told, checkpoint_look, WS_IMAGE_AT_WRITE, &taken, &taken_text) != WS_IMAGE_SAVED) {
+ if (ws_take_before_image(f, real, real, &told, checkpoint_look, WS_IMAGE_AT_WRITE, &taken,
+                          &taken_text) != WS_IMAGE_SAVED) {
   wpe_ckrec_declare(ck_rec, real, &x->now);
   ws_open_say_path(real, WS_OPEN_NOW);
   return WPE_AI_COVER_NO_COPY;
@@ -3463,7 +3548,9 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
  d->cover = WPE_AI_COVER_NONE;
  if (!ck_mode || !ck_rec) return d->cover;
  ws_ck_unsettle();
- ws_door_facts(real, &x);
+ wpe_ai_test_swap_at(WS_TEST_SWAP_BEFORE_DOOR);
+ ws_door_facts_at_place(real, &x);
+ wpe_ai_trace("checkpoint door %s there=%d", real, wpe_seen_known(&x.now) ? 1 : 0);
  d->cover = ws_door_cover(f, real, &x);
  ws_door_old_text(real, &x, d);
  wpe_ai_trace("checkpoint door %s cover=%d old=%d from=%d stopped=%d writer=%d", real, (int)d->cover,

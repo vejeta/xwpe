@@ -159,6 +159,8 @@
  X(AI_READ_SWAP_AFTER_GATE, "ai-read-swap-after-gate", 0, WPE_SEAM_ALWAYS, "a link replaces the file after a read was judged and before it is made (we_ai_ui.c)") \
  X(AI_PLACE_SWAP_BEFORE_OPEN, "ai-place-swap-before-open", 0, WPE_SEAM_ALWAYS, "a link replaces the file or its folder after every check of a read or a write and just before the place is opened (we_ai_ui.c)") \
  X(AI_WALK_SWAP_BEFORE_ENTER, "ai-walk-swap-before-enter", 0, WPE_SEAM_ALWAYS, "a link replaces a folder between the walk reading its entries and entering them (we_ai_ws.c)") \
+ X(AI_CHECKPOINT_SWAP_BEFORE_COPY, "ai-checkpoint-swap-before-copy", 0, WPE_SEAM_ALWAYS, "a link replaces the folder of a file after the checkpoint resolved it and before it reads its copy (we_ai_ws.c)") \
+ X(AI_DOOR_SWAP_BEFORE_LOOK, "ai-door-swap-before-look", 0, WPE_SEAM_ALWAYS, "a link replaces the folder of a file about to be written before the checkpoint's door looks at it (we_ai_ws.c)") \
  X(AI_HOOK_BOX_NO_ROWS, "ai-hook-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of the hooks' question cannot be made, as when memory runs out (we_ai_ws.c)") \
  X(AI_HOOK_EACH_NOT_SHOWN, "ai-hook-each-not-shown", 0, WPE_SEAM_ALWAYS, "the second file's box of the file by file question cannot be drawn (we_ai_ws.c)") \
  X(STORE_FLIP, "store-flip", 0, WPE_SEAM_ALWAYS, "one stored byte of a checkpoint's file is flipped before it is checked (we_ai_ws.c)") \

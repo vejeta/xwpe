@@ -293,6 +293,37 @@ def test_no_permission_bits_are_recorded_through_a_link(tmp_path):
     assert "751" not in bits, bits
 
 
+def test_the_checkpoint_copies_nothing_through_a_link(tmp_path):
+    """No git here, so the checkpoint copies the open file when the run starts."""
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    (tree.out / "a.c").write_text(SECRET + " c\n")
+    before = _holding(tree, SECRET)
+    env = {"XWPE_TEST_FAULT": "ai-checkpoint-swap-before-copy:1",
+           "XWPE_TEST_SWAP_DIR": str(sub), "XWPE_TEST_SWAP_TO": str(tree.out),
+           "XDG_STATE_HOME": str(tree.root / "state")}
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL run_command true"], "auto", [], filename="sub/a.c", env_extra=env)
+    assert os.path.islink(str(sub)), "the swap did not happen"
+    assert "checkpoint " in trace, trace
+    assert _holding(tree, SECRET) == before, "the text outside was copied"
+
+
+def test_the_door_takes_no_facts_of_a_file_behind_a_link(tmp_path):
+    """The copy is decided by the facts of the file the write was judged for."""
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    before = _outside(tree)
+    env = {"XWPE_TEST_FAULT": "ai-door-swap-before-look:1",
+           "XWPE_TEST_SWAP_DIR": str(sub), "XWPE_TEST_SWAP_TO": str(tree.out),
+           "XDG_STATE_HOME": str(tree.root / "state")}
+    server, boxes, screen, trace, results = _agent_run(
+        tree, [WRITE % (sub / "a.txt")], "auto", [], env_extra=env)
+    assert os.path.islink(str(sub)), "the swap did not happen"
+    assert "a.txt there=0" in trace, trace
+    assert _outside(tree) == before, "the folder outside was changed"
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")
 def test_a_file_below_a_folder_one_may_only_go_through(tmp_path):
     """A folder with no read bit, as a shared home often is, is still a way."""
