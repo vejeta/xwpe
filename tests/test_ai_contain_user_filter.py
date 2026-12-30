@@ -29,8 +29,12 @@ STAND_IN = ("#!/bin/sh\n"
             "store=$(git rev-parse --git-dir)/lfs/objects\n"
             "mkdir -p \"$store\" && cat > \"$store/$$\" || exit 2\n"
             "printf 'pointer '; cksum <\"$store/$$\"\n")
-SETTINGS = ("[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\trequired = true\n"
-            "[user]\n\tname = t\n\temail = t@t\n")
+# The driver is not named "lfs": where the git-lfs package set itself up, the system's git settings
+# hold filter.lfs.process, which git takes before the clean command below.  The stand-in does not
+# speak that protocol, so git would fail on such a machine whatever the sandbox showed.
+DRIVER = "lfslike"
+SETTINGS = ("[filter \"%s\"]\n\tclean = git-lfs clean -- %%f\n\tsmudge = git-lfs smudge -- %%f\n\trequired = true\n"
+            "[user]\n\tname = t\n\temail = t@t\n" % DRIVER)
 
 
 def _home_with_git_lfs(request, where, link_to=None):
@@ -55,7 +59,7 @@ def _run_with_a_changed_file(tmp_path, home, where, more=None):
     env.update(more or {})
     ws = tmp_path / "ws"
     _repo(ws)
-    (ws / ".gitattributes").write_text("*.dat filter=lfs\n")
+    (ws / ".gitattributes").write_text("*.dat filter=%s\n" % DRIVER)
     (ws / "a.dat").write_text("first\n")
     for line in (("add", "-A"), ("commit", "-q", "-m", "data")):
         status, out = _host(ws, home, *line, extra=env)
@@ -65,9 +69,10 @@ def _run_with_a_changed_file(tmp_path, home, where, more=None):
 
     def look(s, trace):
         seen["pane"] = "\n".join(pane_logical_lines(read_pane(s)))
+        seen["path"] = "the editor's PATH: %s\n" % s.exec_path
 
     _, trace = _session(tmp_path, ws, "printf 'int x;\\n' > t.c && echo ok", look, more=env)
-    return seen["pane"], trace
+    return seen["path"] + seen["pane"], trace
 
 
 # @scenario SC-ai-contain-user-filter
