@@ -407,10 +407,11 @@ def test_his_edit_while_a_turn_goes_on_is_not_taken_back(tmp_path, monkeypatch, 
     with session as s:
         _start(s, trace, side, False)
         wait_answering_asks(s, trace, lambda: (ws / "one.txt").exists() and
-                            trace.read_text().count("open run work e") == 2, 30, what="the first command")
+                            trace.read_text().count("open run work e") == 2, 30, what="the first command", engine=True)
         his.write_text("his own words\n")
         assert wait_until(s, lambda: _release(side / "go"), 20, what="the engine before its second command")
-        wait_answering_asks(s, trace, lambda: "changeset kept files=" in trace.read_text(), 60, what="the turn's end")
+        wait_answering_asks(s, trace, lambda: "changeset kept files=" in trace.read_text(), 60, what="the turn's end",
+                            engine=True)
         if how == "r-here":
             _answer_in_this_session(s, trace, side, "r")
             assert wait_trace(s, trace, "changeset revert all failed=", 30), trace.read_text()[-1500:]
