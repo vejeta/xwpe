@@ -6639,8 +6639,6 @@ int wpe_write_unlink_at(int dirfd, const char *leaf)
  return(0);
 }
 
-#define WRITE_LINK_ASIDE "xwpe-link-%ld~"   /* the new link, until it takes the name */
-
 /**
  * wpe_write_link_at - Make @leaf in the open folder @dirfd a link to @text, in one step.
  *
@@ -6649,10 +6647,10 @@ int wpe_write_unlink_at(int dirfd, const char *leaf)
  */
 int wpe_write_link_at(int dirfd, const char *leaf, const char *text)
 {
- char aside[sizeof WRITE_LINK_ASIDE + 24];
+ char aside[sizeof WPE_WRITE_LINK_ASIDE + 24];
  int why;
 
- WPE_FMT_SHOWN(aside, WRITE_LINK_ASIDE, (long)getpid());
+ WPE_FMT_SHOWN(aside, WPE_WRITE_LINK_ASIDE, (long)getpid());
  if (symlinkat(text, dirfd, aside) != 0)
   return(-1);
  if (renameat(dirfd, aside, dirfd, leaf) == 0)

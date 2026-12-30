@@ -1244,6 +1244,8 @@ When the editor is killed between the two,
 from the wastebasket (or the old text, when your file is no longer there), so the name
 is not left empty.  The same holds for a file @kbd{r} was writing when the editor was
 killed: empty or half written, it is finished by @kbd{r} or @kbd{a}.
+A symbolic link that @kbd{r} was bringing back can leave a second link,
+@file{xwpe-link-@var{number}~}, beside it: the next start takes that one away.
 
 When @kbd{r} cannot write an old text to its end, because the disk is full or for another
 reason, the file may be half written.  The review and its old texts stay, now and at

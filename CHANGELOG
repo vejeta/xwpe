@@ -31,6 +31,9 @@ Bugs fixed in 1.6.x:
 * After a Quit with a review that git could not read, the next start says "A
   review was left for later", not that the editor ended while the assistant
   worked.  Row: tests/test_ai_open_run_dated.py.
+* A kill while r brings a symbolic link back no longer leaves a stray
+  xwpe-link-NNN~ link in your project: the next start takes it away.
+  Rows: tests/test_ai_revert_killed.py.
 * With your home folder as the workspace, a command of the assistant could
   change which file your ~/.bashrc is, when that is a link that goes into a
   folder and back out of it (docs/sub/../../dots/bashrc): it put a link in the

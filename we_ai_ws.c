@@ -8539,6 +8539,68 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  return ws_put_link(f, path, text);
 }
 
+/* The link that is being made, in the checkpoint's folder: who makes it (a journal head), then the name it is for. */
+#define WS_LINK_ASIDE_LEAF "aside"
+#define WS_LINK_ASIDE_HEAD WPE_JOURNAL_MAGIC " aside 1\n"
+
+/** ws_link_aside_say - Write down that this editor makes a link for @path: a kill can leave it half made. */
+static void ws_link_aside_say(const char *path)
+{
+ char at[WPE_PATH_SIZE], owner[WPE_JOURNAL_OWNER_MAX], text[sizeof WS_LINK_ASIDE_HEAD + WPE_JOURNAL_OWNER_MAX + WPE_PATH_SIZE + 1];
+
+ wpe_journal_owner_put(owner, sizeof owner);
+ if (ws_open_path(WS_LINK_ASIDE_LEAF, at, sizeof at) != 0 ||
+     WPE_FMT_WHOLE(text, "%s%s\n%s", WS_LINK_ASIDE_HEAD, owner, path) != WPE_FMT_OK ||
+     wpe_journal_write_unflushed(at, text, strlen(text)) != 0)
+  wpe_ai_trace("link in the making: not written down %s", path);
+}
+
+static void ws_link_aside_done(void)
+{
+ if (ck_leaf[0]) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_LINK_ASIDE_LEAF);
+}
+
+/** ws_link_aside_take - Take away the link process @pid made beside @path and never gave its name; nothing but a link. */
+static void ws_link_aside_take(const char *path, long pid)
+{
+ char folder[WPE_PATH_SIZE], name[WPE_PATH_SIZE], *slash, *real;
+ struct stat st;
+
+ if (wpe_path_copy(folder, sizeof folder, path) != 0 || !(slash = strrchr(folder, '/')) || slash == folder) return;
+ *slash = '\0';
+ real = realpath(folder, NULL);
+ if (real && strcmp(real, folder) == 0 &&          /* a folder that is a link now leads somewhere else */
+     WPE_FMT_WHOLE(name, "%s/" WPE_WRITE_LINK_ASIDE, folder, pid) == WPE_FMT_OK &&
+     lstat(name, &st) == 0 && S_ISLNK(st.st_mode) && unlink(name) == 0)
+  wpe_ai_trace("link left half made: taken away %s", name);
+ free(real);
+}
+
+/**
+ * ws_link_aside_settle - At the next start: an editor that is gone left a link half made beside one of the user's.
+ *
+ * What the user gets: no stray xwpe-link file stays in the project after a kill.
+ */
+static void ws_link_aside_settle(void)
+{
+ char at[WPE_PATH_SIZE], kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *text, *path;
+ unsigned long version;
+ unsigned long long pid;
+ WpeProcidStart start;
+ const char *why;
+ size_t len;
+
+ if (ws_open_path(WS_LINK_ASIDE_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
+ path = strchr(text, '\n');
+ path = path ? strchr(path + 1, '\n') : NULL;
+ if (path && wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
+     !wpe_journal_owner_alive(pid, &start, boot)) {
+  ws_link_aside_take(path + 1, (long)pid);
+  ws_link_aside_done();
+ }
+ free(text);
+}
+
 /**
  * ws_put_link - Make a link at a name again, in one step.
  * @f: any window of the editor; @path: the name; @text: where it leads.
@@ -8552,8 +8614,10 @@ static int ws_put_link(FENSTER *f, const char *path, const char *text)
  opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (!opened && ws_revert_outside_open(f, "restore", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
+ ws_link_aside_say(path);
  rc = wpe_write_link_at(dirfd, leaf, text);
  close(dirfd);
+ ws_link_aside_done();
  if (rc != 0) return ws_revert_failed(f, "restore", path, strerror(errno));
  return 0;
 }
@@ -22068,6 +22132,7 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
  ck_settled = 0;
  ck_claimed = 1;                         /* it is this editor's now: another start leaves it alone */
  wpe_ai_checkpoint_folders_sweep();      /* and it is not told again among the runs nobody answered */
+ ws_link_aside_settle();
  wpe_ai_trace("changeset loaded files=%d cut_off=%d", ck_kept.n, ws_cut.waits);
  ws_added_settle(f);                     /* before the look reads the index, and without waiting for him to open it */
  if (ws_commit_begun_is_made()) {        /* he answered c, and it was done: there is nothing left to ask */

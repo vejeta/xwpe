@@ -668,6 +668,9 @@ int wpe_write_unlink_at(int dirfd, const char *leaf);
 /* Make @leaf of the open folder @dirfd a link to @text by a rename, so the name is never empty.  0 or -1 with errno. */
 int wpe_write_link_at(int dirfd, const char *leaf, const char *text);
 
+/** The name the new link has until it takes its own, by the pid of the process that makes it. */
+#define WPE_WRITE_LINK_ASIDE "xwpe-link-%ld~"
+
 /** wpe_write_save_text flag: a link at the end of @path is refused (the
     o->err is ELOOP, POSIX's word for O_NOFOLLOW on a link, and
     o->replaced_by_link is 1, on every system; callers read the flag), never
