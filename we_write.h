@@ -260,8 +260,10 @@ typedef enum {
  WPE_WRITE_THEN_NOTHING_MORE, /* nothing: the caller has no text of the user's
                                   to keep (the assistant's write: the file is as
                                   it was, and the sentence says so itself) */
- WPE_WRITE_THEN_PUT_BACK      /* a revert: it puts text back and says "Cannot put
+ WPE_WRITE_THEN_PUT_BACK,     /* a revert: it puts text back and says "Cannot put
                                   back", never advice about Save As */
+ WPE_WRITE_THEN_NOTHING_SAVED, /* "Nothing was saved." */
+ WPE_WRITE_THEN_KEY_NOT       /* "The settings were saved, the key was not." */
 } WpeWriteThen;
 
 /* Whoever drops the outcome of a write has lost the news that the text is
@@ -622,6 +624,14 @@ WPE_WRITE_RESULT int wpe_own_dir(WpeOwnKind kind, const char *sub, WpeOwnHow how
    NUL bytes included. */
 WPE_WRITE_RESULT int wpe_write_own_bytes(WpeOwnKind kind, const char *sub, const char *leaf,
                                          const char *bytes, size_t len, WpeWriteOutcome *o);
+/* The same file made BESIDE its place (@text whole, mode 0600, no link
+   followed) and put in place later, for a caller that writes it together
+   with another file.  make refuses a link, a folder or another user's file at
+   the name; commit is a rename or a failure: never written in place, no kept
+   copy.  An uncommitted one is removed with wpe_write_aside_drop. */
+WPE_WRITE_RESULT int wpe_write_own_aside_make(WpeWriteAside *a, WpeOwnKind kind, const char *leaf,
+                                              const char *text, WpeWriteOutcome *o);
+WPE_WRITE_RESULT int wpe_write_own_aside_commit(WpeWriteAside *a, WpeWriteOutcome *o);
 /* Remove such a file: only a regular file of this user, else nothing. */
 void wpe_write_own_remove(WpeOwnKind kind, const char *sub, const char *leaf);
 /* Remove such a folder when it is empty and the user's own; one with anything

@@ -7125,6 +7125,81 @@ int wpe_write_aside_make(WpeWriteAside *a, const char *path, int flags, const ch
  return(0);
 }
 
+/**
+ * write_own_aside_leaf - May a file of ours take the place of what is at @path?
+ * @path: the name; @o: receives the refusal.
+ * Return: 0 when nothing is there or a regular file of this user, else -1.
+ */
+static int write_own_aside_leaf(const char *path, WpeWriteOutcome *o)
+{
+ struct stat st;
+
+ if (lstat(path, &st) != 0)
+  return(errno == ENOENT ? 0 : write_own_failed(o, errno, 0));
+ if (!S_ISREG(st.st_mode))
+  return(write_own_failed(o, EEXIST, 1));
+ if (st.st_uid != geteuid())
+  return(write_own_failed(o, EPERM, 1));
+ return(0);
+}
+
+/** wpe_write_own_aside_make - See we_write.h. */
+int wpe_write_own_aside_make(WpeWriteAside *a, WpeOwnKind kind, const char *leaf, const char *text,
+                             WpeWriteOutcome *o)
+{
+ WpeOwnDir d;
+ int err = 0;
+
+ memset(a, 0, sizeof *a);
+ memset(o, 0, sizeof *o);
+ a->fd = -1;
+ if (!write_own_leaf_ok(leaf))
+  return(write_own_failed(o, EINVAL, 0));
+ if (wpe_own_dir(kind, NULL, WPE_OWN_MAKE, &d, o) != 0)
+  return(-1);
+ o->status = WPE_WRITE_FAILED;
+ if (wpe_path_join(a->path, sizeof a->path, d.path, leaf) != 0 ||
+     wpe_path_join(a->target, sizeof a->target, d.path, leaf) != 0)
+  return(write_own_failed(o, ENAMETOOLONG, 0));
+ write_set_path(o, a->path);
+ if (write_own_aside_leaf(a->path, o) != 0)
+  return(-1);
+ wpe_write_guard_enter();
+ a->fd = write_aside_open(a, text, &err);
+ if (a->fd >= 0 && fchmod(a->fd, WRITE_ASIDE_FIRST_MODE) != 0)
+  err = errno;
+ wpe_write_guard_leave();
+ if (a->fd < 0 || err != 0)
+ {
+  write_aside_failed(a, err, o);
+  return(-1);
+ }
+ o->status = WPE_WRITE_WRITTEN;
+ return(0);
+}
+
+/** wpe_write_own_aside_commit - See we_write.h. */
+int wpe_write_own_aside_commit(WpeWriteAside *a, WpeWriteOutcome *o)
+{
+ memset(o, 0, sizeof *o);
+ if (!a->made)
+ {
+  o->status = WPE_WRITE_FAILED;
+  o->err = EINVAL;
+  return(-1);
+ }
+ if (rename(a->aside, a->target) != 0)
+ {
+  write_aside_failed(a, errno, o);
+  return(-1);
+ }
+ a->made = 0;
+ wpe_write_aside_drop(a);
+ o->status = WPE_WRITE_WRITTEN;
+ write_set_path(o, a->path);
+ return(0);
+}
+
 static int write_aside_reserve(int fd, off_t have, size_t want);
 
 /**
@@ -7884,6 +7959,10 @@ static const char *write_then_text(const WpeWriteOutcome *o, WpeWriteThen then, 
          "take them out before you share the file.");
  case WPE_WRITE_THEN_NOTHING_MORE:
   return("");
+ case WPE_WRITE_THEN_NOTHING_SAVED:
+  return("Nothing was saved.");
+ case WPE_WRITE_THEN_KEY_NOT:
+  return("The settings were saved, the key was not.");
  case WPE_WRITE_THEN_KEPT:
  default:
   return("Your text is still in the window.");

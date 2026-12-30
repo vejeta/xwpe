@@ -8514,8 +8514,83 @@ static void test_a_silent_folder_is_left_alone_for_a_pause_that_doubles(void)
  chk_int("and keeps the newest", wpe_write_unheard_paused("/dead/39", now + 100), 1);
 }
 
+/** own_aside_names - How many names the folder at @path holds that have @part in them. */
+static int own_aside_names(const char *path, const char *part)
+{
+ DIR *d = opendir(path);
+ struct dirent *e;
+ int n = 0;
+
+ if (d == NULL)
+  return(-1);
+ while ((e = readdir(d)) != NULL)
+  if (strstr(e->d_name, part) != NULL)
+   n++;
+ closedir(d);
+ return(n);
+}
+
+/* A key file made beside its place and put there later: whole and private, or
+   what was there is untouched and nothing is left beside it. */
+static void own_aside(void)
+{
+ WpeWriteAside a;
+ WpeWriteOutcome o;
+ char config[512], folder[600], key[700], other[512], buf[64];
+ struct stat st;
+ static const mode_t modes[] = { 0644, 0400 };
+ size_t i;
+
+ own_row_start();
+ path_of(config, sizeof config, "config");
+ (void)mkdir(config, 0700);
+ setenv("XDG_CONFIG_HOME", config, 1);
+ test_path_join(folder, sizeof folder, config, "xwpe");
+ test_path_join(key, sizeof key, folder, "k");
+
+ chk_int("absent: made", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "new\n", &o), 0);
+ chk_int("and not yet in place", access(key, F_OK) != 0, 1);
+ chk_int("absent: placed", wpe_write_own_aside_commit(&a, &o), 0);
+ chk_int("whole", strcmp(read_at(key, buf, sizeof buf), "new\n"), 0);
+ chk_int("private", stat(key, &st) == 0 ? (int)(st.st_mode & 07777) : -1, 0600);
+ for (i = 0; i < sizeof modes / sizeof modes[0]; i++)
+ {
+  (void)chmod(key, modes[i]);
+  chk_int("an old one: made", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "next\n", &o), 0);
+  chk_int("still the old text", strcmp(read_at(key, buf, sizeof buf), i == 0 ? "new\n" : "next\n"), 0);
+  chk_int("an old one: placed", wpe_write_own_aside_commit(&a, &o), 0);
+  chk_int("private whatever the old mode", stat(key, &st) == 0 ? (int)(st.st_mode & 07777) : -1, 0600);
+ }
+
+ chk_int("made, then dropped", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "dropped\n", &o), 0);
+ wpe_write_aside_drop(&a);
+ chk_int("the old one stays", strcmp(read_at(key, buf, sizeof buf), "next\n"), 0);
+
+ chk_int("made before the name is taken", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "late\n", &o), 0);
+ (void)unlink(key);
+ (void)mkdir(key, 0700);
+ chk_int("a rename that fails is a failure", wpe_write_own_aside_commit(&a, &o), -1);
+ chk_int("with the system's reason", o.err != 0, 1);
+ chk_int("a folder at the name is refused", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "x\n", &o), -1);
+ (void)rmdir(key);
+
+ put_file("victim", "KEEP\n", 0644);
+ path_of(other, sizeof other, "victim");
+ if (symlink(other, key) != 0)
+  perror("symlink");
+ chk_int("a link is refused", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "evil\n", &o), -1);
+ chk_int("and said to be in the way", o.planted, 1);
+ chk_int("nothing is written through it", strcmp(read_at(other, buf, sizeof buf), "KEEP\n"), 0);
+ (void)unlink(key);
+
+ chk_int("no side file is left", own_aside_names(folder, ".xwpe-new."), 0);
+ chk_int("no kept copy either", own_aside_names(folder, ".xwpe-kept."), 0);
+ own_row_end();
+}
+
 int main(void)
 {
+ own_aside();
  if (test_seam_lane_restore(FAULT_PROGRAM) != 0)
   return(2);
  WpeMouseChangeShape = stub_mouse_shape;
