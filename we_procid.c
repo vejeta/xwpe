@@ -1049,14 +1049,26 @@ int wpe_procid_signal_held(int held, int sig)
  return -1;
 }
 
-/** wpe_procid_signal_marked - See we_procid.h. */
+/**
+ * wpe_procid_signal_marked - See we_procid.h.
+ *
+ * Nobody keeps the number for the editor here, so the process is asked for again before each signal: one that
+ * the first signal ended may have left its number to a stranger by the next.
+ */
 int wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig)
 {
+ int tries;
+
  if (held >= 0)
   return wpe_procid_signal_held(held, sig);
- if (held != WPE_PROCID_UNPINNED || !procid_still_marked(mark))
+ if (held != WPE_PROCID_UNPINNED || !procid_still_marked(mark) || kill((pid_t)mark->pid, sig) != 0)
   return -1;
- return wpe_procid_kill((pid_t)mark->pid, sig);
+ for (tries = 1; sig == SIGKILL && tries < WPE_PLATFORM_KILL_TRIES; tries++) {
+  wpe_procid_exec_pause();
+  if (!procid_still_marked(mark) || kill((pid_t)mark->pid, sig) != 0)
+   break;
+ }
+ return 0;
 }
 
 /** wpe_procid_marked_there - See we_procid.h. */
