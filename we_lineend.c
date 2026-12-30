@@ -850,11 +850,9 @@ static void eol_row_out(EolSink *k, BUFFER *b, int y, int from, int limit, int e
   from = 0;
  if (stop > limit)
   stop = limit;
- if (stop > b->mx.x + 1)
-  stop = b->mx.x + 1;
  if (stop > from)
   eol_sink_put(k, wpe_row_from(b, y, from), (size_t)(stop - from));
- if (from <= wpe_row_len(b, y) && wpe_row_len(b, y) < limit && wpe_row_len(b, y) <= b->mx.x &&
+ if (from <= wpe_row_len(b, y) && wpe_row_len(b, y) < limit &&
      wpe_row_ends_line(b, y) && !skip_break)
   eol_break_put(k, eol);
 }

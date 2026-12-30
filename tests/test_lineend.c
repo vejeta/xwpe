@@ -166,6 +166,29 @@ static void round_trip(const char *what, const char *bytes, size_t n, int eol, i
  free_buffer(b);
 }
 
+/* A row may be longer than the width the buffer has now, as a compiler's
+   line in Messages is: the file gets all of it and the break behind it. */
+static void a_row_longer_than_the_width_is_written_whole(void)
+{
+ char want[300 + sizeof "\nnext\n"];
+ WpeEolInfo info;
+ BUFFER *b;
+ size_t wn, tn;
+ char *out, *text = NULL;
+
+ memset(want, 'x', 300);
+ memcpy(want + 300, "\nnext\n", sizeof "\nnext\n");
+ b = read_bytes(want, strlen(want), 400, &info);
+ b->mx.x = 40;
+ out = written(b, 1, &wn);
+ chk_bytes("a long row, saved", out, wn, want, strlen(want));
+ tn = e_eol_text(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), E_EOL_LF, 1, &text);
+ chk_bytes("a long row, as text", text, tn, want, strlen(want));
+ free(text);
+ free(out);
+ free_buffer(b);
+}
+
 /* ---- cases ---- */
 
 static void test_styles_and_round_trips(void)
@@ -911,6 +934,7 @@ int main(void)
  test_a_text_the_buffer_made_is_not_normalized();
  test_the_manual_page_filter_is_the_readers_own();
  test_a_range_is_written_as_e_write_took_it();
+ a_row_longer_than_the_width_is_written_whole();
  if (fails) {
   printf("%d failure(s)\n", fails);
   return(1);

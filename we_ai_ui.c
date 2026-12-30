@@ -1500,8 +1500,7 @@ static char *ai_lines_text(FENSTER *f, int y0, int y1)
  */
 static int ai_row_breaks_after(BUFFER *b, int y)
 {
- return wpe_row_stored(b, y) && wpe_row_len(b, y) <= b->mx.x &&
-   wpe_row_ends_line(b, y);
+ return wpe_row_stored(b, y) && wpe_row_ends_line(b, y);
 }
 
 /**

@@ -41,9 +41,10 @@
 #define E_BUFFER_ROW_BYTES(w)   ((w) + 2)
 /* The most bytes of text a row of a file holds: Max. Columns. */
 #define E_BUFFER_ROW_TEXT_MAX(b) ((b)->mx.x)
-/* The column past a full row's line break: a whole-file write passes it as
-   its end column, so the break after a row of Max. Columns bytes is written. */
-#define E_BUFFER_ROW_END(b)     ((b)->mx.x + 1)
+/* "To the end of the row": a whole-text write passes it as its end column.
+   A row ends where its text ends, whatever Max. Columns is now, so no row is
+   too long to be written with its line break. */
+#define E_BUFFER_ROW_END(b)     (INT_MAX)
 
 /* what ends the head of a split line */
 #define E_BUFFER_HEAD_OPEN       0   /* unterminated: the block code inserts the rest */

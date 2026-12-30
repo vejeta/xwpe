@@ -66,6 +66,33 @@ def test_save_as_of_messages_writes_the_output_of_the_build(tmp_path):
     assert _read(tmp_path / "t.c") == BROKEN
 
 
+def _narrow_rows(home, columns):
+    """Give the session opened on @home the option Max. Columns @columns."""
+    folder = home / ".config" / "xwpe"
+    folder.mkdir(parents=True)
+    (folder / "xwperc").write_text("[General]\nMaxColumn : %d\n" % columns)
+
+
+@needs("gcc")
+def test_save_as_of_messages_keeps_a_row_longer_than_max_columns(tmp_path):
+    """A compiler's line longer than Max. Columns is saved whole, and the
+    line behind it starts a line of its own."""
+    name = "missing_" + "x" * 120
+    broken = "int main(void) { return %s; }\n" % name
+    out = tmp_path / "build.txt"
+    _narrow_rows(tmp_path, 20)
+    with WpeSession(str(tmp_path), broken, filename="t.c") as w:
+        _failed_build(w)
+        w.key(ALT_F, delay=0.5)
+        w.key("a", delay=0.8)
+        _names_the_file(w, "build.txt")
+        lines = _written(w, out).split("\n")
+    errors = [i for i, line in enumerate(lines) if "error: " in line and name in line]
+    assert errors, lines
+    assert lines[errors[0]].endswith("in this function)"), lines
+    assert any(line.startswith("    1 | int main") for line in lines), lines
+
+
 @needs("gcc")
 def test_block_write_of_messages_writes_the_marked_text(tmp_path):
     out = tmp_path / "part.txt"
