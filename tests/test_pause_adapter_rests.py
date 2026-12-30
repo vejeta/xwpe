@@ -15,18 +15,18 @@ STOP_S = 30
 
 RUST = ('fn work(n: u64) -> u64 {\n'
         '    let s = n + 1;\n'
-        '    std::thread::sleep(std::time::Duration::from_millis(20));\n'
+        '    let _t = s ^ 1;\n'
         '    s\n'
         '}\n'
         'fn main() {\n'
         '    let mut n = 0;\n'
-        '    while n < 1000000 {\n'
+        '    while n < u64::MAX {\n'
         '        n = work(n);\n'
         '    }\n'
         '}\n')
-GO = ('package main\n\nimport "time"\n\n'
-      'func work(n int) int {\n\ts := n + 1\n\ttime.Sleep(20 * time.Millisecond)\n\treturn s\n}\n\n'
-      'func main() {\n\tn := 0\n\tfor n < 1000000 {\n\t\tn = work(n)\n\t}\n}\n')
+GO = ('package main\n\n// busy, never asleep\n\n'
+      'func work(n int) int {\n\ts := n + 1\n\t_ = s ^ 1\n\treturn s\n}\n\n'
+      'func main() {\n\tn := 0\n\tfor n >= 0 {\n\t\tn = work(n)\n\t}\n}\n')
 # adapter: file, text, a line in work(), his lines, tools, environment
 CASES = {
     "gdb-dap": ("a.rs", RUST, 2, range(1, 12), ("rustc", "gdb"), {"XWPE_DAP_ADAPTER": "gdb"}),
