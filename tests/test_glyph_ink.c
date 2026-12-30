@@ -214,6 +214,21 @@ int __lsan_is_turned_off(void)
   return 1;
 }
 
+/* The rows ask where ink lies, pixel by pixel, so the smoothing must not be
+ * the machine's choice.  With coloured (subpixel) smoothing cairo drops the
+ * pale fringe beside a stroke when it draws under a clip, and may leave one
+ * beside the clip: the stroke itself is the same, but no two such pictures
+ * are equal. */
+static void grayscale_smoothing(PangoLayout *of)
+{
+  cairo_font_options_t *options = cairo_font_options_create();
+
+  cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+  pango_cairo_context_set_font_options(pango_layout_get_context(of), options);
+  pango_layout_context_changed(of);
+  cairo_font_options_destroy(options);
+}
+
 int main(void)
 {
   PangoFontDescription *desc;
@@ -225,6 +240,7 @@ int main(void)
 
   setlocale(LC_ALL, UTF8_LOCALE);
   layout = pango_cairo_create_layout(cr);
+  grayscale_smoothing(layout);
   desc = pango_font_description_from_string(FONT_DESCRIPTION);
   pango_layout_set_font_description(layout, desc);
   context = pango_layout_get_context(layout);
