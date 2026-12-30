@@ -296,6 +296,16 @@ def session_env_extra(env_extra):
     return gui_owner.answer_silence_seam(extra)
 
 
+SLOW_SEAM = "-slow"      # how every seam that makes the editor pause in its work ends (we_testseam.h)
+
+
+def slowed_on_purpose(env):
+    """True when XWPE_TEST_FAULT of @env has a seam that makes the editor
+    pause in its work (key-slow:300, save-slow:300)."""
+    faults = (env.get(gui_owner.TEST_FAULT_VARIABLE) or "").split(",")
+    return any(fault.split(":")[0].endswith(SLOW_SEAM) for fault in faults)
+
+
 # The variables of an environment that decide its locale: LC_ALL, LANG,
 # every LC_<category> (setlocale(LC_ALL, "") fails as a whole, and leaves
 # the C locale, when any one category names a locale that is not there),
@@ -2329,6 +2339,9 @@ class WpeSession(HisPace, procinfo.ChildAsker):
     # (_note_master_identity); reads compare it with what the number names
     # now, as the owner's waited sources do.
     _master_identity = None
+    # True when the row slows the editor down with a seam (slowed_on_purpose):
+    # a pause of its output says nothing then, and a read lasts its whole time.
+    _pauses_on_purpose = False
 
     @staticmethod
     def _refuse_account_login(login_home):
@@ -2439,6 +2452,7 @@ class WpeSession(HisPace, procinfo.ChildAsker):
             shutil.copyfile(_synt, os.path.join(_xd, "syntax_def"))
         self._widen_rows_for_a_gate(workdir, env_extra)
         extra_env = session_env_extra(env_extra)
+        self._pauses_on_purpose = slowed_on_purpose(extra_env)
         owner = gui_owner.current()
         if filename.endswith(SERVER_PROGRAM_SUFFIXES) \
                 and "XWPE_UI_TRACE" not in owner.merged_env(extra_env):
@@ -2592,7 +2606,11 @@ class WpeSession(HisPace, procinfo.ChildAsker):
 
         The scale is for ceilings.  The grain of looking (TURN_S in
         wait_until) is read through here unscaled, so that a state shown for
-        a second is not missed between two looks on a slow machine."""
+        a second is not missed between two looks on a slow machine.  An
+        editor slowed on purpose is silent in the middle of its work: its
+        quiet ends no read."""
+        if self._pauses_on_purpose:
+            settle = 0
         deadline = time.time() + seconds
         last_output = None
         self._answer_server_box()       # a box the owner's reads painted
