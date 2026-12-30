@@ -182,7 +182,7 @@ def test_what_a_start_file_leads_to_is_held_too(tmp_path):
     assert _planted(home, ["projects/a.c"]) == ["projects/a.c"], "an ordinary place was closed"
 
 
-# @scenario SC-ai-contain-home-start-files
+# @scenario SC-ai-contain-home-named-places
 def test_a_folder_a_start_file_goes_back_out_of_is_not_replaced(tmp_path):
     """~/.bashrc leads through docs/sub/../../dots: with a link in the place of sub, that is another file."""
     home = _home(tmp_path)
