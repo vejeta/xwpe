@@ -121,13 +121,13 @@ def test_with_the_home_as_the_workspace_the_logins_stay_hidden_and_the_caches_st
 # @scenario SC-ai-contain-tool-caches-read-only
 def test_where_no_layer_can_be_made_the_caches_are_read_only_and_the_pane_says_it_once(tmp_path):
     home = _home(tmp_path)
-    told = "read-only here: Gradle, npm, coursier, sbt, Ivy"
     trace_file = tmp_path / "ai.trace"
 
     def look(s):
-        wait_until(s, lambda: NOTE_SAID in trace_file.read_text(errors="replace"), RUN_POLL_S, what="the note")
-        pane = "\n".join(pane_text_with_history(s, [told]))
-        assert pane_says(pane, told), pane
+        assert wait_until(s, lambda: NOTE_SAID in trace_file.read_text(errors="replace"), RUN_POLL_S,
+                          what="the note"), "\n".join(s.display())
+        pane = "\n".join(pane_text_with_history(s, ["read-only here: Gradle, npm, coursier, sbt, Ivy"]))
+        assert pane_says(pane, "read-only here: Gradle, npm, coursier, sbt, Ivy"), pane
 
     got = _run(tmp_path, home, ["true", "sh ./tool.sh > got.txt 2>&1; cat ~/.npm/_cacache/a.jar >> got.txt"],
                env_more={"XWPE_AI_CONTAIN_FORCE": "no-layers"}, look=look)
