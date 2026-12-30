@@ -59,7 +59,8 @@ class Killed(Ws):
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(30) is not None
         # What the editor ran ends with it, however it ended: git takes its lock away and commits nothing.
-        gui_owner.wait_for(lambda: not self.lock.exists(), "git to end", 30)
+        keeper = "\n".join(line for line in self.trace().splitlines() if "keeper" in line)
+        gui_owner.wait_for(lambda: not self.lock.exists(), "git to end\n" + keeper, 30)
         assert not self.ended.exists(), "the hook went on without its editor"
 
     @contextlib.contextmanager

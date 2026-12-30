@@ -107,6 +107,7 @@
  X(GDB_TRAPS_A_CALL, "gdb-traps-a-call", 0, WPE_SEAM_ALWAYS, "a function of the program called where an interrupt cut a step short meets a SIGTRAP, as under FreeBSD's gdb (we_debug.c)") \
  X(CONTAIN_WRAPPER, "contain-wrapper", 0, WPE_SEAM_ALWAYS, "the sandbox's wrapper is given an overlay with no source, so bubblewrap stops before the helper (we_contain.c)") \
  X(CONTAIN_NO_SELF_EXE, "contain-no-self-exe", 0, WPE_SEAM_ALWAYS, "the system has no /proc/self/exe, as macOS and OpenBSD (we_contain.c)") \
+ X(CONTAIN_NO_LOCK_CALLS, "contain-no-lock-calls", 0, WPE_SEAM_ALWAYS, "the system has none of the calls the helper restricts a command with, as macOS and the BSDs (we_contain.c)") \
  X(CONTAIN_WATCH_NONE,"contain-watch-none", 0, WPE_SEAM_ALWAYS, "the editor cannot make its inotify instance, as when the system's few are used up: an overlay start is refused (we_contain_hold.c)") \
  X(CONTAIN_WATCH_OVERFLOW, "contain-watch-overflow", 0, WPE_SEAM_ALWAYS, "the watch of an overlay start has lost events, as when its queue overflowed: the start is ended (we_contain_hold.c)") \
  X(KEY_BUSY, "key-busy", 1, WPE_SEAM_ALWAYS, "the editor is busy for N ms after the terminal reader took its k-th byte 27 (1 without @k), once, as when a long work holds it between two bytes of a key (we_term.c)") \

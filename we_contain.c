@@ -3762,35 +3762,39 @@ static int contain_helper_copy_path(char *out, size_t n)
 }
 
 /**
- * contain_helper_copy_folder - Open the folder that holds the helper, the way the pin opens a place.
- * @found: the helper as it was found; @dir: a buffer that receives its folder; @leaf: receives the
- * helper's own name inside @dir.
+ * contain_helper_copy_folder - Open the folder that holds the helper, following no link.
+ * @found: the helper as it was found; @real: a buffer that receives its place, links followed; @leaf:
+ * receives the helper's own name, a part of @real.
  * Return: a close-on-exec descriptor of the folder, or -1 with errno.
  *
- * What the user gets: the helper is read below a folder no link a program planted leads through, so
- * what is copied is the file that was looked at.
+ * What the user gets: the place is resolved once and its folder is opened with no link followed, so a
+ * link put on the way since then leads to no other folder.  The owner of that walk serves every system; the pin has
+ * O_PATH to stand on and is Linux's alone, and with it no helper was ever copied on macOS, NetBSD and
+ * OpenBSD: nothing ended an assistant's command there when the editor was killed.
  */
-static int contain_helper_copy_folder(const char *found, char *dir, char **leaf)
+static int contain_helper_copy_folder(const char *found, char real[WPE_PATH_SIZE], const char **leaf)
 {
- char *slash;
+ int by_link;
 
- if (wpe_path_copy(dir, WPE_PATH_SIZE, found) != 0)
+ if (!realpath(found, real))
   return -1;
- slash = strrchr(dir, '/');
- if (!slash || slash == dir) {
-  errno = EINVAL;
-  return -1;
- }
- *slash = '\0';
- *leaf = slash + 1;
- return wpe_pin_open(dir);
+ return wpe_seen_place_folder(real, leaf, &by_link);
+}
+
+static char contain_helper_stop[WPE_CONTAIN_STEP_MAX];     /* the step the last copy stopped at, for the trace, or "" */
+
+/** contain_helper_copy_stopped - No copy: keep the step it stopped at and the system's reason, and refuse the start. */
+static int contain_helper_copy_stopped(const char *step, int err)
+{
+ WPE_FMT_SHOWN(contain_helper_stop, "%s, errno %d", step, err);
+ return CONTAIN_HELPER_REFUSED;
 }
 
 /** contain_helper_copy_refused - A copy that is no help: take it away again, and refuse the start. */
-static int contain_helper_copy_refused(void)
+static int contain_helper_copy_refused(const char *step, int err)
 {
  wpe_write_own_remove(WPE_OWN_RUN, NULL, WPE_CONTAIN_HELPER_NAME);
- return CONTAIN_HELPER_REFUSED;
+ return contain_helper_copy_stopped(step, err);
 }
 
 /**
@@ -3813,31 +3817,33 @@ static int contain_helper_copy_take(const char *found, char *out, size_t n)
  WpeReadOutcome read_out;
  const WpeSeen *shown;
  WpeReadAsk ask;
- char dir[WPE_PATH_SIZE], *leaf = NULL;
+ char real[WPE_PATH_SIZE];
+ const char *leaf = NULL;
  char *bytes;
  size_t len = 0;
  int dirfd, rc;
 
+ contain_helper_stop[0] = '\0';
  rc = contain_helper_copy_path(out, n);
  if (rc != CONTAIN_HELPER_COPIED)
   return rc;
- dirfd = contain_helper_copy_folder(found, dir, &leaf);
+ dirfd = contain_helper_copy_folder(found, real, &leaf);
  if (dirfd < 0)
-  return CONTAIN_HELPER_REFUSED;
+  return contain_helper_copy_stopped("its folder", errno);
  ask = WPE_READ_ASK_AT(WPE_READ_ASK_FOLDER_BOUNDED("the sandbox helper", CONTAIN_HELPER_COPY_MOST), dirfd);
  bytes = wpe_read_text(leaf, &ask, &len, &read_out);
  close(dirfd);
  if (!bytes)
-  return CONTAIN_HELPER_REFUSED;
+  return contain_helper_copy_stopped("read", read_out.err);
  rc = wpe_write_own_bytes(WPE_OWN_RUN, NULL, WPE_CONTAIN_HELPER_NAME, bytes, len, &write_out);
  free(bytes);
  if (rc != 0)
-  return CONTAIN_HELPER_REFUSED;
+  return contain_helper_copy_stopped("write", write_out.err);
  shown = &write_out.written;
  if (wpe_fileop_chmod_shown(out, shown, NULL, CONTAIN_HELPER_COPY_MODE, &mode_out) != 0)
-  return contain_helper_copy_refused();
+  return contain_helper_copy_refused("mode", mode_out.err);
  if (!contain_helper_copy_runs(out))
-  return contain_helper_copy_refused();
+  return contain_helper_copy_refused("run", errno);
  return CONTAIN_HELPER_COPIED;
 }
 
@@ -4151,12 +4157,30 @@ static void contain_probe_word(const char *out, const char *key, char *buf, size
 }
 
 /**
+ * contain_system_has_lock_calls - Has this system the calls the helper restricts a command with?
+ *
+ * They are Linux's.  A Linux whose kernel has them switched off still has them: there the helper is
+ * asked, and a command it cannot hold is refused.
+ */
+static int contain_system_has_lock_calls(void)
+{
+#if WPE_HAS_LOCK_SYSCALLS
+ return wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_NO_LOCK_CALLS) == 0;
+#else
+ return 0;
+#endif
+}
+
+/**
  * contain_lock_probe - Ask the helper itself what it restricts on this system.
  * @s: the system, whose helper is set; receives lock, lock_abi and lock_seccomp.
  *
  * Asked of the real helper, run as the editor runs it, so the Landlock version
  * and the filter the report names are what the helper will do for a command,
  * not what a header or a version number promises.
+ *
+ * macOS and the BSDs have no such calls: the helper there is only what ends a command with the editor.
+ * It restricts nothing, so `lock` stays 0 and the user's command runs as it does with no helper.
  */
 static void contain_lock_probe(WpeContainSystem *s)
 {
@@ -4171,6 +4195,8 @@ static void contain_lock_probe(WpeContainSystem *s)
  s->lock = 0;
  s->lock_held = 0;
  s->lock_seccomp[0] = s->lock_landlock[0] = s->lock_net[0] = s->lock_ipc[0] = '\0';
+ if (!contain_system_has_lock_calls())
+  return;
  if (cap > 0 && WPE_FMT_WHOLE(capword, "%d", cap) == WPE_FMT_OK) {
   argv[n++] = (char *)WPE_LOCK_OPT_ABI_MAX;
   argv[n++] = capword;
@@ -4225,9 +4251,10 @@ static void contain_system_probe(WpeContainSystem *s)
  if (contain_helper_find(found, sizeof found)) {
   contain_path_set(s->helper_found, sizeof s->helper_found, found);
   if (contain_helper_run(found, s->helper, sizeof s->helper,
-                         s->helper_refusal, sizeof s->helper_refusal) != 0)
+                         s->helper_refusal, sizeof s->helper_refusal) != 0) {
    s->helper[0] = '\0';       /* no helper this session can run: a view that wants one is refused */
-  else {
+   WPE_FMT_SHOWN(s->helper_stop, "%s", contain_helper_stop);
+  } else {
    if (strcmp(s->helper, found) == 0)
     s->helper_found[0] = '\0';    /* the session runs the helper where it lies: there is no copy of it */
    s->supervised = 1;
@@ -4666,6 +4693,17 @@ void wpe_contain_system(WpeContainSystem *s)
 }
 
 #define CONTAIN_NO_KEEPER_TRACE "contain keeper: no helper, so this command is not ended if the editor is killed"
+#define CONTAIN_NO_KEEPER_WHY_FMT "contain keeper: the helper found is '%s', its copy stopped at '%s', the editor's program is '%s'"
+
+/** contain_no_keeper_trace - Say in the trace that a command has no keeper, and what the look for its helper came to. */
+static void contain_no_keeper_trace(void)
+{
+ char why[WPE_CONTAIN_NOTE_MAX];
+
+ wpe_child_trace_note(CONTAIN_NO_KEEPER_TRACE);
+ WPE_FMT_SHOWN(why, CONTAIN_NO_KEEPER_WHY_FMT, contain_sys.helper_found, contain_sys.helper_stop, contain_self);
+ wpe_child_trace_note(why);
+}
 
 /**
  * contain_start_policy - What the profile says becomes of an assistant's
@@ -4687,7 +4725,7 @@ static void contain_start_policy(WpeChildSpec *spec, const WpeContainProfile *p)
  if (contain_sys.helper[0])
   spec->keeper = contain_sys.helper;
  else
-  wpe_child_trace_note(CONTAIN_NO_KEEPER_TRACE);
+  contain_no_keeper_trace();
 }
 
 /**

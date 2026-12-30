@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* macOS, NetBSD and OpenBSD: what the assistant had started, a commit with
+  its hook too, went on when the editor was killed, and git's lock stayed on
+  your index.  It ends with the editor now, as on Linux.
 * xwpe on a machine without xterm: File > Shell, Execute and the run of a
   script did nothing.  A box now says that xterm was not found.
 * At `c`, the questions about hooks that run on your own files and about a

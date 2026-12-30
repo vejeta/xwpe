@@ -36,6 +36,7 @@
    (about 170 characters), the program's name and a folder as long as a path
    can be, so the folder is never cut off. */
 #define WPE_CONTAIN_NOTE_MAX (WPE_PATH_SIZE + 512)
+#define WPE_CONTAIN_STEP_MAX 40           /* a step of a start and an errno, for the trace */
 
 /* How strict the user asked the containment to be (Options > AI, AIContain,
    XWPE_AI_CONTAIN). */
@@ -745,6 +746,7 @@ typedef struct WpeContainSystem {
  char helper_found[WPE_PATH_SIZE]; /* the helper as it was found on disk, when `helper` is a copy of it, else "" */
  char helper_refusal[WPE_CONTAIN_NOTE_MAX];   /* why the helper that was found cannot be run this session (its copy cannot
                                     be run), as the sentence a start is refused with, or "" */
+ char helper_stop[WPE_CONTAIN_STEP_MAX];     /* the step its copy stopped at, for the trace, or "" */
  char ip_path[WPE_PATH_SIZE];    /* the program that blackholes routes for the open network */
  char why[200];                  /* what is missing, as a sentence, or "" */
 } WpeContainSystem;
