@@ -15,7 +15,7 @@ from test_ai_box_clicks import cell_of, click
 from test_ai_changeset import _trace_text
 from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _press_c, _session
 from test_ai_contain_round13 import _hooks
-from wpe_driver import box_text, wait_box_keys, wait_until
+from wpe_driver import read_box, wait_box_keys, wait_until
 
 pytestmark = [requires("enable-ai"), needs("git")]
 
@@ -59,13 +59,13 @@ def screen(s):
 
 def test_at_40_by_12_the_question_is_read_by_paging_and_a_y_before_its_end_does_nothing(tmp_path, monkeypatch):
     def steps(s, answered, ran):
-        pages = [box_text(s.display(), TITLE)]
+        pages = [read_box(s, TITLE)]
         assert LAST_WORDS not in pages[0], "the question needs no paging here:\n" + screen(s)
         s.key("y", delay=0.8)
         assert not answered() and not ran.exists(), "a y said yes to words he had not seen:\n" + screen(s)
         while LAST_WORDS not in pages[-1]:
             s.key(PAGE_DOWN, delay=0.8)
-            pages.append(box_text(s.display(), TITLE))
+            pages.append(read_box(s, TITLE))
             assert len(pages) < 8, screen(s)
         read = " ".join(" ".join(pages).replace("\\", "").split())     # without the marks of a wrapped row
         for words in ("This repository's hooks run", "own files, not in a private", "changes in it.", LAST_WORDS):

@@ -2911,6 +2911,7 @@ EXTRA_DIST = \
   tests/test_ai_openrun.c \
   tests/test_ai_open_run.py \
   tests/test_ai_commit_killed.py \
+  tests/test_ai_commit_box.py \
   tests/test_ai_question_no_window.py \
   tests/test_ai_open_run_after.py \
   tests/test_ai_open_run_dated.py \
