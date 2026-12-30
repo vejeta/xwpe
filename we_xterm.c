@@ -3518,6 +3518,30 @@ static int e_x_system_script(char *file, size_t sz)
  return(0);
 }
 
+/* What the user reads when the program that gives a command its window is
+   not installed; it is named twice, what is missing and what to install. */
+#define E_X_NO_TERMINAL_FMT \
+  "%s was not found: the command runs in its window. Install %s."
+
+/**
+ * e_x_terminal_missing - Say when the terminal program is not installed.
+ *
+ * What the user gets: a box that names it, instead of a File > Shell or a
+ * Run that does nothing at all.
+ * Return: 1 when it is missing and was said, else 0.
+ */
+static int e_x_terminal_missing(void)
+{
+ char found[WPE_PATH_SIZE], text[WPE_PATH_MSG_MAX];
+
+ if (wpe_path_search(XTERM_CMD, found, sizeof found) == 0)
+  return(0);
+ WPE_FMT_SHOWN(text, E_X_NO_TERMINAL_FMT, XTERM_CMD, XTERM_CMD);
+ if (WpeEditor && WpeEditor->mxedt >= 0)
+  e_error(text, 0, WpeEditor->f[WpeEditor->mxedt]->fb);
+ return(1);
+}
+
 /**
  * e_x_system - Run a command the user watches in a terminal of its own
  * (File > Shell, Execute a file, a script run with Ctrl-F9).
@@ -3538,6 +3562,8 @@ int e_x_system(struct WpeStartPlan *plan)
  char file[WPE_PATH_SIZE];
  int ret;
 
+ if (e_x_terminal_missing())
+  return(-1);
  if (e_x_system_script(file, sizeof file) < 0)
   return(-1);
  ret = -1;

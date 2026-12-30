@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* xwpe on a machine without xterm: File > Shell, Execute and the run of a
+  script did nothing.  A box now says that xterm was not found.
 * `c` in the assistant's review asks before it signs with a program that the
   repository's own settings name, and shows the program: it could use your
   keys.  Esc makes no commit.  Your own signing program is not asked about.

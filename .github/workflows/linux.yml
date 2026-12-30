@@ -77,7 +77,7 @@ env:
     gdb lldb-dap dlv scalac scala ga68 a68g de_DE.UTF-8
     Xvfb xdotool xwd xlogo xwininfo weston matchbox-window-manager
     xfwm4 dbus-run-session
-    magick xwdtopnm wl-clipboard wl-copy wl-paste
+    magick xwdtopnm wl-clipboard wl-copy wl-paste xterm
     fact:namespaces fact:open-network
     fact:gdb-safe-path fact:gdb-python
     fact:gdb-kill-is-the-end fact:gdb-gets-the-interrupt fact:qsort-nests
@@ -381,6 +381,12 @@ jobs:
           name: suite-plan
           path: plan
 
+      # Ubuntu lets only programs with an AppArmor profile (bubblewrap has one)
+      # make a user namespace.  The rows that mount a folder of their own make
+      # theirs with `unshare -Urm`, so this throw-away runner allows it to all.
+      - name: Allow the rows a mount of their own
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Install build, tool and GUI-test dependencies
         # Every layer installs the one list: a display shard needs the X
         # server, the window manager and the compositor, a ncurses one the
@@ -388,12 +394,6 @@ jobs:
         # declares one of them and skips is a failure of the image, not a
         # declared absence.
         run: sh tests/ci-install.sh
-
-      # Ubuntu lets only programs with an AppArmor profile (bubblewrap has one)
-      # make a user namespace.  The rows that mount a folder of their own make
-      # theirs with `unshare -Urm`, so this throw-away runner allows it to all.
-      - name: Allow the rows a mount of their own
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh
@@ -482,12 +482,12 @@ jobs:
       - name: Unpack the tree
         run: tar -xzf /tmp/tree/tree.tar.gz -C "$GITHUB_WORKSPACE"
 
-      - name: Install build, tool and GUI-test dependencies
-        run: sh tests/ci-install.sh
-
       # See the suite job: the rows that mount a folder of their own.
       - name: Allow the rows a mount of their own
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install build, tool and GUI-test dependencies
+        run: sh tests/ci-install.sh
 
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh

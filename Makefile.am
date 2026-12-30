@@ -4658,6 +4658,8 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_resize.py \
   tests/x11/test_run_folder.py \
   tests/x11/test_run_in_xterm.py \
+  tests/x11/test_no_terminal.py \
+  tests/wayland/test_no_terminal.py \
   tests/x11/test_run_typing.py \
   tests/x11/test_screen_owner_boxes.py \
   tests/x11/test_screen_owner_callbacks.py \
