@@ -17501,9 +17501,13 @@ static void ws_commit_stopped_say(FENSTER *f)
  wpe_ai_pane_note(f, "commit stopped, nothing was committed");
 }
 
-/* The signing programs he said yes to, while the editor runs: the repository's folder, a line break,
-   the program. */
-static char **ws_sign_allowed;
+/** One signing program he said yes to: the repository's folder, a line break, the program. */
+typedef struct {
+ char *entry;
+} WsSignYes;
+
+/* His yeses, while the editor runs. */
+static WsSignYes *ws_sign_allowed;
 static size_t ws_sign_allowed_n;
 
 /** ws_sign_allowed_has - Has he said yes to @entry? */
@@ -17512,14 +17516,15 @@ static int ws_sign_allowed_has(const char *entry)
  size_t i;
 
  for (i = 0; i < ws_sign_allowed_n; i++)
-  if (strcmp(ws_sign_allowed[i], entry) == 0) return 1;
+  if (strcmp(ws_sign_allowed[i].entry, entry) == 0) return 1;
  return 0;
 }
 
 /** ws_sign_allowed_keep - Remember his yes to @entry; with no memory for it he is asked again. */
 static void ws_sign_allowed_keep(const char *entry)
 {
- char *copy = ws_strdup(entry), **more;
+ char *copy = ws_strdup(entry);
+ WsSignYes *more;
 
  if (!copy) return;
  more = realloc(ws_sign_allowed, (ws_sign_allowed_n + 1) * sizeof *more);
@@ -17528,7 +17533,7 @@ static void ws_sign_allowed_keep(const char *entry)
   return;
  }
  ws_sign_allowed = more;
- ws_sign_allowed[ws_sign_allowed_n++] = copy;
+ ws_sign_allowed[ws_sign_allowed_n++].entry = copy;
 }
 
 /** ws_sign_one_line - Copy a program as it is shown in the question: every control byte a blank. */

@@ -9,6 +9,9 @@
 # The pass says when the use goes: "keep" is a use that stays, "B" is a use the
 # revert actions of the next pass replace by a move to the wastebasket.
 we_ai_ws.c|e:ws_hosted_clear_disk|2|keep|lists the files of the talks with hosted engines in the editor's own state folder (not the workspace the checkpoint walks) to clear each of them; it records nothing about a path of the workspace
+we_ai_ws.c|a:ws_commit_signing_settle|2|keep|opens and closes the wait of one question to git (how the repository signs); the waiter's own clean-up is what is reached, and no file of the workspace is named
+we_ai_ws.c|b:ws_commit_signing_settle|2|keep|the same wait
+we_ai_ws.c|e:ws_commit_signing_settle|2|keep|the same wait
 we_ai_ws.c|a:ws_take_judged|2|keep|takes away the file the revert has judged, through the folder it opened, into the wastebasket; removed only when the text is in the run's record or his File Manager deletes for good
 we_ai_ws.c|b:ws_take_judged|2|keep|the same: the move into the review's folder of the wastebasket, by the owner of the names
 we_ai_ws.c|a:ws_heap_ready|1|keep|writes the name of the review's folder in the wastebasket into the checkpoint's folder, for an editor that is killed
