@@ -58,6 +58,7 @@ K5|result|we_ai_wait.c|ai_wait_keys|1|takes what was typed while the assistant w
 K4|word|Esc|we_opt.c|e_opt_text_words|2|the line of a question that opened by itself, which only Alt with the letter of its first button, a click and Esc answer: it names Esc as the key that closes it
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
 K4|claim|the assistant's task|we_ai_ui.c|ai_question_opens_in|2|the pane line of a question that opened unarmed: Esc refuses it, and leaves a review for later
+K4|claim|the assistant's task|we_ai_ui.c|ai_project_say_nul|1|the key row of the box "reading the project" (ai_words_reading stands below this function): Esc is read by the box's wait
 K4|claim|the assistant's task|we_ai_ws.c|ws_show_review_keys|1|the review's own rows: Esc is read by its loop (ws_review_answer) and leaves it for later
 K4|word|WPE_ESC|we_ai_ws.c|ws_file_say_keys|1|the name of the key as the line spells it, given to the row for a click
 K4|claim|the assistant's task|we_ai_ws.c|WS_FILE_KEYS_LINE|1|the bottom row at a key the per-file question does not know: Esc is read by its own loop

@@ -31070,6 +31070,23 @@ static char *ai_plan_request_text(FENSTER *f, const char *task, const ai_plan_da
 }
 
 /**
+ * ai_plan_compose - Fill a plan's message list: its instructions @sys, the open files, the project's
+ * instructions and the request with the files in scope.  @op: the task; @task: his words; @pd: the scope.
+ */
+static void ai_plan_compose(ai_async_op *op, const char *task, const ai_plan_data *pd, const char *sys)
+{
+ char *u;
+
+ ai_ml_add(&op->ml, "system", sys);
+ ai_ml_add_open_files(&op->ml, op->f);
+ ai_ml_add_project_memory(&op->ml, op->f);
+ u = ai_plan_request_text(op->f, task, pd);
+ if (u)
+  ai_ml_add(&op->ml, "user", u);
+ free(u);
+}
+
+/**
  * ai_plan_launch - Start a multi-file study-and-propose run on `task`.
  * @f: the window it was asked from; @task: what the user wants changed.
  *
@@ -31129,16 +31146,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  op->finish = ai_plan_finish;
  op->ud = pd; op->free_ud = ai_plan_free_data;
 
- ai_ml_add(&op->ml, "system", sys);
- ai_ml_add_open_files(&op->ml, f);
- ai_ml_add_project_memory(&op->ml, f);
- {
-  char *u = ai_plan_request_text(f, task, pd);
-  if (u) {
-   ai_ml_add(&op->ml, "user", u);
-   free(u);
-  }
- }
+ ai_plan_compose(op, task, pd, sys);
  if (ai_reading_stopped(f, &reading)) {
   ai_op_drop_unstarted(op);
   return;
