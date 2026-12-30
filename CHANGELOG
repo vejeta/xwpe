@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A project named by a short name ("Project : app.prj" in your options, or
+  typed in Project Options > Save As) stays that project after you browse to
+  another folder in the File Manager: F9 builds it in its own folder, and
+  Show Definition finds names in the project's files that are not open, also
+  when you started wpe from another folder.
+  Rows: tests/test_project_relative_name.py.
 * The assistant's sandbox: when passt is installed but cannot make a network
   on your machine, the line under Containment in Options > AI now says "passt
   fails here".  It only left the word out, and the commands had no network

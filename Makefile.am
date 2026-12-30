@@ -3465,6 +3465,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_clipboard_osc52.py \
   tests/test_clip_handover.py \
   tests/test_project_closed.py \
+  tests/test_project_relative_name.py \
   tests/wpe_driver.py \
   tests/typed_keymap.py \
   tests/test_typed_keymap_check.py \

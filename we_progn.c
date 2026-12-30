@@ -1156,6 +1156,32 @@ static void e_show_nm_end(EShowNm *w)
  w->stopped = e_work_end(&w->work);
 }
 
+/** e_def_project_there - Is the open project's file there to be searched? */
+static int e_def_project_there(void)
+{
+ char *path = e_prj_path();
+ int there = path && !access(path, 0);
+
+ if (path)
+  FREE(path);
+ return(there);
+}
+
+/**
+ * e_def_project_file - The path of a FILES entry, which the project names
+ * from its own folder, so the search reads it from whatever folder the
+ * editor is in.
+ * @out/@sz: receive it; @dir: the project's folder, or NULL; @name: the entry.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int e_def_project_file(char *out, size_t sz, const char *dir,
+                              const char *name)
+{
+ if (!dir || name[0] == DIRC)
+  return(wpe_path_copy(out, sz, name));
+ return(wpe_path_join(out, sz, dir, name));
+}
+
 /**
  * e_show_nm_run - Look for the definition of @name and show it.
  * @name: the name; @f: the window the search began from; @oldn, @oldname: the
@@ -1174,8 +1200,10 @@ static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname, EShow
  e_aopen_said_too_long = 0;      /* one search, one word about a long include folder */
  e_def_cut_seen = 0;             /* and about a file the list was cut for */
 #ifndef TESTSDEF
- if (!access(e_prog.project, 0))
+ if (e_def_project_there())
  {
+  char *dir;
+
   WpeMouseChangeShape(WpeWorkingShape);
   ret = e_read_var(f, &why);
   if (ret != 0)
@@ -1187,10 +1215,11 @@ static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname, EShow
    WpeMouseRestoreShape();
    return(-1);
   }
+  dir = e_prj_dir();
   for (i = 0, ret = 1; i < df->anz && ret && !e_work_stop(); i++)
   {
    /* A FILES entry the system could not open is skipped, and said once. */
-   if (wpe_path_copy(str, sizeof str, df->name[i]) != 0)
+   if (e_def_project_file(str, sizeof str, dir, df->name[i]) != 0)
    {
     skipped = 1;
     continue;
@@ -1198,6 +1227,8 @@ static int e_show_nm_run(char *name, FENSTER *f, int oldn, char **oldname, EShow
    ret = e_find_def(name, str, E_DEF_MODE_QUOTED, file, &num, &x, oldn,
      *oldname, &fdf, &first);
   }
+  if (dir)
+   FREE(dir);
   freedf(df);
   if (skipped && ret)
    e_say_file_path_too_long(f);

@@ -76,7 +76,6 @@ typedef struct {
 
 static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, PrjAsk *ask);
 static FILE *e_prj_read_open(FENSTER *f, WpeReadOutcome *why, PrjAsk *ask);
-static char *e_prj_open_path(ECNT *cn);
 static void e_prj_hold_forget(void);
 
 int wfildes[2], efildes[2];
@@ -348,26 +347,57 @@ char *e_build_dir(FENSTER *f)
  return(NULL);
 }
 
+/** The folder a project name typed in Project Options was typed in; NULL
+    while the name in force is one the editor started with. */
+static char *e_prj_named_in;
+
+/** e_prj_named_here - The project's name was just typed: it names a file of
+    the folder the user is in, also after he browses elsewhere. */
+static void e_prj_named_here(void)
+{
+ char cwd[WPE_PATH_SIZE];
+
+ if (e_prj_named_in)
+  FREE(e_prj_named_in);
+ e_prj_named_in = getcwd(cwd, sizeof cwd) ? WpeStrdup(cwd) : NULL;
+}
+
+/**
+ * e_prj_path - Where the open project's file is, whatever folder the editor
+ * is in now.
+ *
+ * What the user gets: a project named by a relative name (your options, the
+ * folder's xwperc, Project Options) stays that file after the File Manager
+ * has moved.  A name from the options is read from the folder the editor
+ * was started in, a typed one from the folder it was typed in.  The stored
+ * name stays as it is: Options > Save writes it back as the user gave it.
+ * Return: a new string the caller frees ("" when no project is named), or
+ * NULL when out of memory.
+ */
+char *e_prj_path(void)
+{
+ const char *from = e_prj_named_in ? e_prj_named_in : e_opt_launch_dir();
+
+ if (!e_prog.project)
+  return(WpeStrdup(""));
+ if (!e_prog.project[0] || e_prog.project[0] == DIRC || !from)
+  return(WpeStrdup(e_prog.project));
+ return(e_mkfilename((char *)from, e_prog.project));
+}
+
 /**
  * e_prj_dir - The directory that holds the open project's .prj file.
  *
- * A project builds there whatever directory the editor was started from:
- * "wpe proj/p.prj" from the parent finds the project's sources, because a
- * relative .prj path is taken from the current directory.
+ * A project builds there whatever directory the editor is in: "wpe
+ * proj/p.prj" from the parent finds the project's sources.
  * Return: a new absolute path the caller frees, or NULL.
  */
 char *e_prj_dir(void)
 {
- char cwd[WPE_PATH_SIZE], *path, *slash, *dir;
+ char *path, *slash, *dir;
 
- if (!e_prog.project || !e_prog.project[0])
+ if (!e_prog.project || !e_prog.project[0] || !(path = e_prj_path()))
   return(NULL);
- if (e_prog.project[0] == DIRC)
-  path = WpeStrdup(e_prog.project);
- else if (!getcwd(cwd, sizeof cwd))
-  return(NULL);
- else
-  path = e_mkfilename(cwd, e_prog.project);
  slash = strrchr(path, DIRC);
  if (!slash)
  {
@@ -386,20 +416,22 @@ char *e_prj_dir(void)
  * e_prj_anchor_path - Make the open project's path absolute.
  *
  * A project build changes into the project's directory before it reads
- * the .prj file; a path relative to the directory the editor was started
- * in would no longer lead to it there.
+ * the .prj file; a relative path would no longer lead to it there.
  */
 static void e_prj_anchor_path(void)
 {
- char cwd[WPE_PATH_SIZE], *path;
+ char *path;
 
  if (!e_prog.project || !e_prog.project[0] || e_prog.project[0] == DIRC)
   return;
- if (!getcwd(cwd, sizeof cwd))
-  return;
- path = e_mkfilename(cwd, e_prog.project);
+ path = e_prj_path();
  if (!path)
   return;
+ if (path[0] != DIRC)
+ {
+  FREE(path);
+  return;
+ }
  /* A project the user chose himself stays his once its path is absolute. */
  if (e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, "Project", e_prog.project) == WPE_FROM_USER)
   e_opt_value_typed(E_OPT_SCOPE_PROGRAMMING, "Project", path);
@@ -8990,7 +9022,10 @@ int e_project_name(FENSTER *f)
   /* Only a value he changed is his: OK on a folder's value cut to the
      field's room approves nothing. */
   if (strcmp(str, e_prog.project) != 0)
+  {
    e_opt_value_typed(E_OPT_SCOPE_PROGRAMMING, "Project", str);
+   e_prj_named_here();
+  }
   e_prog.project = REALLOC(e_prog.project, strlen(str) + 1);
   strcpy(e_prog.project, str);
   return(0);
@@ -9085,11 +9120,10 @@ void e_prj_say_not_opened(FENSTER *f, const char *path, const WpeReadOutcome *wh
  * path is set.
  *
  * Judged by a look at the name, so a pipe or a device under the project's
- * name is told from its kind and nothing waits.  The name is the open
- * path (a relative project is the file in its window's folder, the editor
- * being the one desktop), so a ChDir does not make a menu say "No project
- * open" for a project that is there.  It gates by kind only: no byte is
- * read through it and no question is asked, the readers ask.
+ * name is told from its kind and nothing waits.  The name is e_prj_path, so
+ * browsing elsewhere does not make a menu say "No project open" for a
+ * project that is there.  It gates by kind only: no byte is read through it
+ * and no question is asked, the readers ask.
  */
 static int e_project_open_error(WpeReadOutcome *why)
 {
@@ -9102,7 +9136,7 @@ static int e_project_open_error(WpeReadOutcome *why)
   wpe_read_outcome_errno(why, ENOENT);
   return(-1);
  }
- path = (WpeEditor != NULL) ? e_prj_open_path(WpeEditor) : WpeStrdup(e_prog.project);
+ path = e_prj_path();
  if (path == NULL)
  {
   wpe_read_outcome_errno(why, ENOMEM);
@@ -9275,28 +9309,6 @@ static int e_prj_release_old(ECNT *cn, const char *path)
  return(-1);
 }
 
-/**
- * e_prj_open_path - Where the open project's file is, in a form that does not
- * depend on the folder the editor is in now.
- * @cn: the editor.
- * Return: a new string (the caller frees it), or NULL when out of memory.
- *
- * The project may be held under a relative name (the Project key of xwperc,
- * Project Options' name field); it names the file in the folder of the
- * project's window.  Saving the list and asking whether another path is the
- * open project both use this, so they cannot disagree about which file the
- * open project is.  The stored name stays as it is: Options > Save writes it
- * back as the user gave it.
- */
-static char *e_prj_open_path(ECNT *cn)
-{
- int i = e_find_project_window(cn);
-
- if (i == 0 || e_prog.project[0] == DIRC)
-  return(WpeStrdup(e_prog.project));
- return(e_mkfilename(cn->f[i]->dirct, e_prog.project));
-}
-
 /* --- the project hold ----------------------------------------------------
    The open project is a second holder of what a window already has with the
    write owner: the file it read.  Every read of the project's bytes asks the
@@ -9307,7 +9319,7 @@ static char *e_prj_open_path(ECNT *cn)
 /** The file the editor read as the open project. */
 typedef struct {
  WpeFileIdentity file;   /* the object; known 0: nothing is held */
- char           *path;   /* the path it was read by (e_prj_open_path), malloc'd */
+ char           *path;   /* the path it was read by (e_prj_path), malloc'd */
  char           *place;  /* that path resolved when the hold was taken: the
                             place of the project's conversation */
  WpeFileIdentity before; /* known 1: the file the editor itself read or wrote
@@ -9339,7 +9351,7 @@ static void e_prj_hold_forget(void)
 
 /**
  * e_prj_hold_expect - The file to ask the owners for when the project is read or written.
- * @path: the project's path now (e_prj_open_path).
+ * @path: the project's path now (e_prj_path).
  * Return: the held file, or NULL when nothing is held or the hold was taken
  * by another path (the user named another project: it is forgotten here).
  *
@@ -9360,7 +9372,7 @@ static const WpeFileIdentity *e_prj_hold_expect(const char *path)
 
 /**
  * e_prj_hold_expect_write - The file the project's write is judged against.
- * @path: the project's path now (e_prj_open_path).
+ * @path: the project's path now (e_prj_path).
  * Return: the file the editor itself read or wrote last, or NULL when
  * nothing is held.
  *
@@ -9426,7 +9438,7 @@ const char *e_prj_hold_place(void)
  char *path;
  const WpeFileIdentity *held;
 
- if (WpeEditor == NULL || (path = e_prj_open_path(WpeEditor)) == NULL)
+ if (WpeEditor == NULL || (path = e_prj_path()) == NULL)
   return(NULL);
  held = e_prj_hold_expect(path);
  FREE(path);
@@ -9599,7 +9611,7 @@ static FILE *e_prj_read_asked(FENSTER *f, const char *path, const WpeSeen *asked
  */
 static FILE *e_prj_read_open(FENSTER *f, WpeReadOutcome *why, PrjAsk *ask)
 {
- char *path = e_prj_open_path(f->ed);
+ char *path = e_prj_path();
  WpeSeen asked;
  PrjAnswer answer;
  FILE *fp;
@@ -9665,7 +9677,7 @@ static int e_prj_show_open(ECNT *cn, const char *path)
 
  if (i == 0 || e_prog.project[0] == '\0')
   return(0);
- open = e_prj_open_path(cn);
+ open = e_prj_path();
  if (open == NULL)
   return(0);
  same = e_prj_same_file(path, open);
@@ -11911,9 +11923,11 @@ static struct dirfile *e_prj_var(char *name)
  */
 void e_prj_folder(char *out, size_t sz)
 {
- char *slash;
+ char *slash, *path = e_prj_path();
 
- snprintf(out, sz, "%s", e_prog.project);
+ snprintf(out, sz, "%s", path ? path : e_prog.project);
+ if (path)
+  FREE(path);
  slash = strrchr(out, DIRC);
  if (slash == out) slash[1] = '\0';
  else if (slash) *slash = '\0';
@@ -14114,7 +14128,7 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
  WpeWriteAside side;
  int ret = 0;
 
- path = e_prj_open_path(f->ed);
+ path = e_prj_path();
  if (path == NULL)
  {
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);
