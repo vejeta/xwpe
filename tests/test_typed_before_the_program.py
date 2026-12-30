@@ -40,7 +40,6 @@ CASES = {"gdb": ("p.c", C, "gdb", ("gcc",), {}),
          "dlv": ("main.go", GO, "dlv", ("go",), {}),
          "gdb-dap": ("main.rs", RUST, "gdb", ("rustc",), {"XWPE_DAP_ADAPTER": "gdb"}),
          "lldb-dap": ("main.rs", RUST, "lldb-dap", ("rustc",), {"XWPE_DAP_ADAPTER": "lldb"})}
-START_LEAVES_HIM_IN_THE_SOURCE = ("gdb-dap", "lldb-dap")
 EACH = pytest.mark.parametrize("name", list(CASES))
 WAITS = '#!/bin/sh\ncase "$*" in %s) exec %s "$@";; esac\n' \
         ': > %s\n[ -e %s ] || read go < %s\nexec %s "$@"\n'
@@ -120,8 +119,6 @@ def _to_the_answer(h, words):
 def test_letters_typed_while_the_debugger_starts_reach_the_program(tmp_path, name):
     with Held(tmp_path, name) as h:
         h.run()
-        if name in START_LEAVES_HIM_IN_THE_SOURCE:
-            h.w.key(CTRL_G, "p", delay=0.5)           # Messages, where he types to the program
         h.w.key("Ann\r", delay=0.3)
         h.w.key("Bob\r", delay=0.3)
         assert KEPT % 8 in h.bottom(), h.text()

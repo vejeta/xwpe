@@ -10777,9 +10777,13 @@ static e_args_words e_d_args_words;
 #define E_D_ARGS_WHY_MAX    160
 #define E_D_ARGS_UNREAD_FMT "Not started: the Arguments cannot be read (%s)"
 /* What Messages says of the redirections a debugger that is handed words
-   leaves out: its name, then the redirections, then what the program does
-   instead. */
-#define E_D_ARGS_LEFT_FMT   "Arguments: %s does not carry out %s; the program %s"
+   leaves out: its name and the redirections, and what the program does
+   instead.  One line while it fits inside the frame of 80 columns; else two,
+   the redirections last, where Messages keeps them in view. */
+#define E_D_ARGS_LEFT_FMT   "Arguments: %s skips %s; the program %s"
+#define E_D_ARGS_FIRST_FMT  "The program %s."
+#define E_D_ARGS_SECOND_FMT "Arguments: %s skips %s"
+#define E_D_ARGS_LINE_MAX_SHOWN 78
 #define E_D_ARGS_WRITES     "writes to Messages"
 #define E_D_ARGS_READS      "reads what you type"
 #define E_D_ARGS_BOTH       E_D_ARGS_READS " and " E_D_ARGS_WRITES
@@ -10836,15 +10840,20 @@ static const char *e_d_dap_name(const char *program)
 static void e_d_args_say_left_out(FENSTER *f, const e_args_words *words)
 {
  char line[E_D_LINE_MAX];
- const char *instead = E_D_ARGS_WRITES;
+ const char *instead = E_D_ARGS_WRITES, *who;
 
  if (!words->redirected)
   return;
  if (words->reads)
   instead = words->writes ? E_D_ARGS_BOTH : E_D_ARGS_READS;
- (void)WPE_FMT_SHOWN(line, E_D_ARGS_LEFT_FMT,
-                     e_d_args_asker ? e_d_args_asker : e_d_start_label(),
-                     words->redirected, instead);
+ who = e_d_args_asker ? e_d_args_asker : e_d_start_label();
+ (void)WPE_FMT_SHOWN(line, E_D_ARGS_LEFT_FMT, who, words->redirected, instead);
+ if (strlen(line) > E_D_ARGS_LINE_MAX_SHOWN)
+ {
+  (void)WPE_FMT_SHOWN(line, E_D_ARGS_FIRST_FMT, instead);
+  e_d_p_message(line, f, E_MESSAGES_BEHIND);
+  (void)WPE_FMT_SHOWN(line, E_D_ARGS_SECOND_FMT, who, words->redirected);
+ }
  e_d_p_message(line, f, E_MESSAGES_BEHIND);
 }
 
@@ -14783,6 +14792,10 @@ static void e_d_bsp_deliver_held(void)
 #define E_D_BSP_WHAT   "build server"
 #define E_D_BSP_WHO    "This folder's .bsp file"
 #define E_D_BSP_SOURCE ".bsp/%s"
+/* What the status row says after "Use mine" at a connection file that came with
+   the folder: its server does start, only the folder's Arguments are left out. */
+#define E_D_BSP_MINE_SAID "Use mine: .bsp/%s's server starts without the folder's Arguments"
+#define E_D_BSP_MINE_WHAT "what Use mine started"
 #define E_D_BSP_SOURCE_MAX 512
 
 /**
@@ -14931,7 +14944,8 @@ static WpeStartPlan *e_d_bsp_plan_make(const char *rootdir, const char *file,
 
 /**
  * e_d_bsp_plan_set_own - Offer the user's own Arguments in place of a
- * folder's, for a build server that is the user's own.
+ * folder's, when the build server itself needs no question: it is the
+ * user's own, or was said yes to in this folder without these Arguments.
  * @p: the plan; the rest as e_d_bsp_plan_make.
  * Return: what the box names that start by, or NULL when there is none.
  */
@@ -14939,16 +14953,44 @@ static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, co
                                         char *const *argv, int from)
 {
  WpeStartPlan *own;
+ int verdict;
 
- if (from != WPE_FROM_USER || !e_d_args_are_folders())
+ if (!e_d_args_are_folders())
   return(NULL);
  e_d_args_own = 1;
  own = e_d_bsp_plan_make(rootdir, file, argv, from);
  e_d_args_own = 0;
  if (!own)
   return(NULL);
+ verdict = wpe_startplan_judge(own);
+ if (verdict != WPE_PLAN_RUN && verdict != WPE_PLAN_CLEAN)
+ {
+  wpe_startplan_free(own);
+  return(NULL);
+ }
  wpe_startplan_set_own(p, own);
  return(E_D_OWN_ARGS_TEXT);
+}
+
+/** e_d_bsp_paint_mine - The paint owner's turn for e_d_bsp_say_mine's line. */
+static void e_d_bsp_paint_mine(void *data)
+{
+ e_status_hold(data);
+ e_status_paint(WpeEditor->fb, data);
+ e_refresh();
+}
+
+/**
+ * e_d_bsp_say_mine - Say what "Use mine" started for a folder's connection
+ * file, so the status row does not read as if its server was left alone.
+ * @file: the connection file's name.
+ */
+static void e_d_bsp_say_mine(const char *file)
+{
+ static char line[E_D_BSP_SOURCE_MAX];
+
+ (void)WPE_FMT_SHOWN(line, E_D_BSP_MINE_SAID, file);
+ wpe_paint_request(e_d_bsp_paint_mine, line, E_D_BSP_MINE_WHAT);
 }
 
 /**
@@ -14961,7 +15003,8 @@ static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, co
  * folder and command, as a folder's compiler is.  The very file and command
  * the editor's own setup-ide wrote at the user's key are his and start
  * without a question.  There is no build server of the user's own to start
- * instead, so "Use mine" is offered for a folder's Arguments only.
+ * instead, so "Use mine" is offered for a folder's Arguments only, and it
+ * starts the same server without them.
  * Return: the plan answered for (we_bsp.c frees it), or NULL to start nothing.
  */
 static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *const *argv)
@@ -14986,6 +15029,8 @@ static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *c
  show.own = e_d_bsp_plan_set_own(p, rootdir, file, argv, from);
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  FREE(text);
+ if (verdict == WPE_STARTCMD_USE_OWN && show.own && from == WPE_FROM_FOLDER)
+  e_d_bsp_say_mine(file);
  if ((verdict == WPE_STARTCMD_RUN || (verdict == WPE_STARTCMD_USE_OWN && show.own)) &&
      e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1) == 0)
   return(p);
@@ -17858,16 +17903,22 @@ static void e_d_dap_start_on_program_output(int fd, void *data)
 }
 
 /**
- * e_d_dap_start_messages - Make sure Messages is open for the waiting line.
+ * e_d_dap_start_messages - Put Messages in front for the waiting line, and
+ * open it first when there is none.
  * @f: the source window.
  *
- * Go and Scala build nothing in the editor first, so Messages may not be
- * open yet; the waiting line, and Esc's promise, must be seen.
+ * What the user gets: the waiting line, and Esc's promise, are seen, and the
+ * letters he types while the adapter starts are kept for the program, never
+ * written into his file.
+ * Return: 1 when Messages was opened here.
  */
 static int e_d_dap_start_messages(FENSTER *f)
 {
  if (e_build_messages(f->ed))
+ {
+  e_build_raise_messages(f->ed);
   return(0);
+ }
  e_window_pane_open(f->ed, WPE_PANE_MESSAGES);
  return(e_build_messages(f->ed) != NULL);
 }

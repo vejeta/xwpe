@@ -94,6 +94,7 @@ void e_status_say_until_key(FENSTER *f, const char *text);
 int e_build_saved(FENSTER *w);
 /* Messages as a background task (a build, a starting debugger) uses it. */
 FENSTER *e_build_messages(ECNT *cn);
+FENSTER *e_build_raise_messages(ECNT *cn);
 int e_build_messages_cells(ECNT *cn);
 /* Rows of a view the editor writes: Messages and the output windows. */
 int e_view_add_row(BUFFER *b);
