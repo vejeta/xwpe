@@ -513,8 +513,8 @@ def test_a_change_taken_back_after_the_word_is_no_new_change(tmp_path):
         w.key("\r", delay=0.3)
         w.key(F8, delay=0.3)
         assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), _screen(w)
-        assert _wait_for(w, lambda: _mark_line(w) == C_NEXT_LINE, STEP_TIMEOUT_S), \
-            _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) == C_NEXT_LINE + 1,
+                         STEP_TIMEOUT_S), _screen(w)    # its text, one lower
         w.key("\x15", delay=0.5)               # Ctrl-U: the text as it was built
         shown = w.display()
         first = [y for y, row in enumerate(shown) if "int x = 3;" in row][0]
@@ -580,13 +580,16 @@ def test_a_go_to_cursor_not_run_leaves_the_word_for_the_next_resume(tmp_path):
     and says why.  The word that the source changed is not spent on it: the
     Run that follows says it."""
     _need("gcc", "gdb")
-    with _c_session(tmp_path) as w:
+    with WpeSession(str(tmp_path), C_PROG + "/* no code */\n", filename="p.c",
+                    wait=1.5) as w:
         _start_c_session(w)
         _source_window_on_top(w)
         w.key("\r", delay=0.3)               # the text has one line more now
-        _go_to_line(w, C_PROG.count("\n") + 1)
+        past_the_code = C_PROG.count("\n") + 2      # the comment, now
+        _go_to_line(w, past_the_code)
         w.key(F4, delay=0.3)
-        assert _status_row_says(w, "no code at line", STEP_TIMEOUT_S), _screen(w)
+        assert _status_row_says(w, "no code at line %d" % past_the_code,
+                                STEP_TIMEOUT_S), _screen(w)
         w.key(CTRL_G, "r", delay=0.3)
         assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
             "the Run after it should say the source changed:\n%s" % _screen(w)
@@ -14712,8 +14715,8 @@ MOVE_NEW_LINE = MOVE_BRK_LINE + 1
 GDB_LOGGING_STUB = ""             # XWPE_STUB_STALL that holds nothing
 # "b /folder/p.c:7" on gdb's line interface, -break-insert "/folder/p.c:7" on
 # its machine interface.
-MOVED_BREAK_RE = re.compile(r'^CMD (b|\d*-break-insert) "?/\S*/p\.c:%d"?$'
-                            % MOVE_NEW_LINE, re.M)
+BREAK_CHANGE_RE = re.compile(
+    r'^CMD (b|d|delete|clear|\d*-break-(insert|delete))\b', re.M)
 
 
 def _stub_log_from(tmp_path, start):
@@ -14762,9 +14765,9 @@ def _continue_stops_on(w, line, timeout):
 # @scenario SC-buffer-04
 def test_enter_above_a_breakpoint_at_a_stop_moves_it_in_gdb(tmp_path):
     """Stopped under gdb, Enter above a breakpoint moves it down with its
-    line: gdb is told to drop the old one and set the new line, and the
-    next Ctrl-G R stops there.  The breakpoint used to move in the margin
-    only, and the program stopped on the old line."""
+    line.  The running program has that line where it was built, so gdb is
+    told nothing new, and the next Ctrl-G R stops on the line the user sees
+    the mark on.  It used to stop on the old line of the screen."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), GDB_STEPS_PROG, filename="p.c", wait=1.5,
                     env_extra=_gdb_stub_env(GDB_LOGGING_STUB)) as w:
@@ -14773,22 +14776,19 @@ def test_enter_above_a_breakpoint_at_a_stop_moves_it_in_gdb(tmp_path):
         before = len(_gdb_stub_log(tmp_path))
         _enter_above_the_breakpoint(w, MOVE_ENTER_LINE, MOVE_BRK_LINE,
                                     MOVE_NEW_LINE)
-        assert _wait_for(w, lambda: MOVED_BREAK_RE.search(
-                             _stub_log_from(tmp_path, before)),
-                         STEP_TIMEOUT_S), \
-            "gdb should be told of the breakpoint on line %d (told:\n%s):\n%s" \
-            % (MOVE_NEW_LINE, _stub_log_from(tmp_path, before), _screen(w))
         _continue_stops_on(w, MOVE_NEW_LINE, STEP_TIMEOUT_S)
+        told = _stub_log_from(tmp_path, before)
+        assert not BREAK_CHANGE_RE.search(told), \
+            "the program's breakpoint has not moved (told:\n%s)" % told
 
 
 # @scenario SC-buffer-04
 def test_a_breakpoint_moved_while_gdb_answers_is_told_after_the_answer(
         tmp_path):
     """Enter above a breakpoint while gdb has not answered `where` at a stop:
-    the line moves at once, nothing is sent to gdb out of turn, and once gdb
-    answers it is told of the moved breakpoint, so Ctrl-G R stops on the new
-    line.  The change is kept for after the answer, never refused or
-    lost."""
+    the line moves at once and nothing is sent to gdb, neither out of turn nor
+    after its answer, since the program's line has not moved.  Ctrl-G R stops
+    on the line the user sees the mark on."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), GDB_STEPS_PROG, filename="p.c", wait=1.5,
                     env_extra=_gdb_stub_env("where")) as w:
@@ -14804,15 +14804,11 @@ def test_a_breakpoint_moved_while_gdb_answers_is_told_after_the_answer(
         assert _wait_for(w, lambda: _mark_line(w) == MOVE_STOP_LINE,
                          STEP_TIMEOUT_S), \
             "once gdb answers the stop should be marked:\n%s" % _screen(w)
-        assert _wait_for(w, lambda: MOVED_BREAK_RE.search(
-                             _gdb_stub_log(tmp_path)), STEP_TIMEOUT_S), \
-            "gdb should be told of the moved breakpoint after its answer " \
-            "(stub log:\n%s):\n%s" % (_gdb_stub_log(tmp_path), _screen(w))
+        _continue_stops_on(w, MOVE_NEW_LINE, STEP_TIMEOUT_S)
         log = _gdb_stub_log(tmp_path)
         released = log.find("RELEASE by the test")
-        assert 0 <= released < MOVED_BREAK_RE.search(log).start(), \
-            "the moved breakpoint went to gdb before its answer:\n%s" % log
-        _continue_stops_on(w, MOVE_NEW_LINE, STEP_TIMEOUT_S)
+        assert released >= 0 and not BREAK_CHANGE_RE.search(log[released:]), \
+            "the program's breakpoint has not moved:\n%s" % log
 
 
 # The same under a debugger that names a breakpoint by its line (pdb) and
