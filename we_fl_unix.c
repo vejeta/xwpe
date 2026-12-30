@@ -1233,28 +1233,28 @@ static int fm_acts_in_the_folder(int c)
 }
 
 /**
- * fm_listed_folder_fell_silent - The folder on the screen stopped answering
- * since it was listed: say so once and stand in one that answers.
+ * fm_heed_silent_folder - Before the key @c acts on an entry of the list: has
+ * its folder stopped answering since it was read?  Then say so once and stand
+ * in one that answers.
  *
- * What the user gets: Enter, Remove, Move and the other actions on an entry of
- * that list do nothing to a file of another folder and never put the editor to
- * sleep.
- * Return: 1 when the list has to be read again, for the folder now stood in.
+ * What the user gets: Enter, Remove, Move and the other actions do nothing to a
+ * file of another folder and never put the editor to sleep.
+ * Return: @c, or AltC (and the name field in *@back) to read the list again,
+ * for the folder now stood in.
  */
-static int fm_listed_folder_fell_silent(ECNT *cn, FENSTER *f)
+static int fm_heed_silent_folder(ECNT *cn, FENSTER *f, int c, int *back)
 {
-  char *was = fm_step_out_of_silent_folder(cn);
-  char *now;
+  char *was;
 
-  if(was == NULL)
-    return(0);
+  if(!fm_acts_in_the_folder(c) || (was = fm_step_out_of_silent_folder(cn)) == NULL)
+    return(c);
   e_say_path_refused(f, "folder", was, ETIMEDOUT);
   FREE(was);
-  now = WpeStrdup(cn->dirct);
   FREE(f->dirct);
-  f->dirct = now;
+  f->dirct = WpeStrdup(cn->dirct);
   cn->dirct[0] = '\0';                    /* what the lists show is of no folder any more */
-  return(1);
+  *back = AltN;
+  return(AltC);
 }
 
 /**
@@ -1837,14 +1837,7 @@ int WpeHandleFileManager(ECNT * cn)
   {
     fm_show_lists(f, b, c);                    /* the dir tree and the file list */
 
-    if(fm_acts_in_the_folder(c) && fm_listed_folder_fell_silent(cn, f))
-    {
-      cold = AltN;
-      c = AltC;
-      continue;
-    }
-
-    switch(c)
+    switch(c = fm_heed_silent_folder(cn, f, c, &cold))
     {
       /* filename entry box activation */
       case AltN:
