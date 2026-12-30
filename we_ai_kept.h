@@ -35,6 +35,7 @@ typedef enum {
                               /* 'g' in the text: as ALONE with @pending; 'l': as MADE with @linked_in;
                                  'f': as BITS, a folder, with @mark in the place of @after;
                                  'o': as CHANGED with @his_over; 'k': as CHANGED with @link;
+                                 'i': as MADE with @link, a link that a way back is about to make;
                                  't', 'u', 'v', 'w': as 'e', 'k', 'd', 'o' with @was_link */
 } WpeKeptWhat;
 

@@ -30,6 +30,10 @@ Bugs fixed in 1.6.x:
   goes on to your next line.  A breakpoint, a signal or a Pause that stops at
   such a place marks your caller's line, never line 1.
   Rows: tests/test_stop_without_source.py.
+* Assistant: after r in a review, Alt-A O and r once more bring the
+  assistant's links back too, not only its files, and r after that makes
+  yours again.  A link you led elsewhere in between is named and left.
+  Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project

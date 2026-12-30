@@ -10,7 +10,7 @@ import pytest
 
 from build_config import requires
 from test_ai_host_review_turn import shown
-from test_ai_revert_basket import _review, _ws
+from test_ai_revert_basket import _again, _r, _review, _ws
 from wpe_driver import wait_screen, wait_until
 
 pytestmark = [pytest.mark.wpe_row_budget(120), requires("enable-ai")]
@@ -64,3 +64,64 @@ def test_r_makes_his_link_again(tmp_path, way, held, when):
     if way == "his-file-over-it":
         found = [os.path.join(d, n) for top in (str(ws.dir), ws.env["HOME"]) for d, _, names in os.walk(top) for n in names]
         assert any(os.path.isfile(p) and open(p, errors="replace").read() == "his loose file\n" for p in found), screen
+
+
+BACK_WAYS = dict(WAYS, **{"new-link": "ln -s made.txt fresh", "over-a-file": "ln -sf made.txt old.txt"})
+NAMES = ("link", "fresh", "old.txt")
+
+
+def _stand(ws):
+    """What each name is: a link with the place it leads to, a file with its text, or None."""
+    stand = {}
+    for name in NAMES:
+        path = ws.dir / name
+        stand[name] = "-> " + os.readlink(path) if path.is_symlink() else path.read_text() if path.exists() else None
+    return stand
+
+
+GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+
+
+# @scenario SC-ai-revert-links-02
+@GIT
+@pytest.mark.parametrize("way", list(BACK_WAYS))
+def test_r_again_makes_the_runs_link_again_and_once_more_his(tmp_path, way, git):
+    """The way back holds a link as it holds a file: r again leaves each name as the run had left it, and r after
+    that as it was before the run."""
+    ws = _links(tmp_path, git, True, BACK_WAYS[way])
+    his = _stand(ws)
+    with ws.start() as s:
+        _review(ws)
+        runs = _stand(ws)
+        assert runs != his
+        _r(ws)
+        assert _stand(ws) == his, shown(s)
+        _again(ws)
+        _r(ws, 2)
+        assert _stand(ws) == runs, shown(s)
+        files = 2 if way == "his-file-over-it" and not git else 1      # git does not list the name his loose file had
+        assert "brought back: %d file" % files in shown(s), shown(s)
+        _again(ws)
+        _r(ws, 3)
+        assert _stand(ws) == his, shown(s)
+
+
+# @scenario SC-ai-revert-links-03
+@GIT
+@pytest.mark.parametrize("later", ["another-link", "a-file"])
+def test_r_again_leaves_a_link_he_led_elsewhere_since(tmp_path, later, git):
+    """He puts another link, or a file, at the name after the revert: r again names it and leaves it."""
+    ws = _links(tmp_path, git, True, WAYS["elsewhere"])
+    with ws.start() as s:
+        _review(ws)
+        _r(ws)
+        os.unlink(ws.dir / "link")
+        if later == "a-file":
+            (ws.dir / "link").write_text("his later work\n")
+        else:
+            os.symlink("his later place", ws.dir / "link")
+        mine = _stand(ws)
+        _again(ws)
+        assert "link (changed since" in " ".join(shown(s).split()), shown(s)
+        _r(ws, 2)
+        assert _stand(ws) == mine, shown(s)
