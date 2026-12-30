@@ -3506,6 +3506,30 @@ static void test_w1_a_look_stops_at_the_esc_and_keeps_what_follows(void)
 	chk("and nothing else, the Esc included", wpe_paint_keys_next(&k), 0);
 }
 
+/* A letter kept for his file while a question stood is not typed into the box that comes next: the box reads
+   what was typed for it, and the letter comes when no box stands. */
+static void test_a_letter_kept_for_his_file_is_not_typed_into_the_next_box(void)
+{
+	WpeTypedKey k;
+	int his_window = 0;
+
+	reset();
+	script_clear();
+	wpe_paint_question_window(&his_window);
+	chk("a letter is kept for his window", wpe_paint_question_keep('w') != 0, 1);
+	wpe_paint_question_window(NULL);
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	(void)wpe_paint_keys_take_ahead();
+	wpe_paint_modal_enter("the next box");
+	chk("the box reads the key typed for it", wpe_paint_keys_next(&k) && k.key == 'x', 1);
+	chk("and not the letter of his file", wpe_paint_keys_next(&k), 0);
+	chk("no kept key ends the box's wait", wpe_paint_keys_give_back(), 0);
+	chk("the letter is still kept", wpe_paint_keys_kept(), 1);
+	wpe_paint_modal_leave();
+	chk("with no box the letter comes", wpe_paint_keys_next(&k) && k.key == 'w' && k.window == &his_window, 1);
+	chk("and nothing is left", wpe_paint_keys_kept(), 0);
+}
+
 /* A work that an Esc must not stop yet keeps the Esc as a key. */
 static void test_w2_an_esc_for_an_unarmed_work_is_a_key(void)
 {
@@ -3680,6 +3704,7 @@ int main(void)
 	test_k1_holds_nest_by_a_count();
 	test_k2_an_esc_typed_before_the_box_stops_the_wait_and_is_not_kept();
 	test_k2_the_release_clears_an_esc_nobody_read();
+	test_a_letter_kept_for_his_file_is_not_typed_into_the_next_box();
 	test_w1_a_look_stops_at_the_esc_and_keeps_what_follows();
 	test_w2_an_esc_for_an_unarmed_work_is_a_key();
 	test_w3_a_look_keeps_text_pastes_and_sizes();

@@ -1596,23 +1596,76 @@ static void paint_kept_add(const WpeTypedKey *k)
  paint_key_seen(k->key);
 }
 
+/** paint_kept_pop_at - Take the kept thing at @at, counted from the oldest; the others keep their order. */
+static void paint_kept_pop_at(int at, WpeTypedKey *out)
+{
+ WpeTypedKey *q = paint_kept + paint_kept_head;
+
+ *out = q[at];
+ paint_popped_key = out->key;
+ paint_popped_hold = out->hold;
+ if (at == 0)
+  paint_kept_head++;
+ else
+  memmove(q + at, q + at + 1, (size_t)(paint_kept_n - at - 1) * sizeof *q);
+ paint_kept_n--;
+ if (at < paint_ahead_n)
+  paint_ahead_n--;
+ if (at < paint_counted_n)
+  paint_counted_n--;
+ if (paint_kept_n == 0)
+  paint_kept_head = 0;
+}
+
 /** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
 static int paint_kept_pop(WpeTypedKey *out)
 {
  if (paint_kept_n == 0)
   return 0;
- *out = paint_kept[paint_kept_head];
- paint_popped_key = out->key;
- paint_popped_hold = out->hold;
- paint_kept_head++;
- paint_kept_n--;
- if (paint_ahead_n > 0)
-  paint_ahead_n--;
- if (paint_counted_n > 0)
-  paint_counted_n--;
- if (paint_kept_n == 0)
-  paint_kept_head = 0;
+ paint_kept_pop_at(0, out);
  return 1;
+}
+
+/**
+ * paint_kept_by_question - Was this kept key typed under a question that stood already?
+ * @k: the key.
+ *
+ * What the user gets: his text waits for his file while he answers, and the
+ * next question of the same work neither says that it ignored that text nor
+ * takes him for one who is typing now.
+ */
+static int paint_kept_by_question(const WpeTypedKey *k)
+{
+ return k->window != NULL || k->window_gone;
+}
+
+/** paint_box_stands -Is a box on the screen, below the read that goes on?  A field of a window is none. */
+static int paint_box_stands(void)
+{
+ int i;
+
+ for (i = 1; i <= paint_depth && i <= WPE_PAINT_DEPTH_MAX; i++)
+  if (paint_slot_kind[i] == PAINT_SLOT_BOX)
+   return 1;
+ return 0;
+}
+
+/**
+ * paint_kept_next_at - Where the kept key is that the reader of now gets, or -1 for none.
+ *
+ * What the user gets: a letter he typed for his file while a question stood is never typed into the box that
+ * comes after it (the message of a commit): it waits until no box stands and goes into his file.
+ */
+static int paint_kept_next_at(void)
+{
+ int i;
+
+ if (!paint_box_stands())
+  return paint_kept_n > 0 ? 0 : -1;
+ for (i = 0; i < paint_kept_n; i++)
+  if (!paint_kept_by_question(paint_kept + paint_kept_head + i))
+   return i;
+ return -1;
 }
 
 /* The last key the open question read from the store, whole, and whether it
@@ -1642,24 +1695,13 @@ static int paint_question_key_at(void)
  */
 static int paint_question_key_pop(WpeTypedKey *out)
 {
- WpeTypedKey *q = paint_kept + paint_kept_head;
  int at = paint_question_key_at();
 
  if (at < 0)
   return 0;
- *out = q[at];
+ paint_kept_pop_at(at, out);
  paint_question_last = *out;
  paint_question_last_set = 1;
- paint_popped_key = out->key;
- paint_popped_hold = out->hold;
- memmove(q + at, q + at + 1, (size_t)(paint_kept_n - at - 1) * sizeof *q);
- paint_kept_n--;
- if (at < paint_ahead_n)
-  paint_ahead_n--;
- if (at < paint_counted_n)
-  paint_counted_n--;
- if (paint_kept_n == 0)
-  paint_kept_head = 0;
  return 1;
 }
 
@@ -1894,7 +1936,7 @@ int wpe_paint_keys_kept(void)
 /** wpe_paint_keys_give_back - Are kept keys being given back now?  An open question reads the display past them. */
 int wpe_paint_keys_give_back(void)
 {
- return paint_asking == 0 && wpe_paint_keys_kept() > 0;
+ return paint_asking == 0 && (paint_kept_resize || paint_kept_next_at() >= 0);
 }
 
 /**
@@ -1921,6 +1963,8 @@ int wpe_paint_keys_room(void)
  */
 int wpe_paint_keys_next(WpeTypedKey *out)
 {
+ int at;
+
  if (paint_asking > 0)
   return paint_question_key_pop(out);     /* the other kept keys are for the window, not its answer */
  if (paint_hold_depth > 0)
@@ -1938,7 +1982,11 @@ int wpe_paint_keys_next(WpeTypedKey *out)
   out->key = WPE_RESIZE;
   return 1;
  }
- return paint_kept_pop(out);
+ at = paint_kept_next_at();
+ if (at < 0)
+  return 0;
+ paint_kept_pop_at(at, out);
+ return 1;
 }
 
 /**
@@ -2187,19 +2235,6 @@ int wpe_paint_keys_hand_back(int drop_all)
  if (kept == 0)
   paint_kept_head = 0;
  return 0;
-}
-
-/**
- * paint_kept_by_question - Was this kept key typed under a question that stood already?
- * @k: the key.
- *
- * What the user gets: his text waits for his file while he answers, and the
- * next question of the same work neither says that it ignored that text nor
- * takes him for one who is typing now.
- */
-static int paint_kept_by_question(const WpeTypedKey *k)
-{
- return k->window != NULL || k->window_gone;
 }
 
 /**
@@ -3895,7 +3930,7 @@ int wpe_paint_wait_notice(const WpeWaitMark *before)
 
  if (round)
   return round;
- if (paint_hold_depth == 0 && paint_asking == 0 && wpe_paint_keys_kept() > 0)   /* a question reads no kept key */
+ if (paint_hold_depth == 0 && wpe_paint_keys_give_back())   /* a question reads no kept key */
  {
   wpe_paint_trace("wait notice kept key");
   return WPE_KEYS_KEPT;
