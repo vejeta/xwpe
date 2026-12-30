@@ -303,3 +303,19 @@ def test_a_step_into_a_library_under_lldb_dap_comes_back_to_a_line_of_his(tmp_pa
         w.key(F7, delay=0.5)
         assert wait_until(w, lambda: w.mark_line() not in (None, 2), STOP_S, what="the way back"), _text(w)
         assert w.mark_line() in (3, 4), _text(w)
+
+
+TAKEN = "body = dict(breakpoints=[dict(verified=True, line=b.get(\"line\", 1)) for b in asked])"
+
+
+@pytest.mark.parametrize("reason,words", [("pending", "the program has no code there yet"),
+                                          ("failed", "the debugger could not set it")])
+def test_a_bare_word_for_an_untaken_breakpoint_is_said_as_a_sentence(tmp_path, monkeypatch, reason, words):
+    """An adapter that answers only a reason code: the status row says what it means, not the code."""
+    refusing = TAKEN.replace("verified=True", "verified=False, reason=\"%s\"" % reason)
+    assert TAKEN in SCRIPTED_DLV
+    monkeypatch.setattr(sys.modules[__name__], "SCRIPTED_DLV", SCRIPTED_DLV.replace(TAKEN, refusing))
+    with _scripted(tmp_path, [("breakpoint", [BREAK_AT, CALL_IN_MAIN])]) as w:
+        _at_his_breakpoint(w)
+        said = "Breakpoint at line %d not confirmed: %s" % (BREAK_AT, words)
+        assert wait_until(w, lambda: said in _text(w), STOP_S, what="the sentence"), _text(w)

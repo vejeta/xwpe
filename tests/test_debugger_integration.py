@@ -12266,7 +12266,7 @@ NOT_IN_THE_PROGRAM_RS = "// a file the program does not contain\nfn q() {}\n"
 
 # @scenario SC-debug-07
 @pytest.mark.parametrize("debugger,why", [
-    ("gdb-dap", "pending"),
+    ("gdb-dap", "the program has no code there yet"),
     ("lldb-dap", "the debugger gave no reason")], ids=["gdb-dap", "lldb-dap"])
 def test_a_refused_breakpoint_stays_hollow_and_says_why_under_rust(
         tmp_path, debugger, why):

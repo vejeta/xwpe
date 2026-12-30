@@ -8971,6 +8971,23 @@ static void e_d_brk_gone_revive(int i)
 }
 
 /**
+ * e_d_brk_reason_words - What a debugger's reason means to the user.
+ * @why: what the debugger said.
+ *
+ * An adapter may give only a reason code of the protocol, which tells the
+ * user nothing; anything else is the debugger's own sentence.
+ * Return: the words to show.
+ */
+static const char *e_d_brk_reason_words(const char *why)
+{
+ if (!strcmp(why, "pending"))
+  return("the program has no code there yet");
+ if (!strcmp(why, "failed"))
+  return("the debugger could not set it");
+ return(why);
+}
+
+/**
  * e_d_brk_say_refusal - Tell the user, on the status row, that the debugger
  * refused list entry @i and why.
  * @f: the window on top.
@@ -8984,13 +9001,14 @@ static void e_d_brk_gone_revive(int i)
 static void e_d_brk_say_refusal(FENSTER *f, int i)
 {
  char line[E_D_BRK_MSG_MAX + E_D_BRK_SAY_EXTRA];
+ const char *why = e_d_brk_reason_words(e_d_brk_msg[i]);
 
  if (e_d_brk_state[i] == E_D_BRK_REFUSED)
   snprintf(line, sizeof(line), " Breakpoint at line %d not set: %s",
-           e_d_lbrpts[i], e_d_brk_msg[i]);
- else if (e_d_brk_state[i] == E_D_BRK_PENDING && e_d_brk_msg[i][0])
+           e_d_lbrpts[i], why);
+ else if (e_d_brk_state[i] == E_D_BRK_PENDING && why[0])
   snprintf(line, sizeof(line), " Breakpoint at line %d not confirmed: %s",
-           e_d_lbrpts[i], e_d_brk_msg[i]);
+           e_d_lbrpts[i], why);
  else
   return;
  e_d_stop_has_words = 1;

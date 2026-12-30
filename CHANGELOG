@@ -77,6 +77,10 @@ Bugs fixed in 1.6.x:
   folder and back out of it (docs/sub/../../dots/bashrc): it put a link in the
   place of that folder.  The folder is now held like the file itself.
   Row: tests/test_ai_home_workspace.py.
+* A breakpoint a debug adapter does not take no longer reads "not confirmed:
+  pending" (or "failed"): the status row says that the program has no code
+  there yet, or that the debugger could not set it.
+  Rows: tests/test_stop_without_source.py, tests/test_debugger_integration.py.
 * gdb: a breakpoint in a file that is not part of the program no longer stops
   it in another file of the same name, such as b.c stopping in a/b.c.  The mark
   stays hollow and gdb's "No source file named ..." is shown.  A program that

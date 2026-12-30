@@ -457,7 +457,9 @@ the same time, these words stay on the status row in place of
 @samp{Paused}: the marked line already shows the pause.  It is still your
 mark, and the next start tries it again.  A breakpoint the debugger keeps
 for later, as jdb does for a class it has not loaded, stays hollow too,
-with the debugger's words after @samp{not confirmed}.  The debug adapters
+with the debugger's words after @samp{not confirmed}.  When a debug
+adapter gives only a short code, the row says what it means, as
+@samp{not confirmed: the program has no code there yet}.  The debug adapters
 confirm a breakpoint with their own answer, which for gdb's adapter may
 come later.  With no session
 every breakpoint is the solid bar.  The hollow colour is the key @code{du}
