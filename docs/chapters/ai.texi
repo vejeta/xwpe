@@ -3302,7 +3302,12 @@ A @file{.gitattributes} says how git stores the files of its folder and of those
 below it.  When the run made, changed or removed one that decides for a file of
 the commit, @kbd{c} makes no commit and names it: look at it, then commit with
 git yourself.  One that decides for other files only, in @file{node_modules} for
-instance, does not stop @kbd{c}.  This holds in a project of any size.
+instance, does not stop @kbd{c}.  This holds in a project of any size.  git
+takes the settings of some folders from the last commit and not from the disk,
+so @kbd{c} also asks git what the last commit and the index hold: when the run
+committed or staged a @file{.gitattributes} that is not the one on your disk,
+@kbd{c} names it.  Your own file, committed by the run as it stands, does not
+stop @kbd{c}.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file

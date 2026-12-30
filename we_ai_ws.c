@@ -1695,7 +1695,8 @@ static void ws_git_room_finish(WpeContainRoom *room, WsGitRoom *use, int answers
  X(TOOL_IGNORED,  22, "tool-ignored") \
  X(KEPT_TEXTS,    23, "kept-texts") \
  X(TAKE_UP,       24, "take-up") \
- X(REST,          25, "rest")
+ X(REST,          25, "rest") \
+ X(ATTRS_HELD,    26, "attrs-held")
 
 #define WS_GITQ_ENUM_ROW(id, number, name) WS_GITQ_##id,
 /** What a start of the editor's git asks. */
@@ -20005,6 +20006,87 @@ static void ws_attrs_say_refused(FENSTER *f, const WsStage *stage, const char *a
  ws_say_notice(f, line);
 }
 
+/** Every attributes file of a repository, as git is asked for it from the repository's top. */
+#define WS_ATTRS_PATHSPEC "':(top,glob)**/" WS_ATTRIBUTES_FILE "'"
+#define WS_ATTRS_RAW      "\"$" WS_ROOM_OUT_VAR "/raw\""
+/* The line that asks which .gitattributes the last commit (%s: first diff) or the index (second) hold that are
+   neither the checkpoint's HEAD's (%s: the checkpoint's commit, whose parent that HEAD is) nor the bytes on the
+   disk.  A checkpoint with no parent is compared with the empty tree, and then the disk excuses nothing. */
+#define WS_ATTRS_HELD_FMT \
+ "cd %s && unset GIT_INDEX_FILE && C=%s && " \
+ "T=$(" WS_GIT_WORD " rev-parse --show-toplevel) && cd \"$T\" && " \
+ WS_GIT_WORD " rev-parse -q --verify \"$C^{commit}\" >/dev/null || exit 3; " \
+ "A=; P=$(" WS_GIT_WORD " rev-parse -q --verify \"$C^\") || " \
+ "{ A=all; P=$(" WS_GIT_WORD " hash-object -t tree /dev/null) || exit 3; }; " \
+ "{ " WS_GIT_WORD " diff-tree -r -z --raw --no-abbrev --no-renames \"$P\" HEAD -- " WS_ATTRS_PATHSPEC " && " \
+ WS_GIT_WORD " diff-index --cached -z --raw --no-abbrev --no-renames \"$P\" -- " WS_ATTRS_PATHSPEC "; } > " \
+ WS_ATTRS_RAW " || exit 3; " \
+ "A=$A xargs -0 -r -n 2 sh -c '" \
+ "p=$2; set -- $1; new=$4; " \
+ "if [ -z \"$A\" ]; then case $new in " \
+ "*[!0]*) [ -f \"$p\" ] && [ \"$(" WS_GIT_WORD " hash-object --no-filters -- \"$p\")\" = \"$new\" ] && exit 0;; " \
+ "*) [ -e \"$p\" ] || exit 0;; esac; fi; " \
+ "printf \"%%s\\0\" \"$p\"' sh < " WS_ATTRS_RAW " > " WS_OUT_ANSWER
+
+/**
+ * ws_attrs_first_steering - The first path of git's answer that decides how a file of the commit is stored.
+ * @list/@len: NUL separated names below the repository's top; @of: receives that file's name.
+ * Return: the attributes file's name, inside @list, or NULL.
+ */
+static const char *ws_attrs_first_steering(const char *list, size_t len, const WsStage *stage, const char **of)
+{
+ size_t off;
+ int i;
+
+ for (off = 0; off < len; off += strnlen(list + off, len - off) + 1)
+  for (i = 0; i < stage->n; i++)
+   if (!stage->e[i].left_out && !stage->e[i].gone && ws_attrs_steers(list + off, stage->e[i].top)) {
+    *of = stage->e[i].rel;
+    return list + off;
+   }
+ return NULL;
+}
+
+/**
+ * ws_attrs_held_refused - Do the last commit or the index hold other attributes than before the run?
+ *
+ * What the user gets: git reads the settings of folders `c` does not commit from the last commit, not from
+ * the disk, so a run that committed or staged its own and then tidied the disk does not steer `c`.  Settings
+ * the run committed as they stand on the disk (the user's own file) keep nothing from being committed.
+ * Return: 1 when `c` makes no commit, said; also when git did not answer.
+ */
+static int ws_attrs_held_refused(FENSTER *f, const WsStage *stage)
+{
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(1)], line[WPE_AI_REFUSAL_LINE_MAX + 2 * WPE_PATH_SIZE], *out;
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
+ const char *attrs, *of = NULL;
+ WsRoomAnswer ans;
+ WsGitRoom use;
+ int status = 0, answered;
+
+ if (!ck_ref[0]) return 0;
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_ATTRS_HELD_FMT, q, ck_ref) != WPE_FMT_OK) {
+  ws_say_notice(f, "[AI] not committed: git could not be asked which settings it holds for how it stores files.");
+  return 1;
+ }
+ ws_git_answer_use(&use, &ans, &ask);
+ out = ws_git_run_with(WS_GITQ_ATTRS_HELD, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use);
+ free(out);
+ answered = ws_git_reply_of_done(status) == WS_GIT_YES && ans.text;
+ attrs = answered ? ws_attrs_first_steering(ans.text, ans.len, stage, &of) : NULL;
+ if (!answered)
+  ws_say_notice(f, "[AI] not committed: git did not say which settings it holds for how it stores files.");
+ else if (attrs) {
+  WPE_FMT_SHOWN(line, "[AI] not committed: git holds another %s than before the run, in the last commit or the "
+                      "index. It changes how git stores files and decides for %s. Look at it, then commit with git "
+                      "yourself.", attrs, of);
+  ws_say_notice(f, line);
+ }
+ wpe_ai_trace("commit attributes held answered=%d refused=%d", answered, attrs != NULL);
+ free(ans.text);
+ return !answered || attrs != NULL;
+}
+
 /**
  * ws_commit_attrs_refused - Is an attributes file above a file of the commit not as it was?  Then it is said.
  * @f: any window of the editor; @stage: what is to be committed.
@@ -20036,7 +20118,7 @@ static int ws_commit_attrs_refused(FENSTER *f, const WsStage *stage)
  if (bad) ws_attrs_say_refused(f, stage, bad->path, is);
  wpe_ai_trace("commit attributes asked=%d refused=%d", (int)now.n, refused);
  wpe_runhash_free(&now);
- return refused;
+ return refused || ws_attrs_held_refused(f, stage);
 }
 
 /** ws_hash_row_text - The words of a row for an ignored file the run changed. */

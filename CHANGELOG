@@ -28,6 +28,11 @@ Bugs fixed in 1.6.x:
   which, and one anywhere else, in node_modules for instance, no longer
   matters.
   Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
+* `c` no longer commits when the run committed or staged a .gitattributes
+  and then removed it or put the old text back on the disk.  git would still
+  have read it from the last commit.  `c` names it; your own file, committed
+  by the run as it stands, keeps nothing from being committed.
+  Rows: tests/test_ai_big_project.py.
 * Start the editor in your home folder and an engine installed in
   ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
   It was refused, because the folder lies inside the workspace, until you

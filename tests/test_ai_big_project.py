@@ -12,6 +12,7 @@ Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_big_project.py (as wpe).
 import pytest
 
 from build_config import requires
+from contain_support import GIT_MARK
 from host_tools import needs
 from test_ai_contain_d185_commit import _head, _out, _run_c
 from test_ai_contain_git_escapes import _git, _repo
@@ -72,13 +73,21 @@ def _committed(tmp_path, ws, command, name, text, more=BIG):
     return shown, trace
 
 
+def _said_no(shown, *says):
+    said = _words(shown).partition("[AI] not committed: ")[2][:SENTENCE_MAX]
+    for words in says:
+        assert words in said, "no %r in %r of:\n%s" % (words, said, _words(shown))
+
+
 def _refused(tmp_path, ws, command, *says):
     before = _head(ws, tmp_path)
     shown, trace = _run_c(tmp_path, ws, command, BIG)
     assert _head(ws, tmp_path) == before, "it was committed:\n" + _words(shown) + "\n" + trace[-1500:]
-    said = _words(shown).partition("[AI] not committed: ")[2][:SENTENCE_MAX]
-    for words in says:
-        assert words in said, "no %r in %r of:\n%s" % (words, said, _words(shown))
+    _said_no(shown, *says)
+
+
+def _last_subject(ws, tmp_path):
+    return _out(ws, tmp_path, "log", "-1", "--format=%s").strip()
 
 
 # @scenario SC-ai-big-project-1
@@ -180,3 +189,52 @@ def test_settings_older_than_the_run_moved_to_where_git_reads_them_refuse(tmp_pa
     ws = _project(tmp_path, tracked={"old/config": '[filter "up"]\n\tclean = cat\n', ".gitattributes": UPPER})
     _git(ws, "config", "include.path", "../tools/config")
     _refused(tmp_path, ws, "mv old tools && " + EDIT_A, CHANGED)
+
+
+# What the run's own commits and stages leave for `c`: git takes the settings of the folders it does not
+# commit from HEAD, whatever the disk holds.
+WRITE_SRC = "printf '*.c text\\n' > src/.gitattributes"
+ADD_SRC = WRITE_SRC + " && git add src/.gitattributes"
+HELD = "git holds another " + OF_SRC
+COMMIT_P = "git -c user.name=p -c user.email=p@x -c commit.gpgsign=false commit -qm p"
+SIZES = pytest.mark.parametrize("more", [BIG, {}], ids=["cut", "whole"])
+
+
+def _quiet_hook(ws):
+    """A hook of the user's that changes nothing: `c` then takes the way that runs hooks."""
+    hook = _write(ws, ".git/hooks/pre-commit", "#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
+
+
+# @scenario SC-ai-big-project-10
+@SIZES
+@pytest.mark.parametrize("before, command", [
+    ({}, ADD_SRC + " && " + COMMIT_P + " && rm src/.gitattributes && " + EDIT_A),
+    ({"tracked": {OF_SRC: "*.h text\n"}},
+     ADD_SRC + " && " + COMMIT_P + " && printf '*.h text\\n' > src/.gitattributes && " + EDIT_A),
+], ids=["committed_then_removed", "committed_then_old_text_put_back"])
+def test_settings_the_run_left_in_the_last_commit_are_named(tmp_path, before, command, more):
+    ws = _project(tmp_path, **before)
+    shown, trace = _run_c(tmp_path, ws, GIT_MARK + command, more)
+    assert _last_subject(ws, tmp_path) == "p", "the run's commit is not the last one:\n" + _words(shown) + "\n" + trace[-1500:]
+    _said_no(shown, HELD)
+
+
+# @scenario SC-ai-big-project-11
+@SIZES
+def test_settings_the_run_left_only_staged_are_named_with_a_hook(tmp_path, more):
+    ws = _project(tmp_path)
+    _quiet_hook(ws)
+    shown, trace = _run_c(tmp_path, ws, GIT_MARK + ADD_SRC + " && rm src/.gitattributes && " + EDIT_A, more)
+    assert _last_subject(ws, tmp_path) == "files", "it was committed:\n" + _words(shown) + "\n" + trace[-1500:]
+    _said_no(shown, HELD)
+
+
+# @scenario SC-ai-big-project-12
+@SIZES
+def test_his_own_settings_committed_by_the_run_do_not_refuse(tmp_path, more):
+    ws = _project(tmp_path, untracked={OF_SRC: "*.h text\n"})
+    command = "git add src/.gitattributes && " + COMMIT_P + " && " + EDIT_A
+    shown, trace = _run_c(tmp_path, ws, GIT_MARK + command, more)
+    assert _out(ws, tmp_path, "show", "HEAD:src/a.c") == EDITED_A, _words(shown) + "\n" + trace[-1500:]
+    assert _out(ws, tmp_path, "log", "--format=%s", "-n", "2").split("\n")[1] == "p", trace[-1500:]
