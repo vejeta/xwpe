@@ -30,7 +30,7 @@ from wpe_driver import WpeSession, ALT, wait_screen   # noqa: E402
 CTRL_END = "\033[1;5F"
 CTRL_G = "\x07"
 LONG_FILE_LINES = 100000
-ARGUMENTS_BYTES = 6000          # more than the editor's run command line holds
+ARGUMENTS_BYTES = 140000        # more than the kernel takes in one argument, and the editor's run command
 RUN_REFUSED = "Run not started: the Arguments are too long"
 BOX_WAIT = 40
 
@@ -128,7 +128,7 @@ def test_project_file_ending_in_a_comment_with_a_line_end_opens(tmp_path):
 # @scenario SC-fmt-32
 @needs_gdb
 def test_arguments_too_long_for_the_run_command_are_refused(tmp_path):
-    """Arguments of 4.7 KB in the user's own options: Ctrl-G R builds and
+    """Arguments of 137 KB in the user's own options: Ctrl-G R builds and
     starts gdb, and the run is refused with a sentence on the status row
     instead of sending gdb a command without its end; the editor then answers
     the next key."""
