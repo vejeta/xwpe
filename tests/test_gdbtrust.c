@@ -199,7 +199,8 @@ static void case_a_sticky_folder_is_not_but_one_below_it_is(void)
 {
  WpeGdbGround g;
 
- if (!test_premise(test_premise_special_bits_settable(base, S_ISVTX), "a sticky folder is not trusted",
+ /* asked of a folder: the BSDs refuse a user the sticky bit on a file only */
+ if (!test_premise(test_folder_takes_bits(base, S_ISVTX), "a sticky folder is not trusted",
                    "this user cannot set the sticky bit in the test folder"))
   return;
  make_dir("sticky", 01777);
