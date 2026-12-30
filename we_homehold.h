@@ -39,6 +39,7 @@ typedef struct {
 int  wpe_home_hold_kind(const char *root);
 int  wpe_home_hold_make(const char *root, WpeHomeHold *h);
 int  wpe_home_hold_names(const char *root, const char *path);
+int  wpe_home_hold_keeps(const char *root, const char *path);
 int  wpe_home_hold_feeds(const char *root, char *which, size_t n);
 void wpe_home_hold_note_forget(void);
 int  wpe_home_hold_note(char *buf, size_t n);

@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Start the editor in your home folder and an engine installed in
+  ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
+  It was refused, because the folder lies inside the workspace, until you
+  named it in AIContainPathAllow.  A program that a command of the assistant
+  could have put or changed is still refused: one in ~/project/bin, a link
+  that leads into a project, any of them with AIContain off or where no
+  sandbox works.  The pane says which, for a hosted command of your own too.
+  Rows: tests/test_ai_home_engine.py.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and

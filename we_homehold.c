@@ -973,3 +973,71 @@ int wpe_home_hold_names(const char *root, const char *path)
  wpe_home_hold_free(&h);
  return names;
 }
+
+/**
+ * hold_in_repository - Does @path lie in a repository of its own below a dot folder of the home (~/.local/src/x)?
+ * @home: the home; @path: a place below it, both at real paths.
+ *
+ * Such a folder is a project a command works in when the editor is started there.  A repository that is the dot
+ * folder itself (~/.nvm, ~/.pyenv) is none: as a workspace it is held whole.
+ */
+static int hold_in_repository(const char *home, const char *path)
+{
+ char up[WPE_PATH_SIZE], git[WPE_PATH_SIZE], *slash;
+ struct stat st;
+ size_t top = strlen(home) + 1;
+
+ top += strcspn(path + top, "/");            /* the end of the entry of the top */
+ if (wpe_path_copy(up, sizeof up, path) != 0)
+  return 1;
+ while ((slash = strrchr(up, '/')) != NULL && (size_t)(slash - up) >= top) {
+  if (wpe_path_join(git, sizeof git, up, ".git") != 0 || lstat(git, &st) == 0)
+   return 1;
+  *slash = '\0';
+ }
+ return 0;
+}
+
+/**
+ * wpe_home_hold_keeps - Is @path, in the workspace @root, a program or a PATH folder only the user can have put there?
+ * @root: the workspace; @path: the program or the folder, as it is spelled.
+ * Return: 1 when it is; 0 when a command can have, and for a workspace that is not the home itself.
+ *
+ * What the user gets: a program he installed in ~/.local/bin, ~/bin or ~/.nvm is his own when he opens his home.  The
+ * rule is by place, so it holds for what a command did before too: every place on the way, links followed, lies in
+ * an entry of the top no command can write (a dot folder, ~/bin), or outside the home, where the caller judges.  A
+ * folder with an ordinary name is held from a command in the home while it is in the PATH, but it is a project's to
+ * write when the editor is started there, and so is a repository below a dot folder.  A file with a second name could
+ * be written by that name.
+ */
+int wpe_home_hold_keeps(const char *root, const char *path)
+{
+ char real[WPE_PATH_SIZE], home[WPE_PATH_SIZE], end[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ WpeHomeHold h;
+ HoldLook k;
+ struct stat st;
+ const char *rel;
+ size_t i;
+ int keeps;
+
+ if (wpe_home_hold_kind(root) != WPE_HOME_HOLD_ITSELF || !realpath(root, real))
+  return 0;
+ hold_home_below(real, home, sizeof home);
+ if (strcmp(home, real) != 0 || !realpath(path, end) || stat(end, &st) != 0 || strcmp(end, real) == 0)
+  return 0;
+ if ((S_ISREG(st.st_mode) && st.st_nlink > 1) || (hold_inside(end, real) && hold_in_repository(real, end)))
+  return 0;
+ memset(&h, 0, sizeof h);
+ memset(&k, 0, sizeof k);
+ k.h = &h;
+ k.root = real;
+ hold_way(&k, path);                         /* lists the places of the way that are in no dot folder of the home */
+ keeps = !h.whole && !k.memory;
+ for (i = 0; keeps && i < h.held.n; i++) {
+  rel = h.held.v[i] + strlen(real) + 1;
+  WPE_FMT_SHOWN(name, "%.*s", (int)strcspn(rel, "/"), rel);
+  keeps = hold_plain_name(name);
+ }
+ wpe_home_hold_free(&h);
+ return keeps;
+}

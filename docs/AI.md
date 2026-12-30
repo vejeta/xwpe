@@ -2552,9 +2552,17 @@ project that leads out counts as outside) and judges where a path really lands:
   with your `~/.bashrc`) is a project like any other, but at `auto` a command is
   asked about there, with that file's name; a yes may write it.
 - **Engines and your home folder.** An engine (the `claude` backend, a hosted
-  engine) never runs a program from a `PATH` folder inside the workspace. When
-  the workspace is your home folder, `~/.local/bin` is inside it and is
-  dropped; the pane then names the folder. Name it in `AIContainPathAllow`
+  engine) never runs a program from a `PATH` folder inside the workspace: a
+  project could have put it there. Your home folder is the exception. Start the
+  editor there and an engine in `~/.local/bin`, `~/bin` or another dot folder of
+  your `PATH` (`~/.nvm/...`) starts as it does from your shell, because no
+  sandboxed command can write those places. It does not start, and the pane says
+  why, when a command could have put or changed it: in a folder with an ordinary
+  name (`~/project/bin`), through a link that leads to one, in a git repository
+  below a dot folder (`~/.local/src/x`), when the file has a second name (a hard
+  link), in a folder of `AIHostWrite`, with `AIContain` off, and where no sandbox
+  works (macOS, the BSDs; for a hosted command of your own, also where
+  bubblewrap is missing). Then name the folder in `AIContainPathAllow`
   (colon separated folders, your own config file only; `XWPE_AI_CONTAIN_PATH_ALLOW`
   for one session; a folder may be any length the system takes and may hold
   spaces, and one longer than that is ignored) or start the editor in a
