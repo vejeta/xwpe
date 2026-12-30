@@ -84,8 +84,7 @@ Bugs fixed in 1.6.x:
   and the program reads it when it asks.  It was refused as "Read-only window".
   When the build fails, or you give the start up with Esc or Quit, the row says
   how many letters never reached the program; none lands in your source or in
-  the next session.  Messages is in front while a debug adapter starts, for
-  Rust too, where the letters typed then went into your source.
+  the next session.
   Rows: tests/test_typed_before_the_program.py.
 * A debugged program that stops in a source which is not on this disk opens no
   box "Can't find file" any more.  F7 into a library built elsewhere (Rust's

@@ -5402,7 +5402,7 @@ static int e_build_exit_code(void)
  * Messages, while the build ran.
  * Return: the Messages window.
  */
-FENSTER *e_build_raise_messages(ECNT *cn)
+static FENSTER *e_build_raise_messages(ECNT *cn)
 {
  FENSTER *mf = e_build_messages(cn);
  int i;

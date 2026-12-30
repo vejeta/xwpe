@@ -17903,22 +17903,17 @@ static void e_d_dap_start_on_program_output(int fd, void *data)
 }
 
 /**
- * e_d_dap_start_messages - Put Messages in front for the waiting line, and
- * open it first when there is none.
+ * e_d_dap_start_messages - Make sure Messages is open for the waiting line.
  * @f: the source window.
  *
- * What the user gets: the waiting line, and Esc's promise, are seen, and the
- * letters he types while the adapter starts are kept for the program, never
- * written into his file.
+ * Go and Scala build nothing in the editor first, so Messages may not be
+ * open yet; the waiting line, and Esc's promise, must be seen.
  * Return: 1 when Messages was opened here.
  */
 static int e_d_dap_start_messages(FENSTER *f)
 {
  if (e_build_messages(f->ed))
- {
-  e_build_raise_messages(f->ed);
   return(0);
- }
  e_window_pane_open(f->ed, WPE_PANE_MESSAGES);
  return(e_build_messages(f->ed) != NULL);
 }
