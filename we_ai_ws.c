@@ -3400,7 +3400,7 @@ static void ws_door_facts_at_place(const char *real, WsDoorFacts *x)
 }
 
 /**
- * ws_door_copy -Copy the file about to be written, or declare that it has no copy.
+ * ws_door_copy - Copy the file about to be written, or declare that it has no copy.
  * @f: any window of the editor; @real: the file; @x: what ws_door_facts found.
  * Return: WPE_AI_COVER_HELD when a copy is kept now, WPE_AI_COVER_NO_COPY when it is not.
  *
