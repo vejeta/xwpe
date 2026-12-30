@@ -27,7 +27,6 @@ def _trace(session):
         return fh.read()
 
 
-# @scenario SC-no-terminal-x11-01
 @requires_gui()
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": _no_programs, "XWPE_TEST_SOURCE": SEED}], indirect=True)
 def test_file_shell_without_xterm_says_what_is_missing(xwpe):
