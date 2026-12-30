@@ -45,6 +45,7 @@ struct WpeBoxRows {
  unsigned char *painted;
  int            width;
  int            natural;
+ int            prose;          /* a row ends before a word that does not fit, not inside it */
 };
 
 /**
@@ -266,6 +267,7 @@ typedef struct {
  const unsigned char *s;
  size_t               total, i;
  int                  width, cells;
+ int                  prose;        /* a word that does not fit what is left of the row starts the next */
 } BoxWalk;
 
 /** One step of a walk: the unit to put next, and whether a new row has to start before it. */
@@ -277,13 +279,39 @@ typedef struct {
 } BoxStep;
 
 /** box_walk_start - Begin a walk over @text at @width columns. */
-static void box_walk_start(BoxWalk *w, const char *text, int width)
+static void box_walk_start(BoxWalk *w, const char *text, int width, int prose)
 {
+ w->prose = prose;
  w->s = (const unsigned char *)text;
  w->total = strlen(text);
  w->i = 0;
  w->width = width;
  w->cells = 0;
+}
+
+/** box_word_cells - The columns of the word that starts where the walk stands, up to the next blank. */
+static int box_word_cells(const BoxWalk *w)
+{
+ size_t i = w->i;
+ int cells = 0;
+
+ while (i < w->total && w->s[i] != ' ') {
+  WpeShownUnit u = wpe_shown_cluster(w->s + i, (int)(w->total - i));
+
+  cells += u.cells;
+  i += (size_t)u.bytes;
+ }
+ return cells;
+}
+
+/** box_word_moves - Does the word that starts here go whole to the next row?  One wider than a row is cut. */
+static int box_word_moves(const BoxWalk *w)
+{
+ int cells;
+
+ if (!w->prose || w->i == 0 || w->s[w->i - 1] != ' ' || w->s[w->i] == ' ') return 0;
+ cells = box_word_cells(w);
+ return w->cells + cells > w->width && cells + 1 <= w->width;
 }
 
 /**
@@ -304,7 +332,7 @@ static int box_walk_next(BoxWalk *w, BoxStep *step)
  step->bytes = u.bytes;
  step->new_row = 0;
  step->ended_cells = 0;
- if (w->cells + u.cells > w->width) {
+ if (w->cells + u.cells > w->width || box_word_moves(w)) {
   step->new_row = 1;
   step->ended_cells = w->cells;
   w->cells = 1;
@@ -331,7 +359,7 @@ static int box_layout_line(WpeBoxRows *b, BoxLine *l, int width)
 
  l->row0 = b->n_rows;
  if (!buf) return -1;
- box_walk_start(&walk, l->text, width);
+ box_walk_start(&walk, l->text, width, b->prose);
  while (box_walk_next(&walk, &step)) {
   if (step.new_row) {
    box_row_close(b, buf, len, step.ended_cells, width, l->attr);
@@ -383,13 +411,13 @@ void wpe_box_wrap(WpeBoxRows *b, int width)
  *
  * The breaks box_layout_line writes, from the same walk, counted and not written.
  */
-static int box_text_rows(const char *text, int width)
+static int box_text_rows(const char *text, int width, int prose)
 {
  BoxWalk walk;
  BoxStep step;
  int rows = 1;
 
- box_walk_start(&walk, text, width);
+ box_walk_start(&walk, text, width, prose);
  while (box_walk_next(&walk, &step))
   if (step.new_row) rows++;
  return rows;
@@ -413,7 +441,7 @@ int wpe_box_section_rows_at(const WpeBoxRows *b, int section, int width)
  sec = &b->sec[section];
  for (i = 0; i < sec->n_lines; i++) {
   box_lines_measured++;
-  rows += box_text_rows(b->line[sec->first_line + i].text, width);
+  rows += box_text_rows(b->line[sec->first_line + i].text, width, b->prose);
  }
  return rows;
 }
@@ -499,6 +527,12 @@ int wpe_box_section_first_row(const WpeBoxRows *b, int section)
 int wpe_box_section_rows(const WpeBoxRows *b, int section)
 {
  return section >= 0 && section < b->n_sec ? b->sec[section].nrows : 0;
+}
+
+/** wpe_box_prose - These rows are sentences: the user reads each word of a question whole where a row holds it. */
+void wpe_box_prose(WpeBoxRows *b)
+{
+ b->prose = 1;
 }
 
 /** wpe_box_natural_width - The widest source line, in columns, before any wrap. */

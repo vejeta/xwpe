@@ -157,19 +157,58 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 /**
  * WPE_PLATFORM_STATFS_KIND - How a program reads the name of a file system.
  *
- * Linux gives a magic number in f_type of statfs (<sys/vfs.h>); FreeBSD,
- * NetBSD, OpenBSD and macOS give the name in f_fstypename (<sys/mount.h>).
- * Where neither is there, a test says it cannot tell.  Always defined.
+ * Linux gives a magic number in f_type of statfs (<sys/vfs.h>);
+ * FreeBSD, OpenBSD and macOS give the name in f_fstypename of statfs
+ * (<sys/mount.h>); NetBSD has no statfs and gives it in f_fstypename of
+ * statvfs (<sys/statvfs.h>).  Where none is there, a test says it cannot
+ * tell.  Always defined.
  */
 #define WPE_PLATFORM_STATFS_NONE        0
 #define WPE_PLATFORM_STATFS_F_TYPE      1
 #define WPE_PLATFORM_STATFS_FSTYPENAME  2
+#define WPE_PLATFORM_STATFS_STATVFS     3
 #if defined(HAVE_STRUCT_STATFS_F_FSTYPENAME)
 # define WPE_PLATFORM_STATFS_KIND WPE_PLATFORM_STATFS_FSTYPENAME
 #elif defined(HAVE_SYS_VFS_H)
 # define WPE_PLATFORM_STATFS_KIND WPE_PLATFORM_STATFS_F_TYPE
+#elif defined(__NetBSD__)
+# define WPE_PLATFORM_STATFS_KIND WPE_PLATFORM_STATFS_STATVFS
 #else
 # define WPE_PLATFORM_STATFS_KIND WPE_PLATFORM_STATFS_NONE
+#endif
+
+/**
+ * WPE_PLATFORM_SYSTEM - Which system this is, where the name of a file system
+ * does not say enough: "ffs" is one thing on NetBSD and another on OpenBSD.
+ * The numbers have a name each, so that a test asks about every system on any.
+ * Always defined.
+ */
+#define WPE_PLATFORM_SYSTEM_OTHER    0
+#define WPE_PLATFORM_SYSTEM_MACOS    1
+#define WPE_PLATFORM_SYSTEM_FREEBSD  2
+#define WPE_PLATFORM_SYSTEM_NETBSD   3
+#define WPE_PLATFORM_SYSTEM_OPENBSD  4
+#if defined(__APPLE__)
+# define WPE_PLATFORM_SYSTEM WPE_PLATFORM_SYSTEM_MACOS
+#elif defined(__FreeBSD__)
+# define WPE_PLATFORM_SYSTEM WPE_PLATFORM_SYSTEM_FREEBSD
+#elif defined(__NetBSD__)
+# define WPE_PLATFORM_SYSTEM WPE_PLATFORM_SYSTEM_NETBSD
+#elif defined(__OpenBSD__)
+# define WPE_PLATFORM_SYSTEM WPE_PLATFORM_SYSTEM_OPENBSD
+#else
+# define WPE_PLATFORM_SYSTEM WPE_PLATFORM_SYSTEM_OTHER
+#endif
+
+/**
+ * WPE_PLATFORM_BIRTH_SET_ANY - Can the file's owner set its birth time to any
+ * time, also a later one?  1 on macOS (setattrlist), where a birth time
+ * therefore proves nothing about who made a thing.  Always defined.
+ */
+#if defined(__APPLE__)
+# define WPE_PLATFORM_BIRTH_SET_ANY 1
+#else
+# define WPE_PLATFORM_BIRTH_SET_ANY 0
 #endif
 
 #define WPE_PLATFORM_STAT_BIRTH_NONE         0
@@ -223,10 +262,10 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
  *
  * WPE_PLATFORM_BOOT_FILE - Is this boot's id read from the Linux file?
  *
- * WPE_PLATFORM_BOOT_CALL - Is it read by FreeBSD's kern.boot_id, in
- * wpe_platform_boot_id?  It follows its own configure fact, not the start
- * reader's, so the boot id the build summary names is the one the editor
- * reads.  NetBSD and OpenBSD have none: their start time tells a record of
+ * WPE_PLATFORM_BOOT_CALL - Is it read by a call, FreeBSD's kern.boot_id or
+ * macOS's kern.bootsessionuuid, in wpe_platform_boot_id?  It follows its own
+ * configure fact, not the start reader's, so the boot id the build summary
+ * names is the one the editor reads.  NetBSD and OpenBSD have none: their start time tells a record of
  * another boot, and the boot word there is WPE_PROCID_NO_BOOT.
  */
 #define WPE_PLATFORM_PROC_NONE             0   /* no reader: a record is tied to the pid alone */
@@ -253,7 +292,7 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 #else
 # define WPE_PLATFORM_BOOT_FILE 0
 #endif
-#if defined(__FreeBSD__) && WPE_HAS_BOOT_ID
+#if (defined(__FreeBSD__) || defined(__APPLE__)) && WPE_HAS_BOOT_ID
 # define WPE_PLATFORM_BOOT_CALL 1
 #else
 # define WPE_PLATFORM_BOOT_CALL 0
@@ -273,7 +312,10 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 # include <stddef.h>
 # include <stdlib.h>
 # include <string.h>
-# if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_BOOT_CALL
+# if WPE_PLATFORM_BOOT_CALL && defined(__APPLE__)
+#  include <sys/types.h>
+#  include <sys/sysctl.h>
+# elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_BOOT_CALL
 #  include <sys/param.h>
 #  include <sys/time.h>
 #  include <sys/queue.h>
@@ -552,7 +594,33 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
 
 #endif
 
-#if WPE_PLATFORM_BOOT_CALL
+#if WPE_PLATFORM_BOOT_CALL && defined(__APPLE__)
+
+#define WPE_PLATFORM_BOOTID_NAME   "kern.bootsessionuuid"
+#define WPE_PLATFORM_BOOTID_CHARS  36   /* a uuid as text, without its NUL */
+
+/** wpe_platform_boot_id - macOS's uuid of this boot, in lower case as Linux writes one, into @out: 0, or the errno that
+    says why not. */
+static inline int wpe_platform_boot_id(char *out, size_t n)
+{
+ char uuid[WPE_PLATFORM_BOOTID_CHARS + 1];
+ size_t len = sizeof uuid, i;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < sizeof uuid)
+  return ENOMEM;
+ memset(uuid, 0, sizeof uuid);
+ if (sysctlbyname(WPE_PLATFORM_BOOTID_NAME, uuid, &len, NULL, 0) != 0)
+  return errno;
+ if (strnlen(uuid, sizeof uuid) != WPE_PLATFORM_BOOTID_CHARS)
+  return EINVAL;
+ for (i = 0; i < sizeof uuid; i++)
+  out[i] = uuid[i] >= 'A' && uuid[i] <= 'F' ? (char)(uuid[i] - 'A' + 'a') : uuid[i];
+ return 0;
+}
+
+#elif WPE_PLATFORM_BOOT_CALL
 
 #define WPE_PLATFORM_BOOTID_NAME   "kern.boot_id"
 #define WPE_PLATFORM_BOOTID_BYTES  16   /* the kernel's id, opaque bytes */

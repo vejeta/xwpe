@@ -3239,6 +3239,7 @@ static void ws_work_say(WpeOpenRunWork work)
 static void ws_live_begin(void)
 {
  wpe_openrun_free(&ws_live);
+ ws_live.living = 1;           /* NetBSD names no boot: his edits are told all the same while this editor lives */
  ws_work_clock(&ws_turn.from, WPE_OPENRUN_BEGINS);
  ws_turn.has_from = 1;
  (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_BEGINS, &ws_turn.from);
@@ -14101,6 +14102,36 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *staged_name, size
  return found;
 }
 
+#define WS_COMMIT_ASK_HINT " y yes  n no  Esc no commit "
+#define WS_COMMIT_ASK_FREE " n no  Esc no commit "
+#define WS_HOOKS_ASK_TITLE " run your hooks on your files? "
+#define WS_SIGN_ASK_TITLE  " sign with this program? "
+
+/**
+ * ws_commit_question - Ask one yes or no question of a commit in the assistant's box.
+ * @f: the window; @what: names it in the trace; @title: the caption; @question: the sentences.
+ * Return: the key that answered ('Y' is the one yes), or WPE_AI_BOX_NOT_SHOWN when nobody was asked.
+ *
+ * What the user gets: what he types on in his file is kept for it and answers nothing, Enter answers
+ * nothing, and a y counts only after the whole question was on the screen.
+ */
+static int ws_commit_question(FENSTER *f, const char *what, const char *title, const char *question)
+{
+ WpeBoxAsk ask = { what, WS_COMMIT_ASK_HINT, WS_COMMIT_ASK_FREE, "YN", "N", 0, 0, WPE_BOX_ALL, 1 };
+ WpeBoxRows *rows = wpe_box_rows_new();
+ int sec, key = WPE_AI_BOX_NOT_SHOWN;
+
+ if (!rows) return key;
+ wpe_box_prose(rows);
+ sec = wpe_box_section(rows, NULL);
+ if (sec >= 0 && wpe_box_line(rows, sec, question, strlen(question), WPE_BOX_ATTR_DEFAULT) == 0)
+  key = wpe_ai_box_ask(f, rows, title, &ask);
+ wpe_box_rows_free(rows);
+ if (key == WPE_AI_BOX_NOT_SHOWN)
+  ws_say_failed(f, "commit", "the changeset", "the question could not be shown");
+ return key;
+}
+
 /**
  * ws_hookcmt_agreed - Refuse a commit that git cannot make partly, then ask the one question.
  * @f: any window of the editor; @stage: the stage.  Return: 1 when he said yes to run his hooks on his files.
@@ -14108,7 +14139,7 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *staged_name, size
 static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
 {
  char question[sizeof WS_HOOKS_ASK_REAL + 2 * WPE_PATH_SIZE + 80], staged[WPE_PATH_SIZE], *gitdir;
- int staged_count;
+ int staged_count, key;
 
  if (ws_hookcmt_pending_in(ck_dir)) {          /* only a run pending in this folder shuts it out */
   ws_say_failed(f, "commit", "the changeset", "the hooks you stopped before are not settled yet: Alt-A O opens the review and settles them");
@@ -14133,11 +14164,10 @@ static int ws_hookcmt_agreed(FENSTER *f, WsStage *stage)
  else
   WPE_FMT_SHOWN(question, "%s", WS_HOOKS_ASK_REAL);
  wpe_ai_trace("changeset hooks asked");
- if (e_message_default_no(question, f) != 'Y') {
+ key = ws_commit_question(f, "commit-hooks-on-your-files", WS_HOOKS_ASK_TITLE, question);
+ if (key != 'Y' && key != WPE_AI_BOX_NOT_SHOWN)
   ws_say_notice(f, "[AI] not committed: you chose not to run the hooks on your files.");
-  return 0;
- }
- return 1;
+ return key == 'Y';
 }
 
 /**
@@ -17664,6 +17694,7 @@ static void ws_sign_one_line(const char *program, char *shown, size_t sz)
 static int ws_sign_program_agreed(FENSTER *f, const WsSignProgram *p)
 {
  char entry[2 * WPE_PATH_SIZE], shown[WPE_PATH_SIZE], question[sizeof WS_SIGN_QUESTION_FMT + WPE_PATH_SIZE];
+ int key;
 
  if (!ws_sign_program_is_the_repositorys(p)) return 1;
  if (WPE_FMT_WHOLE(entry, "%s\n%s", ck_dir, p->program) != WPE_FMT_OK) {
@@ -17674,8 +17705,10 @@ static int ws_sign_program_agreed(FENSTER *f, const WsSignProgram *p)
  ws_sign_one_line(p->program, shown, sizeof shown);
  WPE_FMT_SHOWN(question, WS_SIGN_QUESTION_FMT, shown);
  wpe_ai_trace("changeset signing asked");
- if (e_message_default_no(question, f) != 'Y') {
-  ws_say_notice(f, "[AI] not committed: you did not let this repository's program sign.");
+ key = ws_commit_question(f, "commit-signing-program", WS_SIGN_ASK_TITLE, question);
+ if (key != 'Y') {
+  if (key != WPE_AI_BOX_NOT_SHOWN)
+   ws_say_notice(f, "[AI] not committed: you did not let this repository's program sign.");
   return 0;
  }
  ws_sign_allowed_keep(entry);

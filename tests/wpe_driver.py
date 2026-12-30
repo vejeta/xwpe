@@ -1083,7 +1083,7 @@ def no_sandbox_here():
     return bool(os.environ.get(CONTAIN_FORCE_VARIABLE)) or not host_tools.fact_holds("namespaces")
 
 
-def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
+def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end", engine=False):
     """wait_until(@predicate), answering @key to each question the assistant asks of the user meanwhile.
 
     A system with no sandbox (macOS) cannot close the network of a command, so after the assistant read
@@ -1098,14 +1098,19 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     after the questions the first one answered.
 
     @key is pressed once the question has settled and takes the keys (_takes_his_answer): a key sent as it opens was
-    typed before it, and the editor drops it."""
+    typed before it, and the editor drops it.
+
+    @engine: the run is a hosted engine's.  Where no sandbox can be made the engine is not held, and where the system
+    still has Landlock the editor asks about its command after a read text without the words of a system with no
+    sandbox: that question is answered too, only where there is no sandbox."""
     answered = _asks_answered(session, path)
 
     def ready():
         text = gui_owner.trace_text(path)
         kinds = questions_opened(text)
         if len(kinds) > answered[0]:
-            if not kinds[answered[0]]:
+            engines = engine and "taint asks command after " in text.split(APPROVE_OPEN)[answered[0]]
+            if not kinds[answered[0]] and not (engines and no_sandbox_here()):
                 raise AssertionError(
                     "a question opened that is not the one of a system with no sandbox (the trace has no %r "
                     "before it): the row is not about it and does not answer it:\n%s"
@@ -1800,7 +1805,7 @@ def box_text(disp, name):
     title = disp[y]
     at = title.index(" %s " % name)
     x0 = title.rfind(FRAME_TOP_LEFT, 0, at)
-    x1 = title.find(FRAME_TOP_RIGHT, at)
+    x1 = title.find(FRAME_TOP_RIGHT, at + len(name) + 2)     # past the title, whose own letters may look like one
     if x0 < 0 or x1 < 0:
         raise PaneFrameNotWhole("the title row of the box %s has no corner of "
                                 "its own on each side:\n%s"

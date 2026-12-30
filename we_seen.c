@@ -19,6 +19,11 @@
 
 #if WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_F_TYPE
 #include <sys/vfs.h>
+#elif WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_FSTYPENAME
+#include <sys/param.h>
+#include <sys/mount.h>
+#elif WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_STATVFS
+#include <sys/statvfs.h>
 #endif
 
 #define SEEN_MOUNT_LINE 8192       /* the longest line of the table of mounts that is read whole */
@@ -999,10 +1004,42 @@ int wpe_seen_fs_stamps_here(unsigned long type)
  return(type == SEEN_FS_EXT || type == SEEN_FS_TMPFS || type == SEEN_FS_BTRFS || type == SEEN_FS_XFS);
 }
 
+/*
+ * The local file systems of the systems that give a name.  On each the kernel alone sets the change time, by this
+ * machine's clock, moves it at a write, a rename, a chmod and a link, and stamps finely enough that what a command
+ * writes right after its beginning reads as written after it.  Not here: hfs keeps whole seconds, so a command that
+ * ends within the second it began in would not be dated; OpenBSD's ffs stands up to a hundredth of a second behind the
+ * clock a program can read there, which has the same effect on what a command writes first.
+ */
+typedef struct {
+ int         os;               /* WPE_PLATFORM_SYSTEM_* */
+ const char *name;             /* f_fstypename */
+} SeenNamedFs;
+
+static const SeenNamedFs SEEN_DATED_BY_NAME[] = {
+ { WPE_PLATFORM_SYSTEM_MACOS,   "apfs"  },
+ { WPE_PLATFORM_SYSTEM_FREEBSD, "ufs"   },
+ { WPE_PLATFORM_SYSTEM_FREEBSD, "zfs"   },
+ { WPE_PLATFORM_SYSTEM_FREEBSD, "tmpfs" },
+ { WPE_PLATFORM_SYSTEM_NETBSD,  "ffs"   },
+ { WPE_PLATFORM_SYSTEM_NETBSD,  "tmpfs" }
+};
+
+/** wpe_seen_named_fs_stamps_here - May change times of the file system of this name, on this system, be compared with
+    the machine's clock?  (we_seen.h) */
+int wpe_seen_named_fs_stamps_here(int os, const char *name)
+{
+ size_t i;
+
+ for (i = 0; i < sizeof SEEN_DATED_BY_NAME / sizeof SEEN_DATED_BY_NAME[0]; i++)
+  if (SEEN_DATED_BY_NAME[i].os == os && strcmp(SEEN_DATED_BY_NAME[i].name, name) == 0) return(1);
+ return(0);
+}
+
 /**
  * wpe_seen_disk_stamps_here - May a change time of a file there be compared with a moment of this machine?  (we_seen.h)
  *
- * What the user gets: his edits are told from the assistant's on the usual disks of a Linux system.  A network folder
+ * What the user gets: his edits are told from the assistant's on the usual disks of his system.  A network folder
  * has its server's clock, and gets no answer from a date.
  */
 int wpe_seen_disk_stamps_here(const char *path)
@@ -1012,6 +1049,16 @@ int wpe_seen_disk_stamps_here(const char *path)
 
  if (statfs(path, &fs) != 0) return(0);
  return(wpe_seen_fs_stamps_here((unsigned long)fs.f_type));
+#elif WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_FSTYPENAME
+ struct statfs fs;
+
+ if (statfs(path, &fs) != 0) return(0);
+ return(wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM, fs.f_fstypename));
+#elif WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_STATVFS
+ struct statvfs fs;
+
+ if (statvfs(path, &fs) != 0) return(0);
+ return(wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM, fs.f_fstypename));
 #else
  (void)path;
  return(0);

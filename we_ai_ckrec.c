@@ -3087,6 +3087,22 @@ int wpe_ckrec_verdict_of(WpeCkRecord *r, const char *path, WpeCkVerdict *v)
 }
 
 /**
+ * ck_is_the_last_of_his - Is the one name left an older file's, whose other name went?
+ * @looked: the look after the run; @fresh: the look just made.
+ *
+ * What the user gets: a file that was linked in from outside stays when its other name is cleared away, for then the
+ * name in the project is all there is of it.  A birth only the kernel sets says by itself that the file is older than
+ * the run.  One its owner can move says so where the look after the run still saw the other name, so two names the
+ * run made itself both go as before.
+ */
+static int ck_is_the_last_of_his(const WpeCkRecord *r, const WpeSeen *looked, const WpeSeen *fresh)
+{
+ if (ck_has_more_names(fresh, 1)) return 0;
+ if (wpe_seen_made_before(fresh, &r->began)) return 1;
+ return ck_has_more_names(looked, 1) && wpe_seen_birth_lies_before(fresh, &r->began);
+}
+
+/**
  * ckrec_may_remove - The one judgement behind both questions of removal.
  * @dirfd/@leaf: the open folder and name to look at, or -1 and NULL to look at @path by name.
  */
@@ -3104,7 +3120,7 @@ static int ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v, i
  if (leaf) looked = wpe_seen_look_at(dirfd, leaf, 0, &fresh);
  else looked = wpe_seen_look_name(p, 0, &fresh);
  if (looked != 0) return 0;
- if (wpe_seen_made_before(&fresh, &r->began) && !ck_has_more_names(&fresh, 1)) return 0;      /* its other name went since */
+ if (ck_is_the_last_of_his(r, &now->seen, &fresh)) return 0;
  return wpe_seen_judge(&now->seen, &fresh) == WPE_SEEN_SAME;
 }
 

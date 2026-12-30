@@ -561,7 +561,7 @@ def test_his_text_is_kept_however_it_got_over_the_old_one(tmp_path, way, end):
 
 # @scenario SC-ai-revert-basket-56
 @pytest.mark.parametrize("cut, command", [(cut, command) for cut in (False, True) for command in (
-    "echo run > d/a.txt", "echo run >> d/a.txt", "sed -i s/old/new/ d/a.txt", "echo run > n; mv n d/a.txt",
+    "echo run > d/a.txt", "echo run >> d/a.txt", "sed -i.old s/old/new/ d/a.txt; rm d/a.txt.old", "echo run > n; mv n d/a.txt",
     "echo run > ../n; mv ../n d/a.txt", "cp -p b.txt d/a.txt; touch d/a.txt", "mv b.txt d/a.txt", ": > d/a.txt",
     "mv d/a.txt ../gone", "mv d/a.txt ../gone; echo run > d/a.txt")] + [(False, "chmod 755 d/a.txt")])
 def test_what_only_the_run_wrote_comes_back_without_a_word(tmp_path, cut, command):

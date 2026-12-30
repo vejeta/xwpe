@@ -23,11 +23,15 @@ from git_standin import GitStandin
 from host_tools import needs
 from test_ai_capture_keys import _commit_with
 from test_ai_changeset import _git_repo
-from test_ai_contain_d185_commit import RUN_EDIT, _session
+from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _out, _session
+from test_ai_contain_round13 import _head
+from test_ai_contain_git_escapes import _git
+from test_ai_contain_signing_program import Signing
 from test_ai_contain_d185_hooks import SLOW as SLOW_HOOK
 from test_ai_contain_round13 import _hooks
 from test_ai_queue import SLOW, _start_agent
-from wpe_driver import ALT, OwnWaySession, go_to_the_pane, wait_screen, wait_until
+from wpe_driver import (ALT, OwnWaySession, arm_the_open_question, go_to_the_pane, wait_box_keys, wait_screen,
+                        wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -39,6 +43,7 @@ CLOSE_WINDOW = "\x17"        # Ctrl-W
 MOCK_DELAY_MS = 6000         # each reply comes this late: he is typing by then
 LINES_AFTER = 3              # lines he types once the thing has happened
 TYPING_S = 60                # and how long he types on, waiting for it
+NEWS_HOLDS_S = 4.5           # inside the editor's five seconds: no key takes news off the row before this
 FINISHED = "The assistant has finished: Alt-A A to go to it"
 ANSWERED = "The assistant has answered: Alt-A A to go to it"
 QUESTION = "The assistant asks: Alt-A O to answer"
@@ -82,18 +87,42 @@ open("answer.txt", "w").write("allow" if '"behavior":"allow"' in told else "deny
 
 
 class Typist:
-    """A user who types numbered lines, one byte at a time, in the window he is in."""
+    """A user who types numbered lines, one byte at a time, in the window he is in, and watches the status row
+    for @sentence as he types."""
 
-    def __init__(self, session):
+    def __init__(self, session, sentence=None):
         self.s = session
         self.lines = []
+        self.sentence = sentence
+        self.not_up = gui_owner.Stopwatch()   # since the newest key after which the sentence had not come
+        self.read_it = False
+        self.gone_early = None                # the screen that lost it while it still had to be there
 
     def line(self):
         text = "call_%02d();" % len(self.lines)
         for ch in text + "\r":
+            pressed = gui_owner.Stopwatch()
             os.write(self.s.input_fd, ch.encode())
             self.s._read_for(0.05, 0.4)
+            self._look(pressed)
         self.lines.append(text)
+
+    def _look(self, pressed):
+        if self.sentence is None:
+            return
+        if self.sentence in status_row(self.s):
+            self.read_it = True
+        elif not self.read_it:
+            self.not_up = pressed
+        elif self.gone_early is None and self.not_up.took() < NEWS_HOLDS_S:
+            self.gone_early = shown(self.s)
+
+    def assert_told(self):
+        """The row said the sentence, and his keys did not take it while it was news.  News stays through his
+        keys for five seconds and goes with a later one, so how much of his typing it outlives depends on the
+        machine; the time does not."""
+        assert self.read_it, "the status row never said %r:\n%s" % (self.sentence, shown(self.s))
+        assert self.gone_early is None, "%r went before he could read it:\n%s" % (self.sentence, self.gone_early)
 
     def until(self, happened, what):
         """Type on until @happened and LINES_AFTER lines more."""
@@ -176,11 +205,13 @@ def test_what_he_types_in_his_file_through_the_end_of_a_run_is_in_his_file(tmp_p
         goto(s, "t.c")
         if queued:
             _start_agent(s, "TASKTWO")
-        he = Typist(s)
+        he = Typist(s, None if queued else says)
         he.until(lambda: over in trace(), over)
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
         if not queued:
-            assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
+            he.assert_told()
+            if says == QUESTION:                # a question stands for as long as it waits
+                assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
         s.saved_text(SAVE)
     assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))
     in_his_file(tmp_path, he)
@@ -196,13 +227,13 @@ def test_what_he_types_through_the_end_of_a_hosted_turn_is_in_his_file(tmp_path)
         start(s, "g")
         assert wait_until(s, lambda: "host send" in trace(), 60, what="the turn to be sent"), shown(s)
         assert "t.c" in front(s), "the start of the session took him out of his file:\n" + shown(s)
-        he = Typist(s)
+        he = Typist(s, FINISHED)
         he.line()
         with open(tmp_path / "engine.go", "w"):
             pass
         he.until(lambda: "host result is_error=0" in trace(), "the turn's end")
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
-        assert FINISHED in status_row(s), shown(s)
+        he.assert_told()
         s.saved_text(SAVE)
     in_his_file(tmp_path, he)
 
@@ -298,22 +329,88 @@ def test_what_he_types_while_a_queued_task_takes_its_checkpoint_is_in_his_file(t
     in_his_file(tmp_path, he)
 
 
-@needs("git")
-def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path):
-    """His commit's hooks hold a box over his file: what he types before and under it is in the file after it."""
-    ws = tmp_path / "ws"
-    _hooks(ws, {"pre-commit": SLOW_HOOK})
+SANDBOXES = [pytest.param("", id="private-copy", marks=needs("fact:namespaces")),
+             pytest.param("none", id="on-his-files")]      # the suite's word for a system with no sandbox
+HOOKS_QUESTION = "commit-hooks-on-your-files"
+SIGNING_QUESTION = "commit-signing-program"
+
+
+def type_on_at_the_question(s, trace, question, ran):
+    """c and the Enter of the message with abc on its heels; xyz at the question that opened over his typing,
+    none of which answers it, its y among them; then the arming key and his y."""
+    s.key("c", delay=1.2)
+    s.burst("\r", *"abc", delay=0.2)
+    wait_box_keys(s, trace, gui_owner.box_settled(question), 60)
+    for letter in "xyz":
+        s.key(letter, delay=0.4)
+    assert not ran.exists(), "a letter he typed for his file said yes:\n" + shown(s)
+    arm_the_open_question(s)
+    s.key("y", delay=0.8)
+    _end_of_commit(s, trace)
+
+
+def commit_typing(tmp_path, ws, how, steps_of_the_commit):
+    """Run @steps_of_the_commit on a review of @ws and assert that abcxyz came to his file, which stayed in front.
+    Return the editor's trace."""
     seen = {}
+    ui = tmp_path / "ui.trace"
 
     def steps(s, trace):
-        _commit_with(s, trace, "abc", "xyz")
-        s._read_for(1.0, 2.0)
+        steps_of_the_commit(s, trace)
+        seen["came"] = wait_screen(s, "abcxyz", 20)      # the kept keys are read one by one, after the box
         seen["front"], seen["screen"] = front(s), shown(s)
 
-    _, trace = _session(tmp_path, ws, RUN_EDIT, steps)
+    _, trace = _session(tmp_path, ws, RUN_EDIT, steps, more=dict(how, XWPE_UI_TRACE=str(ui)))
+    where = [l for l in ui.read_text(errors="replace").splitlines() if l.startswith(("keys ", "ask ", "work end "))]
     assert "t.c" in seen["front"], "he was taken out of his file:\n" + seen["screen"]
-    assert "abcxyz" in seen["screen"], "not every letter is in his file, in order:\n" + seen["screen"]
+    assert seen["came"], "not every letter is in his file, in order:\n%s\nWhere the keys went:\n%s" % (
+        seen["screen"], "\n".join(where[-30:]))
     assert "chat prompt=" not in trace, trace[-600:]
+    return trace
+
+
+@needs("git")
+@pytest.mark.parametrize("how", SANDBOXES)
+def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path, monkeypatch, how):
+    """His commit's hooks hold a box over his file: what he types before and under it is in the file after it.
+    Where they run on his own files a question comes first, and no letter of his file answers it."""
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", how)
+    ws = tmp_path / "ws"
+    ran = tmp_path / "hook-ran"
+    _hooks(ws, {"pre-commit": "#!/bin/sh\ntouch '%s'\nsleep 8\n" % ran if how else SLOW_HOOK})
+
+    def commit(s, trace):
+        if how:
+            type_on_at_the_question(s, trace, HOOKS_QUESTION, ran)
+        else:
+            _commit_with(s, trace, "abc", "xyz")
+
+    commit_typing(tmp_path, ws, {}, commit)
+    assert not how or ran.exists(), "his y after the arming key ran no hook"
+
+
+@needs("git", "fact:namespaces")
+@pytest.mark.parametrize("how", SANDBOXES)
+def test_what_he_types_at_the_signing_question_is_in_his_file(tmp_path, monkeypatch, how):
+    """The repository names the program that signs: the question opens over his typing and no letter of his file
+    lets the program run."""
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", how)
+    row = Signing(tmp_path, "ssh")
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    before = _head(row.ws, tmp_path)
+
+    class Signed:
+        """A signed commit is there: the signer ran (it may run in a private copy, so the commit says so)."""
+
+        def exists(self):
+            return _head(row.ws, tmp_path) != before and \
+                "SSH SIGNATURE" in _out(row.ws, tmp_path, "cat-file", "commit", "HEAD")
+
+    ran = Signed()
+    his = {"HOME": str(row.home), "SSH_AUTH_SOCK": row.agent_path}
+
+    commit_typing(tmp_path, row.ws, his,lambda s, trace: type_on_at_the_question(s, trace, SIGNING_QUESTION, ran))
+    assert ran.exists(), "his y after the arming key signed nothing"
 
 
 def uncover_messages(s):

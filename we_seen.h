@@ -198,6 +198,9 @@ int  wpe_seen_object_key(const WpeSeen *s, unsigned long long *dev, unsigned lon
 int  wpe_seen_disk_stamps_here(const char *path);
 /* The same for a file system by the number statfs gives it (f_type). */
 int  wpe_seen_fs_stamps_here(unsigned long type);
+/* The same where a file system has a name: @os is WPE_PLATFORM_SYSTEM_* (we_platform.h), @name the f_fstypename that
+   statfs or statvfs gives. */
+int  wpe_seen_named_fs_stamps_here(int os, const char *name);
 /* 1 when the object of @s was last changed no earlier than @from and no later than @to.  Times in whole seconds are
    a doubt in the second of either end.  0 when the look is missing. */
 int  wpe_seen_changed_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeSeenMoment *to);

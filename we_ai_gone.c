@@ -14,15 +14,21 @@
 #define GONE_MS_PER_S  1000LL
 #define GONE_NS_PER_S  1000000000L
 
+/* The clock that nobody sets and that runs since the boot.  macOS and NetBSD have no CLOCK_BOOTTIME; their monotonic
+   clock serves, and without one a clock that was set back would go unseen. */
+#if defined(CLOCK_BOOTTIME)
+# define GONE_SINCE_BOOT CLOCK_BOOTTIME
+#else
+# define GONE_SINCE_BOOT CLOCK_MONOTONIC
+#endif
+
 /** wpe_gone_off_ms - The clock against the time since the boot (we_ai_gone.h). */
 long long wpe_gone_off_ms(void)
 {
-#ifdef CLOCK_BOOTTIME
  struct timespec real, since;
 
- if (clock_gettime(CLOCK_REALTIME, &real) == 0 && clock_gettime(CLOCK_BOOTTIME, &since) == 0)
+ if (clock_gettime(CLOCK_REALTIME, &real) == 0 && clock_gettime(GONE_SINCE_BOOT, &since) == 0)
   return (long long)(real.tv_sec - since.tv_sec) * GONE_MS_PER_S + (real.tv_nsec - since.tv_nsec) / GONE_NS_PER_MS;
-#endif
  return 0;
 }
 
