@@ -18,7 +18,7 @@ import procinfo
 from build_config import requires
 from git_standin import GitStandin
 from test_ai_host_review_turn import in_his_file, shown
-from test_ai_open_run import CUT_OFF, HIS, READS_ON, RUNS, TURN_ENDS, Cut, _reverts
+from test_ai_open_run import CUT_OFF, HIS, READS_ON, RUNS, TURN_ENDS, Cut, _reverts, wait_command_at_work
 from test_ai_review_kept import ALT_X, ESC, Ws
 from wpe_driver import ALT, OwnWaySession, wait_screen, wait_trace, wait_until
 
@@ -109,7 +109,7 @@ def _killed_after_the_writes(ws, names, last):
     """The editor is killed while a command still runs, after @last was written and the run's file said so."""
     with ws.start() as s:
         ws.ask()
-        assert wait_until(s, (ws.dir / "began").exists, 90, what="the run at work"), ws.trace()[-1500:]
+        wait_command_at_work(ws, s)
         stamp = (ws.dir / "began").stat().st_ctime_ns       # the command writes it after the last file
         assert wait_until(s, lambda: _said_at_work_since(ws, stamp), 30, what="a line about the work"), ws.trace()[-1500:]
         s.kill_editor(signal.SIGKILL)

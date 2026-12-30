@@ -23,7 +23,7 @@ import procinfo
 from build_config import requires
 from host_tools import mount_program, needs
 from test_ai_host_review_turn import in_his_file, shown
-from test_ai_open_run import says_to_each
+from test_ai_open_run import says_to_each, wait_command_at_work
 from test_ai_open_run_after import _another
 from test_ai_revert_full_disk import start_editors_inside
 from test_ai_review_kept import ALT_X, WAITS, Ws
@@ -790,7 +790,7 @@ def _stopped_at_work(ws, s):
     """The editor stands still from now on, so it writes no more lines, while its command goes on; returns when the last
     line is older than the margin."""
     ws.ask()
-    wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
+    wait_command_at_work(ws, s)
     _wait_said(ws, ws.dir / "began")
     s.kill_editor(signal.SIGSTOP)
     _a_tick_after(s, ws.dir / "began", SURELY_OVER_NS)
