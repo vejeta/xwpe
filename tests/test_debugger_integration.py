@@ -503,6 +503,52 @@ def test_a_letter_typed_and_taken_back_is_no_change(tmp_path):
             "a change taken back is no change:\n%s" % _screen(w)
 
 
+SAYS_PROG = (
+    "#include <stdio.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  setvbuf(stdout, NULL, _IONBF, 0);\n"
+    "  puts(\"one\");\n"
+    "  puts(\"two\");\n"
+    "  puts(\"three\");\n"
+    "  puts(\"four\");\n"
+    "  puts(\"five\");\n"
+    "  return 0;\n"
+    "}\n"
+)
+SAYS_FIRST_LINE = 5                                  # puts("one");
+SAYS_SECOND_LINE = 8                                 # puts("four");
+
+
+# @scenario SC-debug-03
+@pytest.mark.parametrize("resume", ["continue", "go-to-cursor"])
+def test_a_resume_after_an_edit_says_the_source_changed(tmp_path, resume):
+    """Run on from a stop, and Go to cursor, send the program on in the text
+    it was built from: after lines put in above, the status row says so, as
+    it does at a step."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), SAYS_PROG, filename="p.c", wait=1.5) as w:
+        _move_down(w, SAYS_SECOND_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        for _ in range(SAYS_SECOND_LINE - SAYS_FIRST_LINE):
+            w.key(UP, delay=0.1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == SAYS_FIRST_LINE,
+                         START_TIMEOUT_S), _screen(w)
+        _source_window_on_top(w)
+        w.key("\r", delay=0.3)
+        w.key("\r", delay=0.3)               # two lines put in above the stop
+        if resume == "continue":
+            w.key(CTRL_G, "r", delay=0.3)
+        else:
+            w.key(DOWN, delay=0.2)
+            w.key(F4, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "%s after an edit should say the source changed:\n%s" \
+            % (resume, _screen(w))
+
+
 # @scenario SC-debug-03
 @pytest.mark.parametrize("held_calls", [
     pytest.param("*-batch*) ;; *) read _go", id="as-it-starts"),

@@ -404,6 +404,7 @@ static void e_d_said_once_forget(void);          /* what was said once */
 static void e_d_built_forget(void);              /* the texts the program was built from */
 static void e_d_built_note(FENSTER *f);          /* a source shown at a stop */
 static void e_d_built_note_open(ECNT *cn);       /* every open source, at the start */
+static void e_d_say_source_changed(ECNT *cn);    /* the word, once per change */
 static void e_d_built_snap_drop(void);           /* the texts a build took, unused */
 static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
@@ -19583,6 +19584,8 @@ int e_deb_run(FENSTER *f)
   if (ret == -1) {  e_show_error(0, f);  return(ret);  }
   return(e_error(e_d_msg[ERR_CANTDEBUG], 0, f->fb));
  }
+ if (e_d_swtch >= 3)
+  e_d_say_source_changed(cn);
  /* DAP backend: e_run_debug -> e_start_debug already opened the adapter and
     stopped at the entry function.  Continue to the first user breakpoint (or
     program end) through the bridge; the pipe/pty machinery below is gdb-only. */
@@ -24044,14 +24047,15 @@ void e_d_built_for_build(ECNT *cn)
 }
 
 /**
- * e_d_say_source_changed - At a step, say once per change that a source is
- * no longer the text the program was built from.
+ * e_d_say_source_changed - As the program is sent on, say once per change
+ * that a source is no longer the text it was built from.
  * @cn: the editor.
  *
- * What the user gets: after a line is put in at a stop, F8 marks a line off
- * and nothing said why.  The status row says the source changed since it was
- * built and that ending the session and running builds it again (at a stop
- * Run continues the program), at the first step after each change.
+ * What the user gets: after a line is put in at a stop, the program's lines
+ * and the text's no longer agree.  The status row says the source changed
+ * since it was built and that ending the session and running builds it again
+ * (at a stop Run continues the program), at the first step, Run or Go to
+ * cursor after each change.
  */
 static void e_d_say_source_changed(ECNT *cn)
 {
@@ -25380,6 +25384,7 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
  }
  if (e_d_swtch < 3)
   return(e_d_goto_first_command(f, flag, line));
+ e_d_say_source_changed(cn);
  if (flag == E_D_GOTO_CURSOR && e_d_ga_sets_cursor_brk())
   return(e_d_ga_run_to_cursor(cn->f[cn->mxedt], line));
  if (flag == E_D_GOTO_FINISH && e_d_ga_finishes_on_loop())

@@ -373,7 +373,10 @@ new line: at a stop at once, while the debugger answers a command as soon
 as that answer is in, and while the program runs as for @kbd{Ctrl-G B}.
 The next @kbd{Ctrl-G R} then stops on the line the margin shows.  The
 line numbers are those of the edited text: until you build again they
-can name different code in the program the debugger runs.
+can name different code in the program the debugger runs.  The first
+@kbd{F7}, @kbd{F8}, Run or Go to cursor of a session after a change of a
+source says so on the status row, as @samp{Source changed since it was
+built; end the session and Run to build it again.}
 
 @cindex breakpoints, while the program runs
 @cindex breakpoints, hollow

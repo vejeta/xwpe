@@ -4778,6 +4778,10 @@ Changes
   longer starts with a long silence: "reading the project" shows with its
   seconds, Esc stops it, nothing is sent, and what you typed is not lost.
 
+* Run and Go to cursor in a debug session now say "Source changed since it
+  was built" after you edit a source, as F7 and F8 do.  Before, the program
+  ran on in the old text without a word.
+
 * With the sandbox off, a program that an assistant's command moved into a
   session of its own no longer runs on unnoticed after the command's time
   limit, Esc or Quit (Linux): it is ended like the rest of the command, and one
