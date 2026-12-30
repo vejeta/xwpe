@@ -522,6 +522,30 @@ static int write_open_in(int dirfd, const char *path, int flags, mode_t mode)
  return(openat(dirfd, write_name_in(dirfd, path), flags, mode));
 }
 
+/** write_look_in - lstat() of a name of the write, in its held folder when it has one (see write_open_in). */
+static int write_look_in(int dirfd, const char *path, struct stat *st)
+{
+ if (dirfd == AT_FDCWD)
+  return(lstat(path, st));
+ return(fstatat(dirfd, write_name_in(dirfd, path), st, AT_SYMLINK_NOFOLLOW));
+}
+
+/** write_unlink_in - unlink() of a name of the write, in its held folder when it has one. */
+static int write_unlink_in(int dirfd, const char *path)
+{
+ if (dirfd == AT_FDCWD)
+  return(unlink(path));
+ return(unlinkat(dirfd, write_name_in(dirfd, path), 0));
+}
+
+/** write_rename_in - rename() between two names of the write, in its held folder when it has one. */
+static int write_rename_in(int dirfd, const char *from, const char *to)
+{
+ if (dirfd == AT_FDCWD)
+  return(rename(from, to));
+ return(renameat(dirfd, write_name_in(dirfd, from), dirfd, write_name_in(dirfd, to)));
+}
+
 /**
  * write_name_kind_at - What kind of thing holds a name of an open folder right now.
  * @dirfd: the folder, open (or AT_FDCWD, when @leaf is a path); @leaf: the name in it.
@@ -1633,8 +1657,8 @@ int wpe_write_backup_name(const char *path, int flags, char *out, size_t n)
 
 /**
  * write_bak_is_ours - Is the name still the .bak this write made?
- * @bak: the .bak's name; @bak_fd: the descriptor the backup kept; @named:
- * receives lstat of the name.
+ * @dirfd: the write's held folder, or AT_FDCWD; @bak: the .bak's name;
+ * @bak_fd: the descriptor the backup kept; @named: receives lstat of the name.
  * Return: 1 when the name and the descriptor are one regular file, owned by
  * this user, with one link; 0 for anything else, a failed lstat or fstat
  * included.
@@ -1645,11 +1669,11 @@ int wpe_write_backup_name(const char *path, int flags, char *out, size_t n)
  * (a mount that reports another owner, a file system with no stable inode
  * numbers) the cost is only that the slower way is taken.
  */
-static int write_bak_is_ours(const char *bak, int bak_fd, struct stat *named)
+static int write_bak_is_ours(int dirfd, const char *bak, int bak_fd, struct stat *named)
 {
  struct stat held;
 
- if (lstat(bak, named) != 0 || fstat(bak_fd, &held) != 0)
+ if (write_look_in(dirfd, bak, named) != 0 || fstat(bak_fd, &held) != 0)
   return(0);
  if (!S_ISREG(named->st_mode) || named->st_dev != held.st_dev || named->st_ino != held.st_ino)
   return(0);
@@ -1658,8 +1682,8 @@ static int write_bak_is_ours(const char *bak, int bak_fd, struct stat *named)
 
 /**
  * write_held_copy_remove - Take the safety copy of a held text away.
- * @bak: its name; @bak_fd: the descriptor that made it; @o: receives bak_path
- * cleared when it is gone.
+ * @dirfd: the write's held folder, or AT_FDCWD; @bak: its name; @bak_fd: the
+ * descriptor that made it; @o: receives bak_path cleared when it is gone.
  *
  * Only the very file the write made is removed (write_bak_is_ours compares the
  * name with the descriptor), so a file another user put at the name since is
@@ -1667,20 +1691,20 @@ static int write_bak_is_ours(const char *bak, int bak_fd, struct stat *named)
  * write does, and no `.xwpe-old` file is left beside a file the checkpoint
  * can restore.
  */
-static void write_held_copy_remove(const char *bak, int bak_fd, WpeWriteOutcome *o)
+static void write_held_copy_remove(int dirfd, const char *bak, int bak_fd, WpeWriteOutcome *o)
 {
  struct stat named;
 
  if (bak_fd < 0)
   return;
- if (!write_bak_is_ours(bak, bak_fd, &named))
+ if (!write_bak_is_ours(dirfd, bak, bak_fd, &named))
  {
   /* gone (a restore renamed it over the file) is no leftover; another file there stays */
-  if (lstat(bak, &named) != 0 && errno == ENOENT)
+  if (write_look_in(dirfd, bak, &named) != 0 && errno == ENOENT)
    o->bak_path[0] = '\0';
   return;
  }
- if (unlink(bak) == 0)
+ if (write_unlink_in(dirfd, bak) == 0)
   o->bak_path[0] = '\0';
 }
 
@@ -1697,27 +1721,34 @@ static void write_held_copy_remove(const char *bak, int bak_fd, WpeWriteOutcome 
  * through a link planted at the name and another user's file is never
  * removed by a copy of ours.
  */
-static int write_chosen_clear_old(const char *name)
+static int write_chosen_clear_old_in(int dirfd, const char *name)
 {
  struct stat st;
 
- if (lstat(name, &st) != 0)
+ if (write_look_in(dirfd, name, &st) != 0)
   return(0);
  if (!S_ISREG(st.st_mode) || st.st_uid != geteuid())
   return(EEXIST);
- if (unlink(name) != 0)
+ if (write_unlink_in(dirfd, name) != 0)
   return(errno);
  return(0);
 }
 
+/** write_chosen_clear_old - write_chosen_clear_old_in for a name given as a path. */
+static int write_chosen_clear_old(const char *name)
+{
+ return(write_chosen_clear_old_in(AT_FDCWD, name));
+}
+
 /**
  * write_backup_clear_old - Make room for a new .bak.
- * @bak: the .bak's name; @o: receives backup_err.
+ * @dirfd: the write's held folder, or AT_FDCWD; @bak: the .bak's name; @o:
+ * receives backup_err.
  * Return: 0 when the name is free, -1 when something there stays.
  */
-static int write_backup_clear_old(const char *bak, WpeWriteOutcome *o)
+static int write_backup_clear_old(int dirfd, const char *bak, WpeWriteOutcome *o)
 {
- int err = write_chosen_clear_old(bak);
+ int err = write_chosen_clear_old_in(dirfd, bak);
 
  if (err != 0)
  {
@@ -1846,7 +1877,7 @@ static int write_backup_create(int dirfd, char *bak, size_t n, CopyNaming naming
 
  if (naming == COPY_NAMING_NUMBERED)
   return(write_backup_create_numbered(dirfd, bak, n, o));
- if (naming == COPY_NAMING_SAVE && write_backup_clear_old(bak, o) != 0)
+ if (naming == COPY_NAMING_SAVE && write_backup_clear_old(dirfd, bak, o) != 0)
   return(-1);
  fd = write_backup_create_new(dirfd, bak);
  if (fd < 0)
@@ -1964,7 +1995,7 @@ static int write_copy_text_refused(const WriteCopyPlan *plan, WpeRunHashStream *
  wpe_runhash_stream_hex(sum, hex);
  if (plan->expected != NULL && plan->expected->known && strcmp(hex, plan->expected->hex) == 0)
   return(0);
- write_held_copy_remove(bak, bak_fd, o);
+ write_held_copy_remove(plan->dirfd, bak, bak_fd, o);
  o->old_text_changed = 1;
  o->err = WPE_WRITE_REPLACED_ERR;
  return(1);
@@ -2224,8 +2255,8 @@ static void write_close_both(int a, int b)
 
 /**
  * write_restore_by_rename_ok - May the .bak replace the file by rename?
- * @path: the file as the user named it; @written: what fstat said of the
- * descriptor the write used.
+ * @dirfd: the write's held folder, or AT_FDCWD; @path: the file as the user
+ * named it; @written: what fstat said of the descriptor the write used.
  * @bak: the .bak's name; @bak_fd: the descriptor the backup kept; @again: the
  * second descriptor of the written file, or -1; @keep: the mode with special
  * bits the restore gives back, or 0.
@@ -2249,7 +2280,7 @@ static void write_close_both(int a, int b)
  * fails with EBADF (write_restore); the .bak keeps the old text and the
  * outcome names it.
  */
-static int write_restore_by_rename_ok(const char *path, const char *bak, int bak_fd,
+static int write_restore_by_rename_ok(int dirfd, const char *path, const char *bak, int bak_fd,
                                       const struct stat *written, int again, mode_t keep)
 {
  struct stat now, copy;
@@ -2258,7 +2289,7 @@ static int write_restore_by_rename_ok(const char *path, const char *bak, int bak
   return(0);
  if ((keep & WRITE_SPECIAL_BITS) != 0)
   return(0);
- if (lstat(path, &now) != 0 || !S_ISREG(now.st_mode))
+ if (write_look_in(dirfd, path, &now) != 0 || !S_ISREG(now.st_mode))
   return(0);
  if (now.st_ino != written->st_ino || now.st_dev != written->st_dev)
   return(0);
@@ -2266,14 +2297,15 @@ static int write_restore_by_rename_ok(const char *path, const char *bak, int bak
   return(0);
  if ((now.st_mode & WPE_WRITE_SHARED_BITS) != 0)
   return(0);
- if (!write_bak_is_ours(bak, bak_fd, &copy))
+ if (!write_bak_is_ours(dirfd, bak, bak_fd, &copy))
   return(0);
  return(copy.st_gid == now.st_gid && (copy.st_mode & 07777) == (now.st_mode & 07777));
 }
 
 /**
  * write_restore - Put the file back as it was after a write failed half way.
- * @path: the file; @bak: the .bak made before the write; @bak_fd: the
+ * @dirfd: the write's held folder, or AT_FDCWD: the names below are looked up
+ * there; @path: the file; @bak: the .bak made before the write; @bak_fd: the
  * descriptor the backup kept for it, closed here; @written: fstat of the
  * descriptor the write used, or NULL when it could not be taken;
  * @again: a second descriptor of the written file, closed here, or -1;
@@ -2289,8 +2321,9 @@ static int write_restore_by_rename_ok(const char *path, const char *bak, int bak
  * closed on every way out.  The seam restore makes this fail with EIO;
  * the seam swap-bak puts another file under the .bak's name first.
  */
-static int write_restore(const char *path, const char *bak, int bak_fd, const struct stat *written,
-                         int again, mode_t keep, WpeModeKept *restore_kept)
+static int write_restore(int dirfd, const char *path, const char *bak, int bak_fd,
+                         const struct stat *written, int again, mode_t keep,
+                         WpeModeKept *restore_kept)
 {
  if (wpe_test_fault_count(WPE_TEST_FAULT_RESTORE) != 0)
  {
@@ -2299,8 +2332,8 @@ static int write_restore(const char *path, const char *bak, int bak_fd, const st
  }
  if (wpe_test_fault_count(WPE_TEST_FAULT_SWAP_BAK) != 0)
   write_test_swap_bak(bak);
- if (written && write_restore_by_rename_ok(path, bak, bak_fd, written, again, keep) &&
-     rename(bak, path) == 0)
+ if (written && write_restore_by_rename_ok(dirfd, path, bak, bak_fd, written, again, keep) &&
+     write_rename_in(dirfd, bak, path) == 0)
  {
   write_close_both(again, bak_fd);
   return(0);
@@ -2520,7 +2553,8 @@ static int write_source_put(const WriteSource *s, FILE *fp, struct stat *written
 
 /**
  * write_after_failure - Say how a failed write left the file.
- * @o: the outcome; @path: the file; @bk: what the backup did; @bak_fd: the
+ * @o: the outcome; @dirfd: the write's held folder, or AT_FDCWD; @path: the
+ * file; @bk: what the backup did; @bak_fd: the
  * descriptor it kept (closed here), or -1; @written: what the write's
  * descriptor showed; @again: a second descriptor of the file (closed here), or
  * -1; @keep: the mode with special bits the restore gives back, or 0.
@@ -2531,9 +2565,9 @@ static int write_source_put(const WriteSource *s, FILE *fp, struct stat *written
  * the outcome says the file may be cut short (restore_err ENOENT, no
  * bak_path).
  */
-static void write_after_failure(WpeWriteOutcome *o, const char *path, BackupResult bk, int bak_fd,
-                                const struct stat *written, int have_written, int again,
-                                mode_t keep)
+static void write_after_failure(WpeWriteOutcome *o, int dirfd, const char *path, BackupResult bk,
+                                int bak_fd, const struct stat *written, int have_written,
+                                int again, mode_t keep)
 {
  if (bk != BACKUP_MADE)
  {
@@ -2542,8 +2576,8 @@ static void write_after_failure(WpeWriteOutcome *o, const char *path, BackupResu
   o->restore_err = ENOENT;
   return;
  }
- o->restore_err = write_restore(path, o->bak_path, bak_fd, have_written ? written : NULL, again,
-                                keep, &o->restore_kept);
+ o->restore_err = write_restore(dirfd, path, o->bak_path, bak_fd, have_written ? written : NULL,
+                                again, keep, &o->restore_kept);
  if (o->restore_err != 0)
   memset(&o->restore_kept, 0, sizeof o->restore_kept);
 }
@@ -2634,6 +2668,8 @@ typedef struct {
 typedef struct {
  BackupResult result;
  int          fd;
+ int          dirfd; /* the folder the file and its copy are in, held open by the write's
+                        caller, or AT_FDCWD */
  int          held;  /* the copy is the safety copy of a text held elsewhere: it is taken
                         away once the write is done (write_held_copy_remove) */
 } WriteBackup;
@@ -3666,7 +3702,8 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
  bk->result = BACKUP_NONE;
  bk->fd = -1;
  bk->held = 0;
- write_end_look();                    /* each step is some calls, and each call can take a second */
+ bk->dirfd = aim->dirfd;
+ write_end_look();                   /* each step is some calls, and each call can take a second */
  if (err != 0)
  {
   o->err = write_open_failure(path, aim, err, o);
@@ -3695,7 +3732,7 @@ static int write_run_open(const WriteSource *s, const char *path, int backup, co
  {
   o->err = write_error_number(err);
   if (bk->held)
-   write_held_copy_remove(o->bak_path, bk->fd, o);
+   write_held_copy_remove(bk->dirfd, o->bak_path, bk->fd, o);
   write_backup_release(bk);
   fclose(t->fp);
   return(-1);
@@ -3736,18 +3773,19 @@ static void write_look_after_text(WpeFileIdentity *id, int again, const WpeSeen 
 /**
  * write_held_copy_settle - After a failed write, take the safety copy of a
  * held text away when the old text is back in the file.
- * @o: the outcome (restore_err says whether the file was put back); @copy_id:
- * a descriptor of the copy kept for this, or -1 (closed here).
+ * @o: the outcome (restore_err says whether the file was put back); @dirfd:
+ * the write's held folder, or AT_FDCWD; @copy_id: a descriptor of the copy
+ * kept for this, or -1 (closed here).
  *
  * What the user gets: a failed write that put the file back leaves nothing
  * beside it, and one that could not put it back leaves the copy and names it.
  */
-static void write_held_copy_settle(WpeWriteOutcome *o, int copy_id)
+static void write_held_copy_settle(WpeWriteOutcome *o, int dirfd, int copy_id)
 {
  if (copy_id < 0)
   return;
  if (o->restore_err == 0)
-  write_held_copy_remove(o->bak_path, copy_id, o);
+  write_held_copy_remove(dirfd, o->bak_path, copy_id, o);
  close(copy_id);
 }
 
@@ -3847,11 +3885,11 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
   o->err = write_error_number(err);
   o->wrote.known = 0;
   ours = write_failed_copy_is_ours(path, t, again);
-  write_after_failure(o, path, bk->result, bk->fd, &written, have_written, again,
+  write_after_failure(o, bk->dirfd, path, bk->result, bk->fd, &written, have_written, again,
                       write_restore_mode(t));
   write_failed_copy_remove(path, ours);
   bk->fd = -1;
-  write_held_copy_settle(o, copy_id);
+  write_held_copy_settle(o, bk->dirfd, copy_id);
   return;
  }
  write_keep_special_bits(again, again_err, t, &written, have_written, &o->file_kept);
@@ -3863,7 +3901,7 @@ static void write_run_finish(const WriteSource *s, const char *path, WriteTarget
  if (again >= 0)
   close(again);
  if (bk->held)
-  write_held_copy_remove(o->bak_path, bk->fd, o);
+  write_held_copy_remove(bk->dirfd, o->bak_path, bk->fd, o);
  write_backup_release(bk);
  if (copy_id >= 0)
   close(copy_id);

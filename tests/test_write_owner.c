@@ -907,8 +907,132 @@ static void test_restore_keeps_a_hard_link(void)
  }
 }
 
-/* The state of the swap hook defined further down, which the rows below arm. */
+/* The state of the swap hooks defined further down, which the rows below arm. */
 static void name_swap_arm(const char *from, const char *to);
+
+/** When the judged folder is swapped for a link to another folder. */
+typedef enum
+{
+ FOLDER_SWAP_NEVER,
+ FOLDER_SWAP_AT_WRITE,   /* the next write(2): the copy is being made */
+ FOLDER_SWAP_AT_LOOK     /* the next fstat of a regular file: the file is open, no copy yet */
+} FolderSwapWhen;
+
+static void folder_swap_arm(FolderSwapWhen when);
+
+/** A project of two folders: j, which the write is judged for, and other,
+    which holds files of the same names that no write may touch. */
+typedef struct
+{
+ char file[512];         /* j/t.c, the path the write is given */
+ char judged[512];       /* j */
+ char aside[512];        /* where j is after the swap */
+ char other[512];        /* other */
+} TwoFolders;
+
+static TwoFolders two;
+
+/** two_folders_make - j/t.c holds @old; other/t.c holds a text of its own. */
+static void two_folders_make(const char *old)
+{
+ make_dir();
+ path_of(two.judged, sizeof two.judged, "j");
+ path_of(two.aside, sizeof two.aside, "j.away");
+ path_of(two.other, sizeof two.other, "other");
+ path_of(two.file, sizeof two.file, "j/t.c");
+ if (mkdir(two.judged, 0755) != 0 || mkdir(two.other, 0755) != 0)
+  perror("two folders");
+ put_file("j/t.c", old, 0644);
+ put_file("other/t.c", "the other folder's file\n", 0644);
+}
+
+/** file_is - Does the file @name of the test folder hold @want? */
+static int file_is(const char *name, const char *want)
+{
+ char buf[8192];
+
+ return(strcmp(get_file(name, buf, sizeof buf), want) == 0);
+}
+
+/** name_is_gone - Is nothing at @name of the test folder? */
+static int name_is_gone(const char *name)
+{
+ struct stat st;
+ char p[512];
+
+ path_of(p, sizeof p, name);
+ return(lstat(p, &st) != 0 && errno == ENOENT);
+}
+
+/* The folder is swapped while the safety copy is made: the copy is taken away
+   from the folder the write holds, and the other folder is as it was. */
+static void test_the_held_copy_is_removed_in_the_held_folder(void)
+{
+ WpeWriteOutcome o;
+ WpeWriteExpect expect;
+ WpeRunHashStream sum;
+ char copy[512], name[600], leaf[256];
+ const char *old = "old\n";
+ const int flags = WPE_WRITE_PLACE_JUDGED | WPE_WRITE_OLD_TEXT_HELD;
+
+ two_folders_make(old);
+ chk_int("the copy has a name", wpe_write_backup_name(two.file, flags, copy, sizeof copy), 0);
+ snprintf(leaf, sizeof leaf, "%s", strrchr(copy, '/') + 1);
+ snprintf(name, sizeof name, "other/%s", leaf);
+ put_file(name, "not this write's\n", 0600);
+ memset(&expect, 0, sizeof expect);
+ wpe_runhash_stream_begin(&sum);
+ wpe_runhash_stream_add(&sum, old, strlen(old));
+ wpe_runhash_stream_hex(&sum, expect.old_text.hex);
+ expect.old_text.known = 1;
+ folder_swap_arm(FOLDER_SWAP_AT_WRITE);
+ chk_int("written", wpe_write_save_text(two.file, "new\n", NULL, flags, &expect, &o), 0);
+ folder_swap_arm(FOLDER_SWAP_NEVER);
+ chk_int("the judged file has the new text", file_is("j.away/t.c", "new\n"), 1);
+ chk_int("the other copy stays", file_is(name, "not this write's\n"), 1);
+ chk_int("the other file stays", file_is("other/t.c", "the other folder's file\n"), 1);
+ snprintf(name, sizeof name, "j.away/%s", leaf);
+ chk_int("no copy is left in the held folder", name_is_gone(name), 1);
+}
+
+/* The folder is swapped while the copy is made and the write then fails: the
+   copy of the held folder goes back over the judged file. */
+static void test_the_way_back_is_taken_in_the_held_folder(void)
+{
+ WpeWriteOutcome o;
+ char *old = big(1024, 'o'), *text = big(4096, 'n');
+
+ two_folders_make(old);
+ put_file("other/t.bak", "the other folder's copy\n", 0644);
+ folder_swap_arm(FOLDER_SWAP_AT_WRITE);
+ limit_file_size(2048);
+ chk_int("the write fails", wpe_write_save_text(two.file, text, NULL, WPE_WRITE_PLACE_JUDGED, NULL, &o),
+         -1);
+ no_file_size_limit();
+ folder_swap_arm(FOLDER_SWAP_NEVER);
+ chk_int("restored", o.restore_err, 0);
+ chk_int("the judged file has its text", file_is("j.away/t.c", old), 1);
+ chk_int("the copy was renamed back", name_is_gone("j.away/t.bak"), 1);
+ chk_int("the other file stays", file_is("other/t.c", "the other folder's file\n"), 1);
+ chk_int("the other copy stays", file_is("other/t.bak", "the other folder's copy\n"), 1);
+}
+
+/* The folder is swapped before the old copy is cleared: the old copy that is
+   replaced is the held folder's, never the other folder's. */
+static void test_the_old_copy_is_cleared_in_the_held_folder(void)
+{
+ WpeWriteOutcome o;
+
+ two_folders_make("old\n");
+ put_file("j/t.bak", "older\n", 0644);
+ put_file("other/t.bak", "the other folder's copy\n", 0644);
+ folder_swap_arm(FOLDER_SWAP_AT_LOOK);
+ chk_int("written", wpe_write_save_text(two.file, "new\n", NULL, WPE_WRITE_PLACE_JUDGED, NULL, &o), 0);
+ folder_swap_arm(FOLDER_SWAP_NEVER);
+ chk_int("the judged file has the new text", file_is("j.away/t.c", "new\n"), 1);
+ chk_int("the held folder's copy has the old text", file_is("j.away/t.bak", "old\n"), 1);
+ chk_int("the other copy stays", file_is("other/t.bak", "the other folder's copy\n"), 1);
+}
 
 /* The name taken over by another file while the write fails is not a name
    to rename the .bak over: the other file's text stays, and the old text goes
@@ -1069,6 +1193,24 @@ static void name_swap_arm(const char *from, const char *to)
  name_swap_armed = from[0] != '\0';
 }
 
+static FolderSwapWhen folder_swap_when;
+
+static void folder_swap_arm(FolderSwapWhen when)
+{
+ folder_swap_when = when;
+}
+
+/** folder_swap_if - At the armed moment, put a link to the other folder where
+    the judged one is, as another process would. */
+static void folder_swap_if(FolderSwapWhen now)
+{
+ if (folder_swap_when != now)
+  return;
+ folder_swap_when = FOLDER_SWAP_NEVER;
+ if (rename(two.judged, two.aside) != 0 || symlink(two.other, two.judged) != 0)
+  perror("folder swap");
+}
+
 static write_fn real_write(void)
 {
  static write_fn fn;
@@ -1103,6 +1245,8 @@ ssize_t write(int fd, const void *buf, size_t n)
   if (rename(name_swap_from, name_swap_to) != 0)
    perror("name swap");
  }
+ if (folder_swap_when == FOLDER_SWAP_AT_WRITE && fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+  folder_swap_if(FOLDER_SWAP_AT_WRITE);
  return(real_write()(fd, buf, n));
 }
 
@@ -1516,6 +1660,14 @@ int fstat(int fd, struct stat *st)
   fstat_fake_hits++;
   errno = EIO;
   return(-1);
+ }
+ if (folder_swap_when == FOLDER_SWAP_AT_LOOK)
+ {
+  int r = real(fd, st);
+
+  if (r == 0 && S_ISREG(st->st_mode))
+   folder_swap_if(FOLDER_SWAP_AT_LOOK);
+  return(r);
  }
  return(real(fd, st));
 }
@@ -8497,6 +8649,9 @@ int main(void)
  test_restore_leaves_a_name_another_file_took();
  test_restore_keeps_the_inode_of_a_shared_file();
  test_a_restore_that_fails_is_said();
+ test_the_held_copy_is_removed_in_the_held_folder();
+ test_the_way_back_is_taken_in_the_held_folder();
+ test_the_old_copy_is_cleared_in_the_held_folder();
  test_a_backup_that_stops_refuses_the_save();
  test_a_read_only_window_is_failed_and_untouched();
  test_a_copy_of_a_read_only_window_is_written();
