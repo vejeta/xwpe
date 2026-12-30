@@ -7148,6 +7148,7 @@ int wpe_write_own_aside_make(WpeWriteAside *a, WpeOwnKind kind, const char *leaf
                              WpeWriteOutcome *o)
 {
  WpeOwnDir d;
+ WriteModeTarget mt;
  int err = 0;
 
  memset(a, 0, sizeof *a);
@@ -7166,8 +7167,15 @@ int wpe_write_own_aside_make(WpeWriteAside *a, WpeOwnKind kind, const char *leaf
   return(-1);
  wpe_write_guard_enter();
  a->fd = write_aside_open(a, text, &err);
- if (a->fd >= 0 && fchmod(a->fd, WRITE_ASIDE_FIRST_MODE) != 0)
-  err = errno;
+ if (a->fd >= 0)
+ {
+  /* 0600 also under a umask that takes the user's own bits away */
+  memset(&mt, 0, sizeof mt);
+  mt.how = WRITE_MODE_BY_FD;
+  mt.fd = a->fd;
+  if (write_mode_set(&mt, WRITE_ASIDE_FIRST_MODE) != 0)
+   err = errno;
+ }
  wpe_write_guard_leave();
  if (a->fd < 0 || err != 0)
  {

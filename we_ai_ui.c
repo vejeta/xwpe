@@ -21961,14 +21961,16 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
  * What the user gets: every key file is made beside its place first, then the settings are saved, then the keys
  * take their places.  A key that cannot be kept, or settings that cannot be saved, leave every file as it was.
  * A profile whose key was typed for a new address takes that address in the same save.
- * Return: 0 when the settings were saved, -1 when nothing was.
+ * Where there is no settings file at all (no home folder) there is nothing to save half of: the box says so
+ * and Ok holds for this session.
+ * Return: 0 when the settings were saved or can never be, -1 when nothing was saved and Ok is to be refused.
  */
 static int ai_opt_save_with_keys(FENSTER *f)
 {
  ai_opt_held_key *k;
- int made = 1, saved, noted, variable;
+ int made = 1, saved, noted, variable, nowhere = e_opt_file_missing(f->ed);
 
- for (k = g_ai_opt_keys; made && k; k = k->next)
+ for (k = g_ai_opt_keys; !nowhere && made && k; k = k->next)
   made = (k->aside = ai_opt_key_make(f, k->claude, k->provider, k->key, k->at)) != NULL;
  for (k = g_ai_opt_keys; k; k = k->next)
   ai_opt_move_profile(k, &k->moved);
@@ -21986,7 +21988,7 @@ static int ai_opt_save_with_keys(FENSTER *f)
   ai_opt_profile_release(&k->moved);
   memset(&k->moved, 0, sizeof k->moved);
  }
- return saved ? 0 : -1;
+ return saved || nowhere ? 0 : -1;
 }
 
 /**

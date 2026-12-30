@@ -18,7 +18,7 @@ from build_config import requires
 from find_stand_in import Server
 from host_tools import needs
 from loopback_room import ROOM_NEEDS, Room
-from wpe_driver import WpeSession, box_says, box_text, wait_until
+from wpe_driver import WpeSession, box_says, wait_until
 
 SEED = "int main(void){return 0;}\n"
 KEY = "sk-typed-for-one-server"
@@ -332,7 +332,8 @@ def test_the_key_file_after_ok(tmp_path, server, old):
         _type_key(s)
         s.key("\033o", delay=1.0)
         if old == "link":
-            said = _box(s, NOTHING)
+            _box(s, "openai-api-key")
+            _box(s, NOTHING)
             _answer_box(s)
             _cancel(s)
         else:
@@ -340,7 +341,6 @@ def test_the_key_file_after_ok(tmp_path, server, old):
     assert sorted(p.name for p in config.folder.glob("*api-key*")) == ["openai-api-key"]
     if old == "link":
         assert path.is_symlink() and elsewhere.read_text() == SAVED + "\n"
-        assert "openai-api-key" in said, said
         return
     assert not path.is_symlink() and path.stat().st_mode & 0o7777 == 0o600
     assert path.read_text() == "%s\n# for %s\n" % (KEY, server.url)
@@ -860,16 +860,14 @@ def _files(config):
 
 
 def _box(s, phrase):
-    assert wait_until(s, lambda: box_says(s.screen.display, BOX, phrase), tmo=SEEN_WAIT_S), \
-        "no box says %r:\n%s" % (phrase, "\n".join(s.screen.display))
-    return box_text(s.screen.display, BOX)
+    assert wait_until(s, lambda: box_says(s.screen.display, BOX, phrase), tmo=SEEN_WAIT_S), "no box says %r" % phrase
 
 
 def _answer_box(s):
     """Enter takes the box, and a second one about a copy that was kept; the settings dialog is under them,
     with what was typed."""
     s.key("\r", delay=0.8)
-    if any(" %s " % BOX in row for row in s.display()):
+    if box_says(s.screen.display, BOX, "whole in"):
         s.key("\r", delay=0.8)
     return _await(s, lambda t: BOX not in t and "AI settings" in t, "the settings dialog again")
 
@@ -901,11 +899,11 @@ def test_a_refused_key_file_changes_nothing(tmp_path, server, button):
     with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
         _open_dialog(s)
         _new_address_and_key(s, server.url, button)
-        said = _box(s, NOTHING)
+        _box(s, "openai-api-key")
+        _box(s, NOTHING)
         screen = _answer_box(s)
         during = _files(config)
         _cancel(s)
-    assert "openai-api-key" in said, said
     assert during == before and _files(config) == before, (before, during, _files(config))
     assert server.hostport in screen, "the typed address is gone from the dialog:\n" + screen
     with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
