@@ -8247,13 +8247,13 @@ def test_a_window_picked_while_an_adapter_starts_stays_in_front(tmp_path, name):
         h.w.key(CTRL_G, "b", delay=0.5)
         h.run()
         h.w.key(ALT_NOTES, delay=0.5)
-        assert wpe_driver.active_window_title(
-            h.w.display()).text.endswith("notes.txt"), h.text()
+        assert _wait_for(h.w, lambda: wpe_driver.active_window_title(
+            h.w.display()).text.endswith("notes.txt"), STEP_TIMEOUT_S), h.text()
         h.go()
         assert _wait_for(h.w, (tmp_path / "his" / "ran").exists,
                          RUST_START_TIMEOUT_S), \
             "the program should run to its first read:\n%s" % h.text()
-        h.w._drain(0.5)
+        # with the adapter's answer, before the program is let run: we_debug.c e_d_dap_start_give_back_front
         assert wpe_driver.active_window_title(
             h.w.display()).text.endswith("notes.txt"), \
             "the window he picked should still be in front:\n%s" % h.text()
@@ -12281,6 +12281,7 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_rust(
         w.key(CTRL_G, "b", delay=1.0)
         _assert_says_why_it_is_hollow(
             w, "fn q() {}", "Breakpoint at line 2 not confirmed: " + why)
+        # with the refusal said on the status row: we_debug.c e_d_brk_say_refusal
         assert ERROR_BOX_TITLE not in _screen(w), \
             "the refusal is said on the status row, not in a box:\n%s" \
             % _screen(w)
