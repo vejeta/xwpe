@@ -29,6 +29,7 @@
 #include "we_ai_ways.h"
 #include "we_ai_kept.h"
 #include "we_ai_lines.h"
+#include "we_ai_gone.h"
 #include "we_ai_openrun.h"
 #include "we_ai_rest.h"
 #include "we_ai_pace.h"
@@ -2866,8 +2867,8 @@ static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
  if (!pid || pid != ws_cut.pid || !o->root || strcmp(root, o->root) != 0) return 0;
  ws_work_clock(&now, WPE_OPENRUN_WORKS);
  if (!wpe_openrun_dates_count(o, root, &now)) return 0;
- *last = o->span[o->spans - 1].to;
- return 1;
+ *last = o->has_over ? o->over : o->span[o->spans - 1].to;
+ return o->has_over ? WPE_GIT_SIGN_OVER : WPE_GIT_SIGN_LAST;
 }
 
 /** ws_cut_unread - Is a run held that was cut off, and that neither git nor the walk has told the changes of yet? */
@@ -3014,6 +3015,38 @@ static int ws_open_bits_write(void)
 }
 
 /**
+ * ws_open_gone_begin - Make the file in which the keepers of the run's commands say when the editor went (we_ai_gone.h).
+ *
+ * What the user gets: also what a command writes in the last second before a kill is known to be the run's.  Without
+ * the file that second is a doubt.
+ */
+static void ws_open_gone_begin(void)
+{
+ char path[WPE_PATH_SIZE], boot[WPE_JOURNAL_BOOT_MAX], *head;
+ int fd = -1;
+
+ wpe_journal_boot(boot, sizeof boot);
+ head = wpe_gone_head(strrchr(ck_snapdir, '/') + 1, boot);
+ if (head && ws_open_path(WPE_GONE_LEAF, path, sizeof path) == 0 && wpe_journal_write_whole(path, head, strlen(head)) == 0)
+  fd = wpe_write_record_open(path);
+ free(head);
+ if (fd < 0) wpe_ai_trace("open run: the keepers have no file");
+ wpe_child_keepers_note(fd);
+}
+
+/** ws_open_gone_take - Add to @o, read from @folder, what the keepers said there. */
+static void ws_open_gone_take(WpeOpenRun *o, const char *folder)
+{
+ char path[WPE_PATH_SIZE], *text = NULL;
+ const char *why, *leaf = strrchr(folder, '/');
+ size_t len;
+
+ if (!leaf || wpe_path_join(path, sizeof path, folder, WPE_GONE_LEAF) != 0 || wpe_journal_read(path, &text, &len, &why) != 0) return;
+ if (strlen(text) == len) wpe_openrun_gone_take(o, text, leaf + 1);
+ free(text);
+}
+
+/**
  * ws_open_begin - The checkpoint is taken: write the file of the run it covers.
  * @f: any window of the editor.
  *
@@ -3036,6 +3069,7 @@ static void ws_open_begin(FENSTER *f)
  text = ws_open_text();
  ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
  free(text);
+ if (ws_open_stands) ws_open_gone_begin();
  wpe_ai_capture_watch_runs(wpe_ai_checkpoint_work);
  if (ws_work_n > 0) ws_work_say(WPE_OPENRUN_BEGINS);        /* a session's next checkpoint, with a tool at work */
  ws_open_whole = ws_open_stands && base == 0;
@@ -3053,7 +3087,9 @@ static void ws_open_end(void)
  if (!ck_leaf[0]) return;
  if (ws_open_stands) wpe_ai_trace("open run over");
  ws_open_stands = 0;
+ wpe_child_keepers_note(-1);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_OPENRUN_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_GONE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_STEER_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BITS_LEAF);
@@ -4260,12 +4296,15 @@ static int ws_save_is_over_a_change;
  */
 void wpe_ai_user_saving(const char *path)
 {
+ char real[WPE_PATH_SIZE];
  WpeSeen now, then;
  WpeCkWhy why;
  WpeCkThen held;
 
  ws_save_is_over_a_change = 0;
  if (!ck_rec || !ck_mode || !path) return;
+ if (ws_open_stands && ws_live.at_work && ws_open_real_name(path, real, sizeof real) == 0)
+  ws_open_add(wpe_openrun_line_saving(real), WS_OPEN_LATER);
  if (wpe_seen_look_name(path, 0, &now) == 0 && wpe_seen_known(&now)) {
   ws_save_is_over_a_change = !ws_is_user_save(path) && wpe_ckrec_written_in_run(ck_rec, &now);
   return;
@@ -21335,6 +21374,7 @@ static WsLeft ws_cut_read(FENSTER *f, const char *folder, WpeAiLeftReview *left)
  if (rec && strlen(text) == len) got = wpe_openrun_read(&o, text, ck_rdir, rec);
  free(text);
  if (got == WPE_OPENRUN_READ) {
+  ws_open_gone_take(&o, folder);
   if (o.spans > 0) wpe_ckrec_began_by(rec, &o.span[0].from);
   if (o.quiet) what = ws_left_at_rest(folder);
   if (what == WS_LEFT_NOTHING) what = ws_cut_judge(f, &o, rec, folder, left);

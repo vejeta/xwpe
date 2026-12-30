@@ -145,8 +145,11 @@ typedef int (*WpeGitIndexFn)(int op, const char *gitdir, const char *paths, size
 /* Set the function above (NULL: none, and such an index is said as not checked). */
 void wpe_gitwatch_index_runner_set(WpeGitIndexFn fn);
 
-/* When the editor @pid, which has ended, last said that its command was at work in @root: 1 with the moment in @last,
-   0 when nobody can tell (no such file, another boot, a clock that was set). */
+#define WPE_GIT_SIGN_LAST 1     /* the last sign that the command was at work: it may have worked a little longer */
+#define WPE_GIT_SIGN_OVER 2     /* the end of the command, seen by the process that stayed beside it */
+
+/* When the command of the editor @pid, which has ended, was at work in @root for the last time: WPE_GIT_SIGN_* with the
+   moment in @last, 0 when nobody can tell (no such file, another boot, a clock that was set). */
 typedef int (*WpeGitLastSignFn)(const char *root, long pid, WpeSeenMoment *last);
 
 /* Set the function above.  With it a .git that the user made after a kill stays his; without it, or when it cannot
