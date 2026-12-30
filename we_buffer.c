@@ -2109,6 +2109,14 @@ void e_buffer_row_head_joined(BUFFER *b, int y, int at, int n)
   }
  buffer_ai_mark_forget_row(b, y);
  buffer_ai_mark_forget_row(b, y + 1);
+#ifdef DEBUGGER
+ {
+  SCHIRM *s;
+
+  if (b->f != NULL && (s = e_window_screen(b->f)) != NULL && s->da.y == y + 1)
+   s->da.y = y;                 /* the stop's line went up with its bytes */
+ }
+#endif
 }
 
 /* Move one mark for a splice at y of n_del lines over n_ins, of which the
@@ -3549,6 +3557,75 @@ static void buffer_splice_markers(BUFFER *b, int y, int n_del, const STRING *lin
    map->to[i].y = map->to[i].x = 0;
 }
 
+#ifdef DEBUGGER
+/* The first byte of row @r that is not an indent; its end on a blank row. */
+static int buffer_row_text_at(const STRING *l)
+{
+ int i;
+
+ for (i = 0; i < l->len && (l->s[i] == ' ' || l->s[i] == '\t'); i++)
+  ;
+ return(i);
+}
+
+/* Where row @r of the @n_del rows at @y, which @lines are about to replace,
+   stands afterwards, counted from @y: WPE_STOP_ROW_TAKEN when its text is
+   not among them.  The first @changed rows are changed in place. */
+static int buffer_stop_row_through(BUFFER *b, int y, int n_del,
+                                   const STRING *lines, int n_ins,
+                                   int changed, int r)
+{
+ unsigned char *old, *new;
+ int *so, *sn, ol, nl, head, tail, off, at, row;
+ int to = r < changed ? r : WPE_STOP_ROW_TAKEN;
+
+ if ((row = buffer_row_moved_to(b->bf + y, n_del, lines, n_ins, r)) >= 0)
+  return(row);
+ if (n_ins == 0 ||
+     (so = malloc(sizeof(int) * (size_t)(n_del + n_ins + 2))) == NULL)
+  return(to);
+ sn = so + n_del + 1;
+ old = buffer_rows_text(b->bf + y, n_del, so, &ol);
+ new = buffer_rows_text(lines, n_ins, sn, &nl);
+ if (old != NULL && new != NULL)
+ {
+  buffer_text_common(old, ol, new, nl, &head, &tail);
+  off = so[r] + buffer_row_text_at(&b->bf[y + r]);
+  at = off >= ol - tail ? off + nl - ol : off;
+  if (off < head || off >= ol - tail)        /* its text is still there */
+  {
+   for (to = n_ins - 1; to > 0 && sn[to] > at; to--)
+    ;
+  }
+ }
+ free(old);
+ free(new);
+ free(so);
+ return(to);
+}
+
+/* The mark of the line a debugger stopped on is a mark of the text too: it
+   goes with its line, and is on no line when that was taken out. */
+static void buffer_stop_mark_move(BUFFER *b, int y, int n_del,
+                                  const STRING *lines, int n_ins, int changed)
+{
+ SCHIRM *s;
+ int to;
+
+ if (b->f == NULL || (s = e_window_screen(b->f)) == NULL ||
+     s->de.x <= s->da.x || s->da.y < y)
+  return;
+ if (s->da.y >= y + n_del)
+  s->da.y += n_ins - n_del;
+ else
+ {
+  to = buffer_stop_row_through(b, y, n_del, lines, n_ins, changed,
+                               s->da.y - y);
+  s->da.y = to < 0 ? to : y + to;
+ }
+}
+#endif
+
 /** buffer_rec_span - The record @rec notes where the splice is and how many rows went and came.
     @emptied: the text loses every row, and gets its empty one. */
 static void buffer_rec_span(BUFFER *b, Undo *rec, int y, int n_del, int n_ins, int emptied)
@@ -3596,6 +3673,9 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
  buffer_splice_markers(b, y, n_del, lines, n_ins, step, no_changed, m, &marker_map);
+#ifdef DEBUGGER
+ buffer_stop_mark_move(b, y, n_del, lines, n_ins, changed);
+#endif
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
   buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)

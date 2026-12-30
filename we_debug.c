@@ -9494,13 +9494,14 @@ static void e_d_built_lines_moved(BUFFER *b, int y, int n_del, int n_ins)
  WpeBuiltText t;
  SCHIRM *s;
 
- /* The mark of the stop stays on its text: below the change it moves with
-    the rows, and so does a line pushed down by Enter at its start. */
- if (e_d_built_told && (s = e_window_screen(b->f)) != NULL &&
-     s->de.x == MAXSCOL && s->da.y >= y &&
-     (s->da.y >= y + n_del ||
-      (n_ins > n_del && s->da.y < b->mxlines && wpe_row_len(b, s->da.y) == 0)))
-  s->da.y += n_ins - n_del;
+ /* The buffer moved the mark of the stop with its line, or found the line
+    taken out: then no line is marked, and that is said. */
+ if ((s = e_window_screen(b->f)) != NULL && s->da.y == WPE_STOP_ROW_TAKEN)
+ {
+  s->da.y = -1;
+  if (e_d_built_told)
+   e_status_say_until_key(b->f, E_D_STOP_GONE_SAY);
+ }
  if (!wpe_built_any())
   return;
  path = e_d_brk_window_path(b->f, own, sizeof own);

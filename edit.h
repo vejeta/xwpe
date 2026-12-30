@@ -233,6 +233,9 @@ typedef struct frb {
 
 /* A block's two ends, its begin and its end. */
 #define WPE_BLOCK_ENDS 2
+/* The row of a debugger's stop mark (da.y) whose line was taken out: it is on
+   no row, and whoever tells the user turns it into -1 (no mark). */
+#define WPE_STOP_ROW_TAKEN (-2)
 
 /* The places of a command's change, as the command named them. */
 typedef struct {

@@ -37,6 +37,7 @@ ONE, FOUR, FIVE, SIX = 7, 10, 11, 12
 TO_THREE = "one\ntwo\nthree\n"
 NOT_RUNNING = "is not in the running program"
 NEW_LINE = "is new: it stops there when you run the program again"
+STOP_GONE = "Stopped at a line you took out"
 
 
 def _written(tmp_path):
@@ -107,6 +108,24 @@ def test_the_mark_of_the_stop_moves_with_its_line(tmp_path):
         _stop_with_marks(w, tmp_path, ONE)
         _put_in_above(w, ONE)
         assert dbg._wait_for(w, lambda: dbg._mark_line(w) == ONE + 2,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+
+
+def test_the_line_of_the_stop_taken_out_marks_no_line(tmp_path):
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE)
+        dbg._go_to_line(w, ONE)
+        w.key(CTRL_Y, delay=0.5)
+        _says(w, STOP_GONE)
+        assert dbg._mark_line(w) is None, dbg._screen(w)
+
+
+def test_the_mark_of_the_stop_goes_up_with_its_line_joined(tmp_path):
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE)
+        dbg._go_to_line(w, ONE)
+        w.key("\x7f", delay=0.5)                # Backspace at its start
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == ONE - 1,
                              dbg.STEP_TIMEOUT_S), dbg._screen(w)
 
 
