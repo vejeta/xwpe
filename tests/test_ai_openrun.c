@@ -13,6 +13,7 @@
 #include "../we_ai_gone.h"
 #include "../we_ai_openrun.h"
 #include "../we_fmt.h"
+#include "../we_platform.h"
 #include "linebuf.h"
 #include "testdir.h"
 
@@ -489,8 +490,7 @@ static void take_the_text_time(const char *dir, const char *from, const char *to
   chk("dated: a time of the row", 0);
   return;
  }
- times[0] = st.st_atim;
- times[1] = st.st_mtim;
+ times[0] = times[1] = WPE_STAT_MTIM(&st);
  chk("dated: a time of the row", utimensat(AT_FDCWD, target, times, 0) == 0);
 }
 

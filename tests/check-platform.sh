@@ -49,6 +49,8 @@
 #     O_PATH compiles where there is none, as on macOS, OpenBSD and NetBSD:
 #     the header's other half has every function it calls.  The canary is a
 #     call neither half has.
+# 18. Only we_platform.h names st_mtim and st_ctim, which macOS calls
+#     st_mtimespec and st_ctimespec.
 #
 # Exit: 0 clean, 1 a row failed, 2 the script could not run.
 
@@ -755,6 +757,29 @@ else
 	if [ -n "$LIBC_HITS" ]; then
 		fail "a libc call that some system lacks has no guard in its file (configure checks it, the file tests the macro):"
 		echo "$LIBC_HITS"
+	else
+		ROWS=$((ROWS + 1))
+	fi
+fi
+
+# Row 18: a file's time as a struct timespec has another name on macOS (st_mtimespec),
+# so WPE_STAT_MTIM and WPE_STAT_CTIM of we_platform.h are the only place that says it.
+# A unit that named st_mtim itself did not compile there and took every unit's run with it.
+stat_time_named()
+{
+	grep -nE '(\.|->)st_[amc]tim(espec)?([^a-z_e]|$)' "$@" /dev/null | grep -vE '^(\./)?we_platform\.h:'
+}
+printf 'struct timespec f(struct stat *s) { return s->st_mtim; }\n' > "$WORK/time-a.c"
+printf 'time_t f(struct stat *s) { return s->st_mtime; }\n' > "$WORK/time-b.c"
+if [ -z "$(stat_time_named "$WORK/time-a.c")" ]; then
+	fail "row 18: a file that names st_mtim is not found: the row is blind"
+elif [ -n "$(stat_time_named "$WORK/time-b.c")" ]; then
+	fail "row 18: st_mtime, which every system has, is named"
+else
+	TIME_HITS=$(cd "$SRCDIR" && stat_time_named ./*.c ./*.h tools/*.c tools/*.h tests/*.c tests/*.h 2>/dev/null)
+	if [ -n "$TIME_HITS" ]; then
+		fail "a file's time is named as one system names it (use WPE_STAT_MTIM or WPE_STAT_CTIM):"
+		echo "$TIME_HITS"
 	else
 		ROWS=$((ROWS + 1))
 	fi
