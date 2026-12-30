@@ -4436,7 +4436,10 @@ static void write_run(const WriteSource *s, const char *path, int backup, const 
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  write_set_path(o, path);
- if (s->f != NULL && s->f->ins == WPE_WRITE_WINDOW_READ_ONLY)
+ /* The window is closed to writing, not its text: a copy of it, say of Messages, goes into the file he named.
+    The editor's own copies (autosave, rescue) are not made of a text nobody can have changed. */
+ if (s->f != NULL && s->f->ins == WPE_WRITE_WINDOW_READ_ONLY &&
+     !(aim->kind == WRITE_AIM_COPY && aim->open == WRITE_OPEN_NAMED))
  {
   o->err = EACCES;
   o->read_only = 1;

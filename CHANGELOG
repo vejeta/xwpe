@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Save As and Block > Write did nothing, and said nothing, with Messages or
+  another read-only window in front.  They write its text to the file you
+  name now; the window stays what it was.
 * macOS, NetBSD and OpenBSD: what the assistant had started, a commit with
   its hook too, went on when the editor was killed, and git's lock stayed on
   your index.  It ends with the editor now, as on Linux.

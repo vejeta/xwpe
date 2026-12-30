@@ -992,20 +992,20 @@ static void test_a_backup_that_stops_refuses_the_save(void)
  chk_has("the sentence", s, "the backup copy stopped at File too large; the file was not touched.");
 }
 
-static void test_a_read_only_window_is_failed_and_untouched(void)
+/* A window nobody types in, Messages say, gives a copy of its text to the file the user named. */
+static void test_a_copy_of_a_read_only_window_is_written(void)
 {
  WpeWriteOutcome o;
  FENSTER *f = make_window();
  char p[512], buf[64];
 
  make_dir();
- put_file("t.c", "old\n", 0644);
  f->ins = 8;
  set_rows("new\n");
- path_of(p, sizeof p, "t.c");
- chk_int("refused", wpe_write_range(f, p, 0, 0, 1, 1, 1, &o), -1);
- chk_int("read_only", o.read_only, 1);
- chk_has("untouched", get_file("t.c", buf, sizeof buf), "old\n");
+ path_of(p, sizeof p, "copy.txt");
+ chk_int("written", wpe_write_range(f, p, 0, 0, 3, 0, 1, &o), 0);
+ chk_int("read_only", o.read_only, 0);
+ chk_has("the copy holds the text", get_file("copy.txt", buf, sizeof buf), "new");
 }
 
 /* ---- two calls of the owner watched: write(2) and unlink(2) ----
@@ -1686,6 +1686,22 @@ static int save_window(FENSTER *f, const char *name, WpeWriteOutcome *o)
  f->ed->f[1] = f;
  window_reads_unless_said(f, dir, name);
  return(wpe_write_file(f, o));
+}
+
+/* The save of a read-only window's own file stays refused, and the file as it was. */
+static void test_a_read_only_window_is_failed_and_untouched(void)
+{
+ WpeWriteOutcome o;
+ FENSTER *f = make_window();
+ char buf[64];
+
+ make_dir();
+ put_file("t.c", "old\n", 0644);
+ f->ins = 8;
+ set_rows("new\n");
+ chk_int("refused", save_window(f, "t.c", &o), -1);
+ chk_int("read_only", o.read_only, 1);
+ chk_has("untouched", get_file("t.c", buf, sizeof buf), "old\n");
 }
 
 /* Save As: the window, which read the file OLD_DIR/OLD_NAME, is written under
@@ -4029,8 +4045,10 @@ static void test_every_plain_outcome_closes_what_it_opened(void)
  chk_int("written, no backup", wpe_write_range(f, p, 0, 0, 1, 1, 0, &o), 0);
  same_descriptors("written, no backup", before);
  f->ins = 8;
- chk_int("read-only", wpe_write_range(f, p, 0, 0, 1, 1, 1, &o), -1);
- same_descriptors("read-only", before);
+ chk_int("a read-only window's copy", wpe_write_range(f, p, 0, 0, 1, 1, 1, &o), 0);
+ same_descriptors("a read-only window's copy", before);
+ chk_int("a read-only window's save", save_window(f, "t.c", &o), -1);
+ same_descriptors("a read-only window's save", before);
  f->ins = 0;
  {
   char d[512];
@@ -8481,6 +8499,7 @@ int main(void)
  test_a_restore_that_fails_is_said();
  test_a_backup_that_stops_refuses_the_save();
  test_a_read_only_window_is_failed_and_untouched();
+ test_a_copy_of_a_read_only_window_is_written();
  test_the_backup_is_private_while_it_holds_text();
  test_a_name_planted_where_the_old_backup_was_is_not_written();
  test_a_failure_with_no_backup_says_the_file_may_be_cut_short();

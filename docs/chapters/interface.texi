@@ -85,7 +85,9 @@ Open a new file named ``Noname''.
 @item S -- Save
 Save the current file.
 @item A -- Save As
-Save the current file under a new name.
+Save the current file under a new name.  From a window nobody types in, such
+as Messages or a read-only file, it writes a copy: the window stays what it
+was.
 @item L -- Save All
 Save all modified files.
 @item B -- Line Breaks

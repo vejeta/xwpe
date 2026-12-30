@@ -1702,28 +1702,63 @@ char *e_fm_tree_subdir(const FLBFFR *b)
 }
 
 /**
- * WpeWriteBlockToFile - Write the marked block to the file the user named.
- * @fe: the window the block is marked in; @se: its screen, with the marks;
- * @filen: the name typed in the file manager.
+ * WpeWriteRangeToFile - Write a part of a window's text to the file the user named.
+ * @fe: the window; @from, @to: the part; @filen: the name typed in the file manager.
  *
  * The window keeps its own name and its text.  A write that fails says why
  * and where, so the user knows the file is not there.
+ * Return: 1 when the file holds the part, else 0.
  */
-static void WpeWriteBlockToFile(FENSTER *fe, SCHIRM *se, const char *filen)
+static int WpeWriteRangeToFile(FENSTER *fe, POINT from, POINT to, const char *filen)
 {
   WpeWriteOutcome  o;
   char            *dir = NULL, *name = NULL, *path;
+  int              written;
 
   WpeFilenameToPathFile((char *)filen, &dir, &name);
   path = (dir && name) ? e_mkfilename(dir, name) : NULL;
   FREE(dir);
   FREE(name);
   if(path == NULL)
-    return;
-  if(wpe_write_range(fe, path, se->mark_begin.x, se->mark_begin.y,
-                     se->mark_end.x, se->mark_end.y, 1, &o) != 0)
+    return(0);
+  written = wpe_write_range(fe, path, from.x, from.y, to.x, to.y, 1, &o) == 0;
+  if(!written)
     wpe_write_say(fe, &o, WPE_WRITE_THEN_KEPT);
   FREE(path);
+  return(written);
+}
+
+/** WpeSaveAsIsCopy - Does Save As leave @fe as it is and write a copy?  A window nobody types in: Messages,
+    a file closed to writing, a page of the editor's own. */
+static int WpeSaveAsIsCopy(const FLBFFR *b, const FENSTER *fe)
+{
+  return(b->sw == 4 && fe->ins == WPE_INS_READONLY);
+}
+
+/**
+ * WpeSaveAsCopy - Write the whole text of a read-only window under @filen.
+ *
+ * The user gets the file he named, say the output of a build; the window goes on as what it was, and
+ * the status row says the copy is there.
+ * Return: 1 when it was written; else a box said why.
+ */
+static int WpeSaveAsCopy(FENSTER *fe, const char *filen)
+{
+  POINT from = { 0, 0 }, to;
+
+  to.x = E_BUFFER_ROW_END(e_window_text(fe));
+  to.y = e_window_text(fe)->mxlines - 1;
+  return(WpeWriteRangeToFile(fe, from, to, filen));
+}
+
+/** WpeSaveAsCopySay - Say on the status row that the copy of @fe is in @filen. */
+static void WpeSaveAsCopySay(FENSTER *fe, const char *filen)
+{
+  char        say[WPE_NAME_SIZE + sizeof "saved a copy: "];
+  const char *name = strrchr(filen, DIRC);
+
+  snprintf(say, sizeof say, "saved a copy: %s", name ? name + 1 : filen);
+  e_status_say(fe, say);
 }
 
 /* File Manager Handler */
@@ -1792,6 +1827,7 @@ int WpeHandleFileManager(ECNT * cn)
   BUFFER         *be = NULL;
   SCHIRM         *se = NULL;
   int             c = AltC, i, j;
+  int             copied = 0;      /* a read-only window's text went into the named file */
   char           *subdir;          /* the directory tree's selected subdirectory */
   int             winnum = 0, nco, fmode, len;
   POINT           mark_end;
@@ -2448,8 +2484,7 @@ int WpeHandleFileManager(ECNT * cn)
       case AltS: /* save activation */
         if(   (c == AltW && b->sw != 2) 
            || (c == AltS && b->sw != 4)
-           || !fe
-           || (fe->ins == 8 && !WpeSaveAsIsTranscript(b, fe)) )
+           || !fe )
         {
           c = cold;
           break;
@@ -2477,7 +2512,9 @@ int WpeHandleFileManager(ECNT * cn)
         }
         if(WpeSaveAsIsTranscript(b, fe))
           return(WpeSaveAsTranscript(f, fe, filen, &svdir));
-        if(b->sw == 4) /* save as mode */
+        if(WpeSaveAsIsCopy(b, fe))
+          copied = WpeSaveAsCopy(fe, filen);
+        else if(b->sw == 4) /* save as mode */
         {
           /* the window's own name, kept until the file is written */
           dtp = fe->dirct;
@@ -2486,9 +2523,9 @@ int WpeHandleFileManager(ECNT * cn)
           WpeSaveAsSettleName(fe, dtp, ftp, wpe_write_save(fe, WPE_WRITE_THEN_NAME_KEPT, ftp));
         }
         else
-          WpeWriteBlockToFile(fe, se, filen);
+          WpeWriteRangeToFile(fe, se->mark_begin, se->mark_end, filen);
 
-        if(b->sw == 4 && (f->ed->edopt & ED_SYNTAX_HIGHLIGHT))
+        if(b->sw == 4 && !WpeSaveAsIsCopy(b, fe) && (f->ed->edopt & ED_SYNTAX_HIGHLIGHT))
         {
           if(fe->c_sw)
             FREE(fe->c_sw);
@@ -2518,6 +2555,8 @@ int WpeHandleFileManager(ECNT * cn)
         }
 
         (void)e_window_close(f);
+        if(copied)
+          WpeSaveAsCopySay(fe, filen);
         return(0);
 
       /* make dir button activation */
@@ -4379,13 +4418,11 @@ static int WpePrintMakeCopy(FENSTER *f)
 {
  WpeWriteOutcome o;
  char            path[WPE_PATH_SIZE];
- int             window_ins = f->ins, rc;
+ int             rc;
 
  if (wpe_run_path(path, sizeof path, f->datnam) != 0)
   return(-1);
- f->ins = 0;
  rc = wpe_write_range(f, path, 0, 0, E_BUFFER_ROW_END(e_window_text(f)), e_window_text(f)->mxlines - 1, 0, &o);
- f->ins = window_ins;
  if (rc != 0)
   wpe_write_say(f, &o, WPE_WRITE_THEN_NO_PRINT);
  return(rc);
