@@ -575,6 +575,77 @@ def test_a_resume_after_an_edit_says_the_source_changed(tmp_path, resume):
 
 
 # @scenario SC-debug-03
+def test_a_go_to_cursor_not_run_leaves_the_word_for_the_next_resume(tmp_path):
+    """Go to cursor on a line gdb has no code for does not run the program
+    and says why.  The word that the source changed is not spent on it: the
+    Run that follows says it."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        _source_window_on_top(w)
+        w.key("\r", delay=0.3)               # the text has one line more now
+        _go_to_line(w, C_PROG.count("\n") + 1)
+        w.key(F4, delay=0.3)
+        assert _status_row_says(w, "no code at line", STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "the Run after it should say the source changed:\n%s" % _screen(w)
+
+
+SAYS_A68_PROG = "INT y := 0;\ny := 1;\ny := 2;\nprint ((y, new line))\n"
+SAYS_A68_LINE = 2                                    # y := 1;
+
+
+def _says_case(debugger):
+    """The tools, file name, program, stop line and start time of the row
+    below for one debugger."""
+    if debugger in ADAPTER_BUILDS:
+        case = DAP_CASES[debugger]
+        _compiler, program, line = ADAPTER_BUILDS[debugger]
+        if debugger == "dlv":                # a statement on each line it is sent
+            program = program.replace("_ = n", "println(n)")
+        return case["need"], case["file"], program, line, case["start_s"], case["env"]
+    return {
+        "pdb": (("python3",), "p.py", PY_PROG, PY_BREAK_LINE, START_TIMEOUT_S, {}),
+        "jdb": (("javac", "jdb"), "P.java", JAVA_PROG, JAVA_BREAK_LINE, 40, {}),
+        "a68g": (("a68g",), "p.a68", SAYS_A68_PROG, SAYS_A68_LINE,
+                 START_TIMEOUT_S, {}),
+    }[debugger]
+
+
+# @scenario SC-debug-03
+@pytest.mark.parametrize("resume", ["continue", "go-to-cursor"])
+@pytest.mark.parametrize("debugger", ["lldb-dap", "gdb-dap", "dlv", "pdb",
+                                      "jdb", "a68g"])
+def test_each_debugger_resumed_after_an_edit_says_the_source_changed(
+        tmp_path, debugger, resume):
+    """What the row above asks of gdb, asked of the adapters and of the other
+    debuggers: Run and Go to cursor say that the source changed."""
+    need, name, program, line, start_s, env = _says_case(debugger)
+    _need(*need)
+    if name.endswith(".go"):
+        (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), program, filename=name, wait=2.0,
+                    env_extra=dict(env)) as w:
+        _go_to_line(w, line)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert _wait_for(w, lambda: _mark_line(w) == line, start_s), _screen(w)
+        assert CHANGED_SINCE_BUILT not in _bottom_bar(w), \
+            "nothing changed yet:\n%s" % _screen(w)
+        _source_window_on_top(w)
+        w.key("\r", delay=0.3)               # a line put in above the stop
+        if resume == "continue":
+            w.key(CTRL_G, "r", delay=0.3)
+        else:
+            w.key(DOWN, delay=0.2)
+            w.key(F4, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), \
+            "%s after an edit should say the source changed:\n%s" \
+            % (resume, _screen(w))
+
+
+# @scenario SC-debug-03
 @pytest.mark.parametrize("held_calls", [
     pytest.param("*-batch*) ;; *) read _go", id="as-it-starts"),
     pytest.param("*-batch*) read _go", id="as-it-is-asked"),

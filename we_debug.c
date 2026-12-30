@@ -23794,6 +23794,7 @@ static int e_d_finish_to_caller(FENSTER *f)
  }
  if (e_deb_type == DEB_DAP)
   e_d_dap_finish_note_depth(from);
+ e_d_say_source_changed(f->ed);
  e_d_delbreak(f);
  e_d_switch_out(1);
  e_d_nstack = 0;
@@ -25211,6 +25212,7 @@ static int e_d_run_to_cursor_line(FENSTER *f, int line)
  */
 static int e_d_gdb_run_command(FENSTER *f, const char *cmd)
 {
+ e_d_say_source_changed(f->ed);   /* here, where a refused line never comes */
  e_d_delbreak(f);
  e_d_switch_out(1);
  e_d_nstack = 0;
@@ -25390,7 +25392,6 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
  }
  if (e_d_swtch < 3)
   return(e_d_goto_first_command(f, flag, line));
- e_d_say_source_changed(cn);
  if (flag == E_D_GOTO_CURSOR && e_d_ga_sets_cursor_brk())
   return(e_d_ga_run_to_cursor(cn->f[cn->mxedt], line));
  if (flag == E_D_GOTO_FINISH && e_d_ga_finishes_on_loop())
@@ -35194,6 +35195,7 @@ static int e_d_ga_finish_now(E_D_GA_GO *go)
   e_d_act_schedule();
   return(0);
  }
+ e_d_say_source_changed(go->cn);
  e_d_delbreak(f);
  e_d_switch_out(1);
  e_d_nstack = 0;
