@@ -503,9 +503,14 @@ def test_a_letter_typed_and_taken_back_is_no_change(tmp_path):
 
 
 # @scenario SC-debug-03
-def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_path):
+@pytest.mark.parametrize("held_calls", [
+    pytest.param("*-batch*) ;; *) read _go", id="as-it-starts"),
+    pytest.param("*-batch*) read _go", id="as-it-is-asked"),
+])
+def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_path, held_calls):
     """The text is taken when the session starts, not when the first stop
-    shows it: a letter typed while gdb starts is a change of the source the
+    shows it: a letter typed while gdb starts, or while it is asked before
+    that which folders the user trusts, is a change of the source the
     program was built from.  gdb is held by a gate the row opens after the
     edit."""
     _need("gcc", "gdb")
@@ -515,8 +520,8 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
     gate = tmp_path / "go"
     os.mkfifo(str(gate))                       # a read on it blocks until the row writes
     held = bindir / "gdb"
-    held.write_text('#!/bin/sh\nread _go < "%s"\n'
-                    'exec "%s" "$@"\n' % (gate, gdb))
+    held.write_text('#!/bin/sh\ncase "$*" in %s < "%s";; esac\n'
+                    'exec "%s" "$@"\n' % (held_calls, gate, gdb))
     held.chmod(0o755)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
@@ -15124,10 +15129,10 @@ SETTLE_SENT = "CMD echo xwpe-interrupts-settled"
 
 
 def _stand_in_pid(tmp_path):
-    """The stand-in gdb's process, as it logged it."""
-    m = re.search(r"^PID (\d+)$", _stand_in_log(tmp_path), re.M)
-    assert m, "the stand-in should log its PID:\n%s" % _stand_in_log(tmp_path)
-    return int(m.group(1))
+    """The stand-in gdb of the session, the last to log itself: one before it answers which folders are trusted."""
+    pids = re.findall(r"^PID (\d+)$", _stand_in_log(tmp_path), re.M)
+    assert pids, "the stand-in should log its PID:\n%s" % _stand_in_log(tmp_path)
+    return int(pids[-1])
 
 
 def _stand_in_owes_its_quit(w, tmp_path):
