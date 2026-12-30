@@ -15,10 +15,11 @@ import subprocess
 import pytest
 import host_git
 from build_config import requires
-from contain_support import (GIT_MARK, RUN_TIMEOUT_S, SEED, agent_env, read_text, run_commands,
+from contain_support import (GIT_MARK, REVIEW_KEYS, RUN_TIMEOUT_S, SEED, agent_env, read_text, run_commands,
                              tool_results)
 from host_tools import needs
-from wpe_driver import ALT, WpeSession, pane_text_with_history, wait_question_readable, wait_until
+from wpe_driver import (ALT, WpeSession, pane_text_with_history, wait_question_readable, wait_review_answerable,
+                        wait_until)
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
@@ -275,3 +276,117 @@ def test_a_home_kept_as_a_repository_is_not_offered(tmp_path):
     assert len(results) == 2, results
     assert "not a git repository" in results[0] and OFFER not in results[0], results[0]
     assert "next-ran" in results[1], results[1]
+
+
+# What git work of a run leaves in git, said by the review.
+STAYS = "made by the assistant stay"
+ALL_BACK = "ALL changes reverted to the checkpoint"
+GIT_TURN = "TOOL run_command " + GIT_MARK
+COMMIT_TURN = GIT_TURN + "echo x >> t.c; git commit -qam by-ai"
+
+
+def _named_repo(folder):
+    """A repository whose commands can commit."""
+    _repo(folder)
+    _git(folder, "config", "user.name", "p")
+    _git(folder, "config", "user.email", "p@x")
+
+
+def _head(folder):
+    """(the short name of HEAD's commit, its subject)."""
+    out = host_git.run(["-C", str(folder), "log", "-1", "--format=%h %s"], check=True,
+                       stdout=subprocess.PIPE, text=True).stdout
+    return tuple(out.strip().split(" ", 1))
+
+
+def _traced(trace, head):
+    """The words the trace holds after @head, one entry each."""
+    return [line.split(head, 1)[1] for line in trace.splitlines() if head in line]
+
+
+def _to_the_review(tmp_path, ws, turns, meanwhile=None):
+    """Run the mock agent through @turns, wait for the review and press r when it has keys; (the screen as the
+    review stood, the lines on what git keeps, the last lines of r, the trace).  @meanwhile: called while the
+    run works."""
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]), HOME=str(home),
+                    XDG_STATE_HOME=str(tmp_path / "state"))
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(ws), SEED, env_extra=env) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("work"); s.key("\r", delay=0.4)
+        if meanwhile:
+            meanwhile(s)
+        assert wait_until(s, lambda: "agent done" in read_text(trace), RUN_TIMEOUT_S, what="the run to be done"), \
+            read_text(trace)[-800:]
+        wait_review_answerable(s, str(trace))
+        seen = "\n".join(s.display(drain=0.5))
+        if REVIEW_KEYS in seen:
+            s.key("r", delay=1.0)
+            assert wait_until(s, lambda: "changeset revert all failed=" in read_text(trace), RUN_TIMEOUT_S,
+                              what="the revert"), read_text(trace)[-800:]
+        said = read_text(trace)
+    return seen, _traced(said, "changeset git says "), _traced(said, "changeset last line "), said
+
+
+def test_r_after_a_commit_of_the_run_names_it_and_does_not_say_all(tmp_path):
+    """r puts the files back and moves no branch: the review names the commit that stays and what takes it back."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    seen, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN])
+    short, subject = _head(ws)
+    assert subject == "by-ai" and (ws / "t.c").read_text() == SEED, (short, subject, seen)
+    assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % short], said
+    assert last == ["[AI] files reverted; commit %s stays (git reset --soft HEAD~1 undoes it)" % short], last
+    assert all(len(line) <= 80 for line in said + last), said + last
+
+
+def test_a_run_that_only_committed_is_not_just_no_files_changed(tmp_path):
+    """A run that changed no file but committed ends with a review that names the commits."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    one = "git commit -q --allow-empty -m n%d"
+    seen, said, _, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "; ".join(one % i for i in range(5))])
+    assert "no files changed" in seen, seen
+    assert len(said) == 1 and said[0].startswith("[AI] 5 commits %s: " % STAYS), said
+    assert said[0].endswith(" and 2 more") and len(said[0]) <= 80, said
+
+
+def test_a_commit_of_the_users_own_is_not_called_the_assistants(tmp_path):
+    """A commit the user makes while the run is at work, outside the assistant's git commands, is not counted,
+    and no reset that would take it back is offered."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    mine = []
+
+    def commit_meanwhile(s):
+        assert wait_until(s, lambda: (ws / "waits").exists(), RUN_TIMEOUT_S, what="the plain command")
+        mine.append(_head(ws)[0])
+        (ws / "mine.c").write_text("int mine;\n")
+        _git(ws, "add", "mine.c")
+        _git(ws, "commit", "-q", "-m", "by-me")
+        (ws / "go").write_text("")
+
+    _, said, last, _ = _to_the_review(
+        tmp_path, ws, [COMMIT_TURN, "TOOL run_command : > waits; until test -e go; do sleep 0.1; done"],
+        meanwhile=commit_meanwhile)
+    assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % mine[0]], said
+    assert last == ["[AI] files reverted; the commit %s stays" % mine[0]], last
+
+
+def test_a_branch_the_run_left_is_named(tmp_path):
+    """A run that changes to another branch leaves HEAD there: the review says where HEAD is."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, said, _, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "git checkout -q -b other"])
+    assert len(said) == 1 and said[0].startswith("[AI] HEAD is on other now, it was on "), said
+
+
+def test_a_run_without_git_work_says_what_it_said(tmp_path):
+    """A run with no git work: the review says nothing of commits, and r says all is reverted."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    seen, said, last, trace = _to_the_review(tmp_path, ws, ["TOOL run_command echo x >> t.c"])
+    assert "=== AI changeset: 1 change" in seen, seen
+    assert said == [] and last == ["[AI] " + ALL_BACK] and "changeset commits=" not in trace, (said, last)

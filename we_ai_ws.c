@@ -714,6 +714,10 @@ static int           ck_look_again;    /* something may have been written after 
 static time_t        ck_look_since;    /* and when that may have begun */
 static int           ws_look_was_cut;     /* the last look was stopped before its end (Esc, the editor's end) */
 static char   ck_ref[160];
+static void   ws_run_git_forget(void);
+static void   ws_run_git_checkpoint(const char *out);
+static int    ws_run_git_last_line(char *out, size_t n);
+static int    ws_run_git_keeps(void);
 static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
 static char   ck_alt_objects[WPE_PATH_SIZE];    /* the repository's object folder: its alternate */
 static char   ck_priv_index[WPE_PATH_SIZE];     /* the checkpoint's own index (scratch): what the work tree is compared with, "" when none */
@@ -1054,6 +1058,7 @@ static void ck_clear(void)
  ck_n = 0;
  ck_dirs = NULL; ck_dirs_n = 0;
  ck_mode = 0; ck_ref[0] = '\0'; ck_priv_objects[0] = '\0'; ck_alt_objects[0] = '\0'; ck_priv_index[0] = '\0';
+ ws_run_git_forget();
  wpe_contain_root_set(NULL);
  ws_root_forget();
 }
@@ -2336,7 +2341,8 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  "T=$(" WS_GIT_WORD " write-tree) && C=$(" WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\") && " \
  "{ " WS_GIT_WORD " rev-list --objects --no-object-names \"$C\" --not HEAD 2>/dev/null | " \
  WS_GIT_WORD " pack-objects -q --stdout > \"$S/" WS_CHECKPOINT_BASE "\" 2>/dev/null; :; } && " \
- "echo ref=\"$C\" && echo alt=\"$A\""
+ "echo ref=\"$C\" && echo alt=\"$A\" && echo head=\"$(" WS_GIT_WORD " rev-parse -q --verify HEAD)\" && " \
+ "echo sym=\"$(" WS_GIT_WORD " symbolic-ref -q HEAD)\""
 #define WS_CHECKPOINT_REF_KEY "ref="     /* the line of the checkpoint's output that holds its commit */
 #define WS_CHECKPOINT_ALT_KEY "alt="     /* the line that holds the repository's object folder */
 
@@ -2398,6 +2404,7 @@ static WsGitReply ws_git_stash_ref(const char *q)
   ws_store_drop();
   return reply == WS_GIT_REFUSED ? WS_GIT_REFUSED : WS_GIT_UNANSWERED;
  }
+ ws_run_git_checkpoint(out);
  free(out);
  if (wpe_contain_room_out(&ws_store, WS_CHECKPOINT_OBJECTS, ck_priv_objects, sizeof ck_priv_objects) != 0 ||
      wpe_contain_room_out(&ws_store, WS_CHECKPOINT_INDEX, ck_priv_index, sizeof ck_priv_index) != 0 ||
@@ -11908,7 +11915,9 @@ static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen, int s
   unseen++;
  }
  if (closed) wpe_ckrec_last_line_closed(line, sizeof line, ws_path_under_root(closed, ck_dir), failed);
- else wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen, saved);
+ else if (failed || kept || unseen || saved || !ws_run_git_last_line(line, sizeof line))
+  wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen, saved);
+ wpe_ai_trace("changeset last line %s", line);
  wpe_ai_message(line, f);
 }
 
@@ -12249,6 +12258,263 @@ static void ws_ask_settle(FENSTER *f, WpeAsk *ask);
 static void ws_say_whole(FENSTER *f, const char *text);
 static char *ws_stage_bytes(WsStage *s, const char *rel, size_t *len, int *exec);
 static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen);
+
+/* ---- commits of the run ------------------------------------------------------------------
+   `r` puts files back and moves no branch, so the review says what git work left in git.  HEAD is taken
+   with the checkpoint, and again before and after each command marked as git work: only what HEAD gained
+   between those two is counted as the run's.  A run without such a command asks git nothing more. */
+#define WS_OWN_COMMITS_MAX 64     /* the most commits of one run the review counts */
+#define WS_COMMIT_SHORT_ROOM 16
+#define WS_BRANCH_PREFIX "refs/heads/"
+/* Newest first; the mark before each says on which side of the two it stands. */
+#define WS_RUN_LOG_FMT "log --no-show-signature --left-right --format=%%m%%x09%%H%%x09%%h%%x09%%P%%x09%%s -n %d %s...%s --"
+
+static const WpeAiWaitWords ws_words_history = {
+ "git's history", " Reading ", "reading git's history", WS_WAIT_KEYS, "changeset history", "history-wait"
+};
+
+static struct {
+ char   then_head[WS_OBJECT_ID_ROOM], then_sym[WPE_PATH_SIZE];   /* at the checkpoint, "" when not taken */
+ char   from_head[WS_OBJECT_ID_ROOM], from_sym[WPE_PATH_SIZE];   /* before the git-work command now running */
+ int    open;                  /* such a command started and has not been settled */
+ int    moved;                 /* such a command changed where HEAD stands */
+ int    elsewhere;             /* and after the last of them it did not stand as at the checkpoint */
+ char   own[WS_OWN_COMMITS_MAX][WS_OBJECT_ID_ROOM];
+ int    nown;
+ /* what the review found, for the last line of r */
+ int    stays, reset, left;    /* commits that stay; how many `git reset --soft` takes back; HEAD elsewhere */
+ char   first[WS_COMMIT_SHORT_ROOM];
+} ws_run_git;
+
+static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len);
+
+static void ws_run_git_forget(void)
+{
+ memset(&ws_run_git, 0, sizeof ws_run_git);
+}
+
+/** ws_run_git_checkpoint - Keep where HEAD stood at the checkpoint, from the checkpoint line's output. */
+static void ws_run_git_checkpoint(const char *out)
+{
+ ws_run_git_forget();
+ if (ws_line_value(out, "head=", ws_run_git.then_head, sizeof ws_run_git.then_head) != 0 ||
+     ws_line_value(out, "sym=", ws_run_git.then_sym, sizeof ws_run_git.then_sym) != 0)
+  ws_run_git.then_head[0] = '\0';
+}
+
+/** ws_run_git_log - The commits on either side of two heads, malloc'd, or NULL when git did not say. */
+static char *ws_run_git_log(const char *from, const char *to)
+{
+ char args[sizeof(WS_RUN_LOG_FMT) + 2 * WS_OBJECT_ID_ROOM + 16], *out;
+ WpeAiWaitScope scope;
+ size_t len;
+
+ if (ws_git_fmt(args, sizeof args, WS_RUN_LOG_FMT, WS_OWN_COMMITS_MAX + 1, from, to) != WPE_FMT_OK) return NULL;
+ wpe_ai_wait_scope_enter(&scope, &ws_words_history, 0);
+ out = ws_git_answer(ck_dir, args, 0, &len);
+ wpe_ai_wait_scope_leave(&scope);
+ return out;
+}
+
+/** One line of that log, its fields pointing into the line. */
+typedef struct {
+ int   added;                  /* on the second head's side only */
+ char *id, *brief, *parents, *subject;
+} WsLogLine;
+
+/** ws_run_git_log_line - Read the next line at *@at, cutting it into @l.  Return: 1, or 0 at the end. */
+static int ws_run_git_log_line(char **at, WsLogLine *l)
+{
+ char *field[5], *s = *at, *end;
+ int i;
+
+ if (!s || !*s) return 0;
+ end = s + strcspn(s, "\n");
+ *at = *end ? end + 1 : end;
+ *end = '\0';
+ for (i = 0; i < 4; i++) {
+  field[i] = s;
+  s = strchr(s, '\t');
+  if (!s) return 0;
+  *s++ = '\0';
+ }
+ field[4] = s;
+ l->added = field[0][0] == '>';
+ l->id = field[1];
+ l->brief = field[2];
+ l->parents = field[3];
+ l->subject = field[4];
+ return 1;
+}
+
+static int ws_run_git_is_own(const char *id)
+{
+ int i;
+
+ for (i = 0; i < ws_run_git.nown; i++)
+  if (strcmp(ws_run_git.own[i], id) == 0) return 1;
+ return 0;
+}
+
+/** ws_run_git_where - Where HEAD stands, waited for as a level the user can stop.  Return: 1 when git said. */
+static int ws_run_git_where(WsCommitWhere *w)
+{
+ WpeAiWaitScope scope;
+ WsGitReply reply;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_history, 0);
+ reply = ws_commit_where(w);
+ wpe_ai_wait_scope_leave(&scope);
+ return reply == WS_GIT_YES;
+}
+
+/** ws_run_git_said - One line of what git keeps, in Messages and in the trace. */
+static void ws_run_git_said(FENSTER *f, char *line)
+{
+ wpe_ai_trace("changeset git says %s", line);
+ wpe_ai_message(line, f);
+}
+
+/** ws_run_git_settle - A git-work command has ended: note what HEAD gained while it ran. */
+static void ws_run_git_settle(void)
+{
+ WsCommitWhere now;
+ WsLogLine l;
+ char *out, *at;
+
+ if (!ws_run_git.open) return;
+ ws_run_git.open = 0;
+ if (!ws_run_git_where(&now)) return;
+ ws_run_git.elsewhere = strcmp(now.head, ws_run_git.then_head) != 0 || strcmp(now.sym, ws_run_git.then_sym) != 0;
+ if (strcmp(now.head, ws_run_git.from_head) == 0 && strcmp(now.sym, ws_run_git.from_sym) == 0) return;
+ ws_run_git.moved = 1;
+ if (strcmp(now.sym, ws_run_git.from_sym) != 0) return;    /* another branch's commits are not this command's */
+ out = ws_run_git_log(ws_run_git.from_head, now.head);
+ for (at = out; ws_run_git_log_line(&at, &l); )
+  if (l.added && ws_run_git.nown < WS_OWN_COMMITS_MAX && !ws_run_git_is_own(l.id) &&
+      wpe_path_copy(ws_run_git.own[ws_run_git.nown], sizeof ws_run_git.own[0], l.id) == 0)
+   ws_run_git.nown++;
+ free(out);
+}
+
+/** wpe_ai_git_work_begins - See we_ai.h. */
+void wpe_ai_git_work_begins(void)
+{
+ WsCommitWhere where;
+
+ ws_run_git_settle();
+ if (ck_mode != WS_CK_GIT || !ws_run_git.then_head[0] || !ws_run_git_where(&where)) return;
+ if (wpe_path_copy(ws_run_git.from_head, sizeof ws_run_git.from_head, where.head) == 0 &&
+     wpe_path_copy(ws_run_git.from_sym, sizeof ws_run_git.from_sym, where.sym) == 0)
+  ws_run_git.open = 1;
+}
+
+/** wpe_ai_git_work_ends - See we_ai.h. */
+void wpe_ai_git_work_ends(void)
+{
+ ws_run_git_settle();
+}
+
+/** ws_branch_word - The branch a ref names, as the user calls it. */
+static const char *ws_branch_word(const char *sym)
+{
+ size_t l = strlen(WS_BRANCH_PREFIX);
+
+ return strncmp(sym, WS_BRANCH_PREFIX, l) == 0 ? sym + l : sym;
+}
+
+/** ws_say_branch_left - HEAD is on another branch, or on none, than at the checkpoint. */
+static void ws_say_branch_left(FENSTER *f, const WsCommitWhere *now)
+{
+ char line[WPE_CK_SENTENCE_MAX];
+
+ ws_run_git.left = 1;
+ wpe_ckrec_branch_line(line, sizeof line, ws_branch_word(ws_run_git.then_sym), ws_branch_word(now->sym), now->head);
+ ws_run_git_said(f, line);
+}
+
+/**
+ * ws_say_run_commits - Name the run's commits that stay on the branch, and judge what takes them back.
+ * @f: any window of the editor; @now: where HEAD stands; @out: the log from the checkpoint's head to it.
+ *
+ * `git reset --soft HEAD~N` is offered only when the N newest commits of the branch are the run's, each
+ * with one parent, in a line down to the checkpoint's head, with no commit of the user's among them.
+ */
+static void ws_say_run_commits(FENSTER *f, const WsCommitWhere *now, char *out)
+{
+ const char *named[WPE_CK_COMMITS_NAMED], *subject = "", *next = now->head;
+ char line[WPE_CK_SENTENCE_MAX], *at = out;
+ int own = 0, total = 0, dropped = 0, in_line = 1;
+ WsLogLine l;
+
+ while (ws_run_git_log_line(&at, &l)) {
+  if (!l.added) {
+   dropped++;
+   continue;
+  }
+  total++;
+  if (strcmp(l.id, next) != 0 || strchr(l.parents, ' ')) in_line = 0;
+  next = l.parents;
+  if (!ws_run_git_is_own(l.id)) continue;
+  if (own == 0) {
+   subject = l.subject;
+   if (wpe_path_copy(ws_run_git.first, sizeof ws_run_git.first, l.brief) != 0) ws_run_git.first[0] = '\0';
+  }
+  if (own < WPE_CK_COMMITS_NAMED) named[own] = l.brief;
+  own++;
+ }
+ ws_run_git.stays = own;
+ if (own > 0 && own == total && total <= WS_OWN_COMMITS_MAX && !dropped && in_line &&
+     strcmp(next, ws_run_git.then_head) == 0)
+  ws_run_git.reset = own;
+ if (own > 0) {
+  wpe_ckrec_commits_line(line, sizeof line, own, named, subject);
+  ws_run_git_said(f, line);
+ }
+ if (own == 0 || dropped) {
+  ws_run_git.left = 1;
+  wpe_ckrec_moved_line(line, sizeof line, ws_branch_word(now->sym), ws_run_git.then_head, now->head);
+  ws_run_git_said(f, line);
+ }
+ wpe_ai_trace("changeset commits=%d reset=%d moved=%d", own, ws_run_git.reset, ws_run_git.left);
+}
+
+/**
+ * ws_say_run_git - Under the review's head: what git work of the run left in git, which `r` keeps.
+ * @f: any window of the editor; @now: where HEAD stands as the review starts, or NULL when git did not say.
+ * Says nothing for a run that changed nothing there.
+ */
+static void ws_say_run_git(FENSTER *f, const WsCommitWhere *now)
+{
+ char *out;
+
+ ws_run_git_settle();                      /* a command the user stopped has not said it ended */
+ ws_run_git.stays = ws_run_git.reset = ws_run_git.left = 0;
+ if (ck_mode != WS_CK_GIT || !ws_run_git.moved || !now) return;
+ if (strcmp(now->sym, ws_run_git.then_sym) != 0) {
+  ws_say_branch_left(f, now);
+  return;
+ }
+ if (strcmp(now->head, ws_run_git.then_head) == 0) return;
+ out = ws_run_git_log(ws_run_git.then_head, now->head);
+ if (out) ws_say_run_commits(f, now, out);
+ free(out);
+}
+
+/** ws_run_git_keeps - Did git work of the run leave HEAD somewhere else: a review to see with no file changed. */
+static int ws_run_git_keeps(void)
+{
+ ws_run_git_settle();
+ return ws_run_git.elsewhere;
+}
+
+/** ws_run_git_last_line - The last line of a whole revert when git keeps something.  Return: 1 when said in @out. */
+static int ws_run_git_last_line(char *out, size_t n)
+{
+ if (ws_run_git.stays == 0 && !ws_run_git.left) return 0;
+ wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset);
+ return 1;
+}
 
 /**
  * ws_say_notice - Say one line in Messages and in the pane.
@@ -22003,7 +22269,7 @@ static int ws_look(FENSTER *f, int keep)
  ck_look_unknown = unseen;
  ws_free_changes(c, n);
  wpe_ai_trace("changeset looked n=%d unknown=%d", n, unseen);
- ws_looked_empty = (n == 0 && unseen == 0);
+ ws_looked_empty = (n == 0 && unseen == 0 && !ws_run_git_keeps());
  return !ws_looked_empty;
 }
 
@@ -23100,6 +23366,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  ws_review_first_row = wpe_ai_messages_rows();
  if (ws_cut.shown) ws_say_cut_off(f, ws_count_files(*c, *n));
  ws_say_review_header(f, *n, *unseen);
+ ws_say_run_git(f, ws_review_where_known ? &ws_review_where : NULL);
  ws_say_attrs_ignored(f);
  if (*n == 0) {
   ws_review_empty(f, *unseen);

@@ -3902,6 +3902,65 @@ int wpe_ckrec_unseen_line(char *out, size_t n, int unseen)
  return ck_say(out, n,"[AI] %d not seen (the pane says why)", unseen);
 }
 
+/* The most bytes of a commit's subject shown, so the line stays within 80 columns, and of a commit's name. */
+#define CK_SUBJECT_SHOWN 28
+#define CK_ID_SHOWN      7
+
+/** ck_subject_cut - How many bytes of @subject are shown, never half a UTF-8 character. */
+static int ck_subject_cut(const char *subject)
+{
+ size_t l = strlen(subject);
+
+ if (l <= CK_SUBJECT_SHOWN) return (int)l;
+ for (l = CK_SUBJECT_SHOWN; l > 0 && ((unsigned char)subject[l] & 0xc0) == 0x80; l--)
+  ;
+ return (int)l;
+}
+
+/** wpe_ckrec_commits_line - Under the review's head: the commits of the run, which r does not take back. */
+int wpe_ckrec_commits_line(char *out, size_t n, int count, const char *const *ids, const char *subject)
+{
+ if (count == 1)
+  return ck_say(out, n, "[AI] 1 commit made by the assistant stays: %s %.*s", ids[0], ck_subject_cut(subject), subject);
+ if (count == 2)
+  return ck_say(out, n, "[AI] 2 commits made by the assistant stay: %s %s", ids[0], ids[1]);
+ if (count == WPE_CK_COMMITS_NAMED)
+  return ck_say(out, n, "[AI] %d commits made by the assistant stay: %s %s %s", count, ids[0], ids[1], ids[2]);
+ return ck_say(out, n, "[AI] %d commits made by the assistant stay: %s %s %s and %d more", count, ids[0], ids[1],
+               ids[2], count - WPE_CK_COMMITS_NAMED);
+}
+
+/** wpe_ckrec_branch_line - HEAD is not on the branch it was on at the checkpoint ("HEAD": on none). */
+int wpe_ckrec_branch_line(char *out, size_t n, const char *was, const char *now, const char *head)
+{
+ if (!*now)
+  return ck_say(out, n, "[AI] HEAD is detached at %.*s, it was on %s", CK_ID_SHOWN, head, was);
+ if (!*was)
+  return ck_say(out, n, "[AI] HEAD is on %s now, it was detached at the checkpoint", now);
+ return ck_say(out, n, "[AI] HEAD is on %s now, it was on %s at the checkpoint", now, was);
+}
+
+/** wpe_ckrec_moved_line - The branch names another commit than at the checkpoint, not only newer ones. */
+int wpe_ckrec_moved_line(char *out, size_t n, const char *branch, const char *from, const char *to)
+{
+ return ck_say(out, n, "[AI] %s moved from %.*s to %.*s while the assistant worked", *branch ? branch : "HEAD",
+               CK_ID_SHOWN, from, CK_ID_SHOWN, to);
+}
+
+/** wpe_ckrec_stays_line - The last line of a whole revert when git keeps something of the run. */
+int wpe_ckrec_stays_line(char *out, size_t n, int count, const char *first, int reset)
+{
+ if (count == 0)
+  return ck_say(out, n, "[AI] files reverted; HEAD stays where git work left it (see above)");
+ if (reset == 1)
+  return ck_say(out, n, "[AI] files reverted; commit %s stays (git reset --soft HEAD~1 undoes it)", first);
+ if (reset > 1)
+  return ck_say(out, n, "[AI] files reverted; %d commits stay (git reset --soft HEAD~%d undoes them)", reset, reset);
+ if (count == 1)
+  return ck_say(out, n, "[AI] files reverted; the commit %s stays", first);
+ return ck_say(out, n, "[AI] files reverted; %d commits stay (see above)", count);
+}
+
 /**
  * wpe_ckrec_last_line - The review's last line after a revert: only what is true.
  * @failed: files that could not be put back; @kept: files left where the run

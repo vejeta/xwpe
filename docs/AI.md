@@ -1592,7 +1592,9 @@ project that leads out counts as outside) and judges where a path really lands:
   engine runs or obeys also asks at every dial, *auto* included: `.git` and
   everything below it (hooks, and a config that can name a command), at any
   depth and also where a worktree's `.git` file points. This is the rule for
-  the editor's own tools. Git work that the assistant runs as a command writes
+  the editor's own tools. The review's `r` puts files back and takes no commit
+  back: the review names the commits the assistant's git work made and where it
+  left HEAD. Git work that the assistant runs as a command writes
   git's own data under the dial you set, and the pane tells you what the
   editor set aside when the command ended.
   At the top of the

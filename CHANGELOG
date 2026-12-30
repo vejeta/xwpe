@@ -31,6 +31,9 @@ Bugs fixed in 1.6.x:
   found no repository and nothing said why.  The assistant is now told how to
   ask you to show the whole repository, read only; after your yes, git status,
   diff, log and show work.
+* A commit the assistant made stayed after r, while the review said that all
+  changes were reverted, or only that no files had changed.  The review names
+  the commits now, and r says that they stay and how to take them back.
 * macOS, NetBSD and OpenBSD: what the assistant had started, a commit with
   its hook too, went on when the editor was killed, and git's lock stayed on
   your index.  It ends with the editor now, as on Linux.

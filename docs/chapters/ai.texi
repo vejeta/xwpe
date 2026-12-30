@@ -2232,9 +2232,16 @@ it the whole repository, read only.  After your yes to that folder,
 @code{git status}, @code{diff}, @code{log} and @code{show} work.  The assistant
 can then read the other files of the repository too, also those git does not
 hold (a @file{.env}, build output).  To commit, press @kbd{c} in the review, or
-open the repository's top folder.  The editor does not
-yet show what git work did to your branches or undo it, and a command that
-deletes commits by hand is not reported.  Setting @samp{safe.bareRepository} to
+open the repository's top folder.
+
+When git work of the assistant made commits or left @code{HEAD} elsewhere, the
+review says so under its first line, also when no file differs.  @kbd{r} puts
+files back and leaves commits and branches as they are: its last line says
+that the commits stay, and names @samp{git reset --soft HEAD~@var{n}} when they
+are the newest of the branch and all the assistant's.  A commit you make outside
+the assistant's git commands is not counted as its own.  A commit left on a
+branch the run came back from is not named, and neither is a command that
+deletes commits by hand.  Setting @samp{safe.bareRepository} to
 @samp{explicit} in your own git config is recommended.  A program on your
 @env{PATH} that is a link is followed only inside the folder tree its own
 @file{bin} folder belongs to (npm's @file{bin/x -> ../lib/node_modules/...},

@@ -1008,6 +1008,11 @@ char *wpe_ai_workspace_root(struct FNST *f);
    sandboxed question to git (kept while the config files are untouched); a question that fails, a missing
    identity or nested repositories that disagree hand nothing.  The values reach no trace, pane or report. */
 void  wpe_ai_git_identity_hand(struct FNST *f);
+/* A command marked as git work starts, and has ended.  Between the two the editor reads where HEAD stands, so
+   the review can name the commits such a command made: they stay after r.  A commit made outside these two is
+   not counted as the assistant's.  Each asks git once; nothing is asked for a command without git work. */
+void  wpe_ai_git_work_begins(void);
+void  wpe_ai_git_work_ends(void);
 /* Who a commit in this workspace would be made as when the project's own configuration names another than the
    user's files do for this folder: "NAME <ADDRESS>", with the committer when that is another, malloc'd; NULL when
    it does not, or when git could not be asked.  Shown on the screen only: it reaches no trace and no report. */

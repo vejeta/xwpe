@@ -27229,7 +27229,9 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
  ai_result_from_command(arg);
  if (with_git) wpe_ai_git_identity_hand(f);
+ if (with_git) wpe_ai_git_work_begins();       /* where HEAD stands now: what the command adds is the run's */
  step = ai_tool_command_start(arg, 1, with_git, net, text);
+ if (with_git && step != AI_STEP_WAITS) wpe_ai_git_work_ends();
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
  ai_contain_caches_once(f);    /* ... and the build caches it could only show read-only */
  /* The notice stands before the line that says the command runs: while it runs, that line is the
@@ -27716,6 +27718,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_end_with(result, note);
  if (web_ended)
   status = AI_TOOL_STATUS_OK;            /* the pane has said why it ended: no failure, and no hint, is added to it */
+ if (with_git) wpe_ai_git_work_ends();
  result = ai_result_with_git_hint(op, result, status, with_git);
  result = ai_result_with_net_hint(result, status, closed);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
