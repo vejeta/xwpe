@@ -166,8 +166,8 @@ def test_a_system_without_the_network_wrapper_says_no_pasta(tmp_path):
     home = str(tmp_path / "home")
     with _session(tmp_path, home, XWPE_AI_CONTAIN_FORCE="no-pasta") as s:
         disp = persist.open_dialog(s)
-        row = persist.row_with(disp, "this system:")
-        assert "this system: namespaces" in row and "pasta" not in row, "\n".join(disp)
+        row = persist.row_with(disp, "system: namespaces")      # the short form, so that the reason fits
+        assert "pasta" not in row, "\n".join(disp)
         assert "passt fails here" in row, "the seam stands for a pasta that is there:\n" + "\n".join(disp)
         persist.press_cancel(s)
 

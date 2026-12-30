@@ -24,6 +24,12 @@ Bugs fixed in 1.6.x:
   on your machine, the line under Containment in Options > AI now says "passt
   fails here".  It only left the word out, and the commands had no network
   without a reason.  Rows: tests/test_ai_contain_controls.py.
+* Under the debug adapters, a step that ended at code of no line in your own
+  function (F7 into a library whose source is not here, and back) put the mark
+  on line 1 of your file, and F7 had to be pressed once more.  The editor now
+  goes on to your next line.  A breakpoint, a signal or a Pause that stops at
+  such a place marks your caller's line, never line 1.
+  Rows: tests/test_stop_without_source.py.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project
