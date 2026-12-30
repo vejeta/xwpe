@@ -124,9 +124,10 @@ extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage 
 extern const WpeContainProfile wpe_contain_git_hooks;     /* the user's hooks at `c`, in a private copy of the workspace and the git folder */
 extern const WpeContainProfile wpe_contain_git_hooks_own; /* the same, asked for by the user after his hooks failed: with his own network and his home to read */
 /* Can this system make the private copy the hooks form runs in?  1 when it can.  Where it cannot (macOS,
-   a Linux without bubblewrap or with containment off) the hooks are not run, and no start of that form is
-   made: they would run on the user's own files. */
-int wpe_contain_hooks_copy_held(void);
+   a Linux without bubblewrap or with containment off, a folder mounted below the @workspace, given by its real
+   path) the hooks are not run, and no start of that form is made unless the user agreed to it: they would run
+   on the user's own files. */
+int wpe_contain_hooks_copy_held(const char *workspace);
 /* Allow (1) or stop allowing (0) the hooks form to start with no copy, on the user's own files.  Only the
    review's commit sets it, around the one start the user answered a question about. */
 void wpe_contain_hooks_real_files(int on);

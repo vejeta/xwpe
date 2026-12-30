@@ -4089,6 +4089,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_cursor_keys_over_a_wrap.py \
   tests/test_dead_mount.py \
   tests/test_dead_mount_work.py \
+  tests/test_mounted_folder.py \
+  tests/test_ai_big_project.py \
   tests/test_far_walks.py \
   tests/test_quick_open_limits.py \
   tests/test_slow_folder_end.py \

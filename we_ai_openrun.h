@@ -218,6 +218,7 @@ int wpe_openrun_same_folder(WpeOpenRun *o, const WpeSeen *now, WpeCkRecord *r);
  *
  * What the user gets: the next editor's git reads his files with his filters and line ends, and not with ones the
  * run put there.  Every editor whose git is steered by a file the run changed reads the files without filters.
+ * A list made in a project too large to be looked at whole says so (@h->cut).
  */
 char *wpe_openrun_steer_text(const WpeRunHashes *h);
 int   wpe_openrun_steer_read(WpeRunHashes *h, const char *text);

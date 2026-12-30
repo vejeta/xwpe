@@ -1101,8 +1101,9 @@ def test_what_could_not_be_read_is_not_said_as_a_change_of_git_attributes(tmp_pa
     try:
         with ws.start() as s:
             _reviewed(ws)
-            text = "\n".join(pane_text_with_history(s, [NOT_READ]))
-            assert NOT_READ in text, text
+            text = "\n".join(pane_text_with_history(s, []))
+            assert "without your filters" not in text, text
+            assert NOT_READ not in text, text
             assert "this run changed a git attributes" not in text, text
     finally:
         _open_folders(ws)

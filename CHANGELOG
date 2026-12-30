@@ -27,6 +27,32 @@ Bugs fixed in 1.6.x:
   macro.
 * NetBSD: a background job that has ended but that nobody has waited for yet
   is no longer taken for one still at work.
+* `c` in the assistant's review commits in a large project too.  With more than
+  20,000 files and folders (node_modules counts) it refused every commit with
+  "a folder or a file could not be read", and the review showed your files
+  without your filters.  Now `c` looks at the .gitattributes files above the
+  files it commits: when the run made, changed or removed one of them it says
+  which, and one anywhere else, in node_modules for instance, no longer
+  matters.
+  Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
+* `c` no longer commits when the run committed or staged a .gitattributes
+  and then removed it or put the old text back on the disk.  git would still
+  have read it from the last commit.  `c` names it; your own file, committed
+  by the run as it stands, keeps nothing from being committed.
+  Rows: tests/test_ai_big_project.py.
+* `c` commits a file that git tracks inside a folder your .gitignore names
+  (one you added with `git add -f`).  It made no commit, with "The following
+  paths are ignored by one of your .gitignore files".
+  Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
+* With a folder of the repository opened, the .gitignore files above it now
+  hold, as in your terminal.  `c` committed new files they ignore, build
+  products among them, and the review listed them as changes.  It now names
+  them as not listed.
+  Rows: tests/test_ai_big_project.py, tests/test_ai_contain.c.
+* With a folder of the repository opened, `c` leaves out a new ignored file
+  even when the top of the repository holds one of the same name.  It was
+  committed.
+  Rows: tests/test_ai_big_project.py.
 * Start the editor in your home folder and an engine installed in
   ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
   It was refused, because the folder lies inside the workspace, until you

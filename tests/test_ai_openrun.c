@@ -339,6 +339,12 @@ static void row_what_steers_git(void)
  chk("steer: read back", text && wpe_openrun_steer_read(&back, text) == 0 && back.n == 2);
  chk("steer: the same", back.n == 2 && wpe_runhash_judge(&h, &back.v[0]) == WPE_RUNHASH_SAME &&
      strcmp(back.v[0].hex, SHA_A) == 0 && back.v[1].state == WPE_RUNHASH_ABSENT);
+ chk("steer: the project was looked at whole", !back.cut);
+ wpe_runhash_free(&back);
+ free(text);
+ h.cut = 1;
+ text = wpe_openrun_steer_text(&h);
+ chk("steer: a part was not looked at", text && wpe_openrun_steer_read(&back, text) == 0 && back.n == 2 && back.cut);
  wpe_runhash_free(&back);
  whole = text ? strlen(text) : 0;
  for (cut = 0; cut < whole; cut++) {

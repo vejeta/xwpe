@@ -3302,6 +3302,25 @@ folder is back, also after you left the editor.  A folder of the same repository
 that lies beside the one you opened keeps git from the checkpoint and from
 @kbd{c}, and the pane names it; a review with a checkpoint from before is read
 as ever, and @kbd{r} works.
+
+A @file{.gitattributes} says how git stores the files of its folder and of those
+below it.  When the run made, changed or removed one that decides for a file of
+the commit, @kbd{c} makes no commit and names it: look at it, then commit with
+git yourself.  One that decides for other files only, in @file{node_modules} for
+instance, does not stop @kbd{c}.  This holds in a project of any size.  git
+takes the settings of some folders from the last commit and not from the disk,
+so @kbd{c} also asks git what the last commit and the index hold: when the run
+committed or staged a @file{.gitattributes} that is not the one on your disk,
+@kbd{c} names it.  Your own file, committed by the run as it stands, does not
+stop @kbd{c}.
+
+When the folder you opened lies below the top of its repository, the
+@file{.gitignore} files above it, up to the top, hold as in your terminal: the
+review does not list what they leave out, a build product say, but names it on
+its @samp{not listed, ignored by your .gitignore} line, and @kbd{c} does not
+commit it.  The git of the review and of the commit is shown those files and the
+@file{.gitattributes} files beside them, read-only, and nothing else of the
+folders above yours; one that is a link is not followed, as git follows none.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file
@@ -3460,10 +3479,11 @@ uncommitted where you left it.  The commit needs git 2.31 or later: with an
 older git the pane says @samp{git <version> is too old to commit from here
 (2.31 is needed); your changes are in your files: commit them in your shell},
 and nothing is staged.  Where this system cannot make the private copy the
-hooks run in (macOS, a Linux without bubblewrap, or containment set to Off),
-@kbd{c} commits only when the repository has no commit hook; with one, or when
-git does not say whether there is one, the pane says so and to commit in your
-shell, and nothing is staged.  @key{Esc} while it looks stops the commit.  When
+hooks run in (macOS, a Linux without bubblewrap, containment set to Off, or a
+folder mounted inside the project), @kbd{c} commits at once when the repository
+has no commit hook.  With one it asks first, since the hooks then run on your
+own files; when the run changed a hook, or git does not say whether there is
+one, the pane says so and to commit in your shell, and nothing is staged.  @key{Esc} while it looks stops the commit.  When
 a hook refuses the commit and also changed files (e.g. a formatter that
 fixes and exits 1), the refusal is said in Messages with the hook's words and
 the view shows the diff of the fixes with keys @samp{ a apply all  f each
