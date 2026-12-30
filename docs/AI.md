@@ -1651,14 +1651,19 @@ project that leads out counts as outside) and judges where a path really lands:
     are not there, and what a command leaves running ends with it);
   - your workspace read-write, the folders you granted for reading read-only,
     and the folders of your `PATH` and the toolchain folders under your home
-    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`,
-    `~/.m2/repository`, ...) read-only, so `mvn test` finds what it downloaded
-    before.  Gradle, npm, coursier, sbt and Ivy also write to their caches while
-    they build, so the assistant's commands get those (`~/.gradle/caches`,
-    `~/.gradle/wrapper`, `~/.npm/_cacache`, `~/.cache/coursier`, `~/.sbt/boot`,
-    `~/.ivy2/cache`, `~/.ivy2/local`) with a private layer in memory over
-    each: a build finds what you downloaded and can write, your own caches do
-    not change, and what a command adds there is gone when it ends.  This
+    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
+    read-only.  Gradle, npm, coursier, sbt, Ivy and Maven also write to their
+    caches while they build, so the assistant's commands get those
+    (`~/.gradle/caches`, `~/.gradle/wrapper`, `~/.npm/_cacache`,
+    `~/.cache/coursier`, `~/.sbt/boot`, `~/.ivy2/cache`, `~/.ivy2/local`,
+    `~/.m2/repository`) with a private layer in memory over each: a build finds
+    what you downloaded and can write (`mvn install` works), your own caches do
+    not change, and what a command adds there is gone when it ends.  To use a
+    download or an installed package in a second step, ask for both steps in
+    one command.  The files with your logins beside the caches are hidden, but
+    a password you wrote into the address of a download can stand in a cache's
+    own index, and a command can read it there: keep passwords in the tool's
+    login file.  This
     needs bubblewrap 0.11 or later; elsewhere these caches are read-only, and
     the pane says so once.  The layers of a command hold at most half of the
     machine's memory; a write past that fails with "No space left on device".

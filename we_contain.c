@@ -4563,7 +4563,6 @@ static const char *const contain_toolchain_homes[] = {
  ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".local/share/uv/tools",
  ".local/share/uv/python", ".pyenv", "go",
  ".local/lib",            /* the modules of the tools in ~/.local/bin (pip --user) */
- ".m2/repository",        /* Maven builds offline from it, read-only (measured); ~/.m2 keeps the settings and stays hidden */
  ".asdf", ".volta", ".bun", ".nodenv", ".local/share/mise", ".local/share/pnpm",
  NULL
 };
@@ -4574,17 +4573,19 @@ static const char *const contain_toolchain_homes[] = {
 typedef struct {
  const char *tool;        /* as the pane names it */
  const char *folder;      /* below the home */
+ int own_programs;        /* the user's own formatter and git's filters read it too, read-only */
 } ContainToolCache;
 
 static const ContainToolCache contain_tool_caches[] = {
- { "Gradle",   ".gradle/caches" },
- { "Gradle",   ".gradle/wrapper" },
- { "npm",      ".npm/_cacache" },
- { "coursier", ".cache/coursier" },
- { "sbt",      ".sbt/boot" },
- { "Ivy",      ".ivy2/cache" },
- { "Ivy",      ".ivy2/local" },
- { NULL, NULL }
+ { "Gradle",   ".gradle/caches", 0 },
+ { "Gradle",   ".gradle/wrapper", 0 },
+ { "npm",      ".npm/_cacache", 0 },
+ { "coursier", ".cache/coursier", 0 },
+ { "sbt",      ".sbt/boot", 0 },
+ { "Ivy",      ".ivy2/cache", 0 },
+ { "Ivy",      ".ivy2/local", 0 },
+ { "Maven",    ".m2/repository", 1 },      /* ~/.m2 itself keeps the settings and stays hidden */
+ { NULL, NULL, 0 }
 };
 
 /* The variables a tool must be told, because it looks below XDG_CACHE_HOME, which is elsewhere in a sandbox. */
@@ -5620,7 +5621,7 @@ static int contain_link_target_add(WpeContainView *v, ContainLinkPicks *k, const
  if (!realpath(link, real) || contain_inside(real, folder) || contain_target_shown(v, real) ||
      contain_under_any(&v->ro, real) || contain_picks_cover(k, real))
   return 0;
- if (contain_mask_hit(v, v->home, real, NULL) ||contain_runtime_touches(real))
+ if (contain_mask_hit(v, v->home, real, NULL) || contain_runtime_touches(real))
   return contain_link_hidden(v);
  if (!contain_link_tree(v, folder, tree, sizeof tree) || !contain_inside(real, tree) ||
      contain_link_crosses(v, tree, real))
@@ -6290,6 +6291,25 @@ static int contain_caches_make(WpeContainView *v)
  if (v->lock == WPE_CONTAIN_LOCK_NS && v->helper && v->helper[0] && contain_layers_work(v->bwrap, &v->caches))
   return 0;
  return contain_caches_flatten(v, 0);
+}
+
+/**
+ * contain_build_caches_make - Show a start the caches of the user's build tools, in the form its view gets.
+ * @v: the view, its toolchains shown; @p: the profile.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a command of the assistant can write in each cache (contain_caches_make).  His own
+ * formatter and git's filters read the ones the table marks for them, and cannot change them.
+ */
+static int contain_build_caches_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ int i;
+
+ if (p->view == WPE_CONTAIN_VIEW_TOOL)
+  return contain_caches_make(v);
+ for (i = 0; contain_tool_caches[i].tool; i++)
+  if (contain_tool_caches[i].own_programs && contain_toolchain_home_make(v, contain_tool_caches[i].folder))
+   return -1;
+ return 0;
 }
 
 /** contain_user_reads_make - The folders the user named in AIContainRead, shown read-only. */
@@ -10585,7 +10605,7 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  if (contain_view_home(v) || contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
      contain_user_reads_make(v) ||
      contain_lane_places(v) || contain_toolchains_make(v, getenv("PATH")) ||
-     (p->view == WPE_CONTAIN_VIEW_TOOL && contain_caches_make(v)) ||
+     contain_build_caches_make(v, p) ||
      contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_home_hold(v, p) ||
      contain_view_cover(v, p))
   return -1;

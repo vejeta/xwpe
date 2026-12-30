@@ -5748,8 +5748,32 @@ static int hv_tool_view(WpeContainView *v, WpeContainSystem *sys, const char *ro
 }
 
 static const char *const hv_caches[] = { "home/.gradle/caches", "home/.gradle/wrapper", "home/.npm/_cacache",
-	"home/.cache/coursier", "home/.sbt/boot", "home/.ivy2/cache", "home/.ivy2/local" };
+	"home/.cache/coursier", "home/.sbt/boot", "home/.ivy2/cache", "home/.ivy2/local", "home/.m2/repository" };
 #define HV_CACHES (sizeof hv_caches / sizeof hv_caches[0])
+
+/* @scenario SC-ai-contain-tool-caches-own-programs */
+static void test_the_users_formatter_and_gits_filters_still_read_the_maven_repository(void)
+{
+	static const WpeContainProfile *const own[] = { &wpe_contain_hook, &wpe_contain_git };
+	WpeContainView v;
+	char root[PATH_MAX], maven[PATH_MAX], npm[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	for (i = 0; i < HV_CACHES; i++)
+		hv_dirs(root, hv_caches[i]);
+	hv_path(maven, sizeof maven, root, "home/.m2/repository");
+	hv_path(npm, sizeof npm, root, "home/.npm/_cacache");
+	for (i = 0; i < sizeof own / sizeof own[0]; i++) {
+		hv_made(&v, own[i], root, "ws");
+		chk_true("Maven's repository is read-only", list_has(&v.ro, maven) && !list_has(&v.caches, maven));
+		chk_true("a cache they never had is not shown", !list_has(&v.ro, npm) && !list_has(&v.caches, npm));
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
+}
 
 /* @scenario SC-ai-contain-tool-caches-plan */
 static void test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only(void)
@@ -5797,7 +5821,7 @@ static void test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only(void
 	}
 	wpe_contain_view_free(&v);
 	chk("the note is said", wpe_contain_caches_note_once(note, sizeof note), 1);
-	chk_true("each tool once", strstr(note, "here: Gradle, npm, coursier, sbt, Ivy.") != NULL);
+	chk_true("each tool once", strstr(note, "here: Gradle, npm, coursier, sbt, Ivy, Maven.") != NULL);
 	chk("and once only", wpe_contain_caches_note_once(note, sizeof note), 0);
 	wpe_contain_notice_reset();
 	hv_restore(root);
@@ -13141,6 +13165,7 @@ int main(int argc, char **argv)
 	run_folder_owner_rows();
 	test_the_editors_own_settings_are_known_and_the_rest_is_named();
 	test_only_the_workspaces_own_repository_is_shown_and_read_only();
+	test_the_users_formatter_and_gits_filters_still_read_the_maven_repository();
 	test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only();
 	test_a_cache_behind_a_link_is_judged_by_where_it_leads();
 	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
