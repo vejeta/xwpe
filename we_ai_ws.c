@@ -22162,8 +22162,8 @@ static int ws_changeset_review_rounds(FENSTER *f)
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
  if (ck_back_way) { ws_back_review(f); return 0; }
- ws_git_ask_silent_again();
- ws_ways_settle(f);                   /* before the run's folders are looked at */
+ if (ck_mode == WS_CK_GIT) ws_git_ask_silent_again();      /* copies are compared without git: no wait for it */
+ ws_ways_settle(f);                  /* before the run's folders are looked at */
  if (ws_cut.waits && ws_cut_open(f) != 0) {
   if (ws_cut.lost) ws_cut_lost_answer(f);
   else ws_review_stays(f);
