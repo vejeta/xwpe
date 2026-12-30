@@ -23,6 +23,7 @@ import sys
 import pytest
 
 import gui_owner
+import procinfo
 import program_gate
 from build_config import requires
 from wpe_driver import WpeSession, ALT,wait_until
@@ -564,22 +565,24 @@ def test_a_killed_editor_ends_the_detached_job_it_kept(tmp_path, count):
 
 
 # A command that ignores SIGTERM and never stops detaching programs.
-STARTER_PROGRAM = """import os, signal, sys, time
+STARTER_PROGRAM = """import os, signal, sys
 pidf = sys.argv[1]
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
 signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-signal.alarm(%d)
+signal.signal(signal.SIGALRM, lambda number, frame: None)
+signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)     # one program at each tick
 for fd in (0, 1, 2):
     os.close(fd)
-while True:
+for tick in range(50 * %d):
     if os.fork() == 0:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
         os.setsid()
         signal.alarm(%d)
         fd = os.open(pidf, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         os.write(fd, b"%%d\\n" %% os.getpid())
         while True:
             signal.pause()
-    time.sleep(0.02)
+    signal.pause()
 """ % (MANY_LIVE_S, MANY_LIVE_S)
 
 
@@ -612,9 +615,9 @@ def _none_runs_of(s, pidf):
 
 def _session_runs(session):
     """Does any process of the session @session, a command's leader, still run?"""
-    for name in os.listdir("/proc"):
+    for pid in procinfo.process_table():
         try:
-            if name.isdigit() and os.getsid(int(name)) == session and gui_owner.process_running(int(name)):
+            if os.getsid(pid) == session and gui_owner.process_running(pid):
                 return True
         except OSError:
             pass

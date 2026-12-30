@@ -294,7 +294,7 @@ static void keep_editor_gone(pid_t group, const char *word)
  }
  keep_strays(group, SIGKILL);
  keep_out_kill(word);
- keep_signal(group, SIGKILL);     /* last: it ends the keeper */
+ keep_signal(group, SIGKILL);   /* last: it ends the keeper */
 }
 
 /**
