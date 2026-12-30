@@ -109,7 +109,7 @@ def test_a_click_in_the_second_answers_nothing_and_the_same_place_answers_after_
     """The words stay under his pointer when the row says "again", so he clicks where he clicked.  The second
     is as long as the row needs to find the words and click them on this machine."""
     r = Run(tmp_path, "write", cols=100,
-            more_env={"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "ai-answer-quiet:%d" % int(1 + SECOND_TICKS * wait_scale())})
+            more_env={"XWPE_TEST_FAULT": "ai-answer-quiet:%d" % int(1 + SECOND_TICKS * wait_scale())})
     with r.s as s:
         opened(r)
         at = cell_of(s, "y allow")
