@@ -808,9 +808,12 @@ def build_mutant(tmp_path, edits):
     out = str(folder / "xwpe-contain")
     defines, libs = mutant_seccomp_flags()
     keeper = folder / "keeper.c"        # the program is the keeper of command groups too: no mutant is run as that one
-    keeper.write_text("int wpe_keep_main(int argc, char **argv);\n"
-                      "int wpe_keep_main(int argc, char **argv) { (void)argc; (void)argv; return 1; }\n")
+    keeper.write_text("#include <signal.h>\n"
+                      "int wpe_keep_main(int argc, char **argv);\n"
+                      "int wpe_keep_main(int argc, char **argv) { (void)argc; (void)argv; return 1; }\n"
+                      "int wpe_procid_kill(pid_t target, int sig) { return kill(target, sig); }\n")
     argv = [cc, "-DHAVE_CONFIG_H", "-I", str(folder), "-I", ROOT, "-include", config, "-std=gnu17",
+            "-include", "sys/types.h", "-include", "we_procid.h",     # declared to the program through its face
             "-D_DEFAULT_SOURCE", "-D_XOPEN_SOURCE=600", *defines, "-o", out,
             str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"),
             str(keeper), os.path.join(ROOT, "we_fmt.c"), *libs]   # the pin's header (we_pin.h) formats a path with we_fmt.c

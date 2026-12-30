@@ -1182,7 +1182,7 @@ def test_a_commit_hook_runs_once_on_the_users_files_only_when_he_says_so(tmp_pat
         assert "M  t.c" not in status, "the real index was staged:\n" + status
 
 
-HOOKS_QUESTION_START = 3      # the commit's third git after the review: its version, the stage, then the question about hooks
+HOOKS_QUESTION_START = 4      # the commit's fourth git: its version, the stage, the attributes it holds, then the hooks
 
 
 # @scenario SC-ai-agent-63
