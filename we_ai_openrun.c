@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include "we_ai_ckrec.h"
+#include "we_ai_gone.h"
 #include "we_ai_lines.h"
 #include "we_ai_openrun.h"
 #include "we_fmt.h"
@@ -25,11 +26,14 @@
 #define OPENRUN_NO_BOOT "-"
 /** How many times of work the first growth holds. */
 #define OPENRUN_SPANS_FIRST 16
-#define OPENRUN_NS_PER_MS 1000000L
-#define OPENRUN_MS_PER_S  1000LL
+/** The longest an editor that answers says nothing while a command works: its line comes once a second, and one may
+    be late on a busy machine. */
+#define OPENRUN_SILENT_MAX_S 2
 #define OPENRUN_NS_PER_S  1000000000L
 /** The line that ends the head and the record's lines; what comes behind it was learned later. */
 #define OPENRUN_HEAD_ENDS "="
+/** The letter of the line about a Save that begins. */
+#define OPENRUN_SAVING "z"
 /** How many files the first growth holds. */
 #define OPENRUN_CAP_FIRST 32
 /** The longest name of a commit: a SHA-256, in hex. */
@@ -39,6 +43,8 @@
 #define OPENRUN_HASH_STEP  16777619u
 /** The list of what steers git: its first line, and how each entry's begins. */
 #define OPENRUN_STEER_NAME "xwpe open run steer 1"
+/** The line behind it when a part of the project was not looked at. */
+#define OPENRUN_STEER_CUT "cut"
 
 /** openrun_count_lines - How many line breaks a text has. */
 static long openrun_count_lines(const char *text)
@@ -106,6 +112,18 @@ char *wpe_openrun_line(WpeOpenRunSays says, const char *path, const char *sha)
  return wpe_fmt_end_heap(&t, NULL);
 }
 
+/** wpe_openrun_line_saving - The line about a Save that begins (we_ai_openrun.h). */
+char *wpe_openrun_line_saving(const char *path)
+{
+ WpeFmtText t;
+
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add(&t, OPENRUN_SAVING);
+ wpe_line_add_word(&t, path);
+ wpe_fmt_add(&t, "\n");
+ return wpe_fmt_end_heap(&t, NULL);
+}
+
 /** wpe_openrun_line_engine - The line about the hosted engine (we_ai_openrun.h). */
 char *wpe_openrun_line_engine(long pid, const char *start)
 {
@@ -138,15 +156,7 @@ void wpe_openrun_clock(WpeOpenRunClock *c, WpeOpenRunWork work)
 {
  memset(c, 0, sizeof *c);
  if (work == WPE_OPENRUN_BEGINS || clock_gettime(CLOCK_REALTIME, &c->at.moment_at) != 0) wpe_seen_moment_now(&c->at);
-#ifdef CLOCK_BOOTTIME
- {
-  struct timespec real, since;
-
-  if (clock_gettime(CLOCK_REALTIME, &real) == 0 && clock_gettime(CLOCK_BOOTTIME, &since) == 0)
-   c->off_ms = (long long)(real.tv_sec - since.tv_sec) * OPENRUN_MS_PER_S +
-               (real.tv_nsec - since.tv_nsec) / OPENRUN_NS_PER_MS;
- }
-#endif
+ c->off_ms = wpe_gone_off_ms();
 }
 
 /** wpe_openrun_line_work - The line about the run's work (we_ai_openrun.h). */
@@ -305,9 +315,21 @@ static int openrun_take_text(WpeOpenRun *o, WpeLine *l, WpeOpenRunSays says, Wpe
   memcpy(f->kept, sha, sizeof f->kept);
   return 0;
  }
+ f->saving = 0;
  if (says == WPE_OPENRUN_WROTE && strcmp(f->saved, sha) == 0) return 0;
  f->wrote[0] = f->saved[0] = '\0';
  memcpy(says == WPE_OPENRUN_WROTE ? f->wrote : f->saved, sha, sizeof sha);
+ return 0;
+}
+
+/** openrun_take_saving - The line about a Save that begins. */
+static int openrun_take_saving(WpeOpenRun *o, WpeLine *l)
+{
+ const char *path = wpe_line_path(l);
+ WpeOpenRunFile *f = wpe_line_whole(l) ? openrun_put(o, path) : NULL;
+
+ if (!f) return -1;
+ f->saving = 1;
  return 0;
 }
 
@@ -345,6 +367,7 @@ static int openrun_take_later(WpeOpenRun *o, const char *line, WpeCkRecord *r)
  if (strcmp(letter, "w") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_WROTE, r);
  else if (strcmp(letter, "s") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_SAVED, r);
  else if (strcmp(letter, "y") == 0) rc = openrun_take_text(o, &l, WPE_OPENRUN_KEPT, r);
+ else if (strcmp(letter, OPENRUN_SAVING) == 0) rc = openrun_take_saving(o, &l);
  else if (strcmp(letter, "p") == 0) rc = openrun_take_engine(o, &l);
  else if (strcmp(letter, "q") == 0) rc = openrun_take_quiet(o, &l);
  else if (strcmp(letter, "d") == 0) rc = openrun_take_work(o, &l);
@@ -499,7 +522,27 @@ int wpe_openrun_he_saved(const WpeOpenRun *o, const char *path)
 {
  const WpeOpenRunFile *f = openrun_find(o, path);
 
- return f && f->saved[0];
+ return f && (f->saved[0] || f->saving);
+}
+
+/** wpe_openrun_gone_take - What the keepers said (we_ai_openrun.h). */
+void wpe_openrun_gone_take(WpeOpenRun *o, const char *text, const char *run)
+{
+ WpeSeenMoment went, latest;
+ WpeGone g;
+
+ if (!o->spans || o->undated) return;
+ wpe_gone_read(&g, text, run, o->boot);
+ if (!g.has_editor || openrun_clock_was_set(o->off_ms, g.editor.off_ms)) return;
+ went.moment_at = g.editor.at;
+ latest = o->span[o->spans - 1].to;
+ if (openrun_later(&latest, &went)) return;
+ if (g.has_command && !openrun_clock_was_set(o->off_ms, g.command.off_ms)) {
+  o->over.moment_at = g.command.at;
+  o->has_over = 1;
+ }
+ latest.moment_at.tv_sec += OPENRUN_SILENT_MAX_S;
+ if (o->at_work && !openrun_later(&went, &latest)) o->span[o->spans - 1].to = went;
 }
 
 /** wpe_openrun_dates_count - May a change be dated against this run? (we_ai_openrun.h) */
@@ -635,6 +678,7 @@ char *wpe_openrun_steer_text(const WpeRunHashes *h)
 
  wpe_fmt_begin_heap(&t);
  wpe_fmt_add(&t, OPENRUN_STEER_NAME "\n");
+ if (h->cut) wpe_fmt_add(&t, OPENRUN_STEER_CUT "\n");
  for (i = 0; i < h->n; i++) {
   wpe_fmt_add(&t, "h");
   wpe_line_add_number(&t, h->v[i].cls);
@@ -680,6 +724,8 @@ int wpe_openrun_steer_read(WpeRunHashes *h, const char *text)
  line = openrun_next(&at);
  if (line && strcmp(line, OPENRUN_STEER_NAME) == 0) {
   line = openrun_next(&at);
+  h->cut = line && strcmp(line, OPENRUN_STEER_CUT) == 0;
+  if (h->cut) line = openrun_next(&at);
   while (line && strcmp(line, OPENRUN_HEAD_ENDS) != 0 && openrun_steer_line(h, line) == 0) line = openrun_next(&at);
   if (line && strcmp(line, OPENRUN_HEAD_ENDS) == 0) rc = 0;
  }

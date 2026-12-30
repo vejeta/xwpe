@@ -246,6 +246,8 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 #else
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_NONE
 #endif
+/* Does the table give the members of one process group (wpe_platform_group_rows)? */
+#define WPE_PLATFORM_GROUP_ROWS (WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL)
 #if defined(__linux__) && WPE_HAS_BOOT_ID
 # define WPE_PLATFORM_BOOT_FILE 1
 #else
@@ -267,7 +269,9 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
  */
 #ifdef WPE_PLATFORM_WANTS_PROCESS_TABLE
 # include <errno.h>
+# include <limits.h>
 # include <stddef.h>
+# include <stdlib.h>
 # include <string.h>
 # if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_BOOT_CALL
 #  include <sys/param.h>
@@ -295,6 +299,7 @@ typedef struct {
  long long start_s, start_us;    /* the start as the system gives it */
  long long boot_s, boot_us;      /* the boot time read with it, where the start needs it */
  int       boot_moved;           /* the boot time differed before and after the row */
+ int       in_exec;              /* the process is replacing its program: its start is not told now */
 } WpePlatformProcRow;
 
 #if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME || WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
@@ -400,7 +405,8 @@ static inline int wpe_platform_stat_ended(int stat)
  *
  * p_stat is the state of the process's LWP and a dying process still reads asleep there;
  * p_realstat is the process's own.  A zombie keeps no start (p_ustart_sec is 0), which the
- * owner reads as unknown.
+ * owner reads as unknown.  A process in the middle of an exec is held by the kernel, which then
+ * gives the row without the start too, though the process runs: in_exec says so.
  */
 static inline void wpe_platform_proc_fill(const struct kinfo_proc2 *kp, size_t len, WpePlatformProcRow *row)
 {
@@ -409,6 +415,7 @@ static inline void wpe_platform_proc_fill(const struct kinfo_proc2 *kp, size_t l
  row->want_len = sizeof *kp;
  row->pid = kp->p_pid;
  row->ended = wpe_platform_stat_ended(kp->p_realstat);
+ row->in_exec = !row->ended && kp->p_ustart_sec == 0;
  row->start_s = kp->p_ustart_sec;
  row->start_us = kp->p_ustart_usec;
 }
@@ -438,6 +445,43 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
   return;
  }
  wpe_platform_proc_fill(&kp, len, row);
+}
+
+/* Rows the buffer has room for beyond what the system asked for: members that start meanwhile. */
+#define WPE_PLATFORM_GROUP_SPARE 8
+
+/**
+ * wpe_platform_group_rows - One attempt at the rows of the members of the group @pgid.
+ *
+ * NetBSD gives a group's members by one call, the zombies included.
+ * Return: how many, with *@rows to be freed; -1 when the system did not tell all of them.
+ */
+static inline int wpe_platform_group_rows(long pgid, WpePlatformProcRow **rows)
+{
+ int mib[6] = { CTL_KERN, KERN_PROC2, KERN_PROC_PGRP, (int)pgid, (int)sizeof(struct kinfo_proc2), INT_MAX };
+ struct kinfo_proc2 *kp;
+ size_t len = 0, room;
+ int i, n = -1;
+
+ *rows = NULL;
+ if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0)
+  return -1;
+ room = len + WPE_PLATFORM_GROUP_SPARE * sizeof *kp;
+ kp = malloc(room);
+ if (!kp)
+  return -1;
+ len = room;
+ /* A buffer that came back full may have left some out. */
+ if (sysctl(mib, 6, kp, &len, NULL, 0) == 0 && len + sizeof *kp <= room) {
+  n = (int)(len / sizeof *kp);
+  *rows = calloc(n ? (size_t)n : 1, sizeof **rows);
+  if (!*rows)
+   n = -1;
+  for (i = 0; i < n; i++)
+   wpe_platform_proc_fill(&kp[i], sizeof *kp, &(*rows)[i]);
+ }
+ free(kp);
+ return n;
 }
 
 #elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
@@ -854,6 +898,19 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 0
 #else
 # define WPE_PLATFORM_GDB_PASSES_INTERRUPT 1
+#endif
+
+/**
+ * WPE_PLATFORM_KILL_TRIES - How many times is SIGKILL sent, a pause apart, before it can be taken as sent?
+ *
+ * NetBSD (10.1) loses it when it comes while the process replaces its program: kill() answers 0, nothing is left
+ * pending and the new program runs on (11 of 120 with a process that does nothing but exec, none of 120 without;
+ * FreeBSD 16 and OpenBSD 8.0 lost none of 200).  A second one a moment later ends it.
+ */
+#if defined(__NetBSD__)
+# define WPE_PLATFORM_KILL_TRIES 5
+#else
+# define WPE_PLATFORM_KILL_TRIES 1
 #endif
 
 /**

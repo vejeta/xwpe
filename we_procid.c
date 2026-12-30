@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "we_fmt.h"
@@ -22,6 +23,8 @@
 
 #define PROCID_WHAT           "process record"
 #define PROCID_BOOT_TRIES     3      /* reads of a row while the boot time moves under them */
+#define PROCID_EXEC_TRIES     10     /* reads of a row while its process replaces its program */
+#define PROCID_EXEC_PAUSE_NS  1000000L   /* between two: the system rounds it up to its clock's tick */
 #define PROCID_USEC_PER_S     1000000LL
 #define PROCID_DECIMAL_BASE   10ULL
 #define PROCID_SLACK_NONE     0ULL     /* two reads of one process give the same start */
@@ -221,6 +224,33 @@ static ProcidGroupLook procid_look_at_member(long pid, long pgid)
  return ended ? PROCID_GROUP_ENDED : PROCID_GROUP_NOT_ENDED;
 }
 
+#if WPE_PLATFORM_GROUP_ROWS
+
+/**
+ * procid_look_at_group - One look at the rows the system gives for the group @pgid.
+ * @pgid: the group; @runs: receives a member that runs;
+ * @except: a member counted as ended whether it runs or not, 0 for none.
+ */
+static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
+{
+ WpePlatformProcRow *rows;
+ ProcidGroupLook all;
+ int i, n = wpe_platform_group_rows(pgid, &rows);
+
+ if (n < 0)
+  return PROCID_GROUP_NOT_ENDED;
+ all = n ? PROCID_GROUP_ENDED : PROCID_GROUP_NONE;
+ for (i = 0; i < n; i++)
+  if (!rows[i].ended && rows[i].pid != (long long)except) {
+   *runs = (long)rows[i].pid;
+   all = PROCID_GROUP_NOT_ENDED;
+  }
+ free(rows);
+ return all;
+}
+
+#else
+
 /**
  * procid_look_at_group - One walk over the table for the members of the group @pgid.
  * @pgid: the group; @runs: receives the member the walk stopped at, the first that runs;
@@ -251,6 +281,8 @@ static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
  closedir(d);
  return all;
 }
+
+#endif
 
 /**
  * procid_is_ours - Is @pid a process of the user this editor runs as?  The folder of a process
@@ -449,6 +481,54 @@ static void procid_from_row(int table, long pid, const WpePlatformProcRow *row, 
 typedef void (*ProcidRowReader)(long pid, WpePlatformProcRow *row);
 
 /**
+ * wpe_procid_exec_pause - See we_procid.h.
+ *
+ * The system tells nobody when an exec is over: the one thing to do is to look or send again.
+ */
+void wpe_procid_exec_pause(void)
+{
+ const struct timespec moment = { 0, PROCID_EXEC_PAUSE_NS };
+
+ (void)nanosleep(&moment, NULL);
+}
+
+/** wpe_procid_kill - See we_procid.h. */
+int wpe_procid_kill(pid_t target, int sig)
+{
+ int tries, sent = kill(target, sig);
+
+ if (sent != 0 || sig != SIGKILL)
+  return sent;
+ for (tries = 1; tries < WPE_PLATFORM_KILL_TRIES; tries++) {
+  wpe_procid_exec_pause();
+  if (kill(target, sig) != 0)
+   break;                               /* nobody is left: the one before was enough */
+ }
+ return sent;
+}
+
+/**
+ * procid_read_past_exec - Read a row, again while the process is replacing its program.
+ * @reader: one attempt at one row; @pid: the process; @row: receives the last attempt's row.
+ *
+ * What the user gets: a program that is just starting another is not taken for one whose start
+ * cannot be read, which would be left running.
+ */
+static void procid_read_past_exec(ProcidRowReader reader, long pid, WpePlatformProcRow *row)
+{
+ int tries;
+
+ for (tries = 0; tries < PROCID_EXEC_TRIES; tries++) {
+  if (tries > 0)
+   wpe_procid_exec_pause();
+  memset(row, 0, sizeof *row);
+  reader(pid, row);
+  if (!row->in_exec)
+   return;
+ }
+}
+
+/**
  * procid_read_settled - Read a row while the boot time does not move under the read.
  * @reader: one attempt at one row.
  * @pid: the process.
@@ -464,8 +544,7 @@ static int procid_read_settled(ProcidRowReader reader, long pid, WpePlatformProc
  int tries;
 
  for (tries = 0; tries < PROCID_BOOT_TRIES; tries++) {
-  memset(row, 0, sizeof *row);
-  reader(pid, row);
+  procid_read_past_exec(reader, pid, row);
   if (!row->boot_moved)
    return 1;
  }
@@ -527,12 +606,14 @@ int wpe_procid_group_ended(long pgid, long *runs, long except)
 {
  WpeProcid first;
 
- if (WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE || pgid <= PROCID_FIRST_PID)
+ if ((WPE_PLATFORM_PROC_TABLE != WPE_PLATFORM_PROC_STAT_FILE && !WPE_PLATFORM_GROUP_ROWS) ||
+     pgid <= PROCID_FIRST_PID)
   return 0;
  wpe_procid_read(PROCID_FIRST_PID, &first);
  if (first.state != WPE_PROCID_RUNNING)
   return 0;
- if (*runs > 0 && procid_look_at_member(*runs, pgid) == PROCID_GROUP_NOT_ENDED)
+ /* Only the walk over the table is long enough to be worth a look at the noted member first. */
+ if (!WPE_PLATFORM_GROUP_ROWS && *runs > 0 && procid_look_at_member(*runs, pgid) == PROCID_GROUP_NOT_ENDED)
   return 0;
  *runs = 0;
  return procid_look_at_group(pgid, runs, except) == PROCID_GROUP_ENDED &&
@@ -968,14 +1049,26 @@ int wpe_procid_signal_held(int held, int sig)
  return -1;
 }
 
-/** wpe_procid_signal_marked - See we_procid.h. */
+/**
+ * wpe_procid_signal_marked - See we_procid.h.
+ *
+ * Nobody keeps the number for the editor here, so the process is asked for again before each signal: one that
+ * the first signal ended may have left its number to a stranger by the next.
+ */
 int wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig)
 {
+ int tries;
+
  if (held >= 0)
   return wpe_procid_signal_held(held, sig);
- if (held != WPE_PROCID_UNPINNED || !procid_still_marked(mark))
+ if (held != WPE_PROCID_UNPINNED || !procid_still_marked(mark) || kill((pid_t)mark->pid, sig) != 0)
   return -1;
- return kill((pid_t)mark->pid, sig);
+ for (tries = 1; sig == SIGKILL && tries < WPE_PLATFORM_KILL_TRIES; tries++) {
+  wpe_procid_exec_pause();
+  if (!procid_still_marked(mark) || kill((pid_t)mark->pid, sig) != 0)
+   break;
+ }
+ return 0;
 }
 
 /** wpe_procid_marked_there - See we_procid.h. */

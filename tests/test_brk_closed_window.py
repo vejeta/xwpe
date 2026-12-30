@@ -287,6 +287,24 @@ def _allow_the_project(w):
 
 @needs("gcc", "gdb")
 @pytest.mark.parametrize("interface", ["cli", "mi"])
+def test_gdb_stops_at_a_breakpoint_in_a_program_built_elsewhere(tmp_path,
+                                                                interface):
+    """gdb knows pkg/util.c by the shorter name only, and the file it then
+    names is not on this disk: the breakpoint stays and stops the program."""
+    _put(tmp_path, "pkg/util.c", _helper_text("gdb", "pkg"))
+    _put(tmp_path, "main.c", "int sq_pkg(int v);\n"
+                             "int main(void) {\n    return sq_pkg(0);\n}\n")
+    project = BUILT_ELSEWHERE % tmp_path
+    with WpeSession(str(tmp_path), project, filename="p.prj", wait=1.5,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key("\r", delay=0.8)               # main.c of the project's files
+        w.key(CTRL_G, "r", delay=1.0)
+        _allow_the_project(w)
+        _assert_stops_in(w, "pkg", START_S)
+
+
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("interface", ["cli", "mi"])
 def test_gdb_goes_to_the_cursor_in_a_program_built_elsewhere(tmp_path,
                                                              interface):
     """gdb does not know pkg/util.c by its whole path: it is asked once more

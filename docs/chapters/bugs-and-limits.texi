@@ -125,7 +125,9 @@ A Save is never stopped, and a work that runs inside a callback of the editor
 A Save, the end of the editor, opening the File Manager or Save As, and going
 to another folder there do not wait for such a mount.  When the folder the
 editor stands in is the one that stopped, File Manager and Save As open in your
-home folder, or in @file{/}, and say which folder is not answering.  A process
+home folder, or in @file{/}, and say which folder is not answering.  So does
+an action on the list (Enter, Remove, Move and the others) when its folder
+stopped answering after it was listed: nothing is done to any file.  A process
 that asked such a folder can stay until the machine is restarted, so three at
 most wait on one folder.  When you press Save, Save As or File Manager again
 and the last one is ten seconds old, one more is sent, up to sixteen: the

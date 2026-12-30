@@ -39,6 +39,7 @@ typedef struct {
  char  wrote[WPE_LINE_HEX];     /* what the run left there last, "" when that is not known */
  char  saved[WPE_LINE_HEX];     /* what the user saved there after it, "" for none */
  char  kept[WPE_LINE_HEX];      /* the text he said yes to in the review, "" for none */
+ int   saving;                  /* his Save of it began, and nothing says what became of it */
 } WpeOpenRunFile;
 
 /** A time in which a command or a tool of the run was at work: its first line and the last one written. */
@@ -84,6 +85,8 @@ typedef struct {
  int             undated;       /* the lines tell of two boots, of none, or of a clock that was set: no date counts */
  long long       off_ms;        /* the clock and the boot of the first of those lines */
  char            boot[WPE_OPENRUN_BOOT_MAX];
+ int             has_over;      /* a keeper outlived the editor and saw the end of its command (we_ai_gone.h), at: */
+ WpeSeenMoment   over;
 } WpeOpenRun;
 
 /** What reading the file gave. */
@@ -107,6 +110,10 @@ char *wpe_openrun_text(const WpeOpenRun *o, const WpeCkRecord *r);
 /** The line that says @says of the text with the digest @sha at @path.  Malloc'd, NULL out of memory. */
 char *wpe_openrun_line(WpeOpenRunSays says, const char *path, const char *sha);
 
+/** The line that says that the user's own Save is about to write @path: a kill before the line about the text he saved
+    leaves the file a doubt, whatever its date.  Malloc'd, NULL out of memory. */
+char *wpe_openrun_line_saving(const char *path);
+
 /** The line that says a hosted engine started (@pid and its @start), or with @pid 0 that it ended. */
 char *wpe_openrun_line_engine(long pid, const char *start);
 
@@ -129,7 +136,17 @@ WpeOpenRunRead wpe_openrun_read(WpeOpenRun *o, const char *text, const char *roo
 /** Is the text with this digest the one the run left at @path, and no save of the user's came after it? */
 int wpe_openrun_is_the_runs(const WpeOpenRun *o, const char *path, const char *sha);
 
-/** Did the user save this file in the editor while the run worked, with nothing of the run's known since? */
+/**
+ * wpe_openrun_gone_take - Take what the keepers of the run's commands said when the editor had gone (we_ai_gone.h).
+ * @o: the run, read; @text: their file; @run: the name of the checkpoint's folder, which that file must name.
+ *
+ * What the user gets: what a command wrote between the editor's last line and its end is the run's too.  The time of
+ * work goes on to the end of the editor, not of the command: a change between the two can be his.  An editor that
+ * had said nothing for longer than one that answers ever does had hung, and then what changed meanwhile can be his.
+ */
+void wpe_openrun_gone_take(WpeOpenRun *o, const char *text, const char *run);
+
+/** Did the user save this file in the editor while the run worked, or begin to, with nothing of the run's known since? */
 int wpe_openrun_he_saved(const WpeOpenRun *o, const char *path);
 
 /** The clock now, for a line that says @work; the caller names the boot in @c->boot.  A beginning is read as the
@@ -201,6 +218,7 @@ int wpe_openrun_same_folder(WpeOpenRun *o, const WpeSeen *now, WpeCkRecord *r);
  *
  * What the user gets: the next editor's git reads his files with his filters and line ends, and not with ones the
  * run put there.  Every editor whose git is steered by a file the run changed reads the files without filters.
+ * A list made in a project too large to be looked at whole says so (@h->cut).
  */
 char *wpe_openrun_steer_text(const WpeRunHashes *h);
 int   wpe_openrun_steer_read(WpeRunHashes *h, const char *text);

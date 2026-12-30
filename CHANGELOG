@@ -20,6 +20,69 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* NetBSD: a command of the assistant, a build or a debugged program that was
+  just starting another program when you ended it no longer runs on.  The
+  system loses the signal in that moment, so the editor sends it again.
+* The editor builds again on FreeBSD 16, whose C library gives wcwidth as a
+  macro.
+* NetBSD: a background job that has ended but that nobody has waited for yet
+  is no longer taken for one still at work.
+* `c` in the assistant's review commits in a large project too.  With more than
+  20,000 files and folders (node_modules counts) it refused every commit with
+  "a folder or a file could not be read", and the review showed your files
+  without your filters.  Now `c` looks at the .gitattributes files above the
+  files it commits: when the run made, changed or removed one of them it says
+  which, and one anywhere else, in node_modules for instance, no longer
+  matters.
+  Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
+* `c` no longer commits when the run committed or staged a .gitattributes
+  and then removed it or put the old text back on the disk.  git would still
+  have read it from the last commit.  `c` names it; your own file, committed
+  by the run as it stands, keeps nothing from being committed.
+  Rows: tests/test_ai_big_project.py.
+* `c` commits a file that git tracks inside a folder your .gitignore names
+  (one you added with `git add -f`).  It made no commit, with "The following
+  paths are ignored by one of your .gitignore files".
+  Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
+* With a folder of the repository opened, the .gitignore files above it now
+  hold, as in your terminal.  `c` committed new files they ignore, build
+  products among them, and the review listed them as changes.  It now names
+  them as not listed.
+  Rows: tests/test_ai_big_project.py, tests/test_ai_contain.c.
+* With a folder of the repository opened, `c` leaves out a new ignored file
+  even when the top of the repository holds one of the same name.  It was
+  committed.
+  Rows: tests/test_ai_big_project.py.
+* Start the editor in your home folder and an engine installed in
+  ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
+  It was refused, because the folder lies inside the workspace, until you
+  named it in AIContainPathAllow.  A program that a command of the assistant
+  could have put or changed is still refused: one in ~/project/bin, a link
+  that leads into or through a project, any of them with AIContain off or where
+  no sandbox works.  The pane says which, for a hosted command of your own too.
+  Rows: tests/test_ai_home_engine.py.
+* After a Quit with a review that git could not read, the next start says "A
+  review was left for later", not that the editor ended while the assistant
+  worked.  Row: tests/test_ai_open_run_dated.py.
+* A kill while r brings a symbolic link back no longer leaves a stray
+  xwpe-link-NNN~ link in your project: the next start takes it away.
+  Rows: tests/test_ai_revert_killed.py.
+* With your home folder as the workspace, a command of the assistant could
+  change which file your ~/.bashrc is, when that is a link that goes into a
+  folder and back out of it (docs/sub/../../dots/bashrc): it put a link in the
+  place of that folder.  The folder is now held like the file itself.
+  Row: tests/test_ai_home_workspace.py.
+* gdb: a breakpoint in a file that is not part of the program no longer stops
+  it in another file of the same name, such as b.c stopping in a/b.c.  The mark
+  stays hollow and gdb's "No source file named ..." is shown.  A program that
+  was built in another place, or moved since, stops as before.
+  Rows: tests/test_debugger_integration.py, tests/test_brk_closed_window.py.
+* A network folder that answered at once and died in the middle of a Save or an
+  autosave left the editor waiting, and no copy of your unsaved text existed.
+  Before any write to a network or FUSE folder, all unsaved text is now copied
+  to ~/.local/state/xwpe/rescue, as it already was for a slow folder; the
+  copies go when the write is over, and after an ending in the middle the next
+  start says where they are.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and
@@ -53,6 +116,11 @@ Bugs fixed in 1.6.x:
   assistant's links back too, not only its files, and r after that makes
   yours again.  A link you led elsewhere in between is named and left.
   Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
+* Assistant: when the editor was killed right after a command wrote many
+  files, r at the next start left all that was written in the last second.
+  Those files come back now too.  What you change after the kill stays
+  yours, and so does what changed while the editor hung before it.
+  Rows: tests/test_ai_open_run_gone.py.
 * Assistant: when the editor was killed while a command worked and you then
   began a repository of your own there (git init), the next start left you
   without it: it was set aside, and with git the review was offered at every
@@ -84,7 +152,9 @@ Bugs fixed in 1.6.x:
   and the program reads it when it asks.  It was refused as "Read-only window".
   When the build fails, or you give the start up with Esc or Quit, the row says
   how many letters never reached the program; none lands in your source or in
-  the next session.
+  the next session.  Messages is in front while a debug adapter starts, for
+  Rust too, where the letters typed then went into your source.  With nothing
+  typed, the window you started from is in front again once it has started.
   Rows: tests/test_typed_before_the_program.py.
 * A debugged program that stops in a source which is not on this disk opens no
   box "Can't find file" any more.  F7 into a library built elsewhere (Rust's
@@ -369,6 +439,18 @@ Bugs fixed in 1.6.x:
   answering hung the editor with all your text.  F9, Run and the debugger now
   say that the folder is not answering and you go on typing; F9 builds the
   file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
+* The assistant in a repository with a network folder that stopped answering:
+  the folder may now also lie beside the one you opened, where git waited for
+  it.  c says which folder is not answering and commits nothing.  When you quit
+  with a review that such a folder kept from being read, the editor no longer
+  says that it cannot be kept: the next start offers it.  The pane no longer
+  says that git did not answer when git was not started.
+  Rows: tests/test_dead_mount_work.py.
+* A folder that stopped answering while the File Manager or Save As showed it:
+  Enter, Remove, Move and the other actions on its list now say once that the
+  folder is not answering, do nothing, and show a folder that answers.  Remove
+  could hang the editor there, and one Enter could bring two or three boxes.
+  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:
@@ -464,6 +546,10 @@ Bugs fixed in 1.6.x:
 * After a Change All that changed the text the autosave copy is written at once,
   as after a paste or a block command.  Before, many changes in few lines could
   leave it waiting.  Rows: tests/test_edit_model_followups.py.
+* On OpenBSD, and on any file system that keeps no time of birth: when a command
+  had given one file two names, r took one away and left the other, "1 file not
+  put back".  It takes both now; a file you change meanwhile still stays.  Rows:
+  tests/test_ai_revert_basket.py.
 * After a Change Case (Ctrl-K D) that changed the text the autosave copy is
   written at once, as after every block command, and Undo and Redo put the
   cursor and the block back where they stood at the command, wherever you had

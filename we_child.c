@@ -1657,7 +1657,8 @@ static int wpe_child_leader_is_ours(int id)
  * A keeper stopped together with its group does nothing: for an order or a
  * let go it is told to go on, so that an editor that ends in order reaches a
  * job that was stopped.  Its socket took the byte, so it lives and the number
- * is still its own.  A question only looks, and wakes nobody.
+ * is still its own.  A question only looks, and wakes nobody; nor does the
+ * file taken back.
  * Return: 1 when it was sent, 0 when the record has no keeper to tell.
  */
 static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
@@ -1669,9 +1670,69 @@ static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
   return(0);
  if (send(fd, &order, 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
   return(0);
- if (byte != WPE_KEEP_ASK && r->keep_pid > 0)
+ if (byte != WPE_KEEP_ASK && byte != WPE_KEEP_NOTE && r->keep_pid > 0)
   kill((pid_t)r->keep_pid, SIGCONT);
  return(1);
+}
+
+static int wpe_child_note_fd = WPE_CHILD_NO_FD;    /* the file the keepers say the editor's end in */
+
+/**
+ * wpe_child_keeper_note - Hand the record's keeper the file it says the
+ * editor's end in, or with none open take the last one from it.  One that
+ * cannot be given it says nothing, which the next start takes for a doubt.
+ */
+static void wpe_child_keeper_note(const WpeChildRest *r)
+{
+ unsigned char order = WPE_KEEP_NOTE;
+ union {
+  struct cmsghdr align;
+  char bytes[CMSG_SPACE(sizeof(int))];
+ } control;
+ struct iovec from;
+ struct msghdr m;
+ struct cmsghdr *c;
+
+ if (!r->kept || r->keep_fd < 0)
+  return;
+ if (wpe_child_note_fd < 0)
+ {
+  (void)wpe_child_keeper_tell(r, order);
+  return;
+ }
+ memset(&m, 0, sizeof m);
+ memset(&control, 0, sizeof control);
+ from.iov_base = &order;
+ from.iov_len = 1;
+ m.msg_iov = &from;
+ m.msg_iovlen = 1;
+ m.msg_control = control.bytes;
+ m.msg_controllen = sizeof control.bytes;
+ c = CMSG_FIRSTHDR(&m);
+ c->cmsg_level = SOL_SOCKET;
+ c->cmsg_type = SCM_RIGHTS;
+ c->cmsg_len = CMSG_LEN(sizeof(int));
+ memcpy(CMSG_DATA(c), &wpe_child_note_fd, sizeof wpe_child_note_fd);
+ if (sendmsg(r->keep_fd, &m, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
+  wpe_child_trace_note("child keeper: it could not be given its file");
+}
+
+/** wpe_child_keepers_note - See we_child.h. */
+void wpe_child_keepers_note(int fd)
+{
+ sigset_t saved;
+ int i;
+
+ if (fd < 0 && wpe_child_note_fd < 0)
+  return;
+ WpeChildSignalBlock(&saved);
+ if (wpe_child_note_fd >= 0)
+  close(wpe_child_note_fd);
+ wpe_child_note_fd = fd;
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+  if (wpe_child_rests[i].id)
+   wpe_child_keeper_note(&wpe_child_rests[i]);
+ WpeChildSignalRestore(&saved);
 }
 
 /**
@@ -1819,6 +1880,8 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
   (void)wpe_child_keeper_tell(r, SIGKILL);
 }
 
+static void wpe_child_kill_all_once(void);
+
 /**
  * wpe_child_end_from_handler - End every child the editor follows, at once.
  *
@@ -1832,6 +1895,19 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
  * Async-signal-safe: reads sig_atomic_t fields and makes plain system calls.
  */
 void wpe_child_end_from_handler(void)
+{
+ int tries;
+
+ wpe_child_kill_all_once();
+ for (tries = 1; tries < WPE_PLATFORM_KILL_TRIES; tries++)   /* all together, so the end waits once */
+ {
+  wpe_procid_exec_pause();
+  wpe_child_kill_all_once();
+ }
+}
+
+/** wpe_child_kill_all_once - One SIGKILL to all that wpe_child_end_from_handler ends. */
+static void wpe_child_kill_all_once(void)
 {
  int i;
 
@@ -2407,7 +2483,7 @@ static void wpe_child_rest_signal_group(const WpeChildRest *r, int sig)
  if (by_number)
  {
   wpe_child_trace_end_signal(sig, target);
-  kill(-target, sig);
+  (void)wpe_procid_kill(-target, sig);
  }
  else if (wpe_child_keeper_tell(r, sig))
   wpe_child_trace_end_signal(sig, target);
@@ -5150,6 +5226,8 @@ static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid,
   r->keep_fd = *keeper;
   r->kept = 1;
   *keeper = WPE_CHILD_NO_FD;
+  if (wpe_child_note_fd >= 0)
+   wpe_child_keeper_note(r);
  }
  return(r != NULL);
 }
@@ -5436,8 +5514,8 @@ int wpe_child_signal(WpeChild *c, int sig)
   ret = 0;
   /* a supervised child's helper passes the signal to the command's group */
   if (!wpe_child_channel_signal(c, sig) &&
-      (!c->leads_group || kill(-c->pid, sig) < 0))
-   kill(c->pid, sig);
+      (!c->leads_group || wpe_procid_kill(-c->pid, sig) < 0))
+   (void)wpe_procid_kill(c->pid, sig);
  }
  WpeChildSignalRestore(&saved);
  return(ret);

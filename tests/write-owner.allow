@@ -75,6 +75,7 @@ we_ai_ws.o|r1:wpe_write_set_mode_fd|1|keep|gives a folder the revert made again 
 we_contain.o|r1:wpe_write_copy_fd|1|keep|copies the bytes of a listed file into the stage of a held room, below the descriptor of its folder: the stage is the editor's own copy, not a file of the user's
 we_contain.o|r1:wpe_write_create_private|1|keep|makes a new private file of the stage of a held room, below the descriptor of its folder, with a checkout's mode
 we_ai_ckrec.c|r8:ck_note_leads_to|1|keep|reads where a link points, for the checkpoint to know it again; nothing is written
+we_ai_ws.c|r8:ws_link_aside_take|1|keep|takes away the owner's own half made link of an ended editor, by the owner's name for it and only while it is a link; no text of the user's
 we_ai_ws.c|r8:ws_stage_put_link|1|keep|reads where a link points once, and digests what it read, before the stage's own copy of the link is made
 we_treedrop.c|r16:tree_open_up|1|keep|the mode given back to a folder of the user's own that the walk may not enter: below the parent's descriptor, with no link followed, on the walk's device
 we_treedrop.c|r24a:tree_open_up|1|keep|the device of a folder the walk may not enter, compared with the walk's before the user's bits are given back: a mount is never touched
@@ -299,4 +300,5 @@ WeXterm.c|r29a:x_palette_parse|2|keep|the name of a colour the user named for th
 
 # kept
 we_seen.c|r8:seen_read_link_text|1|keep|reads a link's target text to word a sentence; nothing is made, moved or removed
+we_seen.c|r8:seen_walk_follow|1|keep|reads where a link leads to learn which mount it lies on; nothing is made, moved or removed
 we_startcmd.c|r24a:built_rec_identify|2|keep|the built-outputs store writes the numbers to disk and asks "unchanged", never "same": it also compares size, mtime and ctime in nanoseconds

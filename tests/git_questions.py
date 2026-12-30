@@ -36,6 +36,7 @@ QUESTIONS = {
     "kept-texts": 23,
     "take-up": 24,
     "rest": 25,
+    "attrs-held": 26,
 }
 
 FAULT_VAR = "XWPE_TEST_FAULT"

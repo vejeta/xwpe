@@ -6,6 +6,7 @@
 # "count" is how many such calls the file has: more or fewer fails, and a line
 # that matches nothing is stale.  "keep" is a permanent exception.
 
+test_child.c|execl|1|keep|the program that replaces itself again and again, for a signal to meet it there: a test's own program, not a program the editor starts
 test_watchdog.c|execl|1|keep|the victim the watchdog row starts: a test's own program, not a program the editor starts
 test_rundir.c|execl|1|keep|the program a row's editor starts and that outlives it, to see that it does not keep the run folder locked: a test's own program, not a program the editor starts
 we_gitcopy.c|execv|2|keep|a program of a session, not the editor: the front over git asks the real git, runs it once on a copy of the settings, and under a hook's name becomes that hook (or the shell for one with no first line)

@@ -311,6 +311,11 @@ WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
 WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
                                           WpeCkVerdict *v);
+/* A revert took one name of a file away: @before is the look it was judged by just then, @held is 1 when it moved
+   the file elsewhere instead of unlinking it.  What the user gets: r takes every name the run gave one file, also
+   where only the change time tells files apart and the first removal has moved it.  Another name is told anew only
+   when it was, until then, the look that was judged, and differs now in nothing but that removal. */
+void wpe_ckrec_name_taken(WpeCkRecord *r, const WpeSeen *before, int held);
 /* Was the file of this look made before the run began?  No where the system tells no birth time. */
 int wpe_ckrec_is_older_than_run(const WpeCkRecord *r, const WpeSeen *look);
 /* Is its birth, or the date of its text, from before the run?  Neither proves it.  Asked before its text is written

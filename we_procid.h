@@ -55,7 +55,8 @@ void wpe_procid_read(long pid, WpeProcid *out);
    look reads one process, and only when it is over the whole table (tens of milliseconds on a busy machine).
    @except is a member that does not count (0 for none): the helper that stays in a command's group
    and ends by itself once it is alone there, so that a group holding only it has ended.
-   Read on Linux only; elsewhere the answer is 0. */
+   Read on Linux, and on NetBSD, which gives a group's members by one call (@runs is then only
+   written); elsewhere the answer is 0. */
 int  wpe_procid_group_ended(long pgid, long *runs, long except);
 
 /* A word of this editor's own for the environment of a command, "@name<pid>.<start>.@count", so that
@@ -154,6 +155,16 @@ int  wpe_procid_hold_marked(const WpeProcidMark *mark);
    it in @mark: a descriptor the caller closes, else WPE_PROCID_ANOTHER, also where the system has no
    such hold.  What is held is what was asked, whatever became of the number since the walk. */
 int  wpe_procid_hold_tagged(long pid, const char *entry, WpeProcidMark *mark);
+
+/* Send @sig to @target, a process or, negated, a group, as kill() does: 0 when it was sent, else -1
+   and errno.  SIGKILL is sent again for some hundredths of a second where the system loses one that
+   comes while the program is being replaced (NetBSD), so what the user ended does not run on.  The
+   caller knows that the number is its own to signal.  Async-signal-safe. */
+int  wpe_procid_kill(pid_t target, int sig);
+
+/* The moment between two looks, or two signals, while a process replaces its program.
+   Async-signal-safe. */
+void wpe_procid_exec_pause(void);
 
 /* Send @sig to the marked process, @held as wpe_procid_hold_marked gave it: 0 when it was sent,
    -1 when nothing was. */

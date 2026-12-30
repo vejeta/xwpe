@@ -15575,6 +15575,8 @@ static void ai_question_unwait(void)
 #define AI_REVIEW_LEFT_MANY_FMT "%d files wait for your review: %s"
 /* The same for a run that the editor's end cut off; what it changed is looked at when he opens it. */
 #define AI_REVIEW_CUT_OFF_FMT   "The editor ended while the assistant worked: %s"
+/* The same after a Quit with a review that git could not read then. */
+#define AI_REVIEW_UNREAD_FMT    "A review was left for later: %s"
 
 
 #ifdef WPE_AI_AGENT_HOST
@@ -15775,7 +15777,9 @@ void wpe_ai_review_left_say(ECNT *cn)
  g_ai_waiting_gen = AI_REVIEW_GEN;
  wpe_ai_trace("review left files=%d cut_off=%d", left.files, left.cut_off);
  ai_runs_age_words(left.age_s, age, sizeof age);
- if (left.cut_off)
+ if (left.unread)
+  ai_wait_stand(AI_REVIEW_UNREAD_FMT, AI_REVIEW_SHORT_FMT, 0, label, "");
+ else if (left.cut_off)
   ai_wait_stand(AI_REVIEW_CUT_OFF_FMT, AI_REVIEW_SHORT_FMT, 0, label, "");      /* with its age it is wider than 80 columns */
  else if (left.files == 1)
   ai_wait_stand(AI_REVIEW_LEFT_ONE_FMT, AI_REVIEW_SHORT_FMT, 0, label, age);

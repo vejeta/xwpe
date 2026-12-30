@@ -1176,6 +1176,13 @@ finds nothing, the folder is removed as the editor ends.  A revert that failed
 is not an answer.  The editor deletes only what you have answered: a run
 whose review you never answered keeps its folder, and no clock removes it.
 
+In a folder without git, copies are made of the files you have open, those of
+your project, and the sources in the folder of the file you work in.  A command
+can change others, in a folder below it for example: @kbd{r} cannot bring those
+back.  The pane says so when the run starts, once for each folder: @samp{No git
+checkpoint: files a command changes are not copied.}  With @code{git init} and a
+first commit every file git knows comes back.
+
 A file that you or another program wrote to after the run ended, while its
 review waited or was open, is listed as @samp{changed since}.  What is in it now
 is not the run's alone, so @kbd{r} names it and leaves it, and the row takes you
@@ -1237,6 +1244,8 @@ When the editor is killed between the two,
 from the wastebasket (or the old text, when your file is no longer there), so the name
 is not left empty.  The same holds for a file @kbd{r} was writing when the editor was
 killed: empty or half written, it is finished by @kbd{r} or @kbd{a}.
+A symbolic link that @kbd{r} was bringing back can leave a second link,
+@file{xwpe-link-@var{number}~}, beside it: the next start takes that one away.
 
 When @kbd{r} cannot write an old text to its end, because the disk is full or for another
 reason, the file may be half written.  The review and its old texts stay, now and at
@@ -1323,6 +1332,9 @@ Any other file that changed, @samp{by it or by you}, or that is gone,
 @samp{missing}: the run or you may have done it.  @kbd{r} leaves it and says how
 many it left; @kbd{f} asks you about each one.
 @end itemize
+If you left the editor with Quit after a run, while git could not say what the
+run had changed, the next start says @samp{A review was left for later} instead:
+nothing was cut off.
 When git cannot be started then (it is missing, the sandbox refuses it, a folder is
 mounted over one of the project's), the review stays: the pane says why it cannot be
 shown, and @kbd{Alt-A O} shows it once git works again, now or at a later start.
@@ -1334,7 +1346,11 @@ runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
 last one stays yours, also a file you put there with an older time (@code{cp -p}, a
 moved backup) or with the time of a file a command wrote (@code{touch -r}), and so
-does a file you saved in the editor.  The same doubt covers what a command itself
+does a file you saved in the editor.  When the editor is killed, the small process
+that stays beside a command on Linux notes that moment, so what the command wrote just
+before the kill is known too.  What changes after that moment, or while the editor
+hung for more than two seconds before it, is @samp{by it or by you}; on a machine so
+busy that this process itself came late, so is what changed just before it.  The same doubt covers what a command itself
 moved, copied or unpacked with its old time, and a file that one command wrote and
 a later one only set the permissions of: it is left for you to judge.  What you save
 in another program while a command runs counts as the run's, as it does while
@@ -2772,9 +2788,16 @@ write it.
 
 @strong{Engines and your home folder.}  An engine (the @command{claude}
 backend, a hosted engine) never runs a program from a @env{PATH} folder inside
-the workspace.  When the workspace is your home folder, @file{~/.local/bin} is
-inside it and is dropped; the pane then names the folder.  Name it in
-@code{AIContainPathAllow} (colon separated folders, your own file only;
+the workspace: a project could have put it there.  Your home folder is the
+exception.  Start the editor there and an engine in @file{~/.local/bin},
+@file{~/bin} or another dot folder of your @env{PATH} (@file{~/.nvm/@dots{}})
+starts as it does from your shell, because no sandboxed command can write those
+places.  It does not start, and the pane says why, when a command could have put
+or changed it: in a folder with an ordinary name (@file{~/project/bin}), through
+a link that leads to one, in a git repository below a dot folder
+(@file{~/.local/src/x}), when the file has a second name (a hard link), in a
+folder of @code{AIHostWrite}, with @code{AIContain} off, and where bubblewrap
+is missing or cannot work (macOS, the BSDs).  Then name the folder in @code{AIContainPathAllow} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_PATH_ALLOW} for one session; a folder may be any length
 the system takes and may hold spaces, and one longer than that is ignored) or
 start the editor in a project folder instead.  Starting the editor in @file{/} makes every
@@ -3275,7 +3298,29 @@ The same when a folder mounted in the project, a network folder for instance, is
 not answering: git would wait for it, so it is not started, and the pane names
 the folder.  When the folder falls silent during the run, the review says that
 it could not be read and lists no change; @kbd{Alt-A O} reads it again once the
-folder is back.
+folder is back, also after you left the editor.  A folder of the same repository
+that lies beside the one you opened keeps git from the checkpoint and from
+@kbd{c}, and the pane names it; a review with a checkpoint from before is read
+as ever, and @kbd{r} works.
+
+A @file{.gitattributes} says how git stores the files of its folder and of those
+below it.  When the run made, changed or removed one that decides for a file of
+the commit, @kbd{c} makes no commit and names it: look at it, then commit with
+git yourself.  One that decides for other files only, in @file{node_modules} for
+instance, does not stop @kbd{c}.  This holds in a project of any size.  git
+takes the settings of some folders from the last commit and not from the disk,
+so @kbd{c} also asks git what the last commit and the index hold: when the run
+committed or staged a @file{.gitattributes} that is not the one on your disk,
+@kbd{c} names it.  Your own file, committed by the run as it stands, does not
+stop @kbd{c}.
+
+When the folder you opened lies below the top of its repository, the
+@file{.gitignore} files above it, up to the top, hold as in your terminal: the
+review does not list what they leave out, a build product say, but names it on
+its @samp{not listed, ignored by your .gitignore} line, and @kbd{c} does not
+commit it.  The git of the review and of the commit is shown those files and the
+@file{.gitattributes} files beside them, read-only, and nothing else of the
+folders above yours; one that is a link is not followed, as git follows none.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file
@@ -3434,10 +3479,11 @@ uncommitted where you left it.  The commit needs git 2.31 or later: with an
 older git the pane says @samp{git <version> is too old to commit from here
 (2.31 is needed); your changes are in your files: commit them in your shell},
 and nothing is staged.  Where this system cannot make the private copy the
-hooks run in (macOS, a Linux without bubblewrap, or containment set to Off),
-@kbd{c} commits only when the repository has no commit hook; with one, or when
-git does not say whether there is one, the pane says so and to commit in your
-shell, and nothing is staged.  @key{Esc} while it looks stops the commit.  When
+hooks run in (macOS, a Linux without bubblewrap, containment set to Off, or a
+folder mounted inside the project), @kbd{c} commits at once when the repository
+has no commit hook.  With one it asks first, since the hooks then run on your
+own files; when the run changed a hook, or git does not say whether there is
+one, the pane says so and to commit in your shell, and nothing is staged.  @key{Esc} while it looks stops the commit.  When
 a hook refuses the commit and also changed files (e.g. a formatter that
 fixes and exits 1), the refusal is said in Messages with the hook's words and
 the view shows the diff of the fixes with keys @samp{ a apply all  f each

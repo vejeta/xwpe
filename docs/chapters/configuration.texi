@@ -1164,15 +1164,21 @@ and may not be whole in time; it is never a short file, because it is made under
 temporary name and renamed.  A crash, and
 @code{SIGKILL}, end the editor without this save.
 
-Before a Save goes to a slow folder (a network folder that takes a tenth of a
-second or more to answer), the unsaved text of every window is copied to the
-@file{rescue} folder described below.  The copies go when the Save is over.
-If the editor ends first, in whatever way, they stay and the next start names
-them.  The Save waits about a second for the copies at most: with very much
-unsaved text, the window you save is copied first and some others may have no
-copy.  When your home folder is on a slow network itself, no copy is made.
-In both cases the end writes what it can in its five seconds, the files of
-quick folders first.
+Before a Save or an autosave goes to a network folder, the unsaved text of
+every window is copied to the @file{rescue} folder described below, also when
+the folder has just answered at once: it can die in the middle of the write,
+and the editor then waits for it for as long as the system does.  The same is
+done for a file that is a link into such a folder, for every folder on a
+mount that is not of this machine's own kinds (a network or FUSE one, or one of
+a kind the editor does not know, such as the overlay of a container), and for
+any folder that takes a tenth of a second or more to answer.  Where the system
+has no table of mounts the editor can read (macOS, the BSDs), only the time of
+the answer decides.  The copies go when the Save is over.  If the editor ends
+first, in whatever way, they stay and the next start names them.  The Save
+waits about a second for the copies at most: with very much unsaved text, the
+window you save is copied first and some others may have no copy.  When your
+home folder is slow to answer itself, no copy is made.  In both cases the end
+writes what it can in its five seconds, the files of quick folders first.
 
 A file whose folder does not answer within two seconds (a network mount that
 died), or does not take the copy (no permission, a read-only or full disk),

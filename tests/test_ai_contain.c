@@ -2089,6 +2089,44 @@ static void test_an_engine_that_sits_in_a_dropped_workspace_folder_is_explained(
 	reset_notes();
 }
 
+/* The editor's own git is never taken from the workspace, its home included, whatever holds a command there: so
+   the reason is the folder, and neither the sandbox nor a second name of the file is blamed.
+   @scenario SC-ai-contain-15 */
+static void test_the_editors_git_in_a_home_is_refused_for_its_folder_alone(void)
+{
+	char ws[PATH_MAX], dot[PATH_MAX], bin[PATH_MAX], file[PATH_MAX], to[PATH_MAX], path[3 * PATH_MAX], note[600], want[PATH_MAX + 256];
+	const char *old = getenv("PATH"), *home = getenv("HOME");
+	char oldpath[PATH_MAX], oldhome[PATH_MAX];
+
+	clear_settings();
+	snprintf(oldpath, sizeof oldpath, "%s", old ? old : "/usr/bin:/bin");
+	snprintf(oldhome, sizeof oldhome, "%s", home ? home : "");
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(dot, sizeof dot, "%s/ws/.local", root);
+	snprintf(bin, sizeof bin, "%s/ws/.local/bin", root);
+	snprintf(file, sizeof file, "%s/ws/.local/bin/" NOTE_NAME, root);
+	snprintf(to, sizeof to, "%s/ws/bin/" NOTE_NAME, root);
+	(void)mkdir(dot, 0755);
+	(void)mkdir(bin, 0755);
+	chk("a program in the home's own folder", symlink(to, file), 0);
+	snprintf(path, sizeof path, "%s:%s", bin, oldpath);
+	setenv("PATH", path, 1);
+	setenv("HOME", ws, 1);
+
+	chk("the editor's git gets a note",
+	    wpe_contain_engine_note(&wpe_contain_git, NOTE_NAME, ws, note, sizeof note), 1);
+	snprintf(want, sizeof want, "%s is in %s, which is inside the workspace: an engine does not run programs from there. ",
+	         NOTE_NAME, bin);
+	chk_true("and it blames the folder alone", strncmp(note, want, strlen(want)) == 0);
+
+	setenv("HOME", oldhome, 1);
+	setenv("PATH", oldpath, 1);
+	unlink(file);
+	rmdir(bin);
+	rmdir(dot);
+	clear_settings();
+}
+
 /* How long each of the two nested folder names of the long-folder row is. */
 #define LONG_PART 200
 
@@ -10602,6 +10640,46 @@ static int layer_view(WpeContainView *v, const WpeContainProfile *p, const JFix 
 	return rc;
 }
 
+/* @scenario SC-ai-contain-git-rules-above */
+static void test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothing_else(void)
+{
+	WpeContainView v;
+	WpeContainRoom room;
+	JFix fx;
+	char repo[PATH_MAX], mid[PATH_MAX + 8], sub[PATH_MAX + 16], ignore[PATH_MAX + 32], link[PATH_MAX + 32];
+	char attr[PATH_MAX + 32], other[PATH_MAX + 32];
+
+	if (!the_host_mount_table_is_there("the rules files above a workspace"))
+		return;
+	if (jfix_make(&fx) != 0 || !realpath(fx.ws, repo)) {
+		chk("the repository is made", -1, 0);
+		return;
+	}
+	snprintf(mid, sizeof mid, "%s/mid", repo);               mk_dir(mid);
+	snprintf(sub, sizeof sub, "%s/sub", mid);                mk_dir(sub);
+	snprintf(ignore, sizeof ignore, "%s/.gitignore", repo);  mk_file(ignore, "*.o\n");
+	snprintf(attr, sizeof attr, "%s/.gitattributes", mid);   mk_file(attr, "*.txt text\n");
+	snprintf(other, sizeof other, "%s/notes", mid);          mk_file(other, "n\n");
+	snprintf(link, sizeof link, "%s/.gitignore", mid);
+	chk("a link is made", symlink(other, link), 0);
+
+	snprintf(fx.ws, sizeof fx.ws, "%s", sub);
+	chk("the view of a folder below the top is made", layer_view(&v, &wpe_contain_git, &fx, &room), 0);
+	chk_true("the top's .gitignore is shown read-only", list_has(&v.ro, ignore) && !list_has(&v.rw, ignore));
+	chk_true("the .gitattributes on the way is shown read-only", list_has(&v.ro, attr) && !list_has(&v.rw, attr));
+	chk_true("a link is not followed", !list_has(&v.ro, other) && !list_has(&v.ro, link));
+	chk_true("no folder above the workspace is shown", !list_has(&v.ro, repo) && !list_has(&v.ro, mid));
+	wpe_contain_view_free(&v);
+	wpe_contain_room_drop(&room);
+
+	snprintf(fx.ws, sizeof fx.ws, "%s", repo);
+	chk("the view of the top is made", layer_view(&v, &wpe_contain_git, &fx, &room), 0);
+	chk_true("the top adds no place for a rules file", !list_has(&v.ro, ignore) && !list_has(&v.ro, attr));
+	wpe_contain_view_free(&v);
+	wpe_contain_room_drop(&room);
+	rm_tree(fx.base);
+}
+
 /* @scenario SC-ai-contain-facts-no-layer */
 static void test_a_question_about_the_repository_has_no_layer_and_a_read_has_one(void)
 {
@@ -13048,6 +13126,7 @@ int main(int argc, char **argv)
 	test_off_keeps_the_environment_and_nothing_else();
 	test_an_engine_never_runs_a_program_the_workspace_planted();
 	test_an_engine_that_sits_in_a_dropped_workspace_folder_is_explained();
+	test_the_editors_git_in_a_home_is_refused_for_its_folder_alone();
 	test_the_note_names_a_long_folder_whole();
 	test_an_allowed_folder_of_any_length_is_kept_whole();
 	test_a_word_cut_short_never_allows_the_folder_it_begins_with();
@@ -13171,6 +13250,7 @@ int main(int argc, char **argv)
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();
 	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();
 	test_a_question_about_the_repository_has_no_layer_and_a_read_has_one();
+	test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothing_else();
 	test_a_room_has_its_three_parts_a_record_and_a_drop();
 	test_a_room_waits_for_no_disk();
 	test_a_sealed_room_is_a_store_and_its_layers_are_gone();

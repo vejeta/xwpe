@@ -11,6 +11,7 @@
 #include <sys/types.h>
 
 #define WPE_PLATFORM_WANTS_MOUNT_TABLE
+#include "we_fmt.h"
 #include "we_platform.h"
 #include "we_testseam.h"
 
@@ -684,6 +685,128 @@ long wpe_seen_mount_number(const char *path)
 #endif
 }
 
+#if WPE_PLATFORM_MOUNT_TABLE
+#define SEEN_LINKS_MOST 40   /* the links the kernel follows in one name */
+
+/** seen_holding_mount_is_local - The kind of the mount that holds the real path @path, out of the table alone. */
+static int seen_holding_mount_is_local(const char *path)
+{
+ FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
+ struct mntent entry;
+ char line[SEEN_MOUNT_LINE];
+ size_t deepest = 0;
+ int local = 0;
+
+ if (table == NULL)
+  return(0);
+ while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
+  if (seen_lies_below(path, entry.mnt_dir) && strlen(entry.mnt_dir) >= deepest)
+  {
+   deepest = strlen(entry.mnt_dir);         /* of two at one place the later one is on top */
+   local = seen_kind_is_local(entry.mnt_type);
+  }
+ endmntent(table);
+ return(local);
+}
+
+/** A name being resolved: the part that is real, the part not looked at yet, and the links met. */
+typedef struct
+{
+ char done[WPE_PATH_SIZE];    /* "" for the root */
+ char rest[WPE_PATH_SIZE];
+ int  links;
+} SeenWalk;
+
+/** seen_walk_up - ".." after the real part: its last name goes. */
+static void seen_walk_up(SeenWalk *w)
+{
+ char *slash = strrchr(w->done, '/');
+
+ if (slash != NULL)
+  *slash = '\0';
+}
+
+/** seen_walk_take - Take the first name off the part not looked at.  @name: receives it, "" at a slash. */
+static void seen_walk_take(SeenWalk *w, char *name)
+{
+ size_t len = strcspn(w->rest, "/");
+ size_t past = len + (w->rest[len] == '/');
+
+ memcpy(name, w->rest, len);
+ name[len] = '\0';
+ memmove(w->rest, w->rest + past, strlen(w->rest + past) + 1);
+}
+
+/** seen_walk_follow - The name @at is a link: its target stands before what is left.  0, or -1 when not. */
+static int seen_walk_follow(SeenWalk *w, const char *at)
+{
+ char target[WPE_PATH_SIZE], joined[WPE_PATH_SIZE];
+ ssize_t got = readlink(at, target, sizeof target - 1);
+
+ if (got <= 0 || (size_t)got >= sizeof target - 1 || ++w->links > SEEN_LINKS_MOST)
+  return(-1);
+ target[got] = '\0';
+ if (WPE_FMT_WHOLE(joined, "%s/%s", target, w->rest) != WPE_FMT_OK)
+  return(-1);
+ memcpy(w->rest, joined, strlen(joined) + 1);
+ if (target[0] == '/')
+  w->done[0] = '\0';
+ return(0);
+}
+
+/**
+ * seen_walk_step - Look at the next name of the walk, if its mount is one of this machine's.
+ * Return: 1 to go on, or the answer: -1 for a name on another mount or one that cannot be resolved.
+ */
+static int seen_walk_step(SeenWalk *w)
+{
+ char name[WPE_PATH_SIZE], at[WPE_PATH_SIZE], far[WPE_PATH_SIZE];
+ struct stat st;
+
+ seen_walk_take(w, name);
+ if (name[0] == '\0' || strcmp(name, ".") == 0)
+  return(1);
+ if (strcmp(name, "..") == 0)
+ {
+  seen_walk_up(w);
+  return(1);
+ }
+ if (WPE_FMT_WHOLE(at, "%s/%s", w->done, name) != WPE_FMT_OK)
+  return(-1);
+ if (!seen_holding_mount_is_local(at))
+ {
+  /* Not looked at, nor anything below it; a mount of ours may still lie deeper. */
+  if (WPE_FMT_WHOLE(far, "%s/%s", at, w->rest) != WPE_FMT_OK || !seen_holding_mount_is_local(far))
+   return(-1);
+  memcpy(w->done, at, strlen(at) + 1);
+  return(1);
+ }
+ if (lstat(at, &st) == 0 && S_ISLNK(st.st_mode))
+  return(seen_walk_follow(w, at) == 0 ? 1 : -1);
+ memcpy(w->done, at, strlen(at) + 1);
+ return(1);
+}
+#endif
+
+int wpe_seen_path_is_local(const char *path)
+{
+#if WPE_PLATFORM_MOUNT_TABLE
+ SeenWalk w;
+
+ w.done[0] = '\0';
+ w.links = 0;
+ if (path[0] != '/' || WPE_FMT_WHOLE(w.rest, "%s", path) != WPE_FMT_OK)
+  return(0);
+ while (w.rest[0] != '\0')
+  if (seen_walk_step(&w) < 0)
+   return(0);
+ return(seen_holding_mount_is_local(w.done[0] != '\0' ? w.done : "/"));
+#else
+ (void)path;
+ return(1);
+#endif
+}
+
 int wpe_seen_is_mount_point(int dirfd, const char *leaf)
 {
 #if WPE_SEEN_USE_STATX
@@ -1121,6 +1244,22 @@ WpeSeenIs wpe_seen_judge_after_own_change(const WpeSeen *before, const WpeSeen *
  if (seen_after_own_change_agrees(before, after))
   return(WPE_SEEN_SAME);
  return(WPE_SEEN_UNSURE);
+}
+
+/**
+ * wpe_seen_only_lost_a_name - Did an object change in nothing but the name that was just taken from it?
+ *
+ * What the user gets: r takes every name a run gave one file, also where only the change time tells files apart and
+ * taking the first name moved it.  The count of names had to be the remembered one and has to have dropped by the one
+ * taken; bits, owner, size and text time have to be as they were.
+ */
+int wpe_seen_only_lost_a_name(const WpeSeen *seen, const WpeSeen *before, const WpeSeen *after, int held)
+{
+ if (seen->seen_nlink != before->seen_nlink || before->seen_mode != after->seen_mode)
+  return(0);
+ if (wpe_seen_judge_after_own_change(before, after) != WPE_SEEN_SAME)
+  return(0);
+ return(after->seen_nlink + 1 == before->seen_nlink || (held && after->seen_nlink == before->seen_nlink));
 }
 
 /**

@@ -12,6 +12,7 @@ import pytest
 pytest.importorskip("pyte")
 
 import host_git  # noqa: E402
+import wpe_driver  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants  # noqa: E402
 from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A_FOLDER, END_DEADLINE_S,  # noqa: E402
@@ -19,7 +20,7 @@ from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A
                              _assistant_in_the_project, _editor_over_dead_mount, _editor_over_python_files,
                              _ended_with, _hang_up, _mount_anew, _running, _screen, _session, _trace, _type_into,
                              dead_mount)
-from wpe_driver import ALT, WpeSession,wait_screen, wait_until  # noqa: E402
+from wpe_driver import ALT, WpeSession, pane_logical_lines, wait_pane_words, wait_screen, wait_until  # noqa: E402
 
 SILENT = "not answering"
 
@@ -220,6 +221,174 @@ def test_the_review_is_read_again_when_the_folder_is_back(tmp_path, monkeypatch)
         _hang_up(w, END_DEADLINE_S)
 
 
+def _pane_text(w):
+    """What the assistant's pane says, its wrapped lines joined."""
+    return " ".join(" ".join(pane_logical_lines(w.display())).split())
+
+
+WRITES_KEEP ="open('go').read()\nopen('keep.txt', 'w').write('by the run')\n"
+
+
+def _the_folder_dies_under_the_command(w, tmp_path, flag):
+    """The assistant's command runs, the folder dies, the command ends: the review waits and could not be read."""
+    _ask_the_assistant(w)
+    assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
+    flag.touch()
+    (tmp_path / "go").write_text("")
+    assert wait_until(w, lambda: "changeset review stays" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                      what="the review that could not be read"), _screen(w) + _trace(tmp_path)[-3000:]
+    w.goes_to_questions = False
+    w.key(ALT_WINDOW % 1, delay=1.0)
+
+
+@dead_mount
+@needs("git")
+@pytest.mark.parametrize("kept", [True, False], ids=["kept", "no_room_for_it"])
+def test_quit_says_what_is_true_of_a_review_that_could_not_be_read(tmp_path, monkeypatch, kept):
+    """The box said that the review cannot be kept, and the next start had it.  Kept, he is asked nothing and the
+    next start offers it; where nothing can be written beside the checkpoint the box is there, and is true."""
+    starter = wpe_driver.WPE_BIN
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _git_project_over(tmp_path, False)
+    (tmp_path / "job.py").write_text(WRITES_KEEP)
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    env["XDG_STATE_HOME"] = str(tmp_path / "state")
+    folder = tmp_path / "state" / "xwpe" / "checkpoints"
+    folder.parent.mkdir(parents=True, mode=0o700)
+    if not kept:
+        folder.write_text("a file where the folder would be\n")      # the editor is root in its namespace: bits stop nothing
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _the_folder_dies_under_the_command(w, tmp_path, flag)
+        w.key(ALT_X)
+        if not kept:
+            assert wait_screen(w, "cannot be kept for the next", END_DEADLINE_S), _screen(w)
+            w.key("q")
+        assert _ended_with(w) == 0, _screen(w)
+    if not kept:
+        return
+    flag.unlink()
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", starter)
+    with _session(tmp_path, "local.txt", env=env) as w:
+        assert wait_screen(w, "Alt-A O", ASSISTANT_DEADLINE_S), _screen(w)
+        w.key(ALT.AI)
+        w.key("o")
+        assert wait_screen(w, "keep.txt", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.goes_to_questions = False
+        w.key("r")
+        assert wait_until(w, lambda: (tmp_path / "keep.txt").read_text() == "kept\n", ASSISTANT_DEADLINE_S,
+                          what="his text back"), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+@needs("git")
+@pytest.mark.parametrize("dies", ["before", "during", "during_then_c"])
+def test_a_dead_mount_beside_the_opened_folder_does_not_hold_git(tmp_path, monkeypatch, dies):
+    """He works in src of a repository; the folder beside it, with files git tracks, has died.  git slept in it.
+    Dead before the run, the pane names it.  With a checkpoint from before, the review is read as ever and r works:
+    what git is asked then lies in src.  c would compare the whole repository: it names the folder and commits nothing."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _git_project_over(tmp_path, True)
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "keep.txt").write_text("kept\n")
+    host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-C", str(tmp_path), "add", "src"], check=True)
+    host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-C", str(tmp_path), "commit", "-qm", "two"], check=True)
+    (src / "job.py").write_text(WRITES_KEEP)
+    os.mkfifo(str(src / "go"))
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    with _session(src, "local.txt", env=env) as w:
+        if dies == "before":
+            flag.touch()
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), \
+            _screen(w) + _trace(tmp_path)[-3000:]
+        flag.touch()
+        (src / "go").write_text("")
+        assert _question_waits(w, tmp_path), _screen(w) + _trace(tmp_path)[-3000:]
+        assert not [pid for pid in descendants(w.proc.pid) if (command_line(pid) or "").startswith("git ")]
+        named = [line for line in _trace(tmp_path).splitlines() if "mnt is not answering" in line]
+        assert bool(named) == (dies == "before"), _trace(tmp_path)[-3000:]
+        w.goes_to_questions = False
+        if dies != "before":
+            assert wait_screen(w, "keep.txt:1: [AI] +1 -1", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        if dies == "during_then_c":
+            w.key("c", delay=1.0)
+            w.key("\r")
+            assert wait_until(w, lambda: "not committed: the folder" in _pane_text(w), ASSISTANT_DEADLINE_S,
+                              what="the refusal"), _screen(w) + _trace(tmp_path)[-3000:]
+            w.key(ESC, delay=1.0)
+        elif dies == "during":
+            w.key("r")
+            assert wait_until(w, lambda: (src / "keep.txt").read_text() == "kept\n", ASSISTANT_DEADLINE_S,
+                              what="his text back"), _screen(w)
+        else:
+            w.key(ESC, delay=1.0)
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+@needs("git")
+def test_the_next_run_has_a_checkpoint_of_git_again_when_the_folder_is_back(tmp_path, monkeypatch):
+    """Dead at the first run, which kept copies and said so: the run after the folder came back goes through git."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _git_project_over(tmp_path, False)
+    (tmp_path / "job.py").write_text("print('no change')\n")
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "@@TURN@@".join([env["XWPE_AI_MOCK_REPLY"]] * 2)      # the second run has a command too
+    with _session(tmp_path, "local.txt", env=env) as w:
+        flag.touch()
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: "checkpoint through git not run" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                          what="the checkpoint without git"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert wait_until(w, lambda: "agent end reason=done" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                          what="the end of the run"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert "checkpoint git ref=" not in _trace(tmp_path)
+        flag.unlink()
+        w._read_for(PAST_ASKED_AGAIN_S, 0)
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: "approve question open" in _trace(tmp_path) and "question armed" in
+                          _trace(tmp_path).rsplit("approve question open", 1)[-1],
+                          ASSISTANT_DEADLINE_S, what="the question about the command"), _screen(w)
+        w.key("y")                       # it follows the first command's output, so it is asked about
+        assert wait_until(w, lambda: "checkpoint git ref=" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                          what="git's checkpoint"), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+@needs("git")
+def test_c_in_a_review_with_a_dead_folder_says_why(tmp_path, monkeypatch):
+    """The review is on the screen when the folder dies: c starts no git that would sleep, the pane names the folder
+    (it said "git did not answer", and git was not started), and nothing is committed."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _git_project_over(tmp_path, False)
+    (tmp_path / "job.py").write_text("open('keep.txt', 'w').write('by the run\\n')\n")
+
+    def commits():
+        return host_git.run(["-C", str(tmp_path), "rev-list", "--count", "HEAD"], check=True,
+                            capture_output=True, text=True).stdout.strip()
+
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _ask_the_assistant(w)
+        assert wait_screen(w, "keep.txt:1: [AI] +1 -1", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.goes_to_questions = False
+        flag.touch()
+        w.key("c", delay=1.0)
+        w.key("\r")
+        assert wait_until(w, lambda: "changeset not committed" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                          what="the refusal"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert wait_pane_words(w, "not answering", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        assert "git did not answer" not in _pane_text(w), _screen(w)
+        assert commits() == "1"
+        _hang_up(w, END_DEADLINE_S)
+
+
 @dead_mount
 @needs("git")
 def test_a_mount_inside_a_dead_one_does_not_hold_the_review(tmp_path, monkeypatch):
@@ -250,4 +419,46 @@ def test_start_where_the_project_is_on_a_dead_mount(tmp_path, monkeypatch):
     with _session(tmp_path, "local.txt") as w:
         _refusal_read_and_closed(w)
         _type_into(w, "ONE")
+        _leave(w)
+
+
+FM_DIR_FIELD, FM_FILE_LIST, FM_DIR_TREE = "\x1bd", "\x1bf", "\x1bt"
+UP, DOWN, REMOVE = "\x1b[A", "\x1b[B", "\x1br"
+# the pick after the folder died: where the File Manager stands, the keys to the entry, the key that
+# acts on it, what the folder showed
+PICKS = {
+    "file": ("", (FM_FILE_LIST,), "\r", "a.txt"),
+    "remove": ("", (FM_FILE_LIST,), REMOVE, "a.txt"),
+    "subfolder": ("", (FM_DIR_TREE, DOWN), "\r", "d1"),
+    "parent": ("d1", (FM_DIR_TREE, UP), "\r", "x"),
+}
+
+
+def _listed_by_the_file_manager(w, folder, shown):
+    w.key(F3, delay=1.5)
+    w.key(FM_DIR_FIELD, delay=0.5)
+    w.key("\x1b[F" + "\x7f" * 200 + str(folder), delay=0.5)
+    w.key("\r")
+    assert wait_screen(w, shown, END_DEADLINE_S), _screen(w)
+
+
+@dead_mount
+@pytest.mark.parametrize("pick", sorted(PICKS))
+def test_pick_in_the_file_manager_after_its_folder_died(tmp_path, monkeypatch, pick):
+    """The list was on the screen, then the folder died: one sentence, then the File Manager closes with Esc."""
+    below, keys, act, shown = PICKS[pick]
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "local.txt") as w:
+        _type_into(w, "ONE")
+        _listed_by_the_file_manager(w, tmp_path / "mnt" / below, shown)
+        for key in keys:
+            w.key(key, delay=0.7)
+        flag.touch()
+        w.key(act)
+        _refusal_read_and_closed(w)
+        w.key(ESC, delay=0.5)                      # one box only: this one closes the File Manager
+        assert wait_until(w, lambda: "File-Manager" not in _screen(w) and SILENT not in _screen(w),
+                          END_DEADLINE_S, what="the File Manager to close"), _screen(w)
+        w.key("TWO", delay=0.5)
+        assert "ONETWO" in _screen(w), _screen(w)
         _leave(w)

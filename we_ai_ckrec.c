@@ -3167,6 +3167,23 @@ int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const c
  return ckrec_may_remove(r, path, v, dirfd, leaf);
 }
 
+/** wpe_ckrec_name_taken - See we_ai_ckrec.h. */
+void wpe_ckrec_name_taken(WpeCkRecord *r, const WpeSeen *before, int held)
+{
+ CkSide *s;
+ int i;
+ if (!r || !ck_has_more_names(before, 1)) return;
+ s = ck_side(r, WPE_CK_NOW);
+ for (i = 0; i < s->n; i++) {
+  CkEntry *e = &s->e[i];
+  WpeSeen after;
+  if (e->is_folder || wpe_seen_judge_untouched(&e->seen, before) != WPE_SEEN_SAME) continue;
+  if (wpe_seen_look_name(e->path, 0, &after) != 0 || !wpe_seen_only_lost_a_name(&e->seen, before, &after, held))
+   continue;
+  e->seen = after;
+ }
+}
+
 /**
  * wpe_ckrec_then_mode - The permission bits the checkpoint saw on a folder or file.
  * @path: the name; @mode: receives the bits (the permission and special bits only).

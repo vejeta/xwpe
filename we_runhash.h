@@ -56,6 +56,7 @@ typedef struct WpeRunHash {
 typedef struct WpeRunHashes {
  WpeRunHash *v;
  size_t n, cap;
+ int cut;                  /* a part of the project was not looked at: a path missing here may have been there */
 } WpeRunHashes;
 
 /* What the review says about one path, against the checkpoint's record. */
