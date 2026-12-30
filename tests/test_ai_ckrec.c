@@ -439,6 +439,37 @@ static struct timespec ctime_of(const char *w, const char *rel)
  return WPE_STAT_CTIM(&st);
 }
 
+/* How often the date of one file is set again before its file system's clock is taken to stand still: far more than
+   one tick of a coarse clock lasts, or one second. */
+#define DATE_TRIES 20000000L
+
+/**
+ * wait_for_a_new_date - Return once the clock that dates the files beside @w gives another date than @since.
+ *
+ * A row is faster than one tick of a coarse file-system clock, and a folder it makes then has the date of one it has
+ * just removed, which no run of a command after a checkpoint does.  The clock is read where it is used: a file of its
+ * own beside @w, so that no number is taken or given back in between.
+ */
+static void wait_for_a_new_date(const char *w, const struct timespec *since)
+{
+ char p[NAME_MAX_TEST + 8];
+ struct stat st;
+ struct timespec now;
+ long i;
+ int fd;
+
+ snprintf(p, sizeof p, "%s.clock", w);
+ fd = open(p, O_WRONLY | O_CREAT, 0600);
+ if (fd < 0) { say_fail("setup", "open %s: %s", p, strerror(errno)); return; }
+ for (i = 0; i < DATE_TRIES; i++) {
+  if (futimens(fd, NULL) != 0 || fstat(fd, &st) != 0) break;
+  now = WPE_STAT_MTIM(&st);
+  if (now.tv_sec != since->tv_sec || now.tv_nsec != since->tv_nsec) break;
+ }
+ if (i == DATE_TRIES) say_fail("setup", "the clock of %s gives no new date", p);
+ close(fd);
+}
+
 static void row_second_name(void)
 {
  char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
@@ -909,6 +940,7 @@ static void row_removed_folder_with_no_birth(void)
  WpeCkRecord *r = new_record(BOUND_BIG);
  const char *row = "a removed folder with no birth time";
  struct stat removed, made;
+ struct timespec date;
  row_folder(w, sizeof w);
  make_folder(w, "d");
  put_file(w, "d/x", "X\n");
@@ -916,6 +948,8 @@ static void row_removed_folder_with_no_birth(void)
  walk_side(r, WPE_CK_THEN, w);
  path_of(p, sizeof p, w, "d");
  if (stat(p, &removed) != 0) say_fail(row, "stat d: %s", strerror(errno));
+ date = WPE_STAT_MTIM(&removed);
+ wait_for_a_new_date(w, &date);   /* before the removal: its own file must not take the number d gives back */
  remove_file(w, "d/x");
  remove_entry_quiet(w, "d");
  make_folder(w, "e");
