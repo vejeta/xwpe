@@ -172,30 +172,13 @@ jobs:
           test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls"
           || { cat test-suite.log; exit 1; }
 
-      - name: pyte UI regression suite (keystrokes, menus, editing, rendering)
+      - name: pyte UI rows chosen by id
+        # Only with the `tests` input: the chosen ids run here, one at a time.
+        # Without it every pyte row runs in the shards of the `rows` job below.
         # Runs after a red of make check too, so that one run gives every answer.
-        if: always()
-        # The terminal files of this suite, without the assistant's files and
-        # the compile and debugger files: those run in the `assistant` job
-        # below, with their own time limit, so that neither half can stop the
-        # other at the job's six-hour limit.  The two halves are one workflow
-        # run.
+        if: always() && inputs.tests != ''
         timeout-minutes: 300
-        # The terminal UI is what users actually touch, and "simple" key/render
-        # regressions -- like Backspace not erasing on macOS terminals, which send
-        # DEL (0x7f) rather than BS -- slip straight past a C-only `make check`.
-        # Drive the real ncurses UI through a pseudo-terminal with pyte and assert
-        # on the screen and the file written to disk.  No row is dropped by name
-        # here: a row that needs a language server, a debugger adapter or a
-        # runtime the runners are too slow for declares the tool it needs, and
-        # XWPE_TEST_TOOLS_OFF below switches those tools off, so the row skips
-        # naming the tool.  The Linux CI exercises them.
         env:
-          # The tools this job does not exercise (tests/host_tools.py).  Each
-          # row that needs one skips as "<tool>: not exercised by this job".
-          XWPE_TEST_TOOLS_OFF: >-
-            clangd gopls rust-analyzer cargo rustc lldb-dap pyright-langserver
-            pylsp scala-cli scalac scala metals dlv a68g ga68 gdb
           # GitHub's macOS runners are markedly slower than the Linux ones (the
           # suite takes ~10x longer here), so the per-scenario wait budgets that
           # pass in-tree flake at the default scale. Stretch every wait by 3x,
@@ -224,49 +207,19 @@ jobs:
           # file is uploaded with the logs, so a row that fails reads what
           # the editor received.  One file per run and attempt.
           export XWPE_UI_TRACE="$RUNNER_TEMP/ui-trace-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
-          # The harness writes the bytes of every key into a pseudo-terminal;
-          # no macOS keyboard layer sits between it and the editor, so every
-          # function key is sent as on Linux.
-          # Ignore tests/x11 AND tests/wayland: both need a Linux display stack
-          # (Xvfb+matchbox / weston) absent on macOS, and they share test-module
-          # basenames with tests/ -- collecting them here is an import-file-mismatch
-          # error, not a real failure.
-          # Say what this job switched off, so the log of a run that stopped
-          # exercising a tool says so.
-          echo "XWPE_TEST_TOOLS_OFF=$XWPE_TEST_TOOLS_OFF"
-          # Asked for chosen test ids: run only those, one at a time, once,
-          # with every traceback, and print the facts of this system the
-          # rows depend on, so a macOS-only failure can be read in one run.
-          if [ -n "$SELECTED_TESTS" ]; then
-            # The ids hold [param] parts: split on blanks, never glob.
-            set -f
-            # Chosen ids run with every tool on: an id that needs gdb runs.
-            unset XWPE_TEST_TOOLS_OFF
-            getconf PATH_MAX / ; getconf NAME_MAX /
-            infocmp -1 xterm-256color | grep -E 'acsc|rmcup|rmkx|cnorm|sgr0' || true
-            cc --version | head -1
-            WPE_BIN="$PWD/wpe" /tmp/ptenv/bin/python -m pytest -v --tb=long -p no:cacheprovider $SELECTED_TESTS
-            exit $?
-          fi
-          # -v names each test as it ends, so a step that runs out of time
-          # still says which rows failed; one rerun keeps a flake from
-          # costing three runs of a row that really fails.
-          # The live rows (never part of a gate) are the only rows left out by name.
-          # The junit file keeps every row's outcome and first error line, so
-          # a failed run can be read from its artifact alone.
-          WPE_BIN="$PWD/wpe" /tmp/ptenv/bin/python -m pytest -v tests -n 3 --reruns 1 --reruns-delay 3 -rf \
-            --junitxml="$RUNNER_TEMP/pyte-console.xml" \
-            --ignore=tests/x11 --ignore=tests/wayland \
-            --ignore-glob='tests/test_ai_*.py' \
-            --ignore=tests/test_debugger_integration.py --ignore=tests/test_compile_and_messages.py \
-            --ignore=tests/test_compile.py --ignore=tests/test_run_kind.py \
-            --ignore=tests/test_program_name.py --ignore=tests/test_build_cwd.py \
-            --ignore=tests/test_path_debugger.py --ignore=tests/test_debugger_ends.py \
-            --ignore=tests/test_debugger_watchdog.py --ignore=tests/test_make_output.py \
-            --ignore=tests/test_user_screen.py \
-            --ignore=tests/test_go_dap.py --ignore=tests/test_rust_dap.py \
-            --ignore=tests/test_algol68_debug.py \
-            -k "not _live"
+          # The ids run one at a time, once, with every traceback and every
+          # tool on (an id that needs gdb runs), after the facts of this
+          # system the rows depend on, so a macOS-only failure can be read in
+          # one run.  The run is cut inside the step's limit, which makes
+          # pytest write the junit of the rows it finished.
+          getconf PATH_MAX / ; getconf NAME_MAX /
+          infocmp -1 xterm-256color | grep -E 'acsc|rmcup|rmkx|cnorm|sgr0' || true
+          cc --version | head -1
+          # The ids hold [param] parts: split on blanks, never glob.
+          set -f
+          WPE_BIN="$PWD/wpe" /tmp/ptenv/bin/python tests/harness/job_cut.py --after 280m --grace 120 -- \
+            /tmp/ptenv/bin/python -m pytest -v --tb=long -rf -p no:cacheprovider \
+            --junitxml="$RUNNER_TEMP/pyte-console.xml" $SELECTED_TESTS
 
       - name: Record what this system's process tools say about a known process
         # The readers of tests/procinfo.py are written from what a system's own
@@ -546,12 +499,10 @@ jobs:
             ${{ runner.temp }}/probes/*.txt
           if-no-files-found: ignore
 
-  assistant:
-    # The assistant's terminal files and the compile and debugger files, on
-    # their own runner and time limit, in the same workflow run as the job
-    # above (one run at a time).  They were left out of the macOS suite while
-    # the build had no assistant and rows were dropped by name; now the build
-    # has it, and these rows run.  Measure before adding more here: a job
+  rows:
+    # Every pyte row of the terminal editor, on runners and time limits of
+    # their own, in the same workflow run as the job above, which keeps the C
+    # units, the probes and the smoke.  Measure before adding more here: a job
     # stopped by the six-hour limit keeps no logs.
     #
     # The rows are hours of one job, so they are shared out: the jobs of one
@@ -562,23 +513,46 @@ jobs:
     # The Intel runner waits at scale 5 and needs more shards for the same
     # rows: with four, run 52181143230 cut every one at 100 minutes and 2008 of
     # 5546 rows never ran; with six and nine, run 52754478325 cut six of them.
-    # SHARDS_MAX below and the entries here go together.
-    name: macOS assistant and compile rows (${{ matrix.runner }}, shard ${{ matrix.shard }})
+    #
+    # Two sets of rows, each with its own plan, because they switch off
+    # different tools: "assistant" (the assistant, compile and debugger files)
+    # and "console" (every other terminal file).  SHARDS_MAX below and the
+    # entries here go together: console 12 shards on Apple Silicon, assistant
+    # 9 there and 13 on Intel.  That is 34 shard jobs and the 2 console jobs,
+    # 5 of them at once on GitHub.
+    #
+    # How long, from run 52754478325: a console row took 9 s of one of 3
+    # workers (53 % of 11378 rows in 300 minutes), so the console rows are
+    # about 9.5 hours of one job; the assistant rows are about 4 hours on Apple
+    # Silicon and 6 on Intel.  With the builds, the whole run is about 5 to 6
+    # hours, and a console shard holds about 50 minutes of rows.  The record
+    # holds no time of a console row yet, so the plan estimates each as the
+    # median assistant row, which is more: its console target is 70 minutes.
+    #
+    # The console rows run on Apple Silicon only.  On Intel they would be some
+    # 14 more hours of jobs and make the run about 8 to 9 hours.
+    name: macOS ${{ matrix.set }} rows (${{ matrix.runner }}, shard ${{ matrix.shard }})
+    # Chosen ids run in the console job; there is nothing to share out.
+    if: inputs.tests == ''
     strategy:
       fail-fast: false
       matrix:
         runner:
           - macos-26         # Apple Silicon (arm64)
           - macos-26-intel   # Intel (x86_64)
+        set: [console, assistant]
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         exclude:
-          - {runner: macos-26, shard: 9}
-          - {runner: macos-26, shard: 10}
-          - {runner: macos-26, shard: 11}
-          - {runner: macos-26, shard: 12}
+          - {runner: macos-26-intel, set: console}
+          - {runner: macos-26, set: console, shard: 12}
+          - {runner: macos-26, set: assistant, shard: 9}
+          - {runner: macos-26, set: assistant, shard: 10}
+          - {runner: macos-26, set: assistant, shard: 11}
+          - {runner: macos-26, set: assistant, shard: 12}
     runs-on: ${{ matrix.runner }}
     env:
-      SHARDS_MAX: ${{ matrix.runner == 'macos-26-intel' && '13' || '9' }}
+      ROW_SET: ${{ matrix.set }}
+      SHARDS_MAX: ${{ matrix.set == 'console' && '12' || matrix.runner == 'macos-26-intel' && '13' || '9' }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_REQUIRE_TAP_TRUST: "1"
@@ -597,6 +571,7 @@ jobs:
           ./we --version
 
       - name: Debugger tools (Delve, lldb-dap, Algol 68 Genie)
+        if: matrix.set == 'assistant'
         # The adapter rows of the debugger run here, so the tools they drive
         # are installed: Delve and a68g from Homebrew, lldb-dap from Xcode's
         # toolchain (linked into a folder of its own, so the rest of Xcode's
@@ -620,67 +595,106 @@ jobs:
             fi
           done
 
-      - name: pyte UI suite, assistant and compile rows (this job's shard)
-        # Its own limit, so a slow shard cannot take the other's logs with it.
-        # Without the `tests` input only this job's shard of the files runs;
-        # with it, the chosen ids run in the job above and this step has
-        # nothing to do.  The shard is cut by tests/harness/job_cut.py after
-        # the minutes the plan gives it, well inside the step's limit.
+      - name: pyte UI suite (this job's shard of its set)
+        # The terminal UI is what users actually touch, and "simple" key/render
+        # regressions -- like Backspace not erasing on macOS terminals, which send
+        # DEL (0x7f) rather than BS -- slip straight past a C-only `make check`.
+        # Drive the real ncurses UI through a pseudo-terminal with pyte and assert
+        # on the screen and the file written to disk.  No row is dropped by name
+        # here: a row that needs a language server, a debugger adapter or a
+        # runtime the runners are too slow for declares the tool it needs, and
+        # XWPE_TEST_TOOLS_OFF below switches those tools off, so the row skips
+        # naming the tool.  The Linux CI exercises them.
+        #
+        # Its own limit, so a slow shard cannot take the logs with it.  The
+        # shard is cut by tests/harness/job_cut.py after the minutes the plan
+        # gives it, well inside the step's limit: pytest then writes the junit,
+        # with the first error line of each red, of the rows it finished.
         timeout-minutes: 130
         env:
-          # The tools this job does not exercise, printed below.  The
-          # debugger's adapters (dlv, lldb-dap, rustc, a68g) are on: the
-          # step above installed them.
-          XWPE_TEST_TOOLS_OFF: >-
-            clangd gopls rust-analyzer cargo pyright-langserver
-            pylsp scala-cli scalac scala metals ga68 gdb
+          # GitHub's macOS runners are markedly slower than the Linux ones, so
+          # the waits are stretched, instead of weakening the assertions.
           # The Intel runner is the slower one: on run 51565659148 ten rows of the
           # assistant shards there (agent loop, review settle, lease wait, paste,
           # lldb-dap) ran past 180 s, the budget of scale 3, while the same rows
           # end in time elsewhere.  Scale 5 gives them 300 s; a row that waits
           # for something that never comes still ends at its own limit.
           XWPE_TEST_WAIT_SCALE: ${{ matrix.runner == 'macos-26-intel' && '5' || '3' }}
+          # A key's wait ends once the editor has painted and been quiet for
+          # this many ms, instead of always costing the full budget (as in
+          # linux.yml).
           XWPE_TEST_SETTLE_MS: "400"
           TERM: "xterm-256color"
-          SELECTED_TESTS: ${{ inputs.tests }}
         run: |
-          if [ -n "$SELECTED_TESTS" ]; then
-            echo "chosen ids run in the macOS console job"
-            exit 0
-          fi
           python3 -m venv /tmp/ptenv
           /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest pytest-rerunfailures pytest-xdist
           export PY=/tmp/ptenv/bin/python
+          # The set of this job: the tools it does not exercise
+          # (tests/host_tools.py; each row that needs one skips as "<tool>: not
+          # exercised by this job"), its files, the fewest rows a whole
+          # collection of them can hold (the last run's held LAST) and the
+          # minutes the plan aims a shard at.
+          case "$ROW_SET" in
+            console)
+              export XWPE_TEST_TOOLS_OFF="clangd gopls rust-analyzer cargo rustc lldb-dap pyright-langserver pylsp scala-cli scalac scala metals dlv a68g ga68 gdb"
+              # Rows that keep an evidence log write it here, so the tests/*.log
+              # upload below picks it up.
+              export XWPE_TEST_ARTIFACT_DIR="$GITHUB_WORKSPACE/tests"
+              FLOOR=10000 LAST=11378 TARGET=70
+              # tests/x11 and tests/wayland need a Linux display stack, and
+              # share test-module basenames with tests/.
+              set -- tests --ignore=tests/x11 --ignore=tests/wayland \
+                --ignore-glob='tests/test_ai_*.py' \
+                --ignore=tests/test_debugger_integration.py --ignore=tests/test_compile_and_messages.py \
+                --ignore=tests/test_compile.py --ignore=tests/test_run_kind.py \
+                --ignore=tests/test_program_name.py --ignore=tests/test_build_cwd.py \
+                --ignore=tests/test_path_debugger.py --ignore=tests/test_debugger_ends.py \
+                --ignore=tests/test_debugger_watchdog.py --ignore=tests/test_make_output.py \
+                --ignore=tests/test_user_screen.py \
+                --ignore=tests/test_go_dap.py --ignore=tests/test_rust_dap.py \
+                --ignore=tests/test_algol68_debug.py
+              ;;
+            assistant)
+              # The debugger's adapters (dlv, lldb-dap, rustc, a68g) are on:
+              # the step above installed them.
+              export XWPE_TEST_TOOLS_OFF="clangd gopls rust-analyzer cargo pyright-langserver pylsp scala-cli scalac scala metals ga68 gdb"
+              FLOOR=5000 LAST=5546 TARGET=60
+              set -- tests/test_ai_*.py \
+                tests/test_debugger_integration.py tests/test_compile_and_messages.py \
+                tests/test_compile.py tests/test_run_kind.py \
+                tests/test_program_name.py tests/test_build_cwd.py \
+                tests/test_path_debugger.py tests/test_debugger_ends.py \
+                tests/test_debugger_watchdog.py tests/test_make_output.py \
+                tests/test_user_screen.py \
+                tests/test_go_dap.py tests/test_rust_dap.py tests/test_algol68_debug.py
+              ;;
+            *)
+              echo "no set of rows named $ROW_SET"
+              exit 1
+              ;;
+          esac
           echo "XWPE_TEST_TOOLS_OFF=$XWPE_TEST_TOOLS_OFF"
-          # The rows of this job's files, collected once here and planned the
-          # way every other job of the matrix plans them: the same record and
+          # The rows of this job's set, collected once here and planned the
+          # way every other job of the set plans them: the same record and
           # the same ids give the same shards.  The live rows (never part of a
           # gate) are the only rows left out by name.
           mkdir -p plan
           WPE_BIN="$PWD/wpe" $PY tests/harness/job_cut.py --after 10m --grace 60 -- \
-            $PY -m pytest --collect-only -q -p no:cacheprovider \
-            tests/test_ai_*.py \
-            tests/test_debugger_integration.py tests/test_compile_and_messages.py \
-            tests/test_compile.py tests/test_run_kind.py \
-            tests/test_program_name.py tests/test_build_cwd.py \
-            tests/test_path_debugger.py tests/test_debugger_ends.py \
-            tests/test_debugger_watchdog.py tests/test_make_output.py \
-            tests/test_user_screen.py \
-            tests/test_go_dap.py tests/test_rust_dap.py tests/test_algol68_debug.py \
+            $PY -m pytest --collect-only -q -p no:cacheprovider "$@" \
             -k "not _live" > plan/collect.txt
           # The collection's own status ended the step above if it failed or was cut.  What it printed
-          # is the list of rows; a list that is empty or far shorter than the last run's (5546 rows) is
+          # is the list of rows; a list that is empty or far shorter than the last run's is
           # a collection that lost its files, and every shard would then run the wrong rows.
           grep '::' plan/collect.txt > plan/ids.txt
           ROWS=$(wc -l < plan/ids.txt)
-          if [ "$ROWS" -lt 5000 ]; then
-            echo "the collection holds $ROWS rows, the last run's held 5546: it lost files"
+          if [ "$ROWS" -lt "$FLOOR" ]; then
+            echo "the collection holds $ROWS rows, the last run's held $LAST: it lost files"
             tail -20 plan/collect.txt
             exit 1
           fi
           $PY tests/harness/suite_plan.py plan plan/plan.json \
             --record tests/harness/macos-timings.json --collected plan/ids.txt \
-            --jobs-max "$SHARDS_MAX" --target-min 60 --workers 3 --scale "$XWPE_TEST_WAIT_SCALE" \
+            --jobs-max "$SHARDS_MAX" --target-min "$TARGET" --workers 3 --scale "$XWPE_TEST_WAIT_SCALE" \
             > plan/summary.txt || { cat plan/summary.txt; exit 1; }
           cat plan/summary.txt
           # A plan over its target may be cut before its last rows: said on the run's page, before it is.
@@ -696,8 +710,9 @@ jobs:
 
       - name: macOS smoke
         # Its own verdict: run it even if a step above failed.  Once for each
-        # architecture: the first shard runs it, the others have nothing to add.
-        if: always() && matrix.shard == 0
+        # architecture: the first assistant shard runs it, the others have
+        # nothing to add.
+        if: always() && matrix.set == 'assistant' && matrix.shard == 0
         timeout-minutes: 25
         # Same layer as in the console job, run against this job's build; a
         # BLOCKED row or a skipped case does not fail the step.
@@ -713,7 +728,7 @@ jobs:
           tests/harness/run.sh macos-platform macos
 
       - name: Upload macOS smoke results
-        if: always() && matrix.shard == 0
+        if: always() && matrix.set == 'assistant' && matrix.shard == 0
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-smoke-assistant-${{ matrix.runner }}
@@ -730,7 +745,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: assistant-shard-${{ matrix.runner }}-${{ matrix.shard }}
+          name: ${{ matrix.set }}-shard-${{ matrix.runner }}-${{ matrix.shard }}
           path: |
             shard-out/
             plan/plan.json
@@ -740,7 +755,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: assistant-logs-${{ matrix.runner }}-${{ matrix.shard }}
+          name: ${{ matrix.set }}-logs-${{ matrix.runner }}-${{ matrix.shard }}
           path: |
             test-suite.log
             *.log
