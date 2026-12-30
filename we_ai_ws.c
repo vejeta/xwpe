@@ -2248,8 +2248,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
- ready = ws_git_hooks_ready(q, kind);
- if (ready != WS_GIT_YES) {
+ if ((ready = ws_git_hooks_ready(q, kind)) != WS_GIT_YES) {
   *status = ready == WS_GIT_REFUSED ? WPE_FACE_EXIT_REFUSED : WS_GIT_ROOM_REFUSED;
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");

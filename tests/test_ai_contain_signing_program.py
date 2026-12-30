@@ -501,6 +501,58 @@ def test_r_puts_back_with_a_git_that_runs_named_hooks(tmp_path):
     assert "git question" not in trace.read_text(), trace.read_text()[-1500:]      # each one was answered
 
 
+# a hook that stops any git with the folder's hooks off (the editor's own), and the user's commit when the row says so
+REAL_NAMED_HOOK = """#!/bin/sh
+env | grep -q '=core.hooksPath' && { echo ran >> '%s'; echo "%s" >&2; exit 1; }
+[ -z "$(git config rows.hook)" ] || { echo "%s" >&2; exit 1; }
+"""
+EVENTS = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "reference-transaction",
+          "post-index-change", "post-checkout")
+
+
+def _real_named_hooks(row):
+    """The repository's settings, a file they include and the user's own settings name a hook of each event."""
+    mark = row.ws / ".git" / "objects" / "mark"
+    hook = row.ws / "named-hook"            # the sandbox shows the project
+    Signing._program(hook, REAL_NAMED_HOOK % (mark, NAMED_HOOK_RAN, HOOK_SAID_NO))
+    included = row.ws / ".git" / "included"
+    _git(row.ws, "config", "include.path", str(included))
+    for i, place in enumerate((row.ws / ".git" / "config", included, row.home / ".gitconfig")):
+        with open(place, "a") as fh:
+            fh.write('[hook "x%d"]\n\tcommand = %s\n' % (i, hook) + "".join("\tevent = %s\n" % e for e in EVENTS))
+    return mark, {"HOME": str(row.home),
+                  "XWPE_AI_CONTAIN_READ": os.path.dirname(os.path.dirname(host_git.real_path()))}
+
+
+@pytest.mark.parametrize("key,says", [("c", ""), ("c", "no"), ("r", "")])
+def test_a_real_git_that_runs_named_hooks_runs_them_at_the_users_commit_alone(tmp_path, key, says):
+    version = host_git.run(["--version"], capture_output=True, text=True).stdout.split()[2]
+    if tuple(int(n) for n in version.split(".")[:2]) < (2, 54):
+        pytest.skip("git %s runs no hook a settings file names" % version)
+    row = Signing(tmp_path, "ssh", sign=False)
+    if says:
+        _git(row.ws, "config", "rows.hook", says)
+    mark, more = _real_named_hooks(row)
+    seed = (row.ws / "t.c").read_bytes()
+    env, trace = _env(tmp_path, "[git] git switch -q -c by-git && " + RUN_EDIT, more)
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        start = (row.ws / "t.c").read_bytes()
+        _open_review(s, trace)
+        assert (row.ws / ".git" / "HEAD").read_text() == "ref: refs/heads/by-git\n", "the [git] command was stopped"
+        if key == "r":
+            s.key("r", delay=1.0)
+            assert wait_until(s, lambda: (row.ws / "t.c").read_bytes() in (start, seed), 60, what="the file back")
+        elif says:
+            _press_c(s)
+            assert wait_screen(s, HOOK_SAID_NO, 60), "\n".join(s.display(drain=0))
+        else:
+            _press_c(s)
+            _end_of_commit(s, trace)
+            assert "changeset not committed" not in trace.read_text(), trace.read_text()[-1500:]
+    said = trace.read_text()
+    assert not mark.exists() and NAMED_HOOK_RAN not in said and "git question" not in said, said[-1500:]
+
+
 @needs("ssh-agent", "ssh-add", "ssh-keygen")
 @pytest.mark.parametrize("version,asked", [VERSIONS[0], VERSIONS[3]])
 def test_a_hook_that_comes_into_the_settings_at_the_staging_does_not_run_in_the_signing_start(agent_row, version, asked):
