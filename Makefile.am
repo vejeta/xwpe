@@ -3854,6 +3854,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_contain_git.py \
   tests/test_ai_contain_home.py \
   tests/test_ai_home_workspace.py \
+  tests/test_ai_home_engine.py \
   tests/test_ai_contain_host_services.py \
   tests/test_ai_contain_marks.py \
   tests/test_ai_contain_controls.py \

@@ -2772,9 +2772,16 @@ write it.
 
 @strong{Engines and your home folder.}  An engine (the @command{claude}
 backend, a hosted engine) never runs a program from a @env{PATH} folder inside
-the workspace.  When the workspace is your home folder, @file{~/.local/bin} is
-inside it and is dropped; the pane then names the folder.  Name it in
-@code{AIContainPathAllow} (colon separated folders, your own file only;
+the workspace: a project could have put it there.  Your home folder is the
+exception.  Start the editor there and an engine in @file{~/.local/bin},
+@file{~/bin} or another dot folder of your @env{PATH} (@file{~/.nvm/@dots{}})
+starts as it does from your shell, because no sandboxed command can write those
+places.  It does not start, and the pane says why, when a command could have put
+or changed it: in a folder with an ordinary name (@file{~/project/bin}), through
+a link that leads to one, in a git repository below a dot folder
+(@file{~/.local/src/x}), when the file has a second name (a hard link), in a
+folder of @code{AIHostWrite}, with @code{AIContain} off, and where bubblewrap
+is missing or cannot work (macOS, the BSDs).  Then name the folder in @code{AIContainPathAllow} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_PATH_ALLOW} for one session; a folder may be any length
 the system takes and may hold spaces, and one longer than that is ignored) or
 start the editor in a project folder instead.  Starting the editor in @file{/} makes every
@@ -3275,7 +3282,10 @@ The same when a folder mounted in the project, a network folder for instance, is
 not answering: git would wait for it, so it is not started, and the pane names
 the folder.  When the folder falls silent during the run, the review says that
 it could not be read and lists no change; @kbd{Alt-A O} reads it again once the
-folder is back.
+folder is back, also after you left the editor.  A folder of the same repository
+that lies beside the one you opened keeps git from the checkpoint and from
+@kbd{c}, and the pane names it; a review with a checkpoint from before is read
+as ever, and @kbd{r} works.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file
