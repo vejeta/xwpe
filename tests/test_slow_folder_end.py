@@ -274,3 +274,146 @@ def test_the_end_does_not_write_its_copies_into_a_slow_folder(tmp_path, monkeypa
         assert _ended_with(w, SLOW_END_S) is not None, _screen(w)
     assert _read(tmp_path / "local.txt.ESV").startswith("TWO")
     assert _rescued(tmp_path).get("a.txt.ESV", "").startswith("ONE" + TEXT_OF_THE_FILE), _rescued(tmp_path)
+
+
+# A folder that answers at once and dies inside the Save: tests/deadfs.py keeps the first request of the named
+# FUSE operations and every one after it.
+FUSE_WRITE, FUSE_FSYNC, FUSE_UNLINK = (16,), (20,), (10,)
+FUSE_WRITE_OF_THE_FILE = ("16/2",)          # a.txt itself; the first write of a Save is its .bak
+
+
+def _dies_at(flag, ops):
+    ready = str(flag) + ".new"
+    with open(ready, "w") as fh:
+        fh.write("at " + " ".join(str(op) for op in ops))
+    os.rename(ready, str(flag))
+
+
+def _asleep_in_the_folder(w, flag):
+    assert wait_until(w, lambda: flag.read_text() == "hold", END_DEADLINE_S, what="the call the folder dies in"), \
+        _screen(w)
+
+
+def _assert_both_texts_in_the_state_folder(tmp_path, far_mark):
+    kept = _rescued(tmp_path)
+    assert kept.get("local.txt.ESV", "").startswith("TWO"), "the local window's text is lost: %s" % kept
+    assert any(text.startswith(far_mark) for name, text in kept.items() if name != "local.txt.ESV"), \
+        "the saved window's text is lost: %s" % kept
+
+
+def _killed_in_the_folder(w, server):
+    """The editor is killed while it sleeps and the mount goes: nothing of the editor runs any more."""
+    os.kill(w.proc.pid, signal.SIGKILL)
+    os.kill(server, signal.SIGKILL)
+    assert _ended_with(w) is not None, _screen(w)
+
+
+def _assert_the_next_start_offers_the_copies(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    with WpeSession(str(tmp_path), "int u;\n", filename="u.c", wait=1.5, cols=160) as w:
+        assert wait_until(w, lambda: NEXT_START_SAYS in _screen(w) or CUT_SAYS in _screen(w), END_DEADLINE_S,
+                          what="the word of the next start"), _screen(w)
+        if NEXT_START_SAYS not in _screen(w):
+            w.key("\r", delay=0.5)
+        assert wait_screen(w, NEXT_START_SAYS, END_DEADLINE_S), _screen(w)
+
+
+# @scenario SC-editor-end-194
+@dead_mount
+@pytest.mark.parametrize("name", ["mnt/a.txt", "link.txt"], ids=["in-the-folder", "local-link-into-it"])
+@pytest.mark.parametrize("ops", [FUSE_WRITE, FUSE_WRITE_OF_THE_FILE, FUSE_FSYNC],
+                         ids=["backup-write", "file-write", "fsync"])
+def test_a_quick_folder_that_dies_inside_a_save_costs_no_text(tmp_path, monkeypatch, ops, name):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    os.symlink("mnt/a.txt", str(tmp_path / "link.txt"))
+    setuid = {"DEADFS_SETUID": "1"} if ops == FUSE_FSYNC else {}   # a Save of such a file waits for the disk
+    with _session(tmp_path, "local.txt", (name,), env=setuid, expect_crash=signal.SIGKILL) as w:
+        _type_into(w, "ONE", "TWO")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        server = _server(w)
+        _dies_at(flag, ops)
+        w.key(F2, delay=0)
+        _asleep_in_the_folder(w, flag)
+        _assert_both_texts_in_the_state_folder(tmp_path, "ONE")
+        _killed_in_the_folder(w, server)
+    _assert_both_texts_in_the_state_folder(tmp_path, "ONE")
+    _assert_the_next_start_offers_the_copies(tmp_path, monkeypatch)
+
+
+# @scenario SC-editor-end-195
+@dead_mount
+def test_the_terminal_closes_on_a_save_asleep_in_a_folder_that_was_quick(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        server = _server(w)
+        _dies_at(flag, FUSE_WRITE)
+        w.key(F2, delay=0)
+        _asleep_in_the_folder(w, flag)
+        os.kill(w.proc.pid, signal.SIGHUP)
+        w._read_for(1, 0)
+        assert w.proc.poll() is None, "the Save did not sleep in the folder"
+        _assert_both_texts_in_the_state_folder(tmp_path, "ONE")
+        os.kill(server, signal.SIGUSR2)
+        assert _ended_with(w) is not None, _screen(w)
+
+
+# @scenario SC-editor-end-196
+@dead_mount
+@pytest.mark.parametrize("ops", [FUSE_WRITE, FUSE_UNLINK], ids=["write", "old-copy-taken-away"])
+def test_a_quick_folder_that_dies_inside_an_autosave_costs_no_text(tmp_path, monkeypatch, ops):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    _autosave_at_two_changes(tmp_path)
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",), expect_crash=signal.SIGKILL) as w:
+        w.key(ALT_WINDOW % 2, delay=0.5)
+        w.key("TWO", delay=0.4)
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        server = _server(w)
+        if ops == FUSE_UNLINK:
+            w.key("ON", delay=1)             # the first .ASV is a new file: the next one takes it away first
+        _dies_at(flag, ops)
+        w.key("ONE", delay=0)
+        _asleep_in_the_folder(w, flag)
+        _assert_both_texts_in_the_state_folder(tmp_path, "O")
+        _killed_in_the_folder(w, server)
+    _assert_the_next_start_offers_the_copies(tmp_path, monkeypatch)
+
+
+def _rescue_folder(tmp_path):
+    """The folder of the copies in the state folder.  It is there once a copy was made, empty once it went."""
+    return os.path.join(str(tmp_path), *STATE_OF_THE_EDITOR, "rescue")
+
+
+# @scenario SC-editor-end-197
+@dead_mount
+def test_a_save_into_a_quick_folder_that_ends_well_leaves_no_copy(tmp_path, monkeypatch):
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    (tmp_path / "local.txt").write_text("local text\n")
+    with _session(tmp_path, "local.txt", ("mnt/a.txt",)) as w:
+        _type_into(w, "ONE", "TWO")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F2, delay=1.5)
+        w.key("Z", delay=1)
+        far = os.path.join(seen_by(w.proc.pid, str(tmp_path / "mnt")), "a.txt")
+        assert _read(far).startswith("ONE")
+        assert os.path.isdir(_rescue_folder(tmp_path)), "no copy was made ahead of the Save"
+        assert not _left_in_the_state_folder(tmp_path), _left_in_the_state_folder(tmp_path)
+        assert not _kept_anywhere(tmp_path, "local.txt")
+    assert not flag.exists()
+
+
+# @scenario SC-editor-end-198
+def test_a_save_into_a_local_folder_makes_no_copy(tmp_path):
+    (tmp_path / "other.txt").write_text("other\n")
+    (tmp_path / "sub").mkdir()
+    os.symlink("../other.txt", str(tmp_path / "sub" / "link.txt"))
+    with WpeSession(str(tmp_path), "local text\n", filename="local.txt", args=("sub/link.txt",), cols=100) as w:
+        _type_into(w, "ONE", "TWO")
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F2, delay=1.5)
+        assert _read(tmp_path / "other.txt").startswith("ONE"), _screen(w)
+        assert not os.path.exists(_rescue_folder(tmp_path)), "a copy was made for a local folder"

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A network folder that answered at once and died in the middle of a Save or an
+  autosave left the editor waiting, and no copy of your unsaved text existed.
+  Before any write to a network or FUSE folder, all unsaved text is now copied
+  to ~/.local/state/xwpe/rescue, as it already was for a slow folder; the
+  copies go when the write is over, and after an ending in the middle the next
+  start says where they are.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and

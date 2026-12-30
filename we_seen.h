@@ -142,6 +142,11 @@ int  wpe_seen_table_tells_local(FILE *table, const char *point);
    mounted anew at the same place has another as long as anybody sleeps in the old one.
    0 where the system does not tell. */
 long wpe_seen_mount_number(const char *path);
+/* 1 when what the whole name @path leads to lies on a mount of this machine's own kinds (wpe_seen_mount_is_local):
+   the longest mount point of the table that holds the real path.  A link is followed while it lies on such a mount;
+   nothing on another mount is asked anything.  0 for another mount and for a table that cannot be read.  Where
+   the system has no table (macOS, the BSDs) always 1: there nothing is known of a folder but how fast it answers. */
+int  wpe_seen_path_is_local(const char *path);
 void wpe_seen_name_look(const char *path, WpeSeenName *n);
 void wpe_seen_from_stat(WpeSeen *s, const struct stat *st);
 void wpe_seen_forget(WpeSeen *s);
