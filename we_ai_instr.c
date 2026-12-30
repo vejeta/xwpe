@@ -1,4 +1,5 @@
 /* we_ai_instr.c -- see we_ai_instr.h. */
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,8 +32,9 @@ static unsigned long long instr_fnv(unsigned long long h, const char *text, size
  return h;
 }
 
-/** instr_file_word - What a file holds, as a word of hex digits, or "-" when it is not a readable file there. */
-static void instr_file_word(const char *folder, const char *name, char *word, size_t n)
+/** instr_file_word - What a file holds, as a word of hex digits, or "-" when it is not a readable file there.
+    Return: 0, or -1 when the read was given up: nothing is known of the file then. */
+static int instr_file_word(const char *folder, const char *name, char *word, size_t n)
 {
  char path[WPE_PATH_SIZE];
  WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT("instructions", WPE_AI_INSTR_READ_MAX);
@@ -42,12 +44,13 @@ static void instr_file_word(const char *folder, const char *name, char *word, si
 
  (void)wpe_fmt_shown(word, n, "%s", INSTR_ABSENT);
  if (wpe_path_join(path, sizeof path, folder, name) != 0)
-  return;
+  return 0;
  text = wpe_read_text(path, &ask, &len, &o);
  if (!text)
-  return;
+  return (o.why == WPE_READ_REFUSED_BY_SYSTEM && o.err == ECANCELED) ? -1 : 0;
  (void)wpe_fmt_shown(word, n, "%016llx", instr_fnv(INSTR_FNV_BASIS, text, len));
  free(text);
+ return 0;
 }
 
 /** instr_record_path - The record of @folder in @state_dir: "instr-<hash of the folder's name>". */
@@ -124,7 +127,10 @@ int wpe_ai_instr_changed(const char *state_dir, const char *folder, const char *
  wpe_fmt_begin_shown(&changed, changed_names, sizeof changed_names);
  wpe_fmt_begin_shown(&gone, gone_names, sizeof gone_names);
  for (i = 0; i < n; i++) {
-  instr_file_word(folder, names[i], word, sizeof word);
+  if (instr_file_word(folder, names[i], word, sizeof word) != 0) {
+   free(before);                      /* a file that was not read is not gone: judge nothing, keep the record */
+   return -1;
+  }
   instr_record_add(&record, names[i], word);
   if (!known)
    continue;

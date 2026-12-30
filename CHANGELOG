@@ -4743,6 +4743,10 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* In a project on a slow folder, a task, a question or a hosted session no
+  longer starts with a long silence: "reading the project" shows with its
+  seconds, Esc stops it, nothing is sent, and what you typed is not lost.
+
 * With the sandbox off, a program that an assistant's command moved into a
   session of its own no longer runs on unnoticed after the command's time
   limit, Esc or Quit (Linux): it is ended like the rest of the command, and one

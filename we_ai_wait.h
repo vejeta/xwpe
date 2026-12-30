@@ -58,6 +58,7 @@ typedef struct WpeAiWaitLevel {
  int                        depth;      /* the waits on the stack when it was entered (the owner's) */
  long                       start_ms;   /* when it was entered (the owner's) */
  struct WpeAiWaitLevel     *under;      /* the level below it (the owner's) */
+ int (*read_hook_under)(void);          /* a reading level: the read owner's hook it took the place of (the owner's) */
 } WpeAiWaitScope;
 
 /** One command the editor waits for.  Prepare it with wpe_ai_wait_run_init, start the command with
@@ -138,6 +139,16 @@ const char *wpe_ai_wait_start_family(int waited);
  * Return: 1 when the family is over and the work has to give up, else 0.
  */
 int wpe_ai_wait_scope_work(void);
+/**
+ * wpe_ai_wait_reading_enter - Open a level for work that is many reads of files, made by the editor itself.
+ * @s: the level; @words: what the box says; @flags: WPE_AI_WAIT_*.
+ *
+ * What the user gets: on a folder that is slow to answer, the box with its seconds after the quiet time, and Esc
+ * read between two calls on the disk.  Once stopped, every further read is refused until the level is left.
+ */
+void wpe_ai_wait_reading_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags);
+/** wpe_ai_wait_reading_leave - Put the read owner's hook back and close the level.  Return: how it ended, WPE_AI_WAIT_*. */
+int wpe_ai_wait_reading_leave(WpeAiWaitScope *s);
 
 /** wpe_ai_wait_depth - The waits on the stack now. */
 int wpe_ai_wait_depth(void);

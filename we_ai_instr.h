@@ -25,8 +25,8 @@
  *
  * The record is replaced by what the files hold now, so a change is told once.  A file that appeared or went
  * away counts as changed.  Nothing is told for a folder with no record yet.
- * Return: 1 when at least one differs (with @out), else 0; -1 when no record could be read or written (the
- * check is then silent, never a stop).
+ * Return: 1 when at least one differs (with @out), else 0; -1 when no record could be read or written, or a
+ * read was given up (wpe_read_between_looks_set): the record then stays, and the check is silent, never a stop.
  */
 int wpe_ai_instr_changed(const char *state_dir, const char *folder, const char *const *names, size_t n,
                          char *out, size_t outn);

@@ -219,6 +219,111 @@ def test_the_copy_before_a_command_in_a_slow_folder_is_seen_and_stopped(tmp_path
         _hang_up(w, END_DEADLINE_S)
 
 
+READING = "reading the project ("
+NOTHING_SENT = "stopped while the project was read; nothing was sent"
+
+
+def _task(w, words):
+    """The task box with @words typed; Enter is the caller's."""
+    w.key(ALT.AI)
+    w.key("g", delay=0.5)
+    w.key(words)
+
+
+def _question(w, words):
+    """The assistant's input row with @words typed; Enter is the caller's."""
+    w.key(ALT.AI)
+    w.key("a", delay=0.6)
+    w.key(words)
+
+
+def _stop_the_reading(w, tmp_path, flag, start):
+    """@start types the words, the folder turns slow, Enter, Esc in the box of the reading; then it is quick again."""
+    start()
+    flag.write_text(SLOW_ANSWERS_S)
+    w.key("\r", delay=0.3)
+    assert wait_screen(w, READING, SEEN_WITHIN_S), _screen(w) + _trace(tmp_path)[-3000:]
+    w.key(ESC, delay=0.2)
+    assert wait_until(w, lambda: "project reading stopped" in _trace(tmp_path), SEEN_WITHIN_S,
+                      what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
+    flag.unlink()
+    assert wait_pane_words(w, NOTHING_SENT, END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+
+
+def _erase(w, words):
+    for _ in words:
+        w.key("\x7f", delay=0.05)
+
+
+@dead_mount
+@pytest.mark.parametrize("start", [_task, _question], ids=["task", "question"])
+def test_the_looks_before_a_start_in_a_slow_folder_are_seen_and_stopped(tmp_path, monkeypatch, start):
+    """The project is read before a task or a question goes out: a slow folder showed nothing for long and Esc was
+    not read.  Now the box comes, Esc stops it, nothing is sent and his words are there to send again."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _assistant_in_the_project(tmp_path, "true", "none")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _stop_the_reading(w, tmp_path, flag, lambda: start(w, "keptwords"))
+        assert "agent done" not in _trace(tmp_path) and "chat stream" not in _trace(tmp_path), _trace(tmp_path)
+        if start is _task:
+            w.key(ALT.AI)
+            w.key("g", delay=0.5)
+        assert wait_screen(w, "keptwords", END_DEADLINE_S), _screen(w)
+        w.key(ESC, delay=1.0)
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+@pytest.mark.parametrize("start", [_task, _question], ids=["task", "question"])
+def test_a_start_stopped_while_the_project_was_read_is_not_in_the_talk(tmp_path, monkeypatch, start):
+    """The next request carries the talk so far: the words that were never sent are not in it."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _assistant_in_the_project(tmp_path, "true", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _stop_the_reading(w, tmp_path, flag, lambda: start(w, "firstwords"))
+        if start is _task:
+            w.key(ALT.AI)
+            w.key("g", delay=0.5)
+        _erase(w, "firstwords")              # the kept words make room for the next ones
+        mark = len(_trace(tmp_path))
+        w.key("secondwords")
+        w.key("\r", delay=0.3)
+        gone_out = "agent done" if start is _task else "chat stream"
+        assert wait_until(w, lambda: gone_out in _trace(tmp_path)[mark:], END_DEADLINE_S,
+                          what="the next request"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert "firstwords" not in _trace(tmp_path)[mark:], _trace(tmp_path)[mark:]
+        _hang_up(w, END_DEADLINE_S)
+
+
+CHANGED = "pane: [agent] project instructions changed"
+
+
+@dead_mount
+def test_a_stopped_look_does_not_say_the_instructions_are_gone(tmp_path, monkeypatch):
+    """A file that was not read is not a file that went: no line about it, then or at the next task."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _assistant_in_the_project(tmp_path, "true", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
+    with _session(tmp_path, "AGENTS.md", env=env) as w:
+        def ends(count):
+            assert wait_until(w, lambda: _trace(tmp_path).count("agent done") >= count, END_DEADLINE_S,
+                              what="the task's end"), _screen(w) + _trace(tmp_path)[-3000:]
+
+        w.key("be brief")
+        w.key(F2, delay=1.0)
+        _task(w, "one")
+        w.key("\r", delay=0.3)
+        ends(1)
+        assert "project memory AGENTS.md" in _trace(tmp_path), _trace(tmp_path)
+        _stop_the_reading(w, tmp_path, flag, lambda: _task(w, "two"))
+        _task(w, "")                         # the kept words are in the box
+        w.key("\r", delay=0.3)
+        ends(2)
+        assert CHANGED not in _trace(tmp_path), _trace(tmp_path)
+        _hang_up(w, END_DEADLINE_S)
+
+
 WORKS = {"make": F9, "run": "\x1b[20;5~", "debugger": "\x07r"}
 WORKED = {"make": "Success", "run": "Return-Code: 0", "debugger": "Starting program"}
 C_TEXT = "int main(void) { return 0; }"

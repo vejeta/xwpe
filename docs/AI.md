@@ -1414,6 +1414,13 @@ the model applies to the next tool, so a run started under *ask* and raised to
 files is not taken; the pane says what failed, then `[AI] no checkpoint: r in the
 review will not bring anything back this time`, and the run goes on: Esc stops it.
 
+Reading your project before a start is a wait you can stop. Before a task, a
+chat question, a multi-file edit or a hosted session, the editor reads your
+instructions file and the files you name. In a folder that is slow to answer a
+box says `reading the project` with the seconds, and Esc stops it: the pane says
+`[agent] stopped while the project was read; nothing was sent`. A task stands in
+the next task box again, a question in the input row.
+
 Taking the checkpoint is a wait you can stop. When git is slow, or your folder
 is slow to answer while the files are copied (a network folder), a box says
 `taking the checkpoint` with the seconds after one second, and Esc stops it. In
@@ -1544,6 +1551,7 @@ A second Alt-X leaves at once. Closing the window a task was started from asks b
 
 | Box | What Esc (or the limit) does |
 |---|---|
+| `reading the project` | nothing is sent; what you typed is kept |
 | `taking the checkpoint` | the run, the hosted session or the write does not go on; the pane says what was not done |
 | `reading the changes` | the review is not over: it says that you stopped the reading (or that git did not answer), and `Alt-A O` reads it again; `r` keeps its texts |
 | `reverting` | the files after the one being reverted stay as the run wrote them; one line says how many (`[AI] stopped: N files not reverted`) |

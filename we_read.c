@@ -74,9 +74,12 @@ static void read_note_system(WpeReadOutcome *o, int err)
 static int (*read_between_looks)(void);
 
 /** wpe_read_between_looks_set - See we_read.h. */
-void wpe_read_between_looks_set(int (*stop)(void))
+int (*wpe_read_between_looks_set(int (*stop)(void)))(void)
 {
+ int (*before)(void) = read_between_looks;
+
  read_between_looks = stop;
+ return before;
 }
 
 /**

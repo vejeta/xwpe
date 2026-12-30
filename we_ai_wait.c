@@ -13,6 +13,7 @@
 #include "we_paint.h"
 #include "we_testseam.h"
 #include "we_fmt.h"
+#include "we_read.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -751,7 +752,30 @@ int wpe_ai_wait_scope_work(void)
 }
 
 /**
- * ai_wait_turn - One turn of the wait.
+ * ai_wait_between_reads - Between two calls on the disk: show the box, take his Esc.
+ * Return: 1 when the work is over (stopped, late or ending).  Inside a wait for a command that wait does both.
+ */
+static int ai_wait_between_reads(void)
+{
+ return wpe_ai_wait_depth() ? 0 : wpe_ai_wait_scope_work();
+}
+
+/** wpe_ai_wait_reading_enter - See we_ai_wait.h. */
+void wpe_ai_wait_reading_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags)
+{
+ wpe_ai_wait_scope_enter(s, words, flags);
+ s->read_hook_under = wpe_read_between_looks_set(ai_wait_between_reads);
+}
+
+/** wpe_ai_wait_reading_leave - See we_ai_wait.h. */
+int wpe_ai_wait_reading_leave(WpeAiWaitScope *s)
+{
+ wpe_read_between_looks_set(s->read_hook_under);
+ return wpe_ai_wait_scope_leave(s);
+}
+
+/**
+ * ai_wait_turn -One turn of the wait.
  * @r: the run.
  * Return: WPE_AI_WAIT_WHOLE to go on waiting, or the outcome that ends it (WPE_AI_WAIT_STOPPED).
  *

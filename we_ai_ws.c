@@ -3741,15 +3741,6 @@ static int ws_checkpoint_stopped(int how, long began)
 }
 
 /**
- * ws_checkpoint_between - Between two reads of the checkpoint: show the box, take his Esc.
- * Return: 1 when the work is over (stopped, late or ending).  Inside a wait for git that wait does both.
- */
-static int ws_checkpoint_between(void)
-{
- return wpe_ai_wait_depth() ? 0 : wpe_ai_wait_scope_work();
-}
-
-/**
  * wpe_ai_checkpoint_create - Take the checkpoint a run is covered by, in a wait the user can stop.
  * @f: any window of the editor; @with_project: the project's files are in the run's reach too.
  * Return: WPE_AI_CK_TAKEN, WPE_AI_CK_NOT_TAKEN (every refusal there ever was, said in the pane),
@@ -3773,13 +3764,11 @@ int wpe_ai_checkpoint_create(FENSTER *f, int with_project)
  wpe_ai_checkpoint_end();                      /* the run before is over: its folder goes unless changes wait in it */
  ck_clear();
  ck_serial++;
- wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, WPE_AI_WAIT_LEAVE_AFTER);
- wpe_read_between_looks_set(ws_checkpoint_between);
+ wpe_ai_wait_reading_enter(&wait, &ws_words_checkpoint, WPE_AI_WAIT_LEAVE_AFTER);
  nscope = wpe_ai_scope_files(f, with_project, 1, &scope);
  built = wpe_ai_wait_scope_over() ? -1 : ws_checkpoint_build(f, scope, nscope);
- wpe_read_between_looks_set(NULL);
  wpe_ai_free_list(scope, nscope);
- how = wpe_ai_wait_scope_leave(&wait);
+ how = wpe_ai_wait_reading_leave(&wait);
  if (how == WPE_AI_WAIT_WHOLE && built != 0) ws_ck_abandon();   /* nothing was taken, so nothing waits in its folder */
  if (how == WPE_AI_WAIT_WHOLE) return built == 0 ? WPE_AI_CK_TAKEN : WPE_AI_CK_NOT_TAKEN;
  ws_ck_abandon();

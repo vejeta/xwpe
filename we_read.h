@@ -171,8 +171,8 @@ typedef struct {
 
 /** wpe_read_between_looks_set - While @stop is set, it is called between the calls of the reads; once it
     answers 1 every further read is refused (ECANCELED).  NULL takes it away.  For a long work of many reads
-    that the user can stop. */
-void wpe_read_between_looks_set(int (*stop)(void));
+    that the user can stop.  Return: the one that was set before, for the caller to put back. */
+int (*wpe_read_between_looks_set(int (*stop)(void)))(void);
 
 /** How many descriptor numbers wpe_read_note_start looks at: 0 to this minus 1.
     A descriptor name above it is refused. */
