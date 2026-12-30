@@ -12574,7 +12574,7 @@ static char *ws_outside_now(const char *prefix)
  char spec[WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], args[WS_QUOTED_PATH_SIZE + sizeof WS_OUTSIDE_STATUS];
 
  if (!*prefix || !wpe_contain_in_outer_repo(NULL) ||
-     wpe_fmt_whole(spec, sizeof spec, ":(top,exclude,literal)%s", prefix) != WPE_FMT_OK ||
+     WPE_FMT_WHOLE(spec, ":(top,exclude,literal)%s", prefix) != WPE_FMT_OK ||
      ws_quote_whole(q, sizeof q, spec) != 0 ||
      ws_git_fmt(args, sizeof args, WS_OUTSIDE_STATUS "%s", q) != WPE_FMT_OK)
   return NULL;
@@ -12636,8 +12636,8 @@ static void ws_outside_judge(const char *prefix)
   WPE_FMT_SHOWN(more, " and %d more", count - WS_OUTSIDE_NAMES_SAID);
  if (count)
   WPE_FMT_SHOWN(ws_outside_note, "[AI] HEAD moved, but files outside the opened folder were not changed and now "
-                "differ from it: %s%s. In a terminal at the repository's top, look with git status before "
-                "anything else; git restore FILE takes HEAD's version.", names, more);
+                "differ from it: %s%s. Before you commit, look at them in a terminal at the repository's top: "
+                "they hold the text of before.", names, more);
  free(after);
 }
 

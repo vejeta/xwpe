@@ -10066,7 +10066,7 @@ static int contain_top_may_show(const char *top, const char *gitdir)
 {
  char own[WPE_PATH_SIZE], home[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
 
- if (wpe_path_join(own, sizeof own, top, ".git") != 0 || strcmp(own, gitdir) != 0 || !contain_is_folder(own))
+ if (wpe_git_entry_path(top, own, sizeof own) != 0 || strcmp(own, gitdir) != 0 || !contain_is_folder(own))
   return 0;
  if (wpe_user_home(home, sizeof home) == 0 && realpath(home, real) && contain_inside(real, top))
   return 0;
@@ -13704,7 +13704,7 @@ static void contain_dns_own_drop(void)
  " fi\n" \
  " for xwpe_a in $xwpe_s; do\n" \
  "  git \"$@\" diff --no-ext-diff --quiet HEAD \"$xwpe_a\" -- ':(top)' \":(top,exclude,literal)$xwpe_sub\" " \
- "</dev/null >/dev/null 2>&1 || return 0\n" \
+ "</dev/null >/dev/null 2>/dev/null || return 0\n" \
  " done\n" \
  " return 1\n" \
  "}\n"
