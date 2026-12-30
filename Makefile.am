@@ -903,7 +903,7 @@ test_seen_list_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 
 # A walk on such a system, with a dead mount in the table and one it misses.
 check_PROGRAMS += test_walk_list
-test_walk_list_SOURCES = tests/test_walk_list.c tests/interpose.h tests/linebuf.h tests/mount_shim.h we_walk.c we_far.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_walk_list_SOURCES = tests/test_walk_list.c tests/test_watchdog.h tests/interpose.h tests/linebuf.h tests/mount_shim.h we_walk.c we_far.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
 test_walk_list_CFLAGS = $(TEST_CFLAGS) -I$(srcdir)/tests -DWPE_PLATFORM_MOUNT_SHIM='"mount_shim.h"'
 test_walk_list_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_walk_list_LDADD = $(UTIL_LIBS)

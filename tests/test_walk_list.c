@@ -17,8 +17,10 @@
 #include <unistd.h>
 
 #include "interpose.h"
+#include "test_watchdog.h"
 #include "../we_walk.h"
 
+#define HANG_SECONDS 90
 #define PATH_ROOM    1024
 #define FOLDERS      6          /* each holds in/f.txt, looked at after every folder of the top */
 #define SLEEPER_S    60         /* a sleeper of a test that broke off ends by itself */
@@ -33,10 +35,12 @@ static pid_t tester;
 /** sleep_as_dead - Never answer; a second process keeps the pipe open when this one is ended. */
 static void sleep_as_dead(void)
 {
+ unsigned int left = SLEEPER_S;
+
  (void)fork();
- alarm(SLEEPER_S);
- for (;;)
-  pause();
+ while (left > 0)
+  left = sleep(left);
+ _exit(0);
 }
 
 int openat(int dirfd, const char *path, int flags, ...)
@@ -105,6 +109,7 @@ int main(void)
   printf("FAIL no folder to work in\n");
   return(1);
  }
+ test_watchdog_arm("test_walk_list: a walk never came back", HANG_SECONDS);
  tester = getpid();
  for (i = 0; i < FOLDERS; i++)
  {

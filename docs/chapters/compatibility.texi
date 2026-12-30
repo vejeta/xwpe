@@ -1398,7 +1398,9 @@ picked the source yourself, and its start plan shows the reason in
 parentheses for a start-up file or script that is closed to reading, which
 it does not run.  A window the editor writes itself (the assistant's
 composer and pane) has no file behind it: F2 says so and points to Save As,
-and nothing is written under its title.  The reason: a window with none of
+and nothing is written under its title.  Save As from it, from Messages or
+from a read-only file writes a copy and leaves the window as it is; the
+original refused without a word.  The reason: a window with none of
 the file's text invites a Save over it, which destroys the file, and a
 guessed cause sends you looking for a typo that is not there.
 
