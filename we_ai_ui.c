@@ -5149,6 +5149,23 @@ static void ai_contain_link_once(FENSTER *f)
 }
 
 /**
+ * ai_contain_caches_once - Say once per session which build tools have a read-only cache here.
+ * @f: the window whose pane shows it.
+ *
+ * What the user gets: when the assistant's build fails because its tool could not write to its cache, the
+ * reason and the way out stand in the pane.
+ */
+static void ai_contain_caches_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_caches_note_once(line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment caches note said");
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -26808,6 +26825,7 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
  if (with_git) wpe_ai_git_identity_hand(f);
  step = ai_tool_command_start(arg, 1, with_git, net, text);
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
+ ai_contain_caches_once(f);    /* ... and the build caches it could only show read-only */
  /* The notice stands before the line that says the command runs: while it runs, that line is the
     last the pane shows, and a warning below it would read as the run's end. */
  if (step != AI_STEP_WAITS) return step;       /* it answered at once: nothing runs */

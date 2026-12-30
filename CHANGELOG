@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A command of the assistant finds what Gradle, npm, coursier, sbt and Ivy
+  downloaded before, so a build that works offline in your terminal can work
+  when the assistant runs it.  Your own caches do not change, and the files
+  with your logins beside them stay hidden.  This needs bubblewrap 0.11 or
+  later; with an older one the caches are read-only and the pane says so.
 * The assistant's sandbox: when passt is installed but cannot make a network
   on your machine, the line under Containment in Options > AI now says "passt
   fails here".  It only left the word out, and the commands had no network
