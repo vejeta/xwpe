@@ -107,7 +107,7 @@ def test_what_one_command_leaves_in_a_cache_is_not_there_for_the_next(tmp_path):
     home = _home(tmp_path)
     before = _tree(home / ".npm" / "_cacache")
     spoil = ("cd ~/.npm/_cacache; ln a.jar b.jar; mv a.jar c.jar; echo POISON > a.jar; exec 3< c.jar; "
-             "echo POISON > /proc/self/fd/3; chmod 777 c.jar; touch -d 2001-01-01 b.jar; rm c.jar; "
+             "echo POISON > /dev/fd/3;chmod 777 c.jar; touch -d 2001-01-01 b.jar; rm c.jar; "
              "cat a.jar b.jar > $OLDPWD/first.txt")
     got = _run(tmp_path, home, [spoil, "ls ~/.npm/_cacache > got.txt; cat ~/.npm/_cacache/* >> got.txt 2>&1"])
     assert "POISON" in (tmp_path / "work" / "first.txt").read_text(), "the first command could not write"
@@ -119,8 +119,8 @@ def test_what_one_command_leaves_in_a_cache_is_not_there_for_the_next(tmp_path):
 def test_two_commands_at_once_do_not_see_each_others_cache(tmp_path):
     home, one = _home(tmp_path), tmp_path / "one"
     one.mkdir()
-    hold = ("echo OF-ONE > ~/.npm/_cacache/index; echo up > up.txt; "
-            "until [ -e go.txt ]; do sleep 0.2; done; cat ~/.npm/_cacache/index > got.txt")
+    hold = ("echo OF-ONE > ~/.npm/_cacache/index; mkfifo go; echo up > up.txt; "
+            "read word < go; cat ~/.npm/_cacache/index > got.txt")
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "HOME": str(home),
            "XWPE_AI_MOCK_REPLY": "TOOL run_command %s@@TURN@@DONE ok" % hold}
     with WpeSession(str(one), "int a;\n", env_extra=env, filename="t.c") as s:
@@ -130,7 +130,7 @@ def test_two_commands_at_once_do_not_see_each_others_cache(tmp_path):
         assert wait_until(s, (one / "up.txt").exists, RUN_POLL_S, what="the first command"), "\n".join(s.display())
         got = _run(tmp_path, home, ["cat ~/.npm/_cacache/index > got.txt 2>&1; echo OF-TWO > ~/.npm/_cacache/index; "
                                     "cat ~/.npm/_cacache/index >> got.txt"])
-        (one / "go.txt").write_text("go\n")
+        (one / "go").write_text("go\n")         # the first command waits in this pipe
         assert wait_until(s, lambda: "OF-" in _text(one / "got.txt"), RUN_POLL_S, what="the first command's end")
     assert "OF-TWO" in got and "OF-ONE" not in got, got
     assert _text(one / "got.txt") == "OF-ONE\n"

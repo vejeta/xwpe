@@ -290,7 +290,7 @@ scan_name_lists_asked() {
 # contain_links_make is the one door not yet moved (the system view keeps its own names).
 check_name_doors() {
   for fn in contain_host_grants_from contain_view_show_command_path contain_view_show_path \
-            contain_view_show_toolchains contain_view_show_programs contain_view_workspace_name; do
+            contain_view_show_home_folder contain_view_show_programs contain_view_workspace_name; do
     body=$(blank we_contain.c | sed -e 's/^[^:]*:[0-9]*://' |
            awk -v f="$fn" '$0 ~ "^static int " f "\\(" { on = 1 } on { print } on && /^}/ { exit }')
     case $body in
@@ -566,7 +566,8 @@ scan_hidden_why_callers() {
 }
 check_hidden_why_doors() {
   for pair in contain_name_why_not:contain_name_why_place contain_place_why_not:contain_name_why_place \
-              contain_place_gate:contain_name_why_place contain_roots_gate:contain_name_why_place \
+              contain_place_gate:contain_place_narrow contain_home_link_followed:contain_place_narrow \
+              contain_place_narrow:contain_name_why_place contain_roots_gate:contain_name_why_place \
               contain_name_why_place:contain_hidden_why; do
     door=${pair%%:*}
     asked=${pair##*:}
