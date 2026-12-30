@@ -152,6 +152,8 @@ void         wpe_ckrec_free(WpeCkRecord *r);
 
 /* Fill one side: every watched folder is given to the walk. */
 void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder);
+/* A folder the caller found silent: a place nobody read, and no later look goes into it. */
+void wpe_ckrec_silent_folder(WpeCkRecord *r, WpeCkSide side, const char *folder);
 
 /** A text by its SHA-256.  @known 0: nobody could read it.  The record never reads a file: the
     caller hashes the bytes it holds and hands the digest over. */

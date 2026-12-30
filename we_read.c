@@ -983,7 +983,7 @@ typedef enum {
 int wpe_read_mount_silent(const char *path)
 {
  return(read_folder_answers != NULL && wpe_seen_is_mount_point(AT_FDCWD, path) &&
-        !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
+        !wpe_seen_mount_is_local(path) && !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
 }
 
 #define READ_MOUNTS_KEPT 32       /* mount points whose last answer is remembered */
@@ -1016,7 +1016,7 @@ static int read_mount_silent_lately(const char *path, read_asking_t asking)
   i = next;
   next = (next + 1) % READ_MOUNTS_KEPT;
  }
- kept[i].silent = !(*answers)(path, WPE_FAR_ANSWER_MS);
+ kept[i].silent = !wpe_seen_mount_is_local(path) && !(*answers)(path, WPE_FAR_ANSWER_MS);
  (void)clock_gettime(CLOCK_MONOTONIC, &now);         /* a silent mount took its time */
  kept[i].when = now.tv_sec;
  if (wpe_path_copy(kept[i].path, sizeof kept[i].path, path))
@@ -1176,6 +1176,49 @@ char *wpe_read_real_name(const char *path, char out[WPE_PATH_SIZE])
   return(NULL);
  }
  return(realpath(path, out));
+}
+
+/** The folder whose mounts are looked at, and who is told of those that did not answer. */
+typedef struct {
+ const char *spelled;               /* as the caller names it */
+ char top[WPE_PATH_SIZE];           /* its real name, as the table has it; "" for the root */
+ void (*each)(const char *point, void *data);
+ void *data;
+ int silent;
+} read_below_t;
+
+/** read_below_ask - wpe_seen_mounts: ask @point when it lies in the folder.
+ *
+ * Every mount on the way to it is asked first: one that lies inside a dead one
+ * cannot even be looked at. */
+static void read_below_ask(const char *point, void *data)
+{
+ read_below_t *b = data;
+ char named[WPE_PATH_SIZE];
+ size_t len = strlen(b->top);
+
+ if (strncmp(point, b->top, len) != 0 || point[len] != '/' || point[len + 1] == '\0' ||
+     !read_path_silent(point, READ_LATELY))
+  return;
+ b->silent++;
+ if (!wpe_path_join(named, sizeof named, b->spelled, point + len + 1))
+  (*b->each)(named, b->data);
+}
+
+int wpe_read_mounts_below_silent(const char *top, void (*each)(const char *point, void *data), void *data)
+{
+ read_below_t b;
+
+ if (wpe_read_real_name(top, b.top) == NULL)
+  return(0);
+ if (strcmp(b.top, "/") == 0)
+  b.top[0] = '\0';
+ b.spelled = top;
+ b.each = each;
+ b.data = data;
+ b.silent = 0;
+ wpe_seen_mounts(read_below_ask, &b);
+ return(b.silent);
 }
 
 /** read_link_silent - Does the entry @name of the folder @dirfd lead through a

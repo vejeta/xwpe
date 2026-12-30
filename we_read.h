@@ -258,6 +258,16 @@ int wpe_read_mount_silent(const char *path);
  */
 int wpe_read_path_silent(const char *path);
 
+/** wpe_read_mounts_below_silent - Which folders mounted somewhere in the folder @top do not answer?
+ *
+ * @each: called with @data for each, its name beginning as @top is spelled.
+ * What the user gets: a program that walks a whole project (git) is not started
+ * where it would sleep in the kernel for a dead mount.
+ * Return: how many; 0 also where the system has no table of mounts, and when
+ * @top itself cannot be reached.
+ */
+int wpe_read_mounts_below_silent(const char *top, void (*each)(const char *point, void *data), void *data);
+
 /** wpe_read_path_silent_asked - wpe_read_path_silent for what the user pressed a key for.
  *
  * What the user gets: pressing again reaches a folder that answers again or was

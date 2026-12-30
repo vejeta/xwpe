@@ -340,7 +340,7 @@ int wpe_contain_in_outer_repo(const char *workspace);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \
  "[AI] git work is not available yet in a folder inside a bigger repository; read-only git still works"
 #define WPE_CONTAIN_PARTIAL_REFUSAL \
- "[AI] git work is not available here: the workspace is larger than the editor can check for repositories."
+ "[AI] git work is not available here: the workspace is larger than the editor can check for repositories, or has a folder of another disk or of the network in it."
 #define WPE_CONTAIN_REFTABLE_REFUSAL \
  "[AI] git work is not available in this repository: it keeps its refs in a format the editor cannot check yet."
 #define WPE_CONTAIN_NO_STATE_REFUSAL \

@@ -1484,8 +1484,69 @@ static void test_the_number_of_a_mount(void)
          wpe_seen_mount_number("/procession") == root, 1);
 }
 
+/** What the lines of @table say of the mount at @point. */
+static int told_local(const char *table, const char *point)
+{
+ FILE *fp = fmemopen((void *)table, strlen(table), "r");
+ int local;
+
+ if (fp == NULL)
+  return(-1);
+ local = wpe_seen_table_tells_local(fp, point);
+ fclose(fp);
+ return(local);
+}
+
+/** Which mounts are looked at without asking them first: those of this machine's disks and memory. */
+static void test_the_mounts_that_need_no_asking(void)
+{
+ static const char table[] =
+  "/dev/sda1 / ext4 rw,relatime 0 0\n"
+  "/dev/sda2 /home ext4 rw 0 0\n"
+  "tmpfs /tmp tmpfs rw 0 0\n"
+  "server:/x /net nfs4 rw 0 0\n"
+  "//server/x /smb cifs rw 0 0\n"
+  "me@server: /ssh fuse.sshfs rw 0 0\n"
+  "/dev/sdb1 /stick fuseblk rw 0 0\n"
+  "thing /new newfs rw 0 0\n"
+  "/dev/sda3 /my\\040disk xfs rw 0 0\n"
+  "server:/y /my\\040server nfs rw 0 0\n"
+  "systemd-1 /auto autofs rw 0 0\n"
+  "systemd-1 /boot autofs rw 0 0\n"
+  "/dev/sda4 /boot vfat rw 0 0\n"
+  "/dev/sda5 /over ext4 rw 0 0\n"
+  "server:/z /over nfs rw 0 0\n"
+  "/dev/sda2 /bound/here ext4 rw 0 0\n"
+  "me@server: /bound/far fuse.sshfs rw 0 0\n";
+
+ if (wpe_seen_mount_number("/") == 0)
+ {
+  printf("SKIP: this system has no table of mounts\n");
+  skips++;
+  return;
+ }
+ chk_int("a disk of this machine", told_local(table, "/home"), 1);
+ chk_int("memory", told_local(table, "/tmp"), 1);
+ chk_int("NFS is asked", told_local(table, "/net"), 0);
+ chk_int("a Windows share is asked", told_local(table, "/smb"), 0);
+ chk_int("sshfs is asked", told_local(table, "/ssh"), 0);
+ chk_int("a disk behind FUSE is asked", told_local(table, "/stick"), 0);
+ chk_int("an unknown kind is asked", told_local(table, "/new"), 0);
+ chk_int("a disk with a blank in its name", told_local(table, "/my disk"), 1);
+ chk_int("a server with a blank in its name is asked", told_local(table, "/my server"), 0);
+ chk_int("an automount point is asked", told_local(table, "/auto"), 0);
+ chk_int("a disk mounted on an automount point", told_local(table, "/boot"), 1);
+ chk_int("a server mounted over a disk is asked", told_local(table, "/over"), 0);
+ chk_int("a folder of a disk bound elsewhere", told_local(table, "/bound/here"), 1);
+ chk_int("a folder of a server bound elsewhere is asked", told_local(table, "/bound/far"), 0);
+ chk_int("a name the table does not have is asked", told_local(table, "/hom"), 0);
+ chk_int("an empty table lets everything be asked", told_local("\n", "/home"), 0);
+ chk_int("the system's own table: /proc", wpe_seen_mount_is_local("/proc"), 1);
+}
+
 int main(void)
 {
+ test_the_mounts_that_need_no_asking();
  if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
   return 2;
  test_the_number_of_a_mount();

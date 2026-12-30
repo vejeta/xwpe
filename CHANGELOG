@@ -719,7 +719,12 @@ Bugs fixed in 1.6.x:
   answers again during the work, what the assistant wrote in it is reviewed.
   The review of work that the editor's end cut off no longer freezes on such
   a folder either, and names it.
-  A git project still waits for git itself, which you can stop.
+  In a git project git waited there for up to ten minutes.  It is now not
+  started: when the folder is dead before the run, the checkpoint keeps copies
+  of the files open in the editor and says why; when it dies during the run,
+  the review names it, and Alt-A O reads it again once the folder is back.
+  A small project with a mounted folder in it is no longer said to be larger
+  than the editor checks: the words name that cause too.
 * A rescue copy of a file with a very long name is kept under a shorter name.
   The copies are readable by you alone, and where-from.txt beside them says
   which folder each came from.

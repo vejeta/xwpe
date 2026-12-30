@@ -791,6 +791,24 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder)
  (void)ck_walk_dir(r, side, root, root, 0);
 }
 
+/** wpe_ckrec_silent_folder - The folder @folder does not answer: named, and left alone (we_ai_ckrec.h). */
+void wpe_ckrec_silent_folder(WpeCkRecord *r, WpeCkSide side, const char *folder)
+{
+ char dir[WPE_PATH_SIZE];
+ WpeReadOutcome o;
+ CkEntry *e;
+
+ if (ckrec_spell(folder, dir, sizeof dir) != 0) return;
+ if (!ck_admit_tool_name(r, side, dir, 1)) return;
+ e = ck_find(r, side, dir);
+ if (!e) e = ck_put(r, side, dir, NULL);          /* git's lists name no folder */
+ if (e) e->is_folder = 1;
+ memset(&o, 0, sizeof o);
+ o.why = WPE_READ_REFUSED_BY_SYSTEM;
+ o.err = ETIMEDOUT;
+ ck_folder_refused(r, side, dir, &o, 0);
+}
+
 /* ---- the other ways a side is filled --------------------------------------- */
 
 /**
