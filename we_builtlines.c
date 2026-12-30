@@ -115,6 +115,13 @@ int wpe_built_has(const char *path)
  return(e_bl_find(path) != NULL);
 }
 
+int wpe_built_known(const char *path)
+{
+ const E_BL_SRC *s = e_bl_find(path);
+
+ return(!e_bl_broken && s != NULL && s->known);
+}
+
 /* Does row @y begin a line of the file? */
 static int e_bl_first(const WpeBuiltText *t, int y)
 {

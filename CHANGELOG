@@ -152,6 +152,13 @@ Bugs fixed in 1.6.x:
   folder and back out of it (docs/sub/../../dots/bashrc): it put a link in the
   place of that folder.  The folder is now held like the file itself.
   Row: tests/test_ai_home_workspace.py.
+* Edit a source while its program is stopped, and the mark of the current
+  line, your breakpoints and Go to cursor go on meaning the lines you see:
+  lines put in or taken out above them move the marks with the text, and the
+  program stops where you marked.  A breakpoint on a line that is new is
+  hollow and says it stops there when you run the program again.  Before, a
+  breakpoint moved by an edit could stop the program on a line you never
+  marked.  Rows: tests/test_built_lines.py.
 * A breakpoint a debug adapter does not take no longer reads "not confirmed:
   pending" (or "failed"): the status row says that the program has no code
   there yet, or that the debugger could not set it.

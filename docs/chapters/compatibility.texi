@@ -1468,6 +1468,12 @@ file, and nothing new is written outside the folder.
 @item The Executable field after a build
 @cindex EXENAME, rewritten by a build
 @cindex Project-Options, Executable
+The original gave the debugger the line numbers of the text on the screen,
+also after you had edited it at a stop, so a breakpoint below a new line
+could stop the program on code you never marked.  xwpe now tells the
+debugger the line of the program that runs and shows you the line of your
+text.  The reason: a mark means the line you see.
+
 The original put the path of the built program into the project's
 @samp{Executable} field after F9, so for a project with no @code{EXENAME}
 and an @code{Exedir} of @file{out}, @samp{Project-Options} showed

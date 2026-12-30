@@ -32,6 +32,8 @@ void wpe_built_forget_all(void);
 int wpe_built_any(void);
 /** Is @path taken already (with its text, or as not known)? */
 int wpe_built_has(const char *path);
+/** Is the built text of @path known?  Reads no text. */
+int wpe_built_known(const char *path);
 /** Take @t as the text @path was built from.  The first taking wins. */
 void wpe_built_add(const char *path, const WpeBuiltText *t);
 /** The same for a source first seen during a session: a file written after

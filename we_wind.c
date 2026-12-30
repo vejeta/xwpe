@@ -5092,6 +5092,9 @@ static int e_end_release_list(FENSTER *f)
  */
 static int e_end_release_text(FENSTER *f)
 {
+#ifdef DEBUGGER
+ e_d_brk_window_closing(f);        /* while its text is still there */
+#endif
  e_close_remove_copies(f);
  /* The build's and the debugger's own panes keep their buffer for the next
     window that opens them; a file's text goes with the window.  Which of

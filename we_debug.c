@@ -35,6 +35,7 @@
 #include "we_waitline.h"
 #include "we_progrow.h"
 #include "we_outtrim.h"
+#include "we_builtlines.h"
 
 #ifdef DEBUGGER
 
@@ -406,6 +407,13 @@ static void e_d_built_note(FENSTER *f);          /* a source shown at a stop */
 static void e_d_built_note_open(ECNT *cn);       /* every open source, at the start */
 static void e_d_say_source_changed(ECNT *cn);    /* the word, once per change */
 static void e_d_built_snap_drop(void);           /* the texts a build took, unused */
+static void e_d_built_closing_word(FENSTER *f);  /* a saved change closed away */
+static int  e_d_brk_is_new(int i);               /* not in the running program */
+static int  e_d_line_told(const char *file, int line);   /* now -> built */
+static int  e_d_line_said(const char *file, int line);   /* built -> said */
+static int  e_d_goto_text(char *file, int line, FENSTER *f);  /* not built */
+static int  e_d_built_shown(FENSTER *f, int line, int *gone);  /* built -> now */
+static int  e_d_built_closed_changed;            /* ... and not said yet */
 static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
 /* gdb's answers at a stop, read on the fd loop (e_d_ga, below). */
@@ -8299,7 +8307,8 @@ static void e_d_brk_say_not_set(ECNT *cn, int i, const char *why)
 
  if (name == NULL)
   name = e_d_brk_project_name(e_d_sbrpts[i]);
- (void)WPE_FMT_SHOWN(line, E_D_BRK_NOT_SET_FMT, name, e_d_lbrpts[i], why);
+ (void)WPE_FMT_SHOWN(line, E_D_BRK_NOT_SET_FMT, name,
+                     e_d_brk_line_of_text(i), why);
  e_d_p_message(line, cn->f[cn->mxedt], 0);
 }
 
@@ -8897,7 +8906,7 @@ static int e_d_brk_unsent(int i);   /* (below) */
 static int e_d_brk_debugger_has(int i)
 {
  if (e_deb_type == DEB_DAP)
-  return(!e_d_brk_unsent(i));
+  return(!e_d_brk_unsent(i) && !e_d_brk_is_new(i));
  return(e_d_nrbrpts[i] != 0);
 }
 
@@ -9006,10 +9015,10 @@ static void e_d_brk_say_refusal(FENSTER *f, int i)
 
  if (e_d_brk_state[i] == E_D_BRK_REFUSED)
   snprintf(line, sizeof(line), " Breakpoint at line %d not set: %s",
-           e_d_lbrpts[i], why);
+           e_d_brk_line_of_text(i), why);
  else if (e_d_brk_state[i] == E_D_BRK_PENDING && why[0])
   snprintf(line, sizeof(line), " Breakpoint at line %d not confirmed: %s",
-           e_d_lbrpts[i], why);
+           e_d_brk_line_of_text(i), why);
  else
   return;
  e_d_stop_has_words = 1;
@@ -9039,7 +9048,7 @@ static void e_d_brk_say_if_refused(FENSTER *f, int i)
 static int e_d_brk_unsent(int i)
 {
  return(!e_d_brk_is_start_entry(i) && e_d_brk_state[i] == E_D_BRK_PENDING &&
-        e_d_nrbrpts[i] == 0);
+        e_d_nrbrpts[i] == 0 && !e_d_brk_is_new(i));
 }
 
 /**
@@ -9303,6 +9312,274 @@ static BUFFER *e_d_brk_buffer_of(const char *file)
  return(NULL);
 }
 
+/* ==== the lines of the text the program was built from ====
+
+   The debugger runs the built text and the editor shows the edited one.
+   we_builtlines.c follows each source's rows; here the editor's numbers are
+   turned into the program's and back.  While a session stands e_d_lbrpts
+   holds the line the debugger is told, a built one, and e_d_ybrpts the row
+   as it is now.  A line the running program does not have is 0 there. */
+
+#define E_D_BRK_NEW_FMT \
+  "Line %d is new: it stops there when you run the program again."
+#define E_D_GOTO_NEW_FMT "Not run: line %d is not in the running program."
+#define E_D_STOP_GONE_SAY "Stopped at a line you took out after the build."
+
+static int e_d_built_told;                /* e_d_lbrpts holds built lines */
+static struct timespec e_d_built_start;   /* when the texts were taken */
+
+static int e_d_built_rows(const void *t)
+{
+ return(((const BUFFER *)t)->mxlines);
+}
+
+static int e_d_built_len(const void *t, int y)
+{
+ return(wpe_row_len((const BUFFER *)t, y));
+}
+
+static int e_d_built_byte(const void *t, int y, int i)
+{
+ return(wpe_row_byte((const BUFFER *)t, y, i));
+}
+
+static int e_d_built_ends(const void *t, int y)
+{
+ return(wpe_row_ends_line((const BUFFER *)t, y));
+}
+
+/* The text of buffer @b as the owner of the built lines reads it. */
+static void e_d_built_text(const BUFFER *b, WpeBuiltText *t)
+{
+ t->text = b;
+ t->rows = e_d_built_rows;
+ t->len = e_d_built_len;
+ t->byte = e_d_built_byte;
+ t->ends = e_d_built_ends;
+}
+
+/**
+ * e_d_built_find_text - The name the built lines of @file are kept under and,
+ * when a window shows it, its text.
+ * @path, @n: receive the name; @t: the text.
+ * Return: @t, or NULL for a file with no window.
+ */
+static const WpeBuiltText *e_d_built_find_text(const char *file, char *path,
+                                               size_t n, WpeBuiltText *t)
+{
+ char own[WPE_PATH_SIZE];
+ const char *name;
+ ECNT *cn = WpeEditor;
+ int g;
+
+ for (g = cn->mxedt; g > 0; g--)
+  if (e_d_brk_window_shows(cn->f[g], file) && e_window_text(cn->f[g]) &&
+      (name = e_d_brk_window_path(cn->f[g], own, sizeof own)) != NULL)
+  {
+   wpe_fmt_shown(path, n, "%s", name);
+   e_d_built_text(e_window_text(cn->f[g]), t);
+   return(t);
+  }
+ if (wpe_built_has(file))
+  wpe_fmt_shown(path, n, "%s", file);
+ else
+  e_d_brk_path_of(cn, file, path, n);
+ return(NULL);
+}
+
+/**
+ * e_d_line_told - The number the debugger is told for line @line of @file
+ * as it stands now.
+ * Return: the built line, 0 when the running program has no such line, or
+ * @line itself while no session stands or the built text is not known.
+ */
+static int e_d_line_told(const char *file, int line)
+{
+ char path[WPE_PATH_SIZE];
+ WpeBuiltText t;
+ int built;
+
+ if (!e_d_built_told || !wpe_built_any() || line < 1)
+  return(line);
+ built = wpe_now_to_built(path, e_d_built_find_text(file, path, sizeof path, &t),
+                          line);
+ return(built == WPE_BUILT_NOT_KNOWN ? line : built);
+}
+
+/**
+ * e_d_line_now - Where the line @line a debugger names of @file stands now.
+ * Return: the line, 0 when it was taken out, or @line itself when there is
+ * nothing to turn it with.
+ */
+static int e_d_line_now(const char *file, int line)
+{
+ char path[WPE_PATH_SIZE];
+ WpeBuiltText t;
+ int now;
+
+ if (!e_d_built_told || !wpe_built_any() || line < 1)
+  return(line);
+ now = wpe_built_to_now(path, e_d_built_find_text(file, path, sizeof path, &t),
+                        line);
+ return(now == WPE_BUILT_NOT_KNOWN ? line : now);
+}
+
+/**
+ * e_d_built_shown - The line of window @f to show for the built line @line.
+ * @gone: set when that line was taken out; the answer is then the nearest
+ * line above it that is still there.
+ */
+static int e_d_built_shown(FENSTER *f, int line, int *gone)
+{
+ char own[WPE_PATH_SIZE];
+ const char *path;
+ WpeBuiltText t;
+ int now, at;
+
+ *gone = 0;
+ if (!e_d_built_told || line < 1 || !e_window_text(f) ||
+     (path = e_d_brk_window_path(f, own, sizeof own)) == NULL ||
+     !wpe_built_known(path))
+  return(line);
+ e_d_built_text(e_window_text(f), &t);
+ now = wpe_built_to_now(path, &t, line);
+ if (now != WPE_BUILT_NONE)
+  return(now == WPE_BUILT_NOT_KNOWN ? line : now);
+ *gone = 1;
+ for (at = line - 1; at > 0; at--)
+  if ((now = wpe_built_to_now(path, &t, at)) > 0)
+   return(now);
+ return(1);
+}
+
+/* The same for a number only said in words: a line taken out keeps the
+   number the debugger gave it. */
+static int e_d_line_said(const char *file, int line)
+{
+ int now = e_d_line_now(file, line);
+
+ return(now > 0 ? now : line);
+}
+
+/* Is entry @i a mark on a line the running program does not have? */
+static int e_d_brk_is_new(int i)
+{
+ return(!e_d_brk_is_start_entry(i) && e_d_lbrpts[i] < 1);
+}
+
+/**
+ * e_d_brk_line_of_text - The line of the text, as it stands now, that list
+ * entry @i marks.  What is said to the user and what a project keeps.
+ */
+int e_d_brk_line_of_text(int i)
+{
+ BUFFER *b;
+ int now;
+
+ if (!e_d_built_told || e_d_brk_is_start_entry(i))
+  return(e_d_lbrpts[i]);
+ b = e_d_brk_buffer_of(e_d_sbrpts[i]);
+ if (b != NULL && e_d_ybrpts[i] > 0)
+  return(e_buffer_line_of_row(b, e_d_ybrpts[i] - 1));
+ now = e_d_line_now(e_d_sbrpts[i], e_d_lbrpts[i]);
+ return(now > 0 ? now : e_d_ybrpts[i]);
+}
+
+/* A change of rows in the window of @b: the built lines follow it, as the
+   marks do. */
+static void e_d_built_lines_moved(BUFFER *b, int y, int n_del, int n_ins)
+{
+ char own[WPE_PATH_SIZE];
+ const char *path;
+ WpeBuiltText t;
+ SCHIRM *s;
+
+ /* The mark of the stop stays on its text: below the change it moves with
+    the rows, and so does a line pushed down by Enter at its start. */
+ if (e_d_built_told && (s = e_window_screen(b->f)) != NULL &&
+     s->de.x == MAXSCOL && s->da.y >= y &&
+     (s->da.y >= y + n_del ||
+      (n_ins > n_del && s->da.y < b->mxlines && wpe_row_len(b, s->da.y) == 0)))
+  s->da.y += n_ins - n_del;
+ if (!wpe_built_any())
+  return;
+ path = e_d_brk_window_path(b->f, own, sizeof own);
+ if (path == NULL || !wpe_built_has(path))
+  return;
+ e_d_built_text(b, &t);
+ wpe_built_moved(path, &t, y, n_del, n_ins);
+}
+
+/**
+ * e_d_built_opened - A window was just opened: find the built lines in its
+ * text again, or take it as built when it was not written since.
+ */
+static void e_d_built_opened(FENSTER *f)
+{
+ char own[WPE_PATH_SIZE];
+ const char *path;
+ WpeBuiltText t;
+ struct stat st;
+
+ if ((!e_d_built_told && !wpe_built_any()) || !e_window_text(f) ||
+     (path = e_d_brk_window_path(f, own, sizeof own)) == NULL)
+  return;
+ if (wpe_built_has(path))
+ {
+  wpe_built_rows_lost(path);
+  return;
+ }
+ if (stat(path, &st) != 0)
+  return;
+ e_d_built_text(e_window_text(f), &t);
+ wpe_built_add_late(path, &t, &WPE_STAT_MTIM(&st), &e_d_built_start);
+}
+
+/* Take the texts of the open sources as the ones the program is built from.
+   The first taking of a source wins. */
+static void e_d_built_take(ECNT *cn)
+{
+ char own[WPE_PATH_SIZE];
+ const char *path;
+ WpeBuiltText t;
+ int i;
+
+ for (i = 1; i <= cn->mxedt; i++)
+  if (e_window_text(cn->f[i]) && e_window_pane(cn->f[i]) == WPE_PANE_FILE &&
+      (path = e_d_brk_window_path(cn->f[i], own, sizeof own)) != NULL)
+  {
+   e_d_built_text(e_window_text(cn->f[i]), &t);
+   wpe_built_add(path, &t);
+  }
+}
+
+/* The session starts: from now on the debugger is told the built lines. */
+static void e_d_built_tell(void)
+{
+ int i;
+
+ if (e_d_built_told)
+  return;
+ e_d_built_told = 1;
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (!e_d_brk_is_start_entry(i))
+   e_d_lbrpts[i] = e_d_line_told(e_d_sbrpts[i], e_d_lbrpts[i]);
+}
+
+/* The session is over: the list holds the lines of the text again. */
+static void e_d_built_untell(void)
+{
+ int i;
+
+ if (!e_d_built_told)
+  return;
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (!e_d_brk_is_start_entry(i))
+   e_d_lbrpts[i] = e_d_brk_line_of_text(i);
+ e_d_built_told = 0;
+ wpe_built_forget_all();
+}
+
 /**
  * e_d_brk_file_line - The line of the file that the editor's row @row_line
  * (a row, counted from 1) of @file is on.
@@ -9341,7 +9618,7 @@ static int e_d_brk_list_add(const char *file, int line)
  e_d_brk_grow();
  e_d_sbrpts[e_d_nbrpts - 1] = name;
  e_d_ybrpts[e_d_nbrpts - 1] = line;
- e_d_lbrpts[e_d_nbrpts - 1] = e_d_brk_file_line(file, line);
+ e_d_lbrpts[e_d_nbrpts - 1] = e_d_line_told(file, e_d_brk_file_line(file, line));
  e_d_nrbrpts[e_d_nbrpts - 1] = 0;
  return(e_d_nbrpts - 1);
 }
@@ -9401,6 +9678,15 @@ static int e_d_brk_toggle_on(FENSTER *f, int line)
  }
  if (!e_d_swtch)
   return(0);
+ if (e_d_brk_is_new(e_d_nbrpts - 1))
+ {
+  char say[sizeof E_D_BRK_NEW_FMT + 16];
+
+  wpe_fmt_shown(say, sizeof say, E_D_BRK_NEW_FMT,
+                e_d_brk_file_line(path, line));
+  e_status_say_until_key(f->ed->f[f->ed->mxedt], say);
+  return(0);
+ }
  if (e_d_brk_route_tells())
  {
   e_d_brk_gone_revive(e_d_nbrpts - 1);
@@ -9472,6 +9758,15 @@ static void e_d_brk_line_moved(int i, int delta, const int *lineof, int nrows)
  if (lineof != NULL && row >= 0 && row < nrows)
   line = lineof[row];
  e_d_ybrpts[i] += delta;
+ if (e_d_built_told)
+ {
+  char path[WPE_PATH_SIZE];
+  WpeBuiltText t;
+
+  e_d_built_find_text(e_d_sbrpts[i], path, sizeof path, &t);
+  if (wpe_built_known(path))
+   return;          /* the program's line is the one it was */
+ }
  if (line == e_d_lbrpts[i])
   return;           /* the row moved, the file's line did not: nothing to tell */
  if (e_d_swtch)
@@ -9716,7 +10011,7 @@ static int e_d_brk_list_add_line(const char *file, int line)
 
  if (i < 0)
   return(i);
- e_d_lbrpts[i] = line;
+ e_d_lbrpts[i] = e_d_line_told(file, line);
  if (b != NULL)
   e_d_ybrpts[i] = e_buffer_row_of_line(b, line) + 1;
  return(i);
@@ -9734,16 +10029,38 @@ static int e_d_brk_list_add_line(const char *file, int line)
 void e_d_brk_rows_of_lines(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
- int i;
+ int i, line;
 
  if (b == NULL)
   return;
  e_d_real_forget();
  e_d_places_read();
+ e_d_built_opened(f);
  for (i = 0; i < e_d_nbrpts; i++)
   if (!e_d_brk_is_start_entry(i) && e_d_brk_window_shows(f, e_d_sbrpts[i]) &&
-      e_d_lbrpts[i] > 0)
-   e_d_ybrpts[i] = e_buffer_row_of_line(b, e_d_lbrpts[i]) + 1;
+      (line = e_d_line_now(e_d_sbrpts[i], e_d_lbrpts[i])) > 0)
+   e_d_ybrpts[i] = e_buffer_row_of_line(b, line) + 1;
+}
+
+/**
+ * e_d_brk_window_closing - A source window is about to go: keep where its
+ * built lines stand, and remember a change saved since the build, so the next
+ * resume still says it.
+ */
+void e_d_brk_window_closing(FENSTER *f)
+{
+ char own[WPE_PATH_SIZE];
+ const char *path;
+ WpeBuiltText t;
+
+ if (!e_window_text(f) || e_window_pane(f) != WPE_PANE_FILE)
+  return;
+ e_d_built_closing_word(f);
+ if (!wpe_built_any() ||
+     (path = e_d_brk_window_path(f, own, sizeof own)) == NULL)
+  return;
+ e_d_built_text(e_window_text(f), &t);
+ wpe_built_closed(path, &t);
 }
 
 /**
@@ -9825,6 +10142,7 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
   return;
  e_d_keys_lines_moved(&e_d_kept, NULL, e_window_file_name(b->f), y + n_del,
                       n_ins - n_del);
+ e_d_built_lines_moved(b, y, n_del, n_ins);
  if (e_d_nbrpts == 0 && n_added == 0)
   return;
  file = e_d_brk_window_path(b->f, path, sizeof path);
@@ -15220,7 +15538,7 @@ static void e_d_dap_add_early(FENSTER *f)
 
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_file_is_silent(e_d_sbrpts[i]))
+  if (e_d_file_is_silent(e_d_sbrpts[i]) || e_d_brk_is_new(i))
    continue;
   e_d_brk_path_of(f->ed, e_d_sbrpts[i], full, sizeof full);
   if (e_dap_add_breakpoint(g_dap, full, e_d_lbrpts[i]) < 0)
@@ -22004,6 +22322,9 @@ static void e_d_a68g_goto(FENSTER *f, int line)
  s = e_window_screen(f);
  if (line >= 1 && line <= b->mxlines)
  {
+  int gone;
+
+  line = e_d_built_shown(f, line, &gone);
   s->da.y = e_buffer_row_of_line(b, line);   /* the debugger's line is the file's */
   s->da.x = 0;
   e_buffer_cursor_set(b, s->da.y, 0);
@@ -23337,7 +23658,7 @@ static void e_d_frame_row(const e_d_frame *fr, int index, char *row, size_t n)
   snprintf(row, n, "%c%d  %s in %s", E_D_FRAME_ROW_MARK, index, fr->func, base);
  else
   snprintf(row, n, "%c%d  %s at %s:%d", E_D_FRAME_ROW_MARK, index, fr->func,
-           base, fr->line);
+           base, e_d_line_said(fr->file, fr->line));
 }
 
 /**
@@ -23476,7 +23797,7 @@ static int e_d_stack_says_listed_frame(BUFFER *b, char *out, size_t n)
  if (fr->line == E_D_FRAME_NO_LINE)
   wpe_fmt_shown(out, n, "%s", fr->file);
  else
-  wpe_fmt_shown(out, n, "%s:%d", fr->file, fr->line);
+  wpe_fmt_shown(out, n, "%s:%d", fr->file, e_d_line_said(fr->file, fr->line));
  return(1);
 }
 
@@ -23940,6 +24261,8 @@ static unsigned long e_d_text_hash(const struct BFF *b)
 static void e_d_built_forget(void)
 {
  e_d_nbuilt = 0;
+ e_d_built_closed_changed = 0;
+ e_d_built_untell();
 }
 
 /**
@@ -24008,6 +24331,31 @@ static void e_d_built_note_open(ECNT *cn)
  for (i = 1; i <= cn->mxedt; i++)
   if (e_window_text(cn->f[i]) && e_window_pane(cn->f[i]) == WPE_PANE_FILE)
    e_d_built_note(cn->f[i]);
+ if (!wpe_built_any())
+  clock_gettime(CLOCK_REALTIME, &e_d_built_start);
+ e_d_built_take(cn);
+ e_d_built_tell();
+}
+
+/**
+ * e_d_built_closing_word - A source saved with a change since the build is
+ * being closed: the next resume has to say so without it.
+ */
+static void e_d_built_closing_word(FENSTER *f)
+{
+ char key[E_D_STOP_PATH_MAX];
+ struct BFF *b = e_window_text(f);
+ unsigned long now;
+ int at;
+
+ if (f->save != 0 || !e_d_built_key(f, key, sizeof key) ||
+     (at = e_d_built_find(key)) < 0)
+  return;
+ now = e_d_text_hash(b);
+ if (now == e_d_built[at].hash || now == e_d_built[at].said)
+  return;
+ e_d_built[at].said = now;
+ e_d_built_closed_changed = 1;
 }
 
 /**
@@ -24017,6 +24365,8 @@ static void e_d_built_note_open(ECNT *cn)
 static void e_d_built_snap_drop(void)
 {
  e_d_nsnap = 0;
+ if (!e_d_built_told)
+  wpe_built_forget_all();
 }
 
 /**
@@ -24034,6 +24384,12 @@ void e_d_built_for_build(ECNT *cn)
  int i;
 
  e_d_nsnap = 0;
+ if (!e_d_built_told)       /* else the program that runs is still the old one */
+ {
+  wpe_built_forget_all();
+  clock_gettime(CLOCK_REALTIME, &e_d_built_start);
+  e_d_built_take(cn);
+ }
  for (i = 1; i <= cn->mxedt && e_d_nsnap < E_D_BUILT_MAX; i++)
  {
   struct BFF *b = e_window_text(cn->f[i]);
@@ -24062,12 +24418,14 @@ void e_d_built_for_build(ECNT *cn)
  */
 static void e_d_say_source_changed(ECNT *cn)
 {
- int i, at, changed = 0;
+ int i, at, changed;
  unsigned long now;
  char key[E_D_STOP_PATH_MAX];
 
  if (e_d_swtch < 3)
   return;                   /* no session stands: nothing runs on */
+ changed = e_d_built_closed_changed;
+ e_d_built_closed_changed = 0;
  for (i = 1; i <= cn->mxedt; i++)
  {
   struct BFF *b = e_window_text(cn->f[i]);
@@ -24517,7 +24875,8 @@ static int e_d_dap_file_lines(ECNT *cn, const char *path, int *out)
 
  for (i = 0; i < e_d_nbrpts; i++)
  {
-  if (e_d_brk_is_start_entry(i) || !e_d_brk_same_file(cn, e_d_sbrpts[i], path))
+  if (e_d_brk_is_start_entry(i) || e_d_brk_is_new(i) ||
+      !e_d_brk_same_file(cn, e_d_sbrpts[i], path))
    continue;
   seen = 0;
   for (k = 0; k < n; k++)
@@ -24748,6 +25107,8 @@ static int e_d_brk_arm(ECNT *cn, int i)
  char path[WPE_PATH_SIZE];
  E_D_BRK_ANSWER ans;
 
+ if (e_d_brk_is_new(i))
+  return(0);                 /* the running program has no such line */
  e_d_nrbrpts[i] = i + 1;
  e_d_brk_path_of(cn, e_d_sbrpts[i], path, sizeof(path));
  if (e_d_brk_line_send(1, e_d_sbrpts[i], path, e_d_lbrpts[i], &ans) == -1)
@@ -25120,9 +25481,11 @@ static void e_d_dap_add_start_cursor(void)
 {
  if (e_d_goto_start_line <= 0 || !g_dap)
   return;
- if (e_d_user_brk_on(e_d_goto_path(), e_d_goto_start_line))
+ int line = e_d_line_told(e_d_goto_path(), e_d_goto_start_line);
+
+ if (line < 1 || e_d_user_brk_on(e_d_goto_path(), line))
   return;
- e_d_cursor_brk_aim(e_d_goto_start_line);
+ e_d_cursor_brk_aim(line);
  if (e_dap_add_breakpoint(g_dap, e_d_cursor_brk.path, e_d_cursor_brk.line) < 0)
   return;
  e_d_cursor_brk.set = 1;
@@ -25141,7 +25504,7 @@ static void e_d_dap_add_start_cursor(void)
  */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line)
 {
- int i = e_d_brk_index_of(e_d_goto_path(), line);
+ int i = e_d_brk_index_of_told(e_d_goto_path(), line);
 
  if (!e_d_user_brk_on(e_d_goto_path(), line) ||
      (i >= 0 && e_d_brk_state[i] == E_D_BRK_REFUSED))
@@ -25390,6 +25753,20 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
   {  e_show_error(0, f);  return(ret);  }
   return(e_error(e_d_msg[ERR_CANTDEBUG], 0, f->fb));
  }
+ if (flag == E_D_GOTO_CURSOR)
+ {
+  int told = e_d_line_told(e_d_goto_path(), line);
+
+  if (told < 1 && line > 0)
+  {
+   char say[sizeof E_D_GOTO_NEW_FMT + 16];
+
+   wpe_fmt_shown(say, sizeof say, E_D_GOTO_NEW_FMT, line);
+   e_status_say_until_key(cn->f[cn->mxedt], say);
+   return(0);
+  }
+  line = told;              /* the program's line */
+ }
  if (e_d_swtch < 3)
   return(e_d_goto_first_command(f, flag, line));
  if (flag == E_D_GOTO_CURSOR && e_d_ga_sets_cursor_brk())
@@ -25580,6 +25957,7 @@ static void e_d_show_stop_position(FENSTER *f)
    picked it (a frame, a symbol, a reference). */
 #define E_D_SOURCE_STOP  0
 #define E_D_SOURCE_ASKED 1
+#define E_D_SOURCE_TEXT  2   /* asked, and the line is one of the text as it is */
 
 /**
  * e_d_say_source_refused - Tell the user the system will not let the editor
@@ -25825,7 +26203,10 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  int i;
  WpeReadOutcome open_why;
  char shown[WPE_PATH_SIZE];
+ int of_text = asked == E_D_SOURCE_TEXT, gone = 0;
 
+ if (of_text)
+  asked = E_D_SOURCE_ASKED;
 /*   if(schirm != e_d_save_schirm) e_d_switch_out(0);  */
  e_d_switch_out(0);
  ftmp.ed = cn;
@@ -25859,6 +26240,8 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  b = e_window_text(cn->f[cn->mxedt]);
  s = e_window_screen(cn->f[cn->mxedt]);
  e_d_note_his_code_shown(asked, f);
+ if (!of_text)
+  line = e_d_built_shown(f, line, &gone);
  s->da.y = e_buffer_row_of_line(b, line);     /* the debugger's line is the file's */
  s->da.x = 0;
  e_buffer_cursor_set(b, s->da.y, 0);
@@ -25867,6 +26250,8 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  e_cursor(f, 1);
  e_d_show_stop_position(f);
  e_d_source_shown(f, line, asked);
+ if (gone && asked == E_D_SOURCE_STOP)
+  e_status_say_until_key(f, E_D_STOP_GONE_SAY);
  return(0);
 }
 
@@ -25895,6 +26280,13 @@ int e_d_goto_break(char *file, int line, FENSTER *f)
 int e_d_goto_source(char *file, int line, FENSTER *f)
 {
  return(e_d_show_source(file, line, f, E_D_SOURCE_ASKED));
+}
+
+/* The same for a place in the text as it stands (a language server's), which
+   is no debugger's line. */
+static int e_d_goto_text(char *file, int line, FENSTER *f)
+{
+ return(e_d_show_source(file, line, f, E_D_SOURCE_TEXT));
 }
 
 /* ==== the line that says a gdb run began ====
@@ -33057,7 +33449,8 @@ static void e_d_gdb_place_verdict(E_D_GA_GO *go, const E_D_ANSWER *ans,
    WPE_FMT_SHOWN(go->place_why, E_D_GOTO_REFUSED_FMT, words);
  }
  else if (strstr(text, E_D_GDB_PLACE_BEHIND))
-  WPE_FMT_SHOWN(go->place_why, E_D_GOTO_BEHIND_FMT, go->place_line, name);
+  WPE_FMT_SHOWN(go->place_why, E_D_GOTO_BEHIND_FMT,
+                e_d_line_said(file, go->place_line), name);
  else if (e_d_gdb_told_short(file, go->place_line) &&
           e_d_gdb_other_file(text, go->place_line, file, other, sizeof other))
   WPE_FMT_SHOWN(go->place_why, E_D_GOTO_OTHER_FMT, name,
@@ -44224,7 +44617,7 @@ static void e_lsp_jump_show(FENSTER *f, const e_lsp_ask_t *a)
   e_error(msg, 0, f->fb);
   return;
  }
- e_d_goto_source((char *)a->target, a->line + 1, f);  /* 0-based -> 1-based */
+ e_d_goto_text((char *)a->target, a->line + 1, f);    /* 0-based -> 1-based */
 }
 
 /* AltQ D -- jump to the definition of the symbol under the cursor. */
@@ -45428,7 +45821,7 @@ static void e_lsp_lenses_show(FENSTER *f, const e_lsp_ask_t *a)
  sel = e_lsp_pick(f, "Code lenses - Enter to go", labels, a->n);
  if (sel < 0)
   return;
- e_d_goto_source((char *)a->path, a->rows[sel].line + 1, f);
+ e_d_goto_text((char *)a->path, a->rows[sel].line + 1, f);
 }
 
 /**
@@ -45522,7 +45915,7 @@ static void e_lsp_symbols_show(FENSTER *f, const e_lsp_ask_t *a)
   return;
  sel = keep[sel];
  jumpfile = a->rows[sel].path ? a->rows[sel].path : a->path;
- e_d_goto_source((char *)jumpfile, a->rows[sel].line + 1, f);
+ e_d_goto_text((char *)jumpfile, a->rows[sel].line + 1, f);
 }
 
 /* AltQ A -- code actions / quick-fixes at the cursor (organize imports, import

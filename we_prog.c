@@ -13910,7 +13910,8 @@ static void e_prj_put_marks(FILE *fp)
    if (wpe_optline_put_value(&e_prj_w, fp, "BREAKPOINTS", sep,
                              e_d_brk_project_name(e_d_sbrpts[i]), E_PRJ_TAB_NO) == 0)
    {
-    fprintf(fp, ":%d", e_d_lbrpts[i]);    /* the file's line, whatever Max. Columns is */
+    /* the file's line as the text stands, whatever Max. Columns is */
+    fprintf(fp, ":%d", e_d_brk_line_of_text(i));
     wrote = 1;
    }
   }
