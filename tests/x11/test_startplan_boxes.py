@@ -15,7 +15,7 @@ from host_tools import needs
 
 from conftest import _sleep, changed_pixels
 from test_startplan_debug import (ASK_WAIT_S, BOX_PX_MIN, RAN_WAIT_S, SETTLE_S, SUB_SESSION,
-                                  _trace, _wait, program_script)
+                                  _subfolder, _trace, _wait, program_script)
 
 CELL_W, CELL_H = 8, 17         # a cell of the graphical editor, in pixels
 # The home of these rows trusts "/", which no start gives gdb.
@@ -94,4 +94,46 @@ def test_a_script_changed_while_the_question_is_open_is_not_run(program_script, 
     _sleep(RAN_WAIT_S)
     assert not (program_script / "ran").exists(), "the edited script ran"
     assert xwpe.proc.poll() is None, "xwpe died refusing the start"
+
+
+WORDS_SOURCE = """#include <stdio.h>
+int main(int c, char **v) {
+  FILE *f = fopen("words.out", "w");
+  for (int i = 1; i < c; i++) fprintf(f, "[%s]", v[i]);
+  return fclose(f);
+}
+"""
+WORDS_SESSION = dict(BUILDS_AT_THE_ANSWER, XWPE_TEST_SOURCE=WORDS_SOURCE)
+FOLDER_ARGS_LINE = "Arguments = alpha beta"
+STOPS = 4                      # a stop at the program's start, then on
+
+
+@pytest.fixture
+def folder_arguments(tmp_path):
+    """The start folder's xwperc gives the program its Arguments."""
+    _subfolder(tmp_path)
+    (tmp_path / "xwperc").write_text("[Programming]\nArguments : alpha beta\n")
+    return tmp_path
+
+
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", [WORDS_SESSION], indirect=True)
+def test_a_folders_arguments_are_shown_and_reach_the_program(folder_arguments, xwpe):
+    """The question names the folder's Arguments; Run it hands them over."""
+    words = folder_arguments / "sub" / "words.out"
+    xwpe.key("ctrl+g", "r", delay=0.6)
+    assert _wait(lambda: "startcmd ask debug/gdb" in _trace(folder_arguments), ASK_WAIT_S), \
+        _trace(folder_arguments)
+    assert FOLDER_ARGS_LINE in _trace(folder_arguments), _trace(folder_arguments)
+    assert not words.exists(), "the program ran before the answer"
+    for _ in range(STOPS):                    # too early a press is asked for again
+        xwpe.key("alt+r", delay=0.6)
+        if _wait(lambda: "startcmd answer debug/gdb" in _trace(folder_arguments), 3):
+            break
+    for _ in range(STOPS):
+        if _wait(words.exists, RAN_WAIT_S):
+            break
+        xwpe.key("ctrl+g", "r", delay=0.8)
+    assert _wait(lambda: words.exists() and words.read_text() == "[alpha][beta]",
+                 ASK_WAIT_S), _trace(folder_arguments)
 

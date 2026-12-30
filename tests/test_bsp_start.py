@@ -457,6 +457,27 @@ def test_scala_debug_session_is_asked_for_with_the_arguments(tmp_path, whose):
     assert "ARGS " + json.dumps(want) in _stub_log(tmp_path), _stub_log(tmp_path)
 
 
+def test_scala_debug_runs_the_users_command_once_after_the_answer(tmp_path):
+    """A $(command) in the user's own Arguments runs once at a Scala start."""
+    env = _project(tmp_path, answers=1)
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    count = tmp_path / "count"
+    (cfg / "xwperc").write_text(
+        "[Programming]\nArguments : $(echo x >> %s; echo mine)\n" % count)
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "ARGS" in _stub_log(tmp_path), ASKED_S), \
+                _screen(w)
+            w._drain(1.0)
+    finally:
+        _release_the_stub(tmp_path)
+    assert 'ARGS ["mine"]' in _stub_log(tmp_path), _stub_log(tmp_path)
+    assert count.read_text() == "x\n", "his command ran %r" % count.read_text()
+
+
 RESTARTED = "The build server ended before it answered; starting it once more."
 LAUNCHER_WORDS = "launcher says: no coursier cache"
 GIVEN_UP = "The build server ended before it answered: " + LAUNCHER_WORDS

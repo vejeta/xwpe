@@ -434,6 +434,18 @@ def thread_blocked_mask(pid, name):
     return None
 
 
+def carries_word(pid, word):
+    """Does pid, a process the row started, have the whole entry @word
+    ("NAME=value") in its environment?  Only yes or no is given back, never
+    what else is there.  False once it is gone, and on a system without
+    /proc, where no such row runs."""
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "environ"), "rb") as f:
+            return word.encode() in f.read().split(b"\0")
+    except OSError:
+        return False
+
+
 def command_line(pid):
     """The command line of pid, its words joined by blanks, or None once it
     is gone.

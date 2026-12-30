@@ -10268,10 +10268,28 @@ static void ws_back_forget(void)
  ck_back_way = 0;
 }
 
+/**
+ * ws_text_or_target - Read what a way back needs to make this name again: a file's text, or where a link leads.
+ * @path: the name; @now: what is there, read just now; @len: receives how many bytes.
+ * Return: the bytes (the caller frees them), or NULL when there are none to keep.
+ */
+static char *ws_text_or_target(const char *path, const WsIdent *now, size_t *len)
+{
+ char leads[WPE_PATH_SIZE];
+ WpeReadOutcome ro;
+ ssize_t got;
+
+ if (now->what == WS_ID_FILE) return ws_read_before_image(path, len, &ro);
+ if (now->what != WS_ID_LINK) return NULL;
+ got = readlink(path, leads, sizeof leads);
+ if (got <= 0 || (size_t)got >= sizeof leads) return NULL;
+ *len = (size_t)got;
+ return wpe_fmt_dup("%.*s", (int)got, leads);
+}
+
 /** ws_back_before - Read what is about to go away.  @k: its entry; @text/@len: its bytes, NULL when there are none to keep. */
 static void ws_back_before(const char *path, WpeCkVerdictKind kind, WpeKeptFile *k, char **text, size_t *len)
 {
- WpeReadOutcome ro;
  WsIdent now;
  mode_t bits;
  size_t size;
@@ -10290,9 +10308,9 @@ static void ws_back_before(const char *path, WpeCkVerdictKind kind, WpeKeptFile 
  }
  ws_ident_take(path, &now, &size);
  if (now.what == WS_ID_GONE) k->what = WPE_KEPT_MADE;        /* the revert makes it: the way back takes it away */
- if (now.what != WS_ID_FILE) return;
- k->mode = (long)(wpe_seen_mode(&now.seen) & WS_MODE_BITS);
- *text = ws_read_before_image(path, len, &ro);
+ if (now.what == WS_ID_FILE) k->mode = (long)(wpe_seen_mode(&now.seen) & WS_MODE_BITS);
+ k->was_link = now.what == WS_ID_LINK;
+ *text = ws_text_or_target(path, &now, len);
 }
 
 /** ws_back_bits_after - The bits are back: note how to undo that, in the entry of the file's text when it has one. */
@@ -10341,15 +10359,16 @@ static void ws_back_after(FENSTER *f, WpeKeptFile *k, const char *text, size_t l
  }
  if (wpe_kept_find(&ws_back, k->path)) return;
  ws_ident_take(k->path, &now, &size);
- if (now.what == WS_ID_FILE) WPE_FMT_SHOWN(k->after, "%s", now.sha);
- if (ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &bits, &now.seen)) k->left = (long)bits;      /* it went back to be unreadable */
+ k->link = now.what == WS_ID_LINK;
+ if (now.what == WS_ID_FILE || k->link) WPE_FMT_SHOWN(k->after, "%s", now.sha);
+ if (!k->link && ws_bits_forbid_reading(k->path) && ws_bits_now(k->path, &bits, &now.seen)) k->left = (long)bits;      /* it went back to be unreadable */
  k->gone = now.what == WS_ID_GONE;
  k->in_basket = k->gone && ws_heap_took;
  if (text && !ws_stands_has(k, text, len)) ws_kept_store_copy(f, k, text, len);
  if (k->in_basket) k->what = WPE_KEPT_REMOVED;      /* one too large to copy comes back too */
  else if (text) {
   if (k->image == WPE_KEPT_NO_IMAGE) return;
- } else if (k->what != WPE_KEPT_MADE || now.what != WS_ID_FILE) return;
+ } else if (k->what != WPE_KEPT_MADE || (now.what != WS_ID_FILE && !k->link)) return;
  if (!ws_back.root && wpe_kept_begin(&ws_back, ck_rdir) != 0) return;
  if (wpe_kept_add(&ws_back, k) != 0) wpe_ai_trace("changeset way back: no memory for %s", k->path);
 }
@@ -10411,7 +10430,6 @@ static void ws_other_read(void)
 static int ws_stands_add(FENSTER *f, const WpeKeptFile *k)
 {
  WpeKeptFile m = *k;
- WpeReadOutcome ro;
  WpeSeen look;
  WsIdent now;
  mode_t bits;
@@ -10425,7 +10443,9 @@ static int ws_stands_add(FENSTER *f, const WpeKeptFile *k)
   return wpe_kept_add(&ws_stands, &m);
  }
  if (ws_kept_judge(k, &now) != WS_KEPT_AS_LEFT) return 0;      /* it is back already, or he changed it since: it is not written */
- m.asks = m.link = m.in_basket = m.pending = m.lost = 0;
+ m.asks = m.in_basket = m.pending = m.lost = 0;
+ m.link = k->was_link;      /* what is written now is what the entry that undoes it finds */
+ m.was_link = now.what == WS_ID_LINK;
  m.his_over = k->his_back;
  m.image = WPE_KEPT_NO_IMAGE;
  m.mode = m.left = WPE_KEPT_NO_MODE;
@@ -10436,8 +10456,8 @@ static int ws_stands_add(FENSTER *f, const WpeKeptFile *k)
   m.what = WPE_KEPT_MADE;
   return m.after[0] ? wpe_kept_add(&ws_stands, &m) : 0;
  }
- if (now.what != WS_ID_FILE || !(text = ws_read_before_image(k->path, &len, &ro))) return 0;
- m.mode = (long)(wpe_seen_mode(&now.seen) & WS_MODE_BITS);
+ if (!(text = ws_text_or_target(k->path, &now, &len))) return 0;
+ if (!m.was_link) m.mode = (long)(wpe_seen_mode(&now.seen) & WS_MODE_BITS);
  ws_kept_store_copy(f, &m, text, len);
  free(text);
  return m.lost ? -1 : wpe_kept_add(&ws_stands, &m);
@@ -11006,8 +11026,7 @@ static int ws_is_as_put_back(const WpeKeptFile *k)
  if (k->what == WPE_KEPT_BITS) return 1;            /* its text was not touched */
  ws_ident_take(k->path, &now, &size);
  if (k->gone) return now.what == WS_ID_GONE;
- if (!k->after[0]) return now.what == WS_ID_LINK;      /* a link went back to where the run had put a file */
- return now.what == WS_ID_FILE && strcmp(now.sha, k->after) == 0;
+ return now.what == (k->link ? WS_ID_LINK : WS_ID_FILE) && strcmp(now.sha, k->after) == 0;
 }
 
 /** ws_stays_for_another - Does this folder stay for a file in the list, or for a folder in it that stays itself? */

@@ -20,6 +20,20 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant's sandbox: when passt is installed but cannot make a network
+  on your machine, the line under Containment in Options > AI now says "passt
+  fails here".  It only left the word out, and the commands had no network
+  without a reason.  Rows: tests/test_ai_contain_controls.py.
+* Under the debug adapters, a step that ended at code of no line in your own
+  function (F7 into a library whose source is not here, and back) put the mark
+  on line 1 of your file, and F7 had to be pressed once more.  The editor now
+  goes on to your next line.  A breakpoint, a signal or a Pause that stops at
+  such a place marks your caller's line, never line 1.
+  Rows: tests/test_stop_without_source.py.
+* Assistant: after r in a review, Alt-A O and r once more bring the
+  assistant's links back too, not only its files, and r after that makes
+  yours again.  A link you led elsewhere in between is named and left.
+  Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project
@@ -72,6 +86,11 @@ Bugs fixed in 1.6.x:
   first, and Use mine starts the program with your own.  Under gdb a folder's
   Arguments are now plain words too, never shell text.  An Algol 68 program
   run by a68g with Arguments did not start at all, also not with Ctrl-F9.
+  Under the debuggers that are handed words (pdb, jdb, a68g, the debug
+  adapters) a redirection in your Arguments is not carried out, no file is
+  made or changed for it, and Messages says so; a pipe or a second command
+  starts nothing.  gdb takes Arguments as long as the system does; it
+  refused them from about 6,000 bytes on.
   Rows: tests/test_debug_arguments.py.
 * Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
   ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
@@ -627,9 +646,11 @@ Bugs fixed in 1.6.x:
   editor is gone: it asks first, waits a second, then kills.  On Linux it also
   ends what took a group of its own in the command's session (`timeout`, a
   shell with job control); other systems leave those.  A group that is stopped
-  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
-  session of its own (`setsid`) is not reached.  What you run yourself is not
-  touched.
+  (`kill -STOP 0`) is ended only when it goes on.  On Linux a program that made
+  a session of its own (`setsid`) ends too, also one that was kept after its
+  command had ended; one started with an emptied environment, or one that hides
+  it from other programs (`ssh-agent`), is not reached.
+  What you run yourself is not touched.  Rows: tests/test_child_end_letgo.py.
 * Quitting no longer waits two seconds for a background job of the
   assistant's that had ended at once.
 * In a container started without an init, commands of the assistant's that

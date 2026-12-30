@@ -280,6 +280,9 @@ char **e_d_swtchs; /* e_d_swtchs[i] is the i-th watch expression (a char*) */
    (E_D_LINE): their "at file:line" comes after a function name and
    arguments of any length. */
 #define E_D_LINE_MARGIN  512
+/* The command that starts the program carries its Arguments: room for the
+   longest single argument a kernel hands a program. */
+#define E_D_RUN_LINE_MAX (128 * 1024)
 #define E_D_LINE_MAX     (WPE_PATH_SIZE + E_D_LINE_MARGIN)
 /* A debugger line of any length, read by e_d_line_read_nb_whole. */
 typedef struct
@@ -763,7 +766,8 @@ static int e_d_gdbmi_word_of(const char *line, const char **mi)
  */
 static int e_d_gdbmi_line_of(const char *line, int token, char *out, size_t n)
 {
- char quoted[E_D_GDBMI_QUOTED_MAX];
+ size_t size = E_D_GDBMI_QUOTE_ESCAPE * strlen(line) + 1;
+ char *quoted;
  const char *mi;
 
  if (e_d_gdbmi_word_of(line, &mi))
@@ -778,9 +782,12 @@ static int e_d_gdbmi_line_of(const char *line, int token, char *out, size_t n)
   snprintf(out, n, "%d%s\n", token, line);
   return(1);
  }
- e_d_gdbmi_quote(quoted, sizeof quoted, line);
+ if (!(quoted = malloc(size)))     /* a run command with long Arguments */
+  return(0);
+ e_d_gdbmi_quote(quoted, size, line);
  snprintf(out, n, "%d%s%s%s\n", token, E_D_GDBMI_CONSOLE_HEAD, quoted,
           E_D_GDBMI_CONSOLE_TAIL);
+ free(quoted);
  return(1);
 }
 
@@ -1087,35 +1094,37 @@ static size_t e_d_gdbmi_lines_max(const char *cmd)
  */
 static int e_d_gdbmi_send_lines(const char *cmd)
 {
- char line[E_D_REQ_CMD_MAX + 1];
- char out[E_D_GDBMI_LINE_MAX];
  const char *p = cmd, *nl;
- size_t len, used = 0, room = e_d_gdbmi_lines_max(cmd) * E_D_GDBMI_LINE_MAX;
- char *all = malloc(room);
+ size_t len, used = 0;
+ /* every line's frame, and each byte of the command quoted */
+ size_t room = e_d_gdbmi_lines_max(cmd) * E_D_GDBMI_LINE_MAX
+               + E_D_GDBMI_QUOTE_ESCAPE * strlen(cmd);
+ char *all = malloc(room), *line = malloc(strlen(cmd) + 1);
  int r;
 
- if (!all)
+ if (!all || !line)
+ {
+  free(all);
+  free(line);
   return(WPE_FD_WRITE_REFUSED);
+ }
  while (*p)
  {
   nl = strchr(p, '\n');
   len = nl ? (size_t)(nl - p) : strlen(p);
-  if (len >= sizeof line)
-   len = sizeof line - 1;
   memcpy(line, p, len);
   line[len] = '\0';
   p = nl ? nl + 1 : p + strlen(p);
   if (!line[0])
    continue;
-  if (!e_d_gdbmi_line_of(line, e_d_gdbmi_next_token(), out, sizeof out))
+  if (!e_d_gdbmi_line_of(line, e_d_gdbmi_next_token(), all + used, room - used))
    continue;
   e_d_mi.token = e_d_gdbmi_next_token();
-  len = strlen(out);
-  memcpy(all + used, out, len);
-  used += len;
+  used += strlen(all + used);
  }
  r = e_d_pipe_write(all, used);
  free(all);
+ free(line);
  return(r);
 }
 
@@ -10767,6 +10776,13 @@ static e_args_words e_d_args_words;
 #define E_D_OWN_ARGS_TEXT   "your own Arguments"
 #define E_D_ARGS_WHY_MAX    160
 #define E_D_ARGS_UNREAD_FMT "Not started: the Arguments cannot be read (%s)"
+/* What Messages says of the redirections a debugger that is handed words
+   leaves out: its name, then the redirections, then what the program does
+   instead. */
+#define E_D_ARGS_LEFT_FMT   "Arguments: %s does not carry out %s; the program %s"
+#define E_D_ARGS_WRITES     "writes to Messages"
+#define E_D_ARGS_READS      "reads what you type"
+#define E_D_ARGS_BOTH       E_D_ARGS_READS " and " E_D_ARGS_WRITES
 /* The bytes a shell reads as themselves. */
 #define E_D_ARGS_PLAIN \
  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-"
@@ -10800,6 +10816,38 @@ static int e_d_arguments_from(const char *args)
  return(e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args));
 }
 
+/* The adapter that is being started, for that line. */
+static const char *e_d_args_asker;
+
+/**
+ * e_d_dap_name - An adapter's command as the user knows it, without its path.
+ */
+static const char *e_d_dap_name(const char *program)
+{
+ const char *base = strrchr(program, DIRC);
+
+ return(base ? base + 1 : program);
+}
+
+/**
+ * e_d_args_say_left_out - Tell the user which redirections of his Arguments
+ * this start does not carry out, so he does not wait for a file.
+ */
+static void e_d_args_say_left_out(FENSTER *f, const e_args_words *words)
+{
+ char line[E_D_LINE_MAX];
+ const char *instead = E_D_ARGS_WRITES;
+
+ if (!words->redirected)
+  return;
+ if (words->reads)
+  instead = words->writes ? E_D_ARGS_BOTH : E_D_ARGS_READS;
+ (void)WPE_FMT_SHOWN(line, E_D_ARGS_LEFT_FMT,
+                     e_d_args_asker ? e_d_args_asker : e_d_start_label(),
+                     words->redirected, instead);
+ e_d_p_message(line, f, E_MESSAGES_BEHIND);
+}
+
 /**
  * e_d_args_words_ready - Make the words the program gets of the Arguments in
  * force (e_d_args_words), for a debugger that is handed words.
@@ -10829,7 +10877,10 @@ static int e_d_args_words_ready(FENSTER *f, const char *dir, int answered)
   return(0);
  if (e_args_words_make(args, e_d_arguments_from(args), dir, &e_d_args_words,
                        why, sizeof why) == 0)
+ {
+  e_d_args_say_left_out(f, &e_d_args_words);
   return(0);
+ }
  (void)WPE_FMT_SHOWN(line, E_D_ARGS_UNREAD_FMT, why);
  e_status_say_until_key(f, line);
  return(-1);
@@ -14165,9 +14216,12 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  if (shown)
   FREE(shown);
+ /* The session has not taken the adapter's name yet. */
+ e_d_args_asker = e_d_dap_name(argv[0]);
  if (verdict != WPE_STARTCMD_CANCEL &&
      e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1))
   verdict = WPE_STARTCMD_CANCEL;
+ e_d_args_asker = NULL;
  if (verdict != WPE_STARTCMD_CANCEL)
  {
   e_d_gdb_trust_say(WpeEditor->f[WpeEditor->mxedt], wpe_startplan_running(p));
@@ -19395,7 +19449,7 @@ static WPE_FMT_MUST_READ int e_d_run_command(char *out, size_t n, const char *ar
 int e_deb_run(FENSTER *f)
 {
  ECNT *cn = f->ed;
- char eing[E_D_LINE_MAX + 128];
+ static char eing[E_D_RUN_LINE_MAX];
  const char *args;
  int ret, prsw = 0, main_brk = 0;
 
@@ -27652,10 +27706,11 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | to the exit or to the
  *                      |             |                      | next stop
  *
- * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
- * instruction is in his file but has no line, and one step OVER goes on to the
- * line behind the call.
+ * One row is before all of these but Finish's, for the end of any step, F7's
+ * too: the instruction is in his file but has no line (under lldb-dap a step
+ * out is a run to the instruction where his nearest function goes on,
+ * e_dap_run_out_to), and a step OVER goes on to a line.  A stop that is shown
+ * at such a place all the same is marked on the caller's line.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -27861,13 +27916,14 @@ static int e_d_dap_after_step(void)
 {
  int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish && !e_d_dap_into_a_source_not_here()) ||
-     !e_d_dap_stop_ends_step())
+ if (!e_d_dap_stop_ends_step())
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
-  return(E_D_AFTER_STEP_OVER);
+  return(E_D_AFTER_STEP_OVER);                    /* any step, F7 too: a step out would skip the rest */
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish && !e_d_dap_into_a_source_not_here())
+  return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
   return(E_D_AFTER_STEP_SHOW);                    /* (b) */
  for (i = 1; i < e_d_nframes; i++)
@@ -28111,7 +28167,8 @@ static int e_d_dap_pause_pick(int by_pause)
 
  g_dap_pause_no_user = 0;
  g_dap_pause_other_thread = 0;
- if (e_d_dap_in_user_code() && g_dap_stop_file[0] && e_d_source_is_here(WpeEditor, g_dap_stop_file))
+ if (e_d_dap_in_user_code() && g_dap_stop_file[0] && !e_d_dap_stands_before_a_line() &&
+     e_d_source_is_here(WpeEditor, g_dap_stop_file))
   return(0);
  i = e_d_dap_first_his_frame();
  if (i >= 0)
@@ -28206,6 +28263,8 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
    e_d_no_source_note(g_dap_stop_file, g_dap_stop_line);
    st->pause_frame = e_d_dap_pause_pick(0);       /* before the watches: they read that frame */
   }
+  else if (e_d_dap_stands_before_a_line())
+   st->pause_frame = e_d_dap_pause_pick(0);       /* a breakpoint's stop at no line */
  }
  return(E_D_STEP_NEXT);
 }
@@ -31722,7 +31781,8 @@ static int e_d_ga_leave_unknown_source(ECNT *cn)
 #define E_D_GDB_PAGE_HEIGHT  "set height 0"
 /* A resume command: "r" with the program's arguments, or "advance" with a
    path. */
-#define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + 2)
+/* the longest request, and the run command with its Arguments */
+#define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + E_D_RUN_LINE_MAX)
 
 /* What a start or a resume is to do once the debugger has answered. */
 struct e_d_ga_go

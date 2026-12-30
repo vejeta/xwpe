@@ -105,7 +105,8 @@ site|we_debug.c|e_lsp_on_show_text|e_switch_window|2|M2|reached from e_lsp_on_sh
 site|we_debug.c|e_lsp_raise_source|e_switch_window|1|M2|reached from e_lsp_ui_signature
 site|we_debug.c|e_make_breakpoint|e_schirm|1|M2|reached from e_breakpoint
 site|we_debug.c|e_run_debug|e_refresh_editor_bars|1|M2|reached from e_d_step_next
-site|we_debug.c|e_start_debug|e_switch_window|2|M2|reached from e_d_step_next
+site|we_debug.c|e_d_text_window_raise|e_switch_window|1|M2|reached from e_d_step_next
+site|we_debug.c|e_start_debug|e_switch_window|1|M2|reached from e_d_step_next
 site|we_e_aus.c|e_pr_nstr_cut|e_pr_char|3|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_pr_str_wsd|e_pr_char|2|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_schr_nchar|e_pr_char|2|M5|reached from e_prj_ob_svas

@@ -150,6 +150,11 @@ void wpe_procid_mark(long pid, WpeProcidMark *out);
    start cannot be read or compared. */
 int  wpe_procid_hold_marked(const WpeProcidMark *mark);
 
+/* Hold the process @pid, named by wpe_procid_tagged, if it carries @entry once it is held, and mark
+   it in @mark: a descriptor the caller closes, else WPE_PROCID_ANOTHER, also where the system has no
+   such hold.  What is held is what was asked, whatever became of the number since the walk. */
+int  wpe_procid_hold_tagged(long pid, const char *entry, WpeProcidMark *mark);
+
 /* Send @sig to the marked process, @held as wpe_procid_hold_marked gave it: 0 when it was sent,
    -1 when nothing was. */
 int  wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig);

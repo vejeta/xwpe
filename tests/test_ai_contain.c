@@ -8627,7 +8627,7 @@ static void test_the_probe_line_names_what_the_system_gives_and_the_package_it_l
 	chk_true("a full Linux system says all four", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp), pasta"));
 	probe_system(&s, 1, 0, 1, "6");
 	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
-	chk_true("no pasta, with pasta installed but unusable: no hint", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp)"));
+	chk_true("pasta installed but unusable: that is said, not to install it", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp); passt fails here"));
 	s.pasta_path[0] = '\0';
 	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
 	chk_true("pasta missing names its package", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp); install passt"));

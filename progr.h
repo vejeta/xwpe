@@ -164,10 +164,14 @@ struct WpeStartPlan;
 int e_java_vm_path(const char *beside, char *out, size_t n);
 int e_java_vm_words(struct WpeStartPlan *p, const char *java, const char *agent,
                     const char *classpath, int cp_from, const char *cls, int from);
-/* The program's Arguments, as the words the program gets. */
+/* The program's Arguments, as the words the program gets.  The redirections
+   of the user's own text are not words: none is carried out, and they are
+   named here so that he can be told. */
 typedef struct {
  char **word;                 /* NULL-ended, or NULL when there are none */
  int    n;
+ char  *redirected;           /* them, as typed and each in quotes, or NULL */
+ int    reads, writes;        /* 1: one of them is an input, an output */
 } e_args_words;
 int e_args_words_make(const char *args, int from, const char *cwd, e_args_words *words,
                       char *why, size_t n);
