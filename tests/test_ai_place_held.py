@@ -19,7 +19,8 @@ import pytest
 
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
-from test_ai_read_scope import Tree, SECRET, _agent_run
+from test_ai_read_scope import (ALT, SEED, SECRET, Server, Tree, WpeSession,
+                                _agent_run, _answer_boxes, _config, _env, _screen)
 
 pytestmark = requires("enable-ai")
 
@@ -126,6 +127,48 @@ def test_the_users_own_links_are_read_patched_and_written(tmp_path, link):
     assert server.done(), screen
     assert any("SUB-INSIDE" in r for r in results), results
     assert (sub / "a.txt").read_text() == "WRITTEN\n", results
+
+
+def _plan_read(tree, path, env=None):
+    """One plan turn that reads @path.  Returns what the model read."""
+    server = Server([READ % path])
+    try:
+        _config(tree, server, "auto")
+        with WpeSession(str(tree.ws), SEED, env_extra=_env(tree, env)) as s:
+            s.key(ALT.AI, delay=0.6)
+            s.key("f", delay=0.6)
+            s.key("study", delay=0.1)
+            s.key("\r", delay=1.0)
+            _answer_boxes(s, server, [])
+            screen = _screen(s)
+        results = server.results() if server.captured else []
+    finally:
+        server.close()
+    assert results, "the model read nothing:\n" + screen
+    return results[-1]
+
+
+@pytest.mark.parametrize("which", ["folder", "file"])
+def test_a_plan_does_not_read_through_a_link_put_there_after_its_check(tmp_path, which):
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    if which == "folder":
+        env = _swap(sub, tree.out)
+    else:
+        env = _swap(sub / "a.txt", tree.out / "a.txt")
+    said = _plan_read(tree, sub / "a.txt", env)
+    assert os.path.islink(env["XWPE_TEST_SWAP_DIR"]), "the swap did not happen"
+    assert SECRET not in said, said
+    assert "place changed" in said, said
+
+
+@pytest.mark.parametrize("link", [_linked_project, _linked_folder, _linked_file])
+def test_a_plan_reads_through_the_users_own_links(tmp_path, link):
+    tree = Tree(tmp_path)
+    _sub(tree)
+    name = link(tree)
+    said = _plan_read(tree, name)
+    assert "SUB-INSIDE" in said, said
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")

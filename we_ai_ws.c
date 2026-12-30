@@ -579,6 +579,9 @@ static FENSTER *ws_find_window(FENSTER *f, const char *path)
  return NULL;
 }
 
+/* The most bytes of a file a plan studies, and its box counts against. */
+#define WS_SCOPE_READ_MAX 200000
+
 /**
  * wpe_ai_read_scope_file - A workspace file as the editor has it now.
  * @f: any window of the editor; @path: the file, as the model named it.
@@ -593,29 +596,41 @@ static FENSTER *ws_find_window(FENSTER *f, const char *path)
  */
 char *wpe_ai_read_scope_file(FENSTER *f, const char *path)
 {
- return wpe_ai_read_scope_file_state(f, path, NULL);
+ char abs[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ const char *place = NULL;
+ WpeReadOutcome o;
+ if (wpe_path_resolve_for_read(wpe_path_absolute_folded(path, abs, sizeof abs), real,
+                               sizeof real) == 0)
+  place = real;
+ return wpe_ai_read_scope_place(f, path, place, NULL, &o);
 }
 
 /**
- * wpe_ai_read_scope_file_state - The same text, and a number that says which state it is.
- * @f: any window of the editor; @path: the file, as the model named it;
- * @state: receives the number (never 0), or NULL for none.
+ * wpe_ai_read_scope_place - The text of a file at the place the caller judged, and which state it is.
+ * @f: any window of the editor; @path: the file, as the model named it, which
+ * finds its window; @place: where @path led when it was resolved, or NULL when
+ * it could not be followed; @state: receives the number of this text (never
+ * 0), or NULL for none; @o: receives why the disk was not read.
  *
  * What the user gets: a plan's read is asked about once, taken once, and
  * known by one number, the hash of the text it got.  A window's own count of
  * changes would not do: a window closed and opened again can sit at the same
  * address with the count begun anew, and other text would pass as already
- * read.  Two reads that give the same number saw the same text.
- * Return: malloc'd text, or NULL when the file is neither open nor on disk.
+ * read.  Two reads that give the same number saw the same text.  The disk is
+ * read at @place and no link is followed on the way, so a link put there after
+ * the check gets nothing read (wpe_path_read_place).
+ * Return: malloc'd text, or NULL when the file is neither open nor readable.
  */
-char *wpe_ai_read_scope_file_state(FENSTER *f, const char *path, unsigned long *state)
+char *wpe_ai_read_scope_place(FENSTER *f, const char *path, const char *place,
+                              unsigned long *state, WpeReadOutcome *o)
 {
  char abs[WPE_PATH_SIZE];
- const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
- FENSTER *w = ws_find_window(f, full);
- char *text;
- if (w) text = ws_window_text(w);
- else   text = ws_read_file(full, 200000);
+ FENSTER *w = ws_find_window(f, wpe_path_absolute_folded(path, abs, sizeof abs));
+ char *text = NULL;
+ memset(o, 0, sizeof *o);
+ if (w)          text = ws_window_text(w);
+ else if (place) text = wpe_path_read_place(place, WS_SCOPE_READ_MAX, WPE_READ_CUT, NULL, o);
+ else            wpe_read_outcome_errno(o, ENOENT);
  if (state) *state = wpe_ai_loop_stamp(0,text ? text : "", text ? strlen(text) : 0);
  return text;
 }

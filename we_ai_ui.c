@@ -30030,27 +30030,32 @@ static void ai_plan_feed_result(ai_async_op *op, char *result)
 /**
  * ai_plan_read_file - Read a file for a plan turn, behind the scope gate, and record the call.
  * @op: the plan task; @tool, @arg: the call; @kind: its kind.
- * @text: receives the file's text, the refusal, or NULL for a file that could
- * not be read; @repeat: receives 1 when the call repeats one made lately with
- * the file as it was, and then @text is NULL.
+ * @text: receives the file's text or what says why there is none (NULL out of
+ * memory); @repeat: receives 1 when the call repeats one made lately with the
+ * file as it was, and then @text is NULL.
  *
  * A file outside the workspace is asked about first, as in the chat and the
  * agent, so a plan cannot read what they could not: nothing of the file is
- * looked at before the answer.  The text is taken once and serves as the
- * state (its hash) and as the result.
+ * looked at before the answer.  The name is resolved once; the check and the
+ * read are of that place, and an open window of the name gives its own text.
+ * The text is taken once and serves as the state (its hash) and as the result.
  * Return: AI_STEP_RESULT.
  */
 static enum ai_tool_step ai_plan_read_file(ai_async_op *op, const char *tool, const char *arg,
                                            enum wpe_ai_loop_kind kind, char **text, int *repeat)
 {
- char *refused, *got;
+ char *refused, *got, real[WPE_PATH_SIZE];
+ const char *place = ai_read_place(arg, real, sizeof real);
  unsigned long state = 0;
+ WpeReadOutcome o;
  *repeat = 0;
- if (!ai_scope_read_gate(op->f, AI_TOOL_READ_FILE, arg, &refused)) {
+ if (!ai_scope_read_gate(op->f, AI_TOOL_READ_FILE, place, &refused)) {
   (void) wpe_ai_loop_begin(&op->loop, kind, tool, arg);
   return ai_step_result(text, refused);
  }
- got = wpe_ai_read_scope_file_state(op->f, arg, &state);
+ wpe_ai_test_swap_at(AI_TEST_SWAP_BEFORE_OPEN);
+ got = wpe_ai_read_scope_place(op->f, arg, place == arg ? NULL : place, &state, &o);
+ if (!got) got = ai_read_refusal_result(place, &o, AI_TOOL_NO_FILE_RESULT);
  if (wpe_ai_loop_begin_read(&op->loop, kind, tool, arg, NULL, state) == WPE_AI_LOOP_SKIP) {
   free(got);
   got = NULL;

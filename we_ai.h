@@ -19,6 +19,7 @@
 #include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
+#include "we_read.h"  /* WpeReadOutcome: why a file was not read */
 #include "we_ai_toolcall.h" /* WpeNativeCall: the call a model made through the server */
 #include "we_ai_ckrec.h" /* WpeCkOld, WpeCkText: where the text a write replaces is held */
 #include "we_testseam.h" /* WpeTestFault: the step a test makes a swap at */
@@ -1022,7 +1023,10 @@ int   wpe_ai_window_is_editable_file(struct FNST *w);
 /* Text of a scope file: the in-memory buffer when it is open (so unsaved
  * edits count), else the file on disk.  Malloc'd, or NULL. */
 char *wpe_ai_read_scope_file(struct FNST *f, const char *path);
-char *wpe_ai_read_scope_file_state(struct FNST *f, const char *path, unsigned long *state);
+/* The same for a caller that has judged where @path leads: the disk is read at
+ * @place and @path is never resolved again; @o says why nothing was read. */
+char *wpe_ai_read_scope_place(struct FNST *f, const char *path, const char *place,
+                              unsigned long *state, WpeReadOutcome *o);
 int   wpe_ai_path_outside_workspace(struct FNST *f, const char *path);
 /* The same question, and where the file really lands when a link on the way
  * leads elsewhere (empty when the path names the place itself). */
