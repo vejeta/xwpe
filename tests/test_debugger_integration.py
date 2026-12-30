@@ -12261,6 +12261,32 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_dlv(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
+NOT_IN_THE_PROGRAM_RS = "// a file the program does not contain\nfn q() {}\n"
+
+
+# @scenario SC-debug-07
+@pytest.mark.parametrize("debugger,why", [
+    ("gdb-dap", "pending"),
+    ("lldb-dap", "the debugger gave no reason")], ids=["gdb-dap", "lldb-dap"])
+def test_a_refused_breakpoint_stays_hollow_and_says_why_under_rust(
+        tmp_path, debugger, why):
+    """The adapter has no code for a file that is not part of the program:
+    the line stays drawn hollow and the status row says so, not a box."""
+    case = BRK_LIVE_CASES[debugger]
+    (tmp_path / "q.rs").write_text(NOT_IN_THE_PROGRAM_RS)
+    with _live_session(tmp_path, case) as w:
+        _stop_on_a_breakpoint_at(w, case["break"], case["start_s"])
+        _open_a_second_file(w, "q.rs")
+        _go_to_line(w, 2)
+        w.key(CTRL_G, "b", delay=1.0)
+        _assert_says_why_it_is_hollow(
+            w, "fn q() {}", "Breakpoint at line 2 not confirmed: " + why)
+        assert ERROR_BOX_TITLE not in _screen(w), \
+            "the refusal is said on the status row, not in a box:\n%s" \
+            % _screen(w)
+        _quit_and_see_the_session_gone(w)
+
+
 PDB_COMMENT_TEXT = "# only a comment"
 PDB_COMMENT_PROG = "x = 1\n" + PDB_COMMENT_TEXT + "\ny = 2\nprint(x + y)\n"
 PDB_COMMENT_LINE = 2
