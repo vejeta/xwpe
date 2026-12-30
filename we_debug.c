@@ -21591,7 +21591,7 @@ static int e_d_pdb_library_stop_is_wanted(ECNT *cn, const char *file, int line)
  for (i = cn->mxedt; i > 0; i--)
   if (e_d_brk_window_shows(cn->f[i], file))
    return(1);
- return(e_d_brk_index_of(file, line) >= 0);
+ return(e_d_brk_index_of(file, e_d_line_said(file, line)) >= 0);
 }
 
 /**
@@ -22440,7 +22440,7 @@ static void e_d_a68g_goto(FENSTER *f, int line)
  ECNT *cn = f->ed;
  BUFFER *b;
  SCHIRM *s;
- int i;
+ int i, gone = 0;
 
  if (e_d_a68g_at.path[0])
  {
@@ -22464,11 +22464,9 @@ static void e_d_a68g_goto(FENSTER *f, int line)
  f = cn->f[cn->mxedt];
  b = e_window_text(f);
  s = e_window_screen(f);
+ line = e_d_built_shown(f, line, &gone);
  if (line >= 1 && line <= b->mxlines)
  {
-  int gone;
-
-  line = e_d_built_shown(f, line, &gone);
   s->da.y = e_buffer_row_of_line(b, line);   /* the debugger's line is the file's */
   s->da.x = 0;
   e_buffer_cursor_set(b, s->da.y, 0);
@@ -22478,6 +22476,8 @@ static void e_d_a68g_goto(FENSTER *f, int line)
  e_schirm(f, 1);
  e_cursor(f, 1);
  e_d_show_stop_position(f);
+ if (gone)
+  e_status_say_until_key(f, E_D_STOP_GONE_SAY);
 }
 
 /* What the a68g step reader carries across the parts of a long answer. */
