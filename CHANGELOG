@@ -66,7 +66,15 @@ Bugs fixed in 1.6.x:
 * A signed commit made with `c` no longer lets your clean filters reach your
   ssh or gpg agent: they stage the files first, and only then is the commit
   made and signed.  When the settings that say how the repository signs
-  changed meanwhile, no commit is made and the pane says why.
+  changed meanwhile, no commit is made and the pane says why.  Where there
+  is no sandbox (macOS, BSD, or switched off), a filter that knows the path
+  of the agent's socket can still reach it.
+* With git 2.54 or newer, the editor's own git no longer runs the hooks your
+  settings name (`hook.<name>.command`).  `c` still runs them as your commit
+  hooks.
+* `c` commits on the branch you pressed it on.  When a filter of yours has
+  switched to another branch meanwhile, no commit is made and the pane says
+  which branch it was.
 * `c` no longer makes an unsigned commit when git did not say how the
   repository signs.  It makes none and says so.
 * A program the assistant left running could put a link in place of a folder

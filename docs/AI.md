@@ -1935,7 +1935,15 @@ project that leads out counts as outside) and judges where a path really lands:
   your project read-only; the editor looks at it afterwards like after git work.
   Your own git settings are read-only; a signed commit also reaches
   the ssh agent's socket, or gpg's folder and agent, but your clean
-  filters run before that, where they cannot.
+  filters run before that, where they cannot. Where there is no sandbox
+  (macOS, BSD, or the sandbox switched off), a filter that knows the path of
+  the agent's socket can still reach it.
+  The editor's own git runs none of your hooks, the ones your settings name
+  (`hook.<name>.command`, git 2.54 and later) included; `c` runs them as
+  your commit hooks. When the settings change while `c` is committing, or
+  the hooks' names cannot be read, git is not asked and nothing is
+  committed. The commit goes to the branch you pressed `c` on: when `HEAD`
+  names another one by then, there is no commit.
   A command the assistant runs reads your repositories and cannot change them,
   unless the assistant marks it as git work with a leading `[git] `. Git work
   can add, commit, switch, branch and stash, and fetch while the web switch is
