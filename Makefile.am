@@ -144,6 +144,7 @@ we_SOURCES = \
   we_symbols.c \
   we_symwin.c \
   we_brkmatch.c \
+  we_builtlines.c \
   we_debug.c \
   we_debpath.c \
   we_javasrc.c \
@@ -322,6 +323,7 @@ noinst_HEADERS = \
   we_javasrc.h \
   we_a68src.h \
   we_debsess.h \
+  we_builtlines.h \
   we_debreq.h \
   we_debkeys.h \
   we_gdbmi.h \
@@ -647,6 +649,13 @@ test_helpbuf_CFLAGS = $(TEST_CFLAGS)
 # splitting the matcher into steps cannot move the cursor to another bracket.
 test_brkmatch_SOURCES = tests/test_brkmatch.c we_brkmatch.c
 test_brkmatch_CFLAGS = $(TEST_CFLAGS)
+
+# The lines of the text a program was built from (we_builtlines.c): after
+# edits, Undo, a block moved and a file read again, a built line is found on
+# its own text or nowhere, against a plain model over random edits.
+check_PROGRAMS += test_built_lines_unit
+test_built_lines_unit_SOURCES = tests/test_built_lines_unit.c we_builtlines.c we_builtlines.h
+test_built_lines_unit_CFLAGS = $(TEST_CFLAGS)
 
 # The readers of a row (we_rowread.h): what a walk gets for a row the text
 # does not have, the byte before a row and the bytes past its NUL, in a
@@ -1410,6 +1419,7 @@ TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbo
 TESTS += tests/check-one-owner.sh
 TESTS += test_far
 TESTS += test_gitlock
+TESTS += test_built_lines_unit
 
 # The waiting words and the probe have one owner (we_ai_live.c) and one
 # reader of the stream's phase: tests/check-ai-liveness.sh keeps the server
