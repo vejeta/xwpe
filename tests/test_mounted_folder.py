@@ -110,6 +110,29 @@ def test_his_hook_is_asked_about_in_a_project_with_a_mounted_folder(tmp_path, mo
     assert ran.read_text() == runs
 
 
+# @scenario SC-ai-mounted-folder-4
+@needs("unshare", "git")
+def test_on_his_own_files_a_file_tracked_in_an_ignored_folder_is_committed(tmp_path, monkeypatch):
+    """git keeps a file the user added with -f; a new one in that folder stays out of the commit."""
+    _project_with_a_mount(tmp_path, monkeypatch,
+                          "open('gen/g.c', 'w').write('by the run\\n')\nopen('gen/new.o', 'w').write('o')\n")
+    (tmp_path / ".gitignore").write_text(IGNORED + "gen/\n")
+    (tmp_path / "gen").mkdir()
+    (tmp_path / "gen" / "g.c").write_text("kept\n")
+    for words in (["add", "-f", "gen/g.c", ".gitignore"], ["commit", "-qm", "two"]):
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-C", str(tmp_path), *words], check=True)
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
+    env = dict(_assistant_in_the_project(tmp_path, "python3 job.py", ""), **SMALL)
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _commit_after_the_run(w, tmp_path, "y")
+        assert _committed(tmp_path, "gen/g.c") == "by the run\n", _screen(w) + _trace(tmp_path)[-3000:]
+    listed = host_git.run(["-C", str(tmp_path), "ls-files", "gen"], check=True, capture_output=True, text=True).stdout
+    assert listed.split() == ["gen/g.c"]
+
+
 # @scenario SC-ai-mounted-folder-2
 @needs("unshare", "git")
 @pytest.mark.parametrize("size", [SMALL, LARGE], ids=["small", "large"])

@@ -230,6 +230,21 @@ def test_settings_the_run_left_only_staged_are_named_with_a_hook(tmp_path, more)
     _said_no(shown, HELD)
 
 
+# @scenario SC-ai-big-project-13
+@pytest.mark.parametrize("hook", [False, True], ids=["no_hook", "with_a_hook"])
+def test_a_file_tracked_in_an_ignored_folder_is_committed(tmp_path, hook):
+    """git keeps a file the user added with -f; a new one in that folder stays out, and is named."""
+    ws = _project(tmp_path, tracked={".gitignore": "gen/\n"}, forced={"gen/g.c": "int g;\n"})
+    if hook:
+        _quiet_hook(ws)
+    command = "printf 'int h;\\n' > gen/g.c && printf 'o\\n' > gen/new.o && echo ok"
+
+    shown, trace = _run_c(tmp_path, ws, command)
+    assert _out(ws, tmp_path, "show", "HEAD:gen/g.c") == "int h;\n", _words(shown) + "\n" + trace[-1500:]
+    assert _out(ws, tmp_path, "ls-files", "gen").split() == ["gen/g.c"], trace[-1500:]
+    assert "gen/new.o" in _words(shown), _words(shown)
+
+
 # @scenario SC-ai-big-project-12
 @SIZES
 def test_his_own_settings_committed_by_the_run_do_not_refuse(tmp_path, more):

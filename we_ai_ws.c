@@ -11945,7 +11945,7 @@ typedef struct {
  "GIT_INDEX_FILE=\"$B\" " WS_HOOK_NOATTR WS_GIT_WORD " -c core.autocrlf=false add -A --ignore-errors; " \
  "BT=$(GIT_INDEX_FILE=\"$B\" " WS_GIT_WORD " write-tree) || exit 1; " \
  "export GIT_TRACE2_EVENT=\"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_TRACE "\"; " \
- "{ [ ! -s " WS_STAGE_FILE(WS_STAGE_ADD_LIT) " ] || " WS_GIT_WORD " add --pathspec-from-file=" \
+ "{ [ ! -s " WS_STAGE_FILE(WS_STAGE_ADD_LIT) " ] || " WS_GIT_WORD " add -f --pathspec-from-file=" \
  WS_STAGE_FILE(WS_STAGE_ADD_LIT) " --pathspec-file-nul 2>&1; } && " \
  WS_GIT_WORD " -c commit.gpgsign=false commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_LIT) \
  " --pathspec-file-nul 2>&1; R=$?; unset GIT_TRACE2_EVENT; " \

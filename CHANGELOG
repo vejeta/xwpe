@@ -33,6 +33,10 @@ Bugs fixed in 1.6.x:
   have read it from the last commit.  `c` names it; your own file, committed
   by the run as it stands, keeps nothing from being committed.
   Rows: tests/test_ai_big_project.py.
+* `c` commits a file that git tracks inside a folder your .gitignore names
+  (one you added with `git add -f`).  It made no commit, with "The following
+  paths are ignored by one of your .gitignore files".
+  Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
 * Start the editor in your home folder and an engine installed in
   ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
   It was refused, because the folder lies inside the workspace, until you
