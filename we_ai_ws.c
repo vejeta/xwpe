@@ -12030,6 +12030,7 @@ typedef struct {
  int            modes_out;  /* rows about bits git does not keep: said, not staged */
  char           prefix[WPE_PATH_SIZE];
  size_t         total;
+ WpeRunHashes   attrs;      /* the attributes files `c` judged unchanged: copied into the tree as the commit is built */
 } WsStage;
 
 #define WS_COMMIT_LINE_MAX   200     /* the longest line shown whole */
@@ -16268,6 +16269,7 @@ static void ws_stage_drop(WsStage *s)
   free(s->e[i].rel); free(s->e[i].top); free(s->e[i].full);
  }
  free(s->e);
+ wpe_runhash_free(&s->attrs);
  wpe_contain_room_drop(&s->room);
  memset(s, 0, sizeof *s);
 }
@@ -16428,9 +16430,9 @@ static WsStageWhy ws_stage_put_link(WsStage *s, const WsStageEntry *e)
 
 /**
  * ws_stage_copy_digest - Digest the stage's own copy of a file.
- * @s: the stage; @e: the entry; @id: receives what the copy is.
+ * @s: the stage; @top: the path below the repository's top; @id: receives what the copy is.
  */
-static void ws_stage_copy_digest(const WsStage *s, const WsStageEntry *e, WsIdent *id)
+static void ws_stage_copy_digest(const WsStage *s, const char *top, WsIdent *id)
 {
  char in[WPE_PATH_SIZE], tree[WPE_PATH_SIZE], mine[WPE_PATH_SIZE];
  size_t size;
@@ -16438,7 +16440,7 @@ static void ws_stage_copy_digest(const WsStage *s, const WsStageEntry *e, WsIden
  memset(id, 0, sizeof *id);
  id->what = WS_ID_OTHER;
  if (wpe_contain_room_in(&s->room, "", in, sizeof in) != 0 || wpe_path_join(tree, sizeof tree, in, WS_STAGE_TREE) != 0 ||
-     wpe_path_join(mine, sizeof mine, tree, e->top) != 0)
+     wpe_path_join(mine, sizeof mine, tree, top) != 0)
   return;
  ws_ident_take(mine, id, &size);
 }
@@ -16486,8 +16488,96 @@ static WsStageWhy ws_stage_put_file(WsStage *s, const WsStageEntry *e)
  if (rc != 0) return WS_STAGE_FAILED;
  if (!stable) return WS_STAGE_CHANGED;
  s->total += (size_t)o.size;
- ws_stage_copy_digest(s, e, &copy);
+ ws_stage_copy_digest(s, e->top, &copy);
  return copy.what == WS_ID_FILE && strcmp(copy.sha, e->id->sha) == 0 ? WS_STAGE_OK : WS_STAGE_CHANGED;
+}
+
+/**
+ * ws_stage_put_attrs - Copy an attributes file into the stage, where it steers and is not committed.
+ * @s: the stage; @judged: the file as `c` judged it; @top: its path below the repository's top.
+ * Return: a WS_STAGE_* reason.
+ *
+ * What the user gets: a .gitattributes not committed yet, or edited since, says how `c` stores a file
+ * as it does for git in a terminal.  The bytes are those `c` judged, or there is no commit.  A link
+ * is not copied: git does not read one there.
+ */
+static WsStageWhy ws_stage_put_attrs(WsStage *s, const WpeRunHash *judged, const char *top)
+{
+ WpeReadAsk ask = WPE_READ_ASK_SCAN_NOFOLLOW(WS_ID_READ_WHAT);
+ WpeReadOutcome o;
+ char folder[WPE_PATH_SIZE];
+ const char *name;
+ WsIdent copy;
+ int fd, dirfd, rc;
+
+ if (judged->state != WPE_RUNHASH_FILE) return WS_STAGE_OK;
+ fd = wpe_read_open(judged->path, &ask, &o);
+ if (fd < 0) return WS_STAGE_CHANGED;
+ if ((size_t)o.size > ws_stage_file_max() || s->total + (size_t)o.size > WS_STAGE_TOTAL_MAX) {
+  close(fd);
+  return WS_STAGE_TOO_BIG;
+ }
+ if (ws_stage_folder_of(top, folder, sizeof folder, &name) != 0 || wpe_contain_room_in_dir(&s->room, folder, &dirfd) != 0) {
+  close(fd);
+  return WS_STAGE_FAILED;
+ }
+ rc = wpe_contain_room_in_copy(&s->room, dirfd, name, fd, ws_stage_mode((o.mode & S_IXUSR) != 0));
+ close(dirfd);
+ close(fd);
+ if (rc != 0) return WS_STAGE_FAILED;
+ s->total += (size_t)o.size;
+ ws_stage_copy_digest(s, top, &copy);
+ return copy.what == WS_ID_FILE && strcmp(copy.sha, judged->hex) == 0 ? WS_STAGE_OK : WS_STAGE_CHANGED;
+}
+
+/**
+ * ws_stage_top_of_disk - The path below the repository's top of a file in the workspace or above it.
+ * @s: the stage; @path: the file on the disk; @top/@sz: receive it.  Return: 0, or -1.
+ */
+static int ws_stage_top_of_disk(const WsStage *s, const char *path, char *top, size_t sz)
+{
+ const char *rel = ws_path_under_root(path, ck_dir);
+ char repository[WPE_PATH_SIZE];
+
+ if (rel != path) return ws_stage_top(s, rel, top, sz);
+ if (ws_repository_top(repository) != 0) return -1;
+ rel = ws_path_under_root(path, repository);
+ return rel != path ? wpe_path_copy(top, sz, rel) : -1;
+}
+
+static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path);
+
+/**
+ * ws_stage_take_attrs - Give the stage the attributes files that steer the commit's files.
+ * @f: any window of the editor; @s: the stage.
+ * Return: 0, or -1 after saying why `c` makes no commit.
+ *
+ * Called as the commit is built, never earlier: the hooks' private copy starts from the stage and has
+ * the files already, some of them in folders it cannot write.  One that is itself in the commit stays
+ * as its row put it.
+ */
+static int ws_stage_take_attrs(FENSTER *f, WsStage *s)
+{
+ char top[WPE_PATH_SIZE];
+ const WsStageEntry *e;
+ WsStageWhy why;
+ size_t i;
+
+ for (i = 0; i < s->attrs.n; i++) {
+  const WpeRunHash *h = &s->attrs.v[i];
+
+  if (h->state != WPE_RUNHASH_FILE) continue;
+  why = ws_stage_top_of_disk(s, h->path, top, sizeof top) == 0 ? WS_STAGE_OK : WS_STAGE_FAILED;
+  if (why == WS_STAGE_OK) {
+   e = ws_stage_entry_of(s, top);
+   if (e && !e->left_out) continue;
+   why = ws_stage_put_attrs(s, h, top);
+  }
+  if (why == WS_STAGE_OK) continue;
+  ws_stage_say_why(f, why, ws_path_under_root(h->path, ck_dir));
+  return -1;
+ }
+ return 0;
 }
 
 /**
@@ -17328,7 +17418,7 @@ static void ws_show_review_keys(FENSTER *f)
 #define WS_COMMIT_NOT_MADE  0
 
 static int ck_hash_unchecked, ck_hash_place_seen;     /* the review's answers about what steers git, below */
-static int ws_commit_attrs_refused(FENSTER *f, const WsStage *stage);
+static int ws_commit_attrs_refused(FENSTER *f, WsStage *stage);
 
 /** The head the review saw, taken when its rows were built; `c` commits on that head or not at all. */
 static WsCommitWhere ws_review_where;
@@ -17450,6 +17540,7 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
   ws_say_failed(f, "stage", "the hooks' changes", "they could not be copied");
   return 0;
  }
+ if (ws_stage_take_attrs(f, stage) != 0) return 0;
  if (ws_stage_publish(stage, said) != 0) {
   ws_say_failed(f, "stage", "the commit message", "it could not be written");
   return 0;
@@ -20392,9 +20483,10 @@ static int ws_attrs_held_refused(FENSTER *f, const WsStage *stage)
  *
  * What the user gets: `c` works in a project of any size.  git reads for a file the .gitattributes of its own
  * folder and of those above it, so only these are asked about: one in the dependencies, or in a part nobody
- * looked at, keeps no other file from being committed.
+ * looked at, keeps no other file from being committed.  What was judged is kept in the stage, for
+ * ws_stage_take_attrs.
  */
-static int ws_commit_attrs_refused(FENSTER *f, const WsStage *stage)
+static int ws_commit_attrs_refused(FENSTER *f, WsStage *stage)
 {
  WpeRunHashes now;
  const WpeRunHash *bad;
@@ -20415,7 +20507,7 @@ static int ws_commit_attrs_refused(FENSTER *f, const WsStage *stage)
  refused = bad != NULL;
  if (bad) ws_attrs_say_refused(f, stage, bad->path, is);
  wpe_ai_trace("commit attributes asked=%d refused=%d", (int)now.n, refused);
- wpe_runhash_free(&now);
+ stage->attrs = now;                    /* the stage's from here on, freed with it */
  return refused || ws_attrs_held_refused(f, stage);
 }
 

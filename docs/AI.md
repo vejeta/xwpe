@@ -1238,6 +1238,9 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   ignored, is named as left out of the commit.  So is a file the run removed
   that your last commit does not have.  If the editor is killed just after the
   commit was made, the next start says so and does not ask about the run again.
+  `c` stores each file as `git add` in your terminal would, also when the
+  `.gitattributes` that says so is not committed yet or has edits of yours.  If
+  one is rewritten while `c` is still asking you something, there is no commit.
   `c` needs git 2.31 or later: with an older git the pane says "git <version> is
   too old to commit from here (2.31 is needed); your changes are in your files:
   commit them in your shell", and nothing is staged.

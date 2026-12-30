@@ -39,6 +39,10 @@ Bugs fixed in 1.6.x:
   macro.
 * NetBSD: a background job that has ended but that nobody has waited for yet
   is no longer taken for one still at work.
+* `c` now follows a .gitattributes you have not committed yet, or have edited
+  since, as git in your terminal does.  With `*.txt text` in such a file `c`
+  stored a CRLF file with its CRLF, where `git add` stores LF.
+  Rows: tests/test_ai_big_project.py.
 * `c` in the assistant's review commits in a large project too.  With more than
   20,000 files and folders (node_modules counts) it refused every commit with
   "a folder or a file could not be read", and the review showed your files

@@ -9,13 +9,19 @@ look ends at the first name it meets.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_big_project.py (as wpe).
 """
+import shutil
+
 import pytest
 
 from build_config import requires
 from contain_support import GIT_MARK
 from host_tools import needs
-from test_ai_contain_d185_commit import _head, _out, _run_c
+from test_ai_contain_d185_commit import (FORMAT_T, RUN_TWO, _end_of_commit, _head, _out, _press_c, _run_c,
+                                         _session, _trace_text)
 from test_ai_contain_git_escapes import _git, _repo
+from test_ai_contain_round11 import KEY_WITHOUT
+from test_ai_contain_round13 import _hooks
+from wpe_driver import expect_until
 
 pytestmark = [
     requires("enable-ai"),
@@ -281,6 +287,92 @@ def test_below_the_top_the_attributes_files_above_the_folder_say_how_a_file_is_s
     for name in ("mid/sub/n.txt", "mid/sub/m.dat"):
         assert _out(top, tmp_path, "show", "HEAD:" + name).startswith("two"), _words(shown) + "\n" + trace[-1500:]
         assert _out(top, tmp_path, "cat-file", "-s", "HEAD:" + name).strip() == "4", name + "\n" + trace[-1500:]
+
+
+# A .gitattributes of the user's that no commit holds yet, or holds with another text: git in a terminal
+# reads it from the disk, and `c` stores a file as that git does.
+TEXT_ATTRS = "*.txt text\n"
+CRLF_WRITE = "printf 'two\\r\\n' > n.txt && echo ok"
+HOOKED = pytest.mark.parametrize("hook", [False, True], ids=["no_hook", "with_a_hook"])
+
+
+def _as_a_terminal_stores(tmp_path, ws, name):
+    """The object `git add` makes of the run's CRLF file, in a copy of the repository as it is now."""
+    copy = tmp_path / "terminal"
+    shutil.copytree(ws, copy, symlinks=True)
+    (copy / name).write_bytes(b"two\r\n")
+    _git(copy, "add", name)
+    return _out(copy, tmp_path, "rev-parse", ":" + name).strip()
+
+
+def _stored_as_a_terminal_does(tmp_path, top, folder, hook, state):
+    """Run `c` in @folder and compare what it stored of n.txt; @state is git's mark for .gitattributes after."""
+    if hook:
+        _quiet_hook(top)
+    name = (folder / "n.txt").relative_to(top).as_posix()
+    expected = _as_a_terminal_stores(tmp_path, top, name)
+    before = _head(top, tmp_path)
+    shown, trace = _run_c(tmp_path, folder, CRLF_WRITE)
+    assert _head(top, tmp_path) != before, _words(shown) + "\n" + trace[-1500:]
+    assert _out(top, tmp_path, "rev-parse", "HEAD:" + name).strip() == expected, _words(shown) + "\n" + trace[-1500:]
+    changed = _out(top, tmp_path, "diff-tree", "-r", "--name-only", "--no-commit-id", "HEAD").split()
+    assert changed == [name], trace[-1500:]
+    assert _out(top, tmp_path, "status", "--porcelain", "--", ".gitattributes")[:2] == state, trace[-1500:]
+
+
+# @scenario SC-ai-big-project-17
+@HOOKED
+@pytest.mark.parametrize("opened", ["", "mid/sub"], ids=["at_the_top", "below_it"])
+def test_an_attributes_file_not_committed_yet_says_how_a_file_is_stored(tmp_path, opened, hook):
+    held = (opened + "/n.txt") if opened else "n.txt"
+    top = _project(tmp_path, tracked={held: "one\n"}, untracked={".gitattributes": TEXT_ATTRS})
+    _stored_as_a_terminal_does(tmp_path, top, top / opened, hook, "??")
+
+
+# @scenario SC-ai-big-project-18
+@HOOKED
+def test_a_committed_attributes_file_edited_before_the_run_says_it_with_its_new_text(tmp_path, hook):
+    top = _project(tmp_path, tracked={".gitattributes": "*.dat text\n", "n.txt": "one\n"},
+                   untracked={".gitattributes": TEXT_ATTRS})
+    _stored_as_a_terminal_does(tmp_path, top, top, hook, " M")
+    assert _out(top, tmp_path, "show", "HEAD:.gitattributes") == "*.dat text\n"
+
+
+# @scenario SC-ai-big-project-19
+def test_an_uncommitted_attributes_file_the_run_rewrote_still_refuses(tmp_path):
+    ws = _project(tmp_path, tracked={"n.txt": "one\n"}, untracked={".gitattributes": "*.dat text\n"})
+    _refused(tmp_path, ws, "printf '*.txt text\\n' > .gitattributes && " + CRLF_WRITE, CHANGED + ": .gitattributes")
+
+
+# @scenario SC-ai-big-project-20
+def test_an_uncommitted_attributes_file_counts_against_the_size_of_the_commit(tmp_path):
+    """The bound holds for every file `c` copies: n.txt is below it here, the attributes file above."""
+    ws = _project(tmp_path, tracked={"n.txt": "one\n"}, untracked={".gitattributes": TEXT_ATTRS})
+    before = _head(ws, tmp_path)
+    shown, trace = _run_c(tmp_path, ws, CRLF_WRITE, {"XWPE_TEST_FAULT": "stage-file-max:8"})
+    assert _head(ws, tmp_path) == before, "it was committed:\n" + _words(shown) + "\n" + trace[-1500:]
+    _said_no(shown, ".gitattributes is too large")
+
+
+# @scenario SC-ai-big-project-21
+def test_an_attributes_file_rewritten_while_the_question_waits_is_not_followed(tmp_path):
+    """The bytes `c` judged are the bytes that steer: others, written since, make no commit."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": FORMAT_T})
+    _write(ws, ".gitattributes", TEXT_ATTRS)
+
+    def rewrite_while_asked(s, trace):
+        _press_c(s)
+        expect_until(s, lambda: "changeset commit check differs" in _trace_text(trace), 60, "the question")
+        s._drain(0.8)
+        (ws / ".gitattributes").write_text("*.txt -text\n")
+        s.key(KEY_WITHOUT, delay=1.0)
+        _end_of_commit(s, trace)
+
+    before = _head(ws, tmp_path)
+    shown, trace = _session(tmp_path, ws, RUN_TWO, rewrite_while_asked)
+    assert _head(ws, tmp_path) == before, "it was committed:\n" + _words(shown) + "\n" + trace[-1500:]
+    _said_no(shown, ".gitattributes changed after the review showed it")
 
 
 # @scenario SC-ai-big-project-12
