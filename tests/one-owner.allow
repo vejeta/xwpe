@@ -160,7 +160,7 @@ we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to,
 # the search over a row: the engine, the end-of-line flag and the word test
 # are the owner's (we_rowfind.c), and the check allows no line for its names.
 
-we_rundir.o waitpid 1 keep an end cut short waits for the child that removes the run folder, which its own alarm ends within three seconds
+we_rundir.o waitpid 1@async-fork keep an end cut short waits for the child that removes the run folder, which its own alarm ends within three seconds
 
 # The child that asks a folder whether it answers (we_far.c).  It runs no
 # program, so the owner of children has no start for it, and it is asked at the
