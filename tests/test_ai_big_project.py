@@ -4,7 +4,7 @@ The checkpoint looks for every .gitattributes below the project, up to a count o
 project (any with its dependencies in it) that look is cut.  A .gitattributes steers only the files below
 its own folder, so `c` asks about the ones above the files it commits, and about nothing else.
 
-The rows lower the count (XWPE_TEST_WALK_ENTRIES) instead of making 20,000 files: with a count of 1 the
+The rows lower the count (the seam walk-entries) instead of making 20,000 files: with a count of 1 the
 look ends at the first name it meets.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_big_project.py (as wpe).
@@ -21,7 +21,7 @@ pytestmark = [
     needs("git", "fact:namespaces"),
 ]
 
-BIG = {"XWPE_TEST_WALK_ENTRIES": "1"}
+BIG = {"XWPE_TEST_FAULT": "walk-entries:1"}
 EDIT_A = "printf 'int b;\\n' > src/a.c && echo ok"
 EDITED_A = "int b;\n"
 CHANGED = "changed how git stores files"

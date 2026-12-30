@@ -19245,7 +19245,6 @@ static void ws_facts_collect(WpeGitFacts *facts)
    runs).  A walk the budget cuts says nothing about the rest: `c` asks about the
    attributes files above what it commits one by one (ws_commit_attrs_refused). */
 #define WS_WALK_ENTRIES_MAX 20000
-#define WS_WALK_ENTRIES_ENV "XWPE_TEST_WALK_ENTRIES"     /* the test seam: a lower bound */
 #define WS_WALK_SKIP_DEPS   "node_modules"
 #define WS_ATTRIBUTES_FILE  ".gitattributes"
 #define WS_INFO_ATTRIBUTES  "info/attributes"
@@ -19326,8 +19325,7 @@ static long ws_walk_bound = WS_WALK_ENTRIES_MAX;     /* of the walk under way */
 /** ws_walk_bound_take - The bound of the walk that begins: a test may lower it. */
 static void ws_walk_bound_take(void)
 {
- const char *seam = ws_test_value(WS_WALK_ENTRIES_ENV);
- long asked = seam ? strtol(seam, NULL, 10) : 0;
+ long asked = wpe_test_fault_count(WPE_TEST_FAULT_WALK_ENTRIES);
 
  ws_walk_bound = asked > 0 && asked < WS_WALK_ENTRIES_MAX ? asked : WS_WALK_ENTRIES_MAX;
 }

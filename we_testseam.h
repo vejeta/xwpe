@@ -141,6 +141,7 @@
  X(REVERT_SLOW, "revert-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass before each file a revert takes, as on a slow disk (we_ai_ws.c)") \
  X(COPY_NO_ROOM, "copy-no-room", 0, WPE_SEAM_ALWAYS, "the Nth block of a copy the user may stop finds no space left, as on a full disk (we_write.c)") \
  X(HEAP_ALL_MAX, "heap-all-max", 0, WPE_SEAM_ALWAYS, "N is the most bytes a revert copies into the wastebasket, a smaller bound than the real one (we_fileop.c)") \
+ X(WALK_ENTRIES, "walk-entries", 0, WPE_SEAM_ALWAYS, "N is the most names the look for the files that steer git takes, a smaller bound than the real one, as in a project of any size (we_ai_ws.c)") \
  X(KEY_SLOW, "key-slow", 0,WPE_SEAM_ALWAYS, "N milliseconds pass after every key the key loop reads, as when the editor is slow to apply its keys (we_edit.c)") \
  X(FRAME_SLOW, "frame-slow", 0, WPE_SEAM_ALWAYS, "N milliseconds pass between the send of a frame on which a box came or went and the look at what was pressed, as on a slow line to an X server or a terminal (we_click.c)") \
  X(RESCUE_NO_ROOM, "rescue-no-room", 0, WPE_SEAM_ALWAYS, "the emergency copy is refused with no space left, as in a full folder (we_write.c)") \

@@ -21,7 +21,7 @@ from test_dead_mount import (ASSISTANT_DEADLINE_S, _ask_the_assistant, _assistan
 from wpe_driver import pane_logical_lines, wait_until  # noqa: E402
 
 SMALL = {"XWPE_TEST_TOOLS": "unshare mount"}
-LARGE = dict(SMALL, XWPE_TEST_WALK_ENTRIES="1")
+LARGE = dict(SMALL, XWPE_TEST_FAULT="walk-entries:1")
 IGNORED = "/starter/\n/trace\n"
 MOUNTS = 'mount -t tmpfs none "$1" && printf "kept\\n" > "$1/a.txt" && shift && exec "$@"'
 
