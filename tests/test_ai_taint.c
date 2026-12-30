@@ -244,6 +244,24 @@ static void a_file_he_only_mentioned_does_not_make_his_command_ask_again(void)
  test_dir_remove_tree(dir);
 }
 
+/** words_he_took_back_are_no_words_of_his - A start he stopped leaves the talk as it was; one that goes out adds its words. */
+static void words_he_took_back_are_no_words_of_his(void)
+{
+ WpeAiTyped *typed;
+
+ wpe_ai_taint_begin("hello");
+ wpe_ai_taint_command_refuse("make");
+ typed = wpe_ai_taint_typed_read("npm install");
+ CHECK(typed != NULL);
+ wpe_ai_taint_typed_free(typed);
+ CHECK(!wpe_ai_taint_command_typed("npm install"));
+ CHECK(wpe_ai_taint_command_refused("make"));
+ wpe_ai_taint_typed_take(wpe_ai_taint_typed_read("npm install"));
+ CHECK(wpe_ai_taint_command_typed("npm install"));
+ CHECK(!wpe_ai_taint_command_refused("make"));
+ CHECK(wpe_ai_taint_typed_read("") == NULL);
+}
+
 /** changed_by - Allow @command, then rewrite @file with @text: is the command asked again, with @file named? */
 static int changed_by(const char *command, const char *file, const char *name)
 {
@@ -451,6 +469,7 @@ int main(void)
  an_act_of_the_assistant_forgets_every_y_for_a_command();
  a_command_allowed_is_that_command_only();
  what_he_types_next_joins_what_he_typed();
+ words_he_took_back_are_no_words_of_his();
  each_conversation_has_a_state_of_its_own();
  a_full_list_does_not_drop_a_host();
  if (failures) return 1;

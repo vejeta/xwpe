@@ -12,6 +12,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
+import gui_owner  # noqa: E402
 import host_git  # noqa: E402
 import wpe_driver  # noqa: E402
 from host_tools import needs  # noqa: E402
@@ -255,21 +256,122 @@ def _erase(w, words):
         w.key("\x7f", delay=0.05)
 
 
+def _multi_file_edit(w, words):
+    """The box of the multi-file edit with @words typed; Enter is the caller's."""
+    w.key(ALT.AI)
+    w.key("f", delay=0.5)
+    w.key(words)
+
+
+# The start, and what the trace says when it went out with the words he had typed.
+STARTS = {"task": (_task, "agent done"), "question": (_question, "chat stream"),
+          "multi-file": (_multi_file_edit, "plan proposals=0"), "hosted": (_task, "host send")}
+
+
+def _hosted_env(tmp_path, env):
+    """@env with an engine of his own in the place of the hosted one: it leaves the file "ran" and waits."""
+    engine = tmp_path / "engine.sh"
+    engine.write_text("echo ran >> %s\nexec cat > /dev/null\n" % shlex.quote(str(tmp_path / "ran")))
+    return dict(env, XWPE_AI_AGENT_ENGINE="claude-code", XWPE_AI_HOST_CMD="sh %s" % engine)
+
+
 @dead_mount
-@pytest.mark.parametrize("start", [_task, _question], ids=["task", "question"])
-def test_the_looks_before_a_start_in_a_slow_folder_are_seen_and_stopped(tmp_path, monkeypatch, start):
-    """The project is read before a task or a question goes out: a slow folder showed nothing for long and Esc was
-    not read.  Now the box comes, Esc stops it, nothing is sent and his words are there to send again."""
+@pytest.mark.parametrize("kind", list(STARTS))
+def test_the_looks_before_a_start_in_a_slow_folder_are_seen_and_stopped(tmp_path, monkeypatch, kind):
+    """The project is read before a start goes out: a slow folder showed nothing for long and Esc was not read.
+    Now the box comes, Esc stops it, nothing is sent, and his words are there: Enter alone sends them."""
+    start, gone_out = STARTS[kind]
     flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
     env = _assistant_in_the_project(tmp_path, "true", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
+    if kind == "hosted":
+        env = _hosted_env(tmp_path, env)
     with _session(tmp_path, "local.txt", env=env) as w:
         _stop_the_reading(w, tmp_path, flag, lambda: start(w, "keptwords"))
-        assert "agent done" not in _trace(tmp_path) and "chat stream" not in _trace(tmp_path), _trace(tmp_path)
-        if start is _task:
-            w.key(ALT.AI)
-            w.key("g", delay=0.5)
-        assert wait_screen(w, "keptwords", END_DEADLINE_S), _screen(w)
-        w.key(ESC, delay=1.0)
+        stopped = _trace(tmp_path)
+        assert gone_out not in stopped and "checkpoint" not in stopped, stopped
+        assert not (tmp_path / "ran").exists()
+        assert "canceled" not in _screen(w), _screen(w)      # no file is said to be unreadable: he stopped it
+        if kind != "question":
+            start(w, "")                     # the box again: the words are in it
+        w.key("\r", delay=0.3)
+        assert wait_until(w, lambda: gone_out in _trace(tmp_path), END_DEADLINE_S,
+                          what="the second start"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert wait_pane_words(w, "keptwords", END_DEADLINE_S), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+def test_the_reading_of_a_later_turn_of_a_chat_is_seen_and_stopped(tmp_path, monkeypatch):
+    """Each turn of a chat reads the project again: the same box, and Esc ends the chat as during its answer."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _assistant_in_the_project(tmp_path, "true", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "TOOL read_file nothere.txt\n@@END@@TURN@@never asked for"
+    env["XWPE_AI_MOCK_DELAY_MS"] = str(int(2000 * gui_owner.wait_scale()))    # the folder turns slow meanwhile
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _question(w, "whatisit")
+        w.key("\r", delay=0.1)
+        assert wait_until(w, lambda: "chat stream" in _trace(tmp_path), END_DEADLINE_S, what="the first turn")
+        flag.write_text(SLOW_ANSWERS_S)
+        assert wait_screen(w, READING, ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key(ESC, delay=0.2)
+        assert wait_until(w, lambda: "project reading stopped" in _trace(tmp_path), SEEN_WITHIN_S,
+                          what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
+        flag.unlink()
+        assert wait_pane_words(w, "[AI] cancelled", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        assert "nothing was sent" not in _screen(w), _screen(w)      # the first turn was
+        _question(w, "andnow")
+        w.key("\r", delay=0.3)
+        assert wait_until(w, lambda: "chat prompt=andnow" in _trace(tmp_path), END_DEADLINE_S, what="the next question")
+        assert _trace(tmp_path).split("chat prompt=andnow")[0].count("chat stream") == 1, _trace(tmp_path)
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+def test_a_queued_question_stopped_in_the_reading_is_back_in_the_row(tmp_path, monkeypatch):
+    """The question waited behind a task and he has gone back to his file: its row has the words, his file the keys."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _assistant_in_the_project(tmp_path, "true", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
+    env["XWPE_AI_MOCK_DELAY_MS"] = str(int(8000 * gui_owner.wait_scale()))    # the task lasts while he types
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _task(w, "work")
+        w.key("\r", delay=0.3)
+        _question(w, "queuedwords")
+        w.key("\r", delay=0.3)
+        assert wait_pane_words(w, 'queued "queuedwords"', END_DEADLINE_S), _screen(w)
+        w.key(ALT_WINDOW % 1, delay=0.5)     # back in the file
+        flag.write_text(SLOW_ANSWERS_S)
+        assert wait_screen(w, READING, ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key(ESC, delay=0.2)
+        assert wait_until(w, lambda: "project reading stopped" in _trace(tmp_path), SEEN_WITHIN_S,
+                          what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
+        flag.unlink()
+        assert wait_screen(w, "> queuedwords", END_DEADLINE_S), _screen(w)
+        assert "chat stream" not in _trace(tmp_path), _trace(tmp_path)
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+def test_alt_x_during_the_reading_quits_after_it_and_his_keys_stay_his_files(tmp_path, monkeypatch):
+    """Alt-X in the box is kept: the box says so and the quit comes when the reading is over."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _assistant_in_the_project(tmp_path, "true", "none")
+    env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _task(w, "work")
+        flag.write_text(SLOW_ANSWERS_S)
+        w.key("\r", delay=0.3)
+        assert wait_screen(w, READING, SEEN_WITHIN_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key("typedmeanwhile")
+        w.key(ALT_X, delay=0.2)
+        assert wait_until(w, lambda: "leave wished in the reading box" in _trace(tmp_path), SEEN_WITHIN_S,
+                          what="the wish"), _screen(w) + _trace(tmp_path)[-3000:]
+        flag.unlink()
+        assert wait_screen(w, "quitting ends it", END_DEADLINE_S), _screen(w)
+        w.key(ESC, delay=0.5)                # Cancel: he stays, and his file has what he typed
+        assert wait_screen(w, "typedmeanwhile", END_DEADLINE_S), _screen(w)
+        assert "project reading stopped" not in _trace(tmp_path), _trace(tmp_path)
         _hang_up(w, END_DEADLINE_S)
 
 
@@ -325,6 +427,7 @@ def test_a_stopped_look_does_not_say_the_instructions_are_gone(tmp_path, monkeyp
         w.key("be brief")
         w.key(F2, delay=1.0)
         _stop_the_reading(w, tmp_path, flag, lambda: _task(w, "two"))
+        assert "canceled" not in _screen(w), _screen(w)      # nor that it cannot be read
         _task(w, "")                         # the kept words are in the box
         w.key("\r", delay=0.3)
         ends(w, 2)

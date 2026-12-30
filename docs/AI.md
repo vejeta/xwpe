@@ -1419,7 +1419,10 @@ chat question, a multi-file edit or a hosted session, the editor reads your
 instructions file and the files you name. In a folder that is slow to answer a
 box says `reading the project` with the seconds, and Esc stops it: the pane says
 `[agent] stopped while the project was read; nothing was sent`. A task stands in
-the next task box again, a question in the input row.
+the next task box again, a multi-file edit in its next box, a question in the
+input row. The assistant may look something up before it answers a question; the
+project is read again then, and Esc in that box ends the answer (`[AI]
+cancelled`) while what was said so far stays in the talk.
 
 Taking the checkpoint is a wait you can stop. When git is slow, or your folder
 is slow to answer while the files are copied (a network folder), a box says
