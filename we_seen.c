@@ -13,6 +13,7 @@
 #define WPE_PLATFORM_WANTS_MOUNT_TABLE
 #define WPE_PLATFORM_WANTS_FOLDER_WAY   /* a folder that is only gone through (wpe_seen_place_folder) */
 #include "we_fmt.h"
+#include "we_path.h"
 #include "we_platform.h"
 #include "we_testseam.h"
 
@@ -498,9 +499,6 @@ int wpe_seen_look_fd(int fd, WpeSeen *s)
  return(seen_stat_fd(fd, s));
 }
 
-/** The longest name of one folder on the way to a place. */
-#define SEEN_PART_MAX 1024
-
 /**
  * wpe_seen_folder_below - Go down from an open folder, one part at a time, never through a link.
  * @rootfd: the folder to begin in; @rel_dir/@len: the folders below it, none for @rootfd itself;
@@ -512,7 +510,7 @@ int wpe_seen_look_fd(int fd, WpeSeen *s)
  */
 int wpe_seen_folder_below(int rootfd, const char *rel_dir, size_t len, int as, int *by_link)
 {
- char part[SEEN_PART_MAX];
+ char part[WPE_PATH_SIZE];
  const char *p = rel_dir, *stop = rel_dir + len, *end;
  int fd = fcntl(rootfd, F_DUPFD_CLOEXEC, 0), next, err;
  struct stat st;

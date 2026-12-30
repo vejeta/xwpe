@@ -10,6 +10,7 @@
 # still undocumented.
 tests/test_ai_claudecli_init_gate.py
 tests/test_ai_compose_paste.py
+tests/test_ai_place_held.py
 tests/wayland/test_ai_compose_paste.py
 tests/x11/test_ai_compose_paste.py
 tests/test_ai_question_row.py
