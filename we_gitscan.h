@@ -211,4 +211,13 @@ int wpe_git_claims(const char *top, const char *gitdir, const char *common);
 /* The path of the folder @top's own git entry, whether it is there or not.  0, or -1 when it does not fit. */
 int wpe_git_entry_path(const char *top, char *out, size_t n);
 
+/** wpe_git_silent_folder - Does a folder of the repository of the work tree @top not answer?
+ *
+ * The folders are the one its .git entry names (a linked worktree, a submodule) and the one that folder
+ * shares its objects in; they are asked by their names, before anything looks into them.
+ * What the user gets: git is not started where it would sleep for a repository on a dead mount.
+ * @out: receives the folder that does not answer.  Return: 1 when one does not, 0 otherwise.
+ */
+int wpe_git_silent_folder(const char *top, char *out, size_t n);
+
 #endif /* WE_GITSCAN_H */

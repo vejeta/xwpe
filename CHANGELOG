@@ -430,6 +430,10 @@ Bugs fixed in 1.6.x:
   Grep passes a single file mounted from such a mount, where it hung, and a
   folder mounted anew is listed again however often the old one was asked.
   Rows: tests/test_dead_mount.py, tests/test_far_walks.py.
+* In a linked worktree or a submodule whose repository lies on a network mount
+  that stopped answering, a command of the assistant and its review froze the
+  editor.  The command now runs, git is not asked, and the folder is named.
+  Rows: tests/test_dead_mount_work.py.
 * Starting xwpe with a file on a network mount that stopped answering, or in a
   folder whose xwperc names a project there, showed an empty screen that took
   no key.  The editor now comes up after about two seconds, says that the

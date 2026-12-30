@@ -6,6 +6,7 @@ The folder is the FUSE folder of tests/deadfs.py, as in tests/test_dead_mount.py
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_dead_mount_work.py
 """
 import os
+import shlex
 
 import pytest
 
@@ -16,7 +17,7 @@ import wpe_driver  # noqa: E402
 from host_tools import needs  # noqa: E402
 from procinfo import command_line, descendants  # noqa: E402
 from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A_FOLDER, END_DEADLINE_S,  # noqa: E402
-                             ESC, F3, F9, LONG_LIFE_S, PAST_ASKED_AGAIN_S, _ask_the_assistant,
+                             ESC, F2, F3, F9, LONG_LIFE_S,PAST_ASKED_AGAIN_S, _ask_the_assistant,
                              _assistant_in_the_project, _editor_over_dead_mount, _editor_over_python_files,
                              _ended_with, _hang_up, _mount_anew, _running, _screen, _session, _trace, _type_into,
                              dead_mount)
@@ -70,6 +71,120 @@ def test_start_with_a_file_of_a_dead_mount(tmp_path, monkeypatch, args):
         else:
             w.key(ALT_X)
             assert _ended_with(w) == 0, _screen(w)
+
+
+def _linked_worktree_over(tmp_path, monkeypatch, job=None, life=LONG_LIFE_S):
+    """tmp_path/work is a linked worktree whose repository lies in the folder that is mounted: it is made here and
+    carried below the mount before the editor starts.  Return: the flag that kills the mount, and the worktree."""
+    def git(folder, *words):
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-C", str(folder), *words], check=True)
+
+    main, work, repo = tmp_path / "main", tmp_path / "work", tmp_path / "mnt" / "repo.git"
+    main.mkdir()
+    (main / "keep.txt").write_text("kept\n")
+    if job:
+        (main / "job.py").write_text(job)
+    git(main, "init", "-q")
+    git(main, "add", ".")
+    git(main, "commit", "-qm", "one")
+    git(main, "worktree", "add", "-q", str(work))
+    (work / ".git").write_text("gitdir: %s\n" % (repo / "worktrees" / "work"))
+    inner = tmp_path / "wpe"
+    # with tmp_path/dies-at-start the folder is dead from the editor's first look
+    inner.write_text("#!/bin/sh\ncp -r %s %s\n[ -e %s ] && : > %s\nexec %s \"$@\"\n" % tuple(shlex.quote(str(p)) for p in (
+        main / ".git", repo, tmp_path / "dies-at-start", tmp_path / "dead", os.path.abspath(wpe_driver.WPE_BIN))))
+    inner.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(inner))
+    return _editor_over_dead_mount(tmp_path, monkeypatch, life=life), work
+
+
+@dead_mount
+@needs("git")
+@pytest.mark.parametrize("dies", ["before", "after"])
+def test_edit_in_a_linked_worktree_whose_repository_died(tmp_path, monkeypatch, dies):
+    """A file of the worktree is opened, changed and saved: none of it waits for the repository."""
+    flag, work = _linked_worktree_over(tmp_path, monkeypatch)
+    if dies == "before":
+        (tmp_path / "dies-at-start").touch()
+    with _session(work, "local.txt") as w:
+        flag.touch()
+        w.key(F3, delay=3)
+        w.key(str(work / "keep.txt"), delay=0.5)
+        w.key("\r", delay=1.0)                  # to the file's folder, with its name chosen
+        w.key("\r", delay=1.0)
+        assert wait_screen(w, "kept", END_DEADLINE_S), _screen(w)
+        w.key("ONE", delay=0.5)
+        w.key(F2)
+        assert wait_until(w, lambda: "ONE" in (work / "keep.txt").read_text(), END_DEADLINE_S, what="the save"), \
+            _screen(w)
+        _leave(w)
+
+
+@dead_mount
+@needs("git")
+@pytest.mark.parametrize("contain", ["none", ""], ids=["bare", "sandbox"])
+@pytest.mark.parametrize("dies", ["before", "during"])
+def test_the_assistant_in_a_linked_worktree_whose_repository_died(tmp_path, monkeypatch, dies, contain):
+    """The command of the assistant in a worktree whose repository is dead: it runs, the folder is named, no git is
+    left asleep and he types on."""
+    flag, work = _linked_worktree_over(tmp_path, monkeypatch, job=WRITES_KEEP)
+    os.mkfifo(str(work / "go"))
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", contain)
+    with _session(work, "local.txt", env=env) as w:
+        _type_into(w, "ONE")
+        if dies == "before":
+            flag.touch()
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), \
+            _screen(w) + _trace(tmp_path)[-3000:]
+        if dies == "during":
+            flag.touch()
+            w._read_for(PAST_ASKED_AGAIN_S, 0)        # it died under a command that runs on
+        (work / "go").write_text("")
+        assert _question_waits(w, tmp_path), _screen(w) + _trace(tmp_path)[-3000:]
+        said ="checkpoint through git not run" if dies == "before" else "changeset git not read"
+        assert any(line.startswith(said) and "repo.git" in line and SILENT in line
+                   for line in _trace(tmp_path).splitlines()), _trace(tmp_path)[-3000:]
+        assert not [pid for pid in descendants(w.proc.pid) if (command_line(pid) or "").startswith("git ")]
+        w.goes_to_questions = False
+        w.key(ESC, delay=1.0)
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+@needs("git")
+@pytest.mark.parametrize("key", ["c", "r"])
+def test_c_and_r_in_a_worktree_review_after_the_repository_died(tmp_path, monkeypatch, key):
+    """The review is on the screen when the repository's folder dies.  c names it and commits nothing; r names it or
+    puts the text back from the copy kept, and nothing sleeps."""
+    flag, work = _linked_worktree_over(tmp_path, monkeypatch, job="open('keep.txt', 'w').write('by the run')\n")
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    with _session(work, "local.txt", env=env) as w:
+        _ask_the_assistant(w)
+        assert wait_screen(w, "keep.txt:1: [AI] +1 -1", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.goes_to_questions = False
+        flag.touch()
+        w._read_for(PAST_ASKED_AGAIN_S, 0)            # it died while the review waited, not in the second of an ask
+        w.key(key, delay=1.0)
+        w.key("\r")
+        if key == "r":
+            assert wait_until(w, lambda: any("revert failed" in line and SILENT in line and "repo.git" in line
+                                             for line in _trace(tmp_path).splitlines()),
+                              ASSISTANT_DEADLINE_S, what="the folder"), _screen(w) + _trace(tmp_path)[-3000:]
+        else:
+            assert wait_until(w, lambda: "changeset not committed" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                              what="the refusal"), _screen(w) + _trace(tmp_path)[-3000:]
+            assert wait_screen(w, "not over: the folder", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        assert "git did not answer" not in _screen(w), _screen(w)
+        assert (work / "keep.txt").read_text() == "by the run", _screen(w)
+        w.key(ESC, delay=1.0)
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
 
 
 WORKS = {"make": F9, "run": "\x1b[20;5~", "debugger": "\x07r"}

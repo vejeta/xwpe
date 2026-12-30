@@ -148,7 +148,13 @@ Find and the File Manager a folder that answers, but slowly, is read to its
 end, and the editor takes no key meanwhile.  So does one that stops answering in
 the middle of such a list or of a Save that began quickly: the editor waits
 until the mount answers or is unmounted, and unsaved text is not copied first.
-A list shows a link into such a mount as a link.  Opening a file and the start
+A list shows a link into such a mount as a link.  In a linked worktree or a
+submodule the repository lies in the folder its @file{.git} file names.  When
+that folder has stopped answering, you go on editing and saving, the
+assistant's commands run, and git is not asked: the assistant says which folder
+is not answering, commits nothing and calls nothing unchanged.  A folder that
+stops answering within about a second of having answered can still hold the
+editor.  Opening a file and the start
 of the editor can still wait for it, and the editor takes no key until the
 mount answers or is unmounted.  The autosave does not: the bottom row says
 once that its copy was not written, and the folder is then left alone for five

@@ -1813,12 +1813,20 @@ static void ws_git_silent_note(const char *point, void *data)
 static int ws_git_would_sleep(WsGitQ q)
 {
  WsGitWalk walks = ws_gitq_walks(q);
- char top[WPE_PATH_SIZE];
+ char top[WPE_PATH_SIZE], named[WPE_PATH_SIZE];
+ int found, silent;
 
- if (walks == WS_WALKS_NOWHERE || !ck_dir[0]) return 0;
+ if (!ck_dir[0]) return 0;
+ found = ws_repository_top(top) == 0;
+ silent = found && wpe_git_silent_folder(top, named, sizeof named);   /* every question reads the repository */
+ if (!silent && walks == WS_WALKS_NOWHERE) return 0;   /* the name of the last walk stays for the review's sentence */
  ws_git_silent_folder[0] = '\0';
+ if (silent) {
+  ws_git_silent_note(named, NULL);
+  return 1;
+ }
  if (wpe_read_mounts_below_silent(ck_dir, ws_git_silent_note, NULL) > 0) return 1;
- if (walks != WS_WALKS_REPOSITORY || ws_repository_top(top) != 0) return 0;
+ if (walks != WS_WALKS_REPOSITORY || !found) return 0;
  return wpe_read_mounts_below_silent(top, ws_git_silent_note, NULL) > 0;
 }
 

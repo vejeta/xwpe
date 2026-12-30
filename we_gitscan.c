@@ -129,7 +129,8 @@ static int gs_told(const char *path, char *out, size_t n)
  return whole ? GS_READ : GS_UNREAD;
 }
 
-/** gs_resolve - @name, absolute or relative to @base, as a real path. */
+/** gs_resolve - @name, absolute or relative to @base, as a real path.  0, with errno ETIMEDOUT for a folder that
+ * does not answer: it is not looked into. */
 static int gs_resolve(const char *base, const char *name, char *out)
 {
  char joined[WPE_PATH_SIZE];
@@ -140,7 +141,7 @@ static int gs_resolve(const char *base, const char *name, char *out)
  } else if (wpe_path_join(joined, sizeof joined, base, name) != 0) {
   return 0;
  }
- return realpath(joined, out) != NULL;
+ return wpe_read_real_name(joined, out) != NULL;
 }
 
 /**
@@ -179,7 +180,7 @@ static int gs_gitfile(const char *entry, const char *top, char *gitdir)
  if (gs_resolve(top, rest, gitdir))
   return GS_READ;
  gitdir[0] = '\0';
- return GS_ABSENT;
+ return errno == ETIMEDOUT ? GS_UNREAD : GS_ABSENT;
 }
 
 /** wpe_git_follow - See we_gitscan.h. */
@@ -318,6 +319,42 @@ static int gs_worktree_names(const char *gitdir, const char *common, const char 
 int wpe_git_entry_path(const char *top, char *out, size_t n)
 {
  return wpe_path_join(out, n, top, GS_DOTGIT);
+}
+
+/** gs_named_silent - The folder the file @path names after @prefix, taken from @base: is it silent?  Then @out has it. */
+static int gs_named_silent(const char *path, const char *prefix, const char *base, char *out, size_t n)
+{
+ char line[GS_LINE_MAX];
+ const char *name = line + strlen(prefix);
+
+ if (gs_told(path, line, sizeof line) != GS_READ || strncmp(line, prefix, strlen(prefix)) != 0)
+  return 0;
+ if (*prefix && *name == ' ')
+  name++;
+ if (!*name || (name[0] == '/' ? wpe_path_copy(out, n, name) : wpe_path_join(out, n, base, name)) != 0)
+  return 0;
+ return wpe_read_path_silent(out) ? 1 : -1;
+}
+
+/** wpe_git_silent_folder - See we_gitscan.h. */
+int wpe_git_silent_folder(const char *top, char *out, size_t n)
+{
+ char entry[WPE_PATH_SIZE], common[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
+ struct stat st;
+ int told;
+
+ if (wpe_git_entry_path(top, entry, sizeof entry) != 0)
+  return 0;
+ if (wpe_read_path_silent(entry))              /* the entry itself, or a link in its place */
+  return wpe_path_copy(out, n, entry) == 0;
+ if (stat(entry, &st) != 0 || !S_ISREG(st.st_mode))
+  return 0;
+ told = gs_named_silent(entry, GS_GITDIR_KEY, top, out, n);
+ if (told >= 0)                                /* silent, or the entry names no folder */
+  return told > 0;
+ if (wpe_git_commondir_path(out, file, sizeof file) != 0 || wpe_path_copy(common, sizeof common, out) != 0)
+  return 0;
+ return gs_named_silent(file, "", common, out, n) == 1;
 }
 
 /** wpe_git_claims - See we_gitscan.h. */

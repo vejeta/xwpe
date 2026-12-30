@@ -259,6 +259,11 @@ static void rh_look(WpeRunHash *e, const char *path)
  e->state = WPE_RUNHASH_ABSENT;
  e->size = 0;
  e->hex[0] = '\0';
+ /* what steers git may lie in a repository on a dead mount: not looked into, so never "unchanged" */
+ if (e->cls == WPE_RUNHASH_STEERS && wpe_read_path_silent(path)) {
+  e->state = WPE_RUNHASH_OTHER;
+  return;
+ }
  if (wpe_seen_look_name(path, 0, &s) != 0)
   return;
  e->state = WPE_RUNHASH_OTHER;
