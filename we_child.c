@@ -4572,11 +4572,17 @@ void wpe_child_close_from(int lo)
  * Only system calls: the memory is still the leader's.  Every signal but
  * SIGKILL and SIGSTOP that may be sent to the group is ignored, which the
  * helper keeps over its exec.
+ *
+ * Its environment is empty.  An editor started inside a command of another
+ * editor has that command's word in its own: a keeper that carried it too
+ * would be killed together with this editor, and what it is kept for would run
+ * on.  And what stays for hours holds no secret of the user's.
  */
 static WPE_CHILD_NOINLINE WPE_CHILD_NORETURN void
 wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
                       int ceiling)
 {
+ static char *const no_environment[] = { NULL };
  static const int ignored[] = { SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGTSTP,
                                 SIGTTIN, SIGTTOU, SIGPIPE, SIGUSR1, SIGUSR2,
                                 SIGALRM };
@@ -4600,7 +4606,7 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  wpe_child_close_span(WPE_KEEP_FD + 1, WPE_CHILD_FD_TO_END, ceiling);
  if (chdir("/") != 0)
   _exit(1);
- execv(path, argv);
+ execve(path, argv, no_environment);
  _exit(1);
 }
 

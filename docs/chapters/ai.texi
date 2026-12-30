@@ -2780,11 +2780,12 @@ background job (@command{server &}) end with it.  Without one, on GNU/Linux a
 program that detaches itself from the group is still the command's: it is ended
 at the limit, by @key{Esc} and when you quit.  It is known by a word xwpe puts
 into the command's environment (@env{XWPE_START}), so a program started with an
-emptied environment, or one that writes over its own, is beyond reach; on macOS
-and the BSDs every detached program is, and runs on.  An @command{ssh} connection
-that @command{git} keeps open (@code{ControlPersist}) or a key agent that a
-command starts ends with that command in the same way, as with the sandbox on;
-one that ran before is not touched.  If xwpe itself crashes or is killed, such
+emptied environment, or one that writes over its own, is beyond reach, and so is
+one that hides its environment from every other program, as @command{ssh-agent}
+does: it runs on until you end it (@samp{ssh-agent -k}); on macOS and the BSDs
+every detached program is, and runs on.  An @command{ssh} connection that
+@command{git} keeps open (@code{ControlPersist}) ends with the command that
+started it, as with the sandbox on; one that ran before is not touched.  If xwpe itself crashes or is killed, such
 programs end too: they are asked first and killed a second later.  A command whose shell ends
 by itself and leaves a job in the background, detached or not, leaves it running:
 the status row says

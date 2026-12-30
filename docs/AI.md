@@ -2565,10 +2565,11 @@ Without one, on Linux a program that detaches itself from the group is still the
 command's: it is ended at the limit, by Esc and when you quit. It is known by a
 word xwpe puts into the command's environment (`XWPE_START`), so a program
 started with an emptied environment, or one that writes over its own, is beyond
-reach; on macOS and the BSDs every detached program is, and runs on. An `ssh`
-connection that `git` keeps open (`ControlPersist`) or a key agent that a
-command starts ends with that command in the same way, as with the sandbox on;
-one that ran before is not touched. If xwpe itself crashes or is killed, such
+reach, and so is one that hides its environment from every other program, as
+`ssh-agent` does: it runs on until you end it (`ssh-agent -k`); on macOS and the
+BSDs every detached program is, and runs on. An `ssh` connection that `git`
+keeps open (`ControlPersist`) ends with the command that started it, as with the
+sandbox on; one that ran before is not touched. If xwpe itself crashes or is killed, such
 programs end too: they are asked first and killed a second later. A command
 whose shell ends by itself and leaves a job in the background, detached or not,
 leaves it running: the status row says

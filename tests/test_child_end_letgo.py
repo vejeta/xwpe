@@ -613,6 +613,82 @@ def _none_runs_of(s, pidf):
                       what="every program the command started to end")
 
 
+def _session_line(path):
+    """A stand-in's lines that write the number of its session: the shell that
+    started the stand-in leads it, not the stand-in."""
+    return "read pid name state parent group session rest < /proc/$$/stat\necho $session > %s\n" % path
+
+
+def _of_session_with(session, word):
+    """The processes of the session @session that have @word in their environment."""
+    found = []
+    for pid in procinfo.process_table():
+        try:
+            if os.getsid(pid) != session:
+                continue
+            with open("/proc/%d/environ" % pid, "rb") as env:
+                if word.encode() in env.read().split(b"\0"):
+                    found.append(pid)
+        except OSError:
+            pass
+    return found
+
+
+# @scenario SC-child-end-3
+@reads_environments
+def test_an_editor_killed_inside_a_command_of_another_ends_its_kept_job(tmp_path):
+    """The editor runs inside a command of another editor, whose end kills
+    everything that has that command's word at one blow, this editor included:
+    the job this one kept ends all the same."""
+    outer = "XWPE_START=1.1.1"
+    pidf, lead = tmp_path / "members.pid", tmp_path / "session"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _many_detached_standin(tmp_path, 1, pidf, wait=False)
+                      .replace("#!/bin/sh\n", "#!/bin/sh\n" + _session_line(lead)))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=dict(_env(tmp_path, _tool_reply(standin)), XWPE_START=outer.partition("=")[2])) as s:
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            session = _pids(lead)[0]
+            assert _session_runs(session), "nothing stays beside the command for its kept job"
+            _end_members(_of_session_with(session, outer))
+            _kill_the_editor(s)
+            assert _none_runs(s, pids), "the kept job outlived the editor it belonged to"
+    finally:
+        _end_members(pids)
+
+
+# What a key agent does for its secrets: the system then shows no other program its environment.
+HIDDEN_PROGRAM = """import ctypes, os, sys
+if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:      # PR_SET_DUMPABLE
+    sys.exit(1)
+"""
+
+
+# @scenario SC-child-end-6
+@reads_environments
+def test_a_killed_editor_leaves_a_program_that_hides_its_environment(tmp_path):
+    """The system does not let anybody read whose such a program is (ssh-agent
+    is one), so it is not touched; the manual says that it runs on."""
+    pidf = tmp_path / "members.pid"
+    standin, hidden = tmp_path / "standin", tmp_path / "hidden.py"
+    hidden.write_text(HIDDEN_PROGRAM + MANY_PROGRAM)
+    _write_executable(standin, "#!/bin/sh\nexec %s %s 1 go %s\n" % (sys.executable, hidden, pidf))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            _kill_the_editor(s)
+            s._drain(KEPT_WATCH_S)
+            assert gui_owner.process_running(pids[0]), "a program nothing names as the command's was ended"
+    finally:
+        _end_members(pids)
+
+
 def _session_runs(session):
     """Does any process of the session @session, a command's leader, still run?"""
     for pid in procinfo.process_table():
@@ -631,7 +707,7 @@ def test_nothing_stays_beside_a_command_that_left_nothing(tmp_path):
     job, with the editor still up."""
     pidf = tmp_path / "leader.pid"
     standin = tmp_path / "standin"
-    _write_executable(standin, "#!/bin/sh\necho $$ > %s\necho READY\n" % pidf)
+    _write_executable(standin, "#!/bin/sh\n%secho READY\n" % _session_line(pidf))
     with WpeSession(str(tmp_path), SEED,
                     env_extra=_env(tmp_path, _tool_reply(standin))) as s:
         _run_tool_step(s, tmp_path, pidf, 1)
