@@ -2761,6 +2761,7 @@ EXTRA_DIST = \
   old/xwpe.1_gr \
   tests/README.md \
   tests/run-tests.sh \
+  tests/test_rowroom.c \
   tests/check-one-owner.sh \
   tests/one-owner.allow \
   tests/check-maintainability.sh \

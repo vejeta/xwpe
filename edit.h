@@ -357,6 +357,8 @@ typedef struct BFF {
                           went on: its end empties both lists */
  int change_cursor_after;   /* the cursor where the change ends is where Ctrl-R puts it */
  int change_lines;     /* mxlines when the outermost bracket began */
+ int change_save;      /* the modified count, and every mark, as they stood then: a */
+ POINT change_marks[5 + E_MARKERS];   /* change refused half way puts them back */
  int change_has_top, change_has_bot;   /* a row above / below the span stood then */
  unsigned long long change_top, change_bot;   /* the sums of those two rows */
  int replay_moved;     /* a replay was refused because its rows were no longer there */

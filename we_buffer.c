@@ -8831,6 +8831,35 @@ static int buffer_change_rows_keep(BUFFER *b, Undo *rec, int y, int n)
  return(E_BUFFER_OK);
 }
 
+_Static_assert(sizeof ((BUFFER *) 0)->change_marks == BUFFER_MARKS_MAX * sizeof(POINT),
+               "a change bracket keeps every mark");
+
+/* Remember every mark and the modified count, for a change refused half way
+   (buffer_change_places_back). */
+static void buffer_change_places_note(BUFFER *b)
+{
+ POINT *m[BUFFER_MARKS_MAX];
+ int i, n = buffer_marks(b, m);
+
+ for (i = 0; i < n; i++)
+  b->change_marks[i] = *m[i];
+ b->change_save = b->f != NULL ? b->f->save : 0;
+}
+
+/* The marks, the cursor and the modified count stand as they stood when the
+   change that kept @rec began. */
+static void buffer_change_places_back(BUFFER *b, const Undo *rec)
+{
+ POINT *m[BUFFER_MARKS_MAX];
+ int i, n = buffer_marks(b, m);
+
+ for (i = 0; i < n; i++)
+  *m[i] = b->change_marks[i];
+ b->b = rec->b;
+ if (b->f != NULL)
+  b->f->save = b->change_save;
+}
+
 /* Remember the rows next to the span and the row count: the change must
    leave them as they are, and the end of the bracket reads them again. */
 static void buffer_change_guards_note(BUFFER *b, int y, int n)
@@ -8920,6 +8949,7 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  rec->b = b->b;
  buffer_rec_block_note(b, rec);
  buffer_change_guards_note(b, y, n);
+ buffer_change_places_note(b);
  b->change_rec = rec;
  return(E_BUFFER_OK);
 }
@@ -9419,6 +9449,79 @@ void e_buffer_change_cursor_after(BUFFER *b)
 {
  if (b->change_depth == 1)
   b->change_cursor_after = 1;
+}
+
+/* The breakpoints of the span the open change's record @rec kept stand as
+   they stood: @n_now rows are there now.  The record holds as many as went,
+   so the list needs no room it did not have. */
+static void buffer_change_brk_back(BUFFER *b, const Undo *rec, int n_now)
+{
+ int *brp = buffer_brp(b);
+ int i, k;
+
+ if (brp == NULL)
+  return;
+ for (i = 1, k = 1; i <= brp[0]; i++)
+ {
+  if (brp[i] >= rec->span && brp[i] < rec->span + n_now)
+   continue;
+  brp[k++] = brp[i] < rec->span ? brp[i] : brp[i] + rec->n_old - n_now;
+ }
+ for (i = 0; i < rec->nbrk; i++)
+  brp[k++] = rec->span + rec->brk[i];
+ brp[0] = k - 1;
+}
+
+/* Put the rows the open change's record @rec kept back in place of the ones
+   that stand there now.  Nothing is allocated: memory has just run out. */
+static void buffer_change_rows_back(BUFFER *b, Undo *rec)
+{
+ int y = rec->span, was = b->mxlines, n_now = rec->n_old + was - b->change_lines, i;
+ int ends = buffer_line_ends_in(b, y, n_now);
+
+ buffer_change_brk_back(b, rec, n_now);
+ for (i = 0; i < n_now; i++)
+  free(b->bf[y + i].s);
+ memmove(b->bf + y + rec->n_old, b->bf + y + n_now, (size_t)(was - y - n_now) * sizeof(STRING));
+ for (i = 0; i < rec->n_old; i++)
+  b->bf[y + i] = rec->old[i];
+ b->mxlines = b->change_lines;
+ buffer_syntax_move(b, y, n_now, rec->n_old, was);
+ if (buffer_rows_told != NULL)
+  buffer_rows_told(b, y, n_now, rec->n_old);
+ buffer_change_places_back(b, rec);
+ if (buffer_keeps_history(b))
+  wpe_buffer_lines_moved(b, y, n_now, rec->n_old, buffer_line_ends_in(b, y, rec->n_old) - ends,
+                         NULL, 0, NULL, 0);
+ rec->n_old = 0;                        /* the buffer has them again */
+ buffer_syntax_flush(b);
+}
+
+/**
+ * e_buffer_change_refuse - Close the bracket of a change that could not be
+ * finished: the rows, the marks, the breakpoints, the cursor and the
+ * modified count are as they were before it.
+ *
+ * Typing that wraps moves the rest of a row down before the letters go in.
+ * When memory runs out between the two, the user finds the line as it was,
+ * with no step for Ctrl-U and no window that reads as changed.  An inner
+ * bracket is only closed; the outermost one puts the rows back, and needs no
+ * memory for it.
+ */
+void e_buffer_change_refuse(BUFFER *b)
+{
+ Undo *rec = b->change_rec;
+
+ if (b->change_depth == 1 && rec != NULL)
+  rec->n_new = rec->n_old + (b->mxlines - b->change_lines);
+ if (b->change_depth == 1 && rec != NULL && buffer_change_guards_hold(b, rec))
+ {
+  b->change_rec = NULL;
+  buffer_change_rows_back(b, rec);
+  e_buffer_record_free(rec);
+  wpe_buffer_trace("buffer change put back");
+ }
+ e_buffer_change_end(b);
 }
 
 /**

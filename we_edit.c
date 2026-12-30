@@ -6419,8 +6419,11 @@ static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens)
   r = e_buffer_insert_blank(b, y + 1, E_BUFFER_STEP_COVERED);
  if (r != E_BUFFER_OK)
  {
-  e_buffer_change_end(b);
-  wpe_buffer_say_nomem(b, "a line break");
+  e_buffer_change_refuse(b);
+  if (r == E_BUFFER_NOMEM)
+   wpe_buffer_say_nomem(b, "a line break");
+  else
+   wpe_buffer_say_shape(b, "a line break");
   return(r);
  }
  if (y < b->mxlines - 1)
@@ -7977,16 +7980,20 @@ static int e_ins_row_overflows(BUFFER *b, int ya, int n)
  * room for them, and leave the cursor behind them.
  *
  * The block marks behind the insertion move right with their text.
+ * Return: E_BUFFER_OK, or the refusal with the row as it was.
  */
-static void e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
-                           int xa, int ya, int n)
+static int e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
+                          int xa, int ya, int n)
 {
+ int r;
+
  if (e_ins_row_overflows(b, ya, n) && e_ins_refused_wide(b, ya, n))
-  return;
- if (e_buffer_row_bytes_insert(b, ya, xa, s, n) != E_BUFFER_OK)
-  return;
+  return(E_BUFFER_RANGE);
+ if ((r = e_buffer_row_bytes_insert(b, ya, xa, s, n)) != E_BUFFER_OK)
+  return(r);
  e_buffer_text_inserted(b, ya, xa, n);
  e_buffer_cursor_set(b, ya, xa + n);
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -7998,20 +8005,24 @@ static void e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
  * below through the same wrapping insert, which may wrap that row in turn.
  * The run is never split, so what the user typed stands together in one
  * row; the bracket of the change keeps every row it touched for Ctrl-U.
+ *
+ * A refusal goes up to the caller: a wrap moves the tail of a row down
+ * through this insert, and only a tail that went in may be cut off its row.
+ * Return: E_BUFFER_OK, or the refusal with every byte of the text there and
+ * the run not put in.
  */
-static void e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
-                              int xa, int ya, int n)
+static int e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
+                             int xa, int ya, int n)
 {
- int c = e_ins_wrap_point(b, ya, xa, n);
+ int c = e_ins_wrap_point(b, ya, xa, n), r;
 
- if (e_ins_cut_row(b, sch, ya, c) != E_BUFFER_OK)
-  return;
+ if ((r = e_ins_cut_row(b, sch, ya, c)) != E_BUFFER_OK)
+  return(r);
  if (e_ins_run_stays(xa, c))
- {
-  e_ins_run_here(b, sch, s, xa, ya, n);
-  return;
- }
- e_ins_nchar(b, sch, s, xa - c, ya + 1, n);
+  return(e_ins_run_here(b, sch, s, xa, ya, n));
+ if (e_ins_nchar(b, sch, s, xa - c, ya + 1, n) == E_CHAR_REFUSED)
+  return(E_BUFFER_NOMEM);
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -8097,20 +8108,22 @@ static int e_ins_rows_reserved(BUFFER *b, int ya, int n)
 static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
                              int ya, int n)
 {
- int was_missing = (ya >= b->mxlines);
+ int was_missing = (ya >= b->mxlines), r;
 
  if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
  if (e_ins_refused_here(b, xa, ya, n) || !e_ins_rows_reserved(b, ya, n))
+  r = E_BUFFER_RANGE;
+ else if (e_ins_row_overflows(b, ya, n))
+  r = e_ins_wrapped_run(b, sch, s, xa, ya, n);
+ else
+  r = e_ins_run_here(b, sch, s, xa, ya, n);
+ if (r != E_BUFFER_OK)
  {
   e_ins_row_shut_again(b, ya, was_missing);
-  e_buffer_change_end(b);
+  e_buffer_change_refuse(b);
   return(E_CHAR_REFUSED);
  }
- if (e_ins_row_overflows(b, ya, n))
-  e_ins_wrapped_run(b, sch, s, xa, ya, n);
- else
-  e_ins_run_here(b, sch, s, xa, ya, n);
  e_char_change_close(b, n);
  sc_txt_4(ya, b, 0);
  return(b->b.x);
