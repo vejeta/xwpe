@@ -45,6 +45,23 @@ static inline const char *wpe_mount_shim_kind(const char *kind)
  return(kind);
 }
 
+/** wpe_mount_shim_number - The device number of mount @n of the system's own table, as FreeBSD tells it; 0: none. */
+static inline int wpe_mount_shim_number(int n)
+{
+ FILE *table = fopen("/proc/self/mountinfo", "re");
+ char line[WPE_MOUNT_SHIM_LINE];
+ int major = 0, minor = 0;
+
+ if (table == NULL)
+  return(0);
+ while (n >= 0 && fgets(line, (int)sizeof line, table) != NULL)
+  n--;
+ if (n >= 0 || sscanf(line, "%*d %*d %d:%d", &major, &minor) != 2)
+  major = minor = 0;
+ fclose(table);
+ return(major * 1048576 + minor);
+}
+
 static inline int wpe_mount_shim_list(struct wpe_mount_shim *buf, long bytes)
 {
  const char *named = getenv(WPE_MOUNT_SHIM_VAR);
@@ -63,7 +80,7 @@ static inline int wpe_mount_shim_list(struct wpe_mount_shim *buf, long bytes)
    snprintf(buf[n].f_mntonname, sizeof buf[n].f_mntonname, "%s", entry.mnt_dir);
    snprintf(buf[n].f_fstypename, sizeof buf[n].f_fstypename, "%s",
             named != NULL ? entry.mnt_type : wpe_mount_shim_kind(entry.mnt_type));
-   buf[n].f_fsid.val[0] = entry.mnt_freq;
+   buf[n].f_fsid.val[0] = named != NULL ? entry.mnt_freq : wpe_mount_shim_number(n);
    buf[n].f_fsid.val[1] = 0;
   }
   n++;

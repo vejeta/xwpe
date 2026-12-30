@@ -666,13 +666,14 @@ static int gs_visit_child(WpeGitScan *s, const char *dir, const char *name, dev_
   return 0;
  }
  /* A mount point is taken as the kernel holds it: a dead mount is not waited for, and its other
-    device makes the scan partial below. */
+    device makes the scan partial below.  Where nobody could ask the mount (the table of mounts is
+    a list) it has no identity, and that is another device too. */
  if (wpe_seen_look_listed(AT_FDCWD, child, 0, &seen) != 0 || !wpe_seen_known(&seen) || wpe_seen_kind(&seen) != S_IFDIR)
   return 0;
  wpe_seen_ident_of_seen(&seen, &ident);
  if (wpe_seen_ident_known(&ident) && wpe_git_scan_is_git_folder(ident.ident_dev, ident.ident_ino))
   return 0;
- if (wpe_seen_ident_known(&ident) && ident.ident_dev != dev) {
+ if (!wpe_seen_ident_known(&ident) || ident.ident_dev != dev) {
   s->partial = 1;
   return 0;
  }

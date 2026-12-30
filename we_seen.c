@@ -621,7 +621,7 @@ static int seen_kind_is_local(const char *kind)
  static const char *const local[] = {
 #if WPE_PLATFORM_MOUNT_LIST
   /* The names of macOS and the BSDs; no network or FUSE kind has one of them. */
-  "apfs", "hfs", "ufs", "ffs", "lfs", "zfs", "ext2fs", "msdos", "msdosfs", "exfat", "ntfs", "cd9660", "udf",
+  "apfs", "hfs", "ufs", "ffs", "lfs", "zfs", "hammer", "hammer2", "ext2fs", "msdos", "msdosfs", "exfat", "ntfs", "cd9660", "udf",
   "tmpfs", "mfs", "devfs", "procfs", "fdescfs", "kernfs", "ptyfs"
 #else
   "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs", "nilfs2",

@@ -900,6 +900,13 @@ check_PROGRAMS += test_seen_list
 test_seen_list_SOURCES = tests/test_seen_list.c tests/interpose.h tests/linebuf.h tests/mount_shim.h we_testseam.c we_seen.c we_fmt.c
 test_seen_list_CFLAGS = $(TEST_CFLAGS) -I$(srcdir)/tests -DWPE_PLATFORM_MOUNT_SHIM='"mount_shim.h"'
 test_seen_list_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+
+# A walk on such a system, with a dead mount in the table and one it misses.
+check_PROGRAMS += test_walk_list
+test_walk_list_SOURCES = tests/test_walk_list.c tests/interpose.h tests/linebuf.h tests/mount_shim.h we_walk.c we_far.c we_testseam.c we_child.c we_procid.c we_path.c we_places.c we_read.c we_seen.c we_fdloop.c we_fmt.c
+test_walk_list_CFLAGS = $(TEST_CFLAGS) -I$(srcdir)/tests -DWPE_PLATFORM_MOUNT_SHIM='"mount_shim.h"'
+test_walk_list_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_walk_list_LDADD = $(UTIL_LIBS)
 endif
 
 # The owner of "a file is read by a name the editor did not choose"
@@ -1487,7 +1494,7 @@ TESTS += test_interpose tests/check-interpose.sh
 # by an inode number alone.
 TESTS += test_seen
 if HAVE_MNTENT
-TESTS += test_seen_list
+TESTS += test_seen_list test_walk_list
 endif
 
 # The owner of reading a file by a name the editor did not choose

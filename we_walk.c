@@ -37,6 +37,10 @@
 # define WALK_TELLS_MOUNTS 0
 #endif
 
+/* A list may miss a mount too: a name longer than its field (90 bytes on OpenBSD), more mounts
+   than a child keeps, one that is being taken away. */
+#define WALK_MAY_MISS (!WALK_TELLS_MOUNTS || WPE_PLATFORM_MOUNT_LIST)
+
 /* Some systems (Solaris, AIX) say no kind in a folder's entry: each one is looked at. */
 #ifdef DT_UNKNOWN
 # define WALK_TYPE_OF(entry) ((entry)->d_type)
@@ -532,7 +536,7 @@ static int walk_is_shut(const WalkRoom *r, const char *dir)
  * pass that folder by: a dead mount costs the files behind it a few times, not for ever. */
 static int walk_announce(WalkRoom *r, const char *dir)
 {
- if (WALK_TELLS_MOUNTS || dir[0] == '\0')
+ if (!WALK_MAY_MISS || dir[0] == '\0')
   return(1);
  if (walk_is_shut(r, dir))
  {
@@ -683,7 +687,7 @@ static WalkRoom *walk_room(const WpeWalk *w, size_t folders, size_t names)
  r->folder = (size_t *)(r + 1);
  r->names = (char *)(r->folder + folders);
  r->names_size = names;
- if (!WALK_TELLS_MOUNTS && getcwd(r->here, sizeof r->here) != NULL)
+ if (WALK_MAY_MISS && getcwd(r->here, sizeof r->here) != NULL)
   r->nshut = wpe_far_shut_places(r->shut, WALK_SHUT_MAX);
 #if WPE_PLATFORM_MOUNT_LIST
  if (getcwd(r->here, sizeof r->here) == NULL)
@@ -891,10 +895,10 @@ static void walk_drop_children(WpeWalk *w)
 /** walk_child_moved - @c is through the folder it was in, and at @place now. */
 static void walk_child_moved(WalkChild *c, const char *place)
 {
- char *now = strdup(place);
+ char *now;
 
- if (now == NULL)
-  return;
+ if (strcmp(c->place, place) == 0 || (now = strdup(place)) == NULL)
+  return;                                 /* the folder it was sent to has not answered yet */
  wpe_far_heard(c->place);
  free(c->place);
  c->place = now;
