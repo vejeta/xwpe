@@ -327,7 +327,8 @@ def test_a_quick_folder_that_dies_inside_a_save_costs_no_text(tmp_path, monkeypa
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     (tmp_path / "local.txt").write_text("local text\n")
     os.symlink("mnt/a.txt", str(tmp_path / "link.txt"))
-    setuid = {"DEADFS_SETUID": "1"} if ops == FUSE_FSYNC else {}   # a Save of such a file waits for the disk
+    # a Save of a set-user-ID file waits for the disk before it gives the bit back
+    setuid = {"DEADFS_MODE": "4755"} if ops == FUSE_FSYNC else {}
     with _session(tmp_path, "local.txt", (name,), env=setuid, expect_crash=signal.SIGKILL) as w:
         _type_into(w, "ONE", "TWO")
         w.key(ALT_WINDOW % 1, delay=0.5)

@@ -15,7 +15,7 @@ FUSE opcodes (or OP/NODE: on that file only), which it keeps as with "hold", and
 the middle of a Save.  With "nolist" in it everything is answered but the reading of a folder: a mount
 that dies in the middle of a list.  With DEADFS_OUTLIVES set the
 server stays after the command has ended, up to SECONDS, for a child the command left
-writing.  With DEADFS_SETUID set a.txt has the set-user-ID bit."""
+writing.  DEADFS_MODE gives a.txt another mode (octal)."""
 import ctypes, errno, os, signal, stat, struct, sys, time
 
 FUSE_DEVICE = "/dev/fuse"
@@ -45,8 +45,8 @@ NODES = {ROOT: Node(0, b"", stat.S_IFDIR | 0o755),
          6: Node(ROOT, b"d2", stat.S_IFDIR | 0o755),
          7: Node(5, b"x", stat.S_IFREG | 0o644, b"delta one\n"),
          8: Node(6, b"x", stat.S_IFREG | 0o644, b"delta two\n")}
-if os.environ.get("DEADFS_SETUID"):
-    NODES[2].mode |= stat.S_ISUID           # a Save waits for the disk before it gives the bit back
+if os.environ.get("DEADFS_MODE"):            # a.txt's mode, in octal; a node of this process, no file of the system's
+    NODES[2].mode = stat.S_IFREG | int(os.environ["DEADFS_MODE"], 8)
 for i in range(100):
     NODES[10 + i] = Node(MANY, b"f%d" % i, stat.S_IFREG | 0o644, b"x\n")
 next_ino = 200
