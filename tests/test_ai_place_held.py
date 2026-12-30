@@ -19,6 +19,8 @@ import pytest
 
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
+from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
+from wpe_driver import wait_screen
 from test_ai_read_scope import (ALT, SEED, SECRET, Server, Tree, WpeSession,
                                 _agent_run, _answer_boxes, _config, _env, _screen)
 
@@ -169,6 +171,67 @@ def test_a_plan_reads_through_the_users_own_links(tmp_path, link):
     name = link(tree)
     said = _plan_read(tree, name)
     assert "SUB-INSIDE" in said, said
+
+
+def _box_of_a_write(tree, path, env):
+    """The write box of one write_file at the ask dial, which is then refused."""
+    reply = "TOOL write_file %s\nWRITTEN\n@@END@@TURN@@DONE stop" % path
+    mock = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+            "XWPE_AI_POLICY": "ask", "XWPE_AI_TRACE": str(tree.root / "ai.trace")}
+    mock.update(env)
+    with WpeSession(str(tree.ws), SEED, env_extra=mock) as s:
+        s.key(ALT.AI, delay=0.6)
+        s.key("g", delay=0.6)
+        s.key("write", delay=0.1)
+        s.key("\r", delay=1.0)
+        assert wait_screen(s, " Write ", 10), "the write box never came"
+        box = "\n".join(s.display(drain=0))
+        s.key("n", delay=0.5)
+    return box
+
+
+@pytest.mark.parametrize("which", ["folder", "file"])
+def test_the_old_side_of_the_write_box_is_not_read_through_a_link(tmp_path, which):
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    if which == "folder":
+        env = _swap(sub, tree.out)
+    else:
+        env = _swap(sub / "a.txt", tree.out / "a.txt")
+    box = _box_of_a_write(tree, sub / "a.txt", env)
+    assert os.path.islink(env["XWPE_TEST_SWAP_DIR"]), "the swap did not happen"
+    assert SECRET not in box, box
+
+
+def test_the_write_box_shows_the_old_text_through_the_users_own_link(tmp_path):
+    tree = Tree(tmp_path)
+    _sub(tree)
+    box = _box_of_a_write(tree, _linked_folder(tree), {})
+    assert "SUB-INSIDE" in box, box
+
+
+@requires("enable-ai-agent-host")
+def test_the_box_of_a_hosted_write_is_not_read_through_a_link(tmp_path):
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    mock = tree.ws / "mock_perm.py"      # where a contained engine may read it
+    mock.write_text(MOCK_PERM % {"tool": "Write", "input": repr(
+        {"file_path": "sub/a.txt", "content": "WRITTEN\n"})})
+    env = _perm_env(tree.root, mock, tree.root / "h.trace", policy="ask")
+    env.update(_swap(sub, tree.out))
+    with WpeSession(str(tree.ws), SEED, filename="t.c", env_extra=env) as s:
+        s._drain(0.5)
+        s.key(ALT.AI)
+        s.key("g")
+        s._drain(0.5)
+        s.key("use the tool")
+        s.key("\r", delay=0.8)
+        assert wait_screen(s, " Write ", 10) or wait_screen(s, "could not be read", 1), \
+            "\n".join(s.display())
+        box = "\n".join(s.display(drain=0))
+        s.key("n", delay=0.5)
+    assert os.path.islink(str(sub)), "the swap did not happen"
+    assert SECRET not in box, box
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")

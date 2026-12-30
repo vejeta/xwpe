@@ -11156,40 +11156,23 @@ static int ai_diff_box_show(FENSTER *f, char **rt, int *ra, int nrows,
 }
 
 /**
- * ai_slurp_file_whole - Read a whole file with its length and the reason when nothing was read.
- * @path: the file; @len: receives the byte count; @o: receives why nothing was read.
+ * ai_slurp_file_whole - Read a whole file for the old side of a box, with the reason when it is not read.
+ * @place: where the file is, as it was resolved and judged; @len: receives the byte count; @o:
+ * receives why nothing was read.
  *
  * What the user gains: a caller that must tell a file that is not there from one the editor refused
  * (a pipe, a folder, a file over the bound) and must know the text holds a NUL byte, which the
  * string alone would cut.  A model that names a pipe, a device or a file over WPE_AI_BEFORE_IMAGE_MAX
- * cannot make the editor wait or fill its memory; the owner refuses it by what it is.  A link is
- * followed once, to the place the caller resolved, which is opened without following another.
+ * cannot make the editor wait or fill its memory; the owner refuses it by what it is.  The place is
+ * not resolved again and no link is followed on the way, so the box never shows another file's text.
  * Return: the malloc'd text, or NULL with @o saying why.
  */
-static char *ai_slurp_file_whole(const char *path, size_t *len, WpeReadOutcome *o)
+static char *ai_slurp_file_whole(const char *place, size_t *len, WpeReadOutcome *o)
 {
- char real[WPE_PATH_SIZE];
  *len = 0;
  memset(o, 0, sizeof *o);
- if (wpe_path_resolve_for_read(path, real, sizeof real) != 0) {
-  wpe_read_outcome_errno(o, errno);
-  return NULL;
- }
- return wpe_path_read_place(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, len, o);
-}
-
-/**
- * ai_slurp_file - Read a whole file the model named, for the old text of a write or a patch.
- * @path: the file, as the model named it.
- *
- * The write box shows the old text of a file it could not read as empty.
- * Return: the malloc'd text, or NULL when the file is missing or refused.
- */
-static char *ai_slurp_file(const char *path)
-{
- size_t len;
- WpeReadOutcome o;
- return ai_slurp_file_whole(path, &len, &o);
+ wpe_ai_test_swap_at(WPE_TEST_FAULT_AI_PLACE_SWAP_BEFORE_OPEN);
+ return wpe_path_read_place(place, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, len, o);
 }
 
 /**
@@ -25428,7 +25411,9 @@ static int ai_agent_show_written(ai_async_op *op, FENSTER *f, const char *path, 
 /**
  * ai_agent_confirm_write - Show the agent's write as a diff and take a y/n.
  * @f: the window the pane belongs to; @path: the file, as the agent named it;
- * @content: the text the agent wants in it; @mark: AI_WRITE_MARK_OUTSIDE or
+ * @place: where it lands, as judged, where the old text is read (NULL when the
+ * path could not be followed); @content: the text the agent wants in it;
+ * @mark: AI_WRITE_MARK_OUTSIDE or
  * AI_WRITE_MARK_PROTECTED or AI_WRITE_MARK_OWN_PLACE for the box's mark,
  * AI_WRITE_MARK_NONE for none;
  * @warn: AI_WRITE_WARN_* bits for what else the box says; @links: how many
@@ -25438,10 +25423,12 @@ static int ai_agent_show_written(ai_async_op *op, FENSTER *f, const char *path, 
  * blind "write x (N bytes)", and the trace records the answer either way.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_confirm_write(FENSTER *f, const char *path, const char *content, int mark,
-                                  unsigned warn, unsigned long links)
+static int ai_agent_confirm_write(FENSTER *f, const char *path, const char *place,
+                                  const char *content, int mark, unsigned warn, unsigned long links)
 {
- char *old = ai_slurp_file(path);
+ size_t len;
+ WpeReadOutcome o;
+ char *old = place ? ai_slurp_file_whole(place, &len, &o) : NULL;
  int old_unknown = (old == NULL);       /* not there yet, or there and unreadable */
  int allow = ai_diff_confirm_write(f, AI_WRITE_BOX_VERB, path, old ? old : "", content, mark, warn, links,
                                    old_unknown) == AI_ANSWER_YES;
@@ -25452,18 +25439,21 @@ static int ai_agent_confirm_write(FENSTER *f, const char *path, const char *cont
 
 /**
  * ai_agent_approve_write - Let the dial decide a write inside the workspace.
- * @f: the window the pane belongs to; @path: the file; @content: its new text.
+ * @f: the window the pane belongs to; @path: the file; @place: where it lands,
+ * as judged; @content: its new text.
  *
  * Under edits and auto the write is auto-approved and the pane says so; under
  * ask the user sees the diff box.  Only for a file inside the workspace: a
  * write beyond it never reaches this function.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_approve_write(FENSTER *f, const char *path, const char *content)
+static int ai_agent_approve_write(FENSTER *f, const char *path, const char *place,
+                                  const char *content)
 {
  char *what;
  int allowed;
- if (e_ai_policy == WPE_AI_POLICY_ASK) return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_NONE, 0, 0);
+ if (e_ai_policy == WPE_AI_POLICY_ASK)
+  return ai_agent_confirm_write(f, path, place, content, AI_WRITE_MARK_NONE, 0, 0);
  what = wpe_fmt_dup("write %s (%zu bytes)", path, strlen(content));
  if (!what) return 0;
  allowed = ai_agent_approve(f, what, 0, AI_NOUN_WRITE, NULL);
@@ -25481,10 +25471,11 @@ static int ai_agent_approve_write(FENSTER *f, const char *path, const char *cont
  * covered by neither, so the user is asked every time and the box says why.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_ask_outside_write(FENSTER *f, const char *path, const char *content)
+static int ai_agent_ask_outside_write(FENSTER *f, const char *path, const char *place,
+                                      const char *content)
 {
  wpe_ai_trace("agent write outside workspace %s", path);
- return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_OUTSIDE, 0, 0);
+ return ai_agent_confirm_write(f, path, place, content, AI_WRITE_MARK_OUTSIDE, 0, 0);
 }
 
 /**
@@ -25498,10 +25489,11 @@ static int ai_agent_ask_outside_write(FENSTER *f, const char *path, const char *
  * the reason, and decides.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_ask_own_place_write(FENSTER *f, const char *path, const char *content)
+static int ai_agent_ask_own_place_write(FENSTER *f, const char *path, const char *place,
+                                        const char *content)
 {
  wpe_ai_trace("agent write own place %s", path);
- return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_OWN_PLACE, 0, 0);
+ return ai_agent_confirm_write(f, path, place, content, AI_WRITE_MARK_OWN_PLACE, 0, 0);
 }
 
 /**
@@ -25516,10 +25508,11 @@ static int ai_agent_ask_own_place_write(FENSTER *f, const char *path, const char
  * sees the diff in the marked box, with the reason, and decides.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_ask_protected_write(FENSTER *f, const char *path, const char *content)
+static int ai_agent_ask_protected_write(FENSTER *f, const char *path, const char *place,
+                                        const char *content)
 {
  wpe_ai_trace("agent write protected %s", path);
- return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_PROTECTED, 0, 0);
+ return ai_agent_confirm_write(f, path, place, content, AI_WRITE_MARK_PROTECTED, 0, 0);
 }
 
 /**
@@ -25613,12 +25606,12 @@ static int ai_agent_names_need_asking(const ai_async_op *op, const WpeWriteExpec
  * asks again.  Only "y" allows.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_ask_linked_write(ai_async_op *op, const char *path, const char *content,
-                                     const WpeWriteExpect *look)
+static int ai_agent_ask_linked_write(ai_async_op *op, const char *path, const char *place,
+                                     const char *content, const WpeWriteExpect *look)
 {
  int allow;
  wpe_ai_trace("agent write linked %s names=%lu", path, (unsigned long)look->nlink);
- allow = ai_agent_confirm_write(op->f, path, content, AI_WRITE_MARK_NONE, AI_WRITE_WARN_LINKED,
+ allow = ai_agent_confirm_write(op->f, path, place, content, AI_WRITE_MARK_NONE, AI_WRITE_WARN_LINKED,
                                 (unsigned long)look->nlink);
  if (allow) ai_linked_yes_remember(op, look);
  return allow;
@@ -25638,12 +25631,12 @@ static int ai_agent_ask_linked_write(ai_async_op *op, const char *path, const ch
  * as a copy (no special bit) and the window follows it.  Only "y" allows.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_ask_replaced_write(FENSTER *f, const char *path, const char *content,
-                                       int unsure)
+static int ai_agent_ask_replaced_write(FENSTER *f, const char *path, const char *place,
+                                       const char *content, int unsure)
 {
  unsigned warn = unsure ? AI_WRITE_WARN_CHANGED : AI_WRITE_WARN_REPLACED;
  wpe_ai_trace("agent write replaced %s", path);
- return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_NONE, warn, 0);
+ return ai_agent_confirm_write(f, path, place, content, AI_WRITE_MARK_NONE, warn, 0);
 }
 
 /**
@@ -25702,8 +25695,9 @@ static unsigned ai_write_box_warn(WpeAiWindowFile window, int names)
  * dials.
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_ask_one_box(ai_async_op *op, int where, const char *path, const char *content,
-                                const WpeWriteExpect *look, WpeAiWindowFile window)
+static int ai_agent_ask_one_box(ai_async_op *op, int where, const char *path, const char *place,
+                                const char *content, const WpeWriteExpect *look,
+                                WpeAiWindowFile window)
 {
  int allow, names = ai_agent_names_need_asking(op, look);
  unsigned warn = ai_write_box_warn(window, names);
@@ -25713,7 +25707,7 @@ static int ai_agent_ask_one_box(ai_async_op *op, int where, const char *path, co
  if (names) wpe_ai_trace("agent write linked %s names=%lu", path, (unsigned long)look->nlink);
  if (window != WPE_AI_WINDOW_FILE_UNCHANGED)
   wpe_ai_trace("agent write replaced %s", path);
- allow = ai_agent_confirm_write(op->f, path, content, ai_agent_where_mark(where), warn,
+ allow = ai_agent_confirm_write(op->f, path, place, content, ai_agent_where_mark(where), warn,
                                 (unsigned long)look->nlink);
  if (allow && names) ai_linked_yes_remember(op, look);
  return allow;
@@ -25734,25 +25728,26 @@ static int ai_agent_ask_one_box(ai_async_op *op, int where, const char *path, co
  * (ai_agent_write_asking).
  * Return: 1 to allow, 0 to deny.
  */
-static int ai_agent_decide_write(ai_async_op *op, int where, const char *path, const char *content,
-                                 const WpeWriteExpect *look, WpeAiWindowFile window)
+static int ai_agent_decide_write(ai_async_op *op, int where, const char *path, const char *place,
+                                 const char *content, const WpeWriteExpect *look,
+                                 WpeAiWindowFile window)
 {
  FENSTER *f = op->f;
  int names;
  if (e_ai_policy == WPE_AI_POLICY_ASK)
-  return ai_agent_ask_one_box(op, where, path, content, look, window);
+  return ai_agent_ask_one_box(op, where, path, place, content, look, window);
  names = ai_agent_names_need_asking(op, look);
  if (where == WPE_SCOPE_OUTSIDE)
-  return ai_agent_ask_outside_write(f, path, content) &&
-         (!names || ai_agent_ask_linked_write(op, path, content, look));
+  return ai_agent_ask_outside_write(f, path, place, content) &&
+         (!names || ai_agent_ask_linked_write(op, path, place, content, look));
  if (where == WPE_SCOPE_PROTECTED)
-  return ai_agent_ask_protected_write(f, path, content) &&
-         (!names || ai_agent_ask_linked_write(op, path, content, look));
+  return ai_agent_ask_protected_write(f, path, place, content) &&
+         (!names || ai_agent_ask_linked_write(op, path, place, content, look));
  if (where == WPE_SCOPE_OWN_PLACE)
-  return ai_agent_ask_own_place_write(f, path, content) &&
-         (!names || ai_agent_ask_linked_write(op, path, content, look));
- if (names) return ai_agent_ask_linked_write(op, path, content, look);
- return ai_agent_approve_write(f, path, content);
+  return ai_agent_ask_own_place_write(f, path, place, content) &&
+         (!names || ai_agent_ask_linked_write(op, path, place, content, look));
+ if (names) return ai_agent_ask_linked_write(op, path, place, content, look);
+ return ai_agent_approve_write(f, path, place, content);
 }
 
 /**
@@ -26014,7 +26009,7 @@ static int ai_agent_write_asking(FENSTER *f, const char *path, const char *real,
  if (!o->ask_overwrite) return AI_WRITE_REFUSED;
  if (box_skipped) return AI_WRITE_CHANGED;
  asked = o->asked;
- if (!asked_in_box && !ai_agent_ask_replaced_write(f, path, content, o->unsure))
+ if (!asked_in_box && !ai_agent_ask_replaced_write(f, path, real, content, o->unsure))
   return AI_WRITE_DECLINED;
  rc = wpe_ai_write_judged_file(f, real, content, look, &asked, o);
  if (rc == WPE_AI_WRITE_STOPPED) return AI_WRITE_STOPPED;
@@ -26124,7 +26119,8 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  boxed = replaced && e_ai_policy == WPE_AI_POLICY_ASK;     /* the diff box asked it */
  if (looked == 0) g_ai_write_window = wpe_ai_window_of_file(f, real, &look);
  if (refused && e_ai_policy == WPE_AI_POLICY_ASK) allow = 1;   /* no box: the owner's sentence follows */
- else allow = ai_agent_decide_write(op, where, path, content, &look, window);
+ else allow = ai_agent_decide_write(op, where, path, looked == 0 ? real : NULL, content, &look,
+                                    window);
  if (allow && looked == 0)
   put = ai_agent_write_asking(f, path, real, content, &look, boxed,
                               refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
