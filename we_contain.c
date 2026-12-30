@@ -11968,6 +11968,244 @@ int wpe_contain_git_copy_settings(const char *hooks)
  return 0;
 }
 
+/* Hooks that a settings file names (hook.<name>.command, run at every hook.<name>.event): git 2.54 and later
+   run them whatever core.hooksPath says.  2.55 switches them off by the event's name; 2.54 knows the hook's
+   name alone, so both are told.  The events are those a git on the user's side can meet (githooks). */
+static const char *const contain_git_events[] = {
+ "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg",
+ "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-auto-gc",
+ "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "post-index-change", "reference-transaction",
+};
+#define CONTAIN_GIT_EVENTS      (sizeof contain_git_events / sizeof contain_git_events[0])
+#define CONTAIN_HOOK_SECTION    "hook."
+#define CONTAIN_HOOK_OFF_KEY    CONTAIN_HOOK_SECTION "%s.enabled"
+#define CONTAIN_HOOK_OFF_VALUE  "false"
+#define CONTAIN_HOOK_NAMES_MAX  256       /* more names than this are not switched off one by one: no git starts */
+#define CONTAIN_HOOK_NAME_MAX   256
+#define CONTAIN_HOOK_FILES_MAX  512       /* settings files watched for a change */
+#define CONTAIN_HOOK_HEAD_MAX   256       /* what HEAD says, which decides "includeIf.onbranch" */
+#define CONTAIN_HOOK_REF        "ref: "
+#define CONTAIN_HOOK_HEAD_LEAF  "/HEAD"
+
+/** A settings file as it was when the names were read. */
+typedef struct {
+ char *path;
+ int missing;                            /* the errno of a file that could not be looked at, or 0 */
+ struct stat st;
+ char branch[CONTAIN_HOOK_HEAD_MAX];     /* for HEAD: the branch it names, "" detached */
+} ContainHookFile;
+
+static char *contain_hook_names[CONTAIN_HOOK_NAMES_MAX];
+static size_t contain_hook_names_n;
+static ContainHookFile contain_hook_files[CONTAIN_HOOK_FILES_MAX];
+static size_t contain_hook_files_n;
+
+/** wpe_contain_git_hooks_forget - See we_contain.h. */
+void wpe_contain_git_hooks_forget(void)
+{
+ while (contain_hook_names_n)
+  free(contain_hook_names[--contain_hook_names_n]);
+ while (contain_hook_files_n)
+  free(contain_hook_files[--contain_hook_files_n].path);
+}
+
+/** contain_hook_is_head - Is @path the file that says which branch is checked out? */
+static int contain_hook_is_head(const char *path)
+{
+ const size_t len = strlen(path), leaf = strlen(CONTAIN_HOOK_HEAD_LEAF);
+
+ return len >= leaf && strcmp(path + len - leaf, CONTAIN_HOOK_HEAD_LEAF) == 0;
+}
+
+/** contain_hook_look - What @file is now.  A commit on a detached HEAD writes HEAD and changes no setting. */
+static void contain_hook_look(ContainHookFile *file)
+{
+ FILE *head;
+
+ file->branch[0] = '\0';
+ memset(&file->st, 0, sizeof file->st);
+ file->missing = stat(file->path, &file->st) == 0 ? 0 : errno;
+ if (file->missing || !contain_hook_is_head(file->path))
+  return;
+ memset(&file->st, 0, sizeof file->st);
+ head = fopen(file->path, "r");
+ if (!head)
+  return;
+ if (!fgets(file->branch, sizeof file->branch, head) ||
+     strncmp(file->branch, CONTAIN_HOOK_REF, strlen(CONTAIN_HOOK_REF)) != 0)
+  file->branch[0] = '\0';
+ fclose(head);
+}
+
+/** contain_hook_same - Is @a what @b was? */
+static int contain_hook_same(const ContainHookFile *a, const ContainHookFile *b)
+{
+ return a->missing == b->missing && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino &&
+        a->st.st_size == b->st.st_size && a->st.st_mtim.tv_sec == b->st.st_mtim.tv_sec &&
+        a->st.st_mtim.tv_nsec == b->st.st_mtim.tv_nsec && a->st.st_ctim.tv_sec == b->st.st_ctim.tv_sec &&
+        a->st.st_ctim.tv_nsec == b->st.st_ctim.tv_nsec && strcmp(a->branch, b->branch) == 0;
+}
+
+/** contain_hook_watch - Note what @path is now; -1 when there is no room or no memory. */
+static int contain_hook_watch(const char *path)
+{
+ ContainHookFile *file;
+ size_t i;
+
+ for (i = 0; i < contain_hook_files_n; i++)
+  if (strcmp(contain_hook_files[i].path, path) == 0)
+   return 0;
+ if (contain_hook_files_n == CONTAIN_HOOK_FILES_MAX)
+  return -1;
+ file = &contain_hook_files[contain_hook_files_n];
+ file->path = strdup(path);
+ if (!file->path)
+  return -1;
+ contain_hook_files_n++;
+ contain_hook_look(file);
+ return 0;
+}
+
+/** wpe_contain_git_hooks_unchanged - See we_contain.h. */
+int wpe_contain_git_hooks_unchanged(void)
+{
+ ContainHookFile now;
+ size_t i;
+
+ for (i = 0; i < contain_hook_files_n; i++) {
+  now.path = contain_hook_files[i].path;
+  contain_hook_look(&now);
+  if (!contain_hook_same(&now, &contain_hook_files[i]))
+   return 0;
+ }
+ return 1;
+}
+
+/** contain_hook_name_keep - Keep the @len bytes at @name once; -1 when it does not fit. */
+static int contain_hook_name_keep(const char *name, size_t len)
+{
+ size_t i;
+
+ for (i = 0; i < contain_hook_names_n; i++)
+  if (strlen(contain_hook_names[i]) == len && memcmp(contain_hook_names[i], name, len) == 0)
+   return 0;
+ if (contain_hook_names_n == CONTAIN_HOOK_NAMES_MAX || len > CONTAIN_HOOK_NAME_MAX)
+  return -1;
+ contain_hook_names[contain_hook_names_n] = strndup(name, len);
+ if (!contain_hook_names[contain_hook_names_n])
+  return -1;
+ contain_hook_names_n++;
+ return 0;
+}
+
+/** contain_hook_name_of - Keep the hook's name when @entry ("key\nvalue") gives one a program or an event. */
+static int contain_hook_name_of(const char *entry)
+{
+ const size_t section = strlen(CONTAIN_HOOK_SECTION), key = strcspn(entry, "\n");
+ const char *dot;
+
+ if (key <= section || strncmp(entry, CONTAIN_HOOK_SECTION, section) != 0)
+  return 0;
+ for (dot = entry + key - 1; dot > entry + section && *dot != '.'; dot--)
+  ;
+ if (dot <= entry + section ||
+     !((entry + key - dot == 8 && memcmp(dot, ".command", 8) == 0) ||
+       (entry + key - dot == 6 && memcmp(dot, ".event", 6) == 0)))
+  return 0;
+ return contain_hook_name_keep(entry + section, (size_t)(dot - entry) - section);
+}
+
+/** contain_hook_names_read - The names in the listing `git config --show-origin --list -z`: an origin, then an entry. */
+static int contain_hook_names_read(const char *listing, size_t len)
+{
+ const char *at = listing, *end = listing + len, *stop;
+ int entry = 0;
+
+ for (; at < end; at = stop + 1, entry = !entry) {
+  stop = memchr(at, '\0', (size_t)(end - at));
+  if (!stop)
+   return -1;                           /* cut short */
+  if (entry && contain_hook_name_of(at) != 0)
+   return -1;
+ }
+ return entry ? -1 : 0;
+}
+
+/** contain_hook_watch_below - Watch @folder joined with @leaf, when a variable gave a folder. */
+static int contain_hook_watch_below(const char *folder, const char *leaf)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (!folder || !*folder)
+  return 0;
+ return WPE_FMT_WHOLE(path, "%s%s", folder, leaf) == WPE_FMT_OK ? contain_hook_watch(path) : -1;
+}
+
+/** contain_hook_watch_usual - The user's settings files, there or not: one made later is a change. */
+static int contain_hook_watch_usual(void)
+{
+ const char *home = getenv("HOME"), *xdg = getenv("XDG_CONFIG_HOME");
+
+ if (contain_hook_watch("/etc/gitconfig") != 0 || contain_hook_watch_below(home, "/.gitconfig") != 0)
+  return -1;
+ return xdg && *xdg ? contain_hook_watch_below(xdg, "/git/config")
+                    : contain_hook_watch_below(home, "/.config/git/config");
+}
+
+/** contain_hook_watch_read - Watch every file git reads or would read for @listing, an include not active here too. */
+static int contain_hook_watch_read(const char *listing, size_t len, const char *dir)
+{
+ WpeGitFacts facts;
+ const char *path;
+ size_t i;
+ int rc;
+
+ wpe_gitfacts_init(&facts);
+ rc = wpe_gitfacts_take_config(&facts, listing, len, dir) != 0 || facts.failed ? -1 : 0;
+ for (i = 0; rc == 0 && i < facts.n; i++) {
+  path = wpe_gitfacts_read_file(&facts, i);
+  if (path)
+   rc = contain_hook_watch(path);
+ }
+ wpe_gitfacts_free(&facts);
+ return rc;
+}
+
+/** contain_hook_watch_lines - Watch each path of the @len bytes at @lines, one a line. */
+static int contain_hook_watch_lines(const char *lines, size_t len)
+{
+ const char *line, *stop, *end = lines + len;
+ char path[WPE_PATH_SIZE];
+
+ for (line = lines; line < end; line = stop + 1) {
+  stop = memchr(line, '\n', (size_t)(end - line));
+  if (!stop || WPE_FMT_WHOLE(path, "%.*s", (int)(stop - line), line) != WPE_FMT_OK ||
+      contain_hook_watch(path) != 0)
+   return -1;
+ }
+ return 0;
+}
+
+/** wpe_contain_git_hooks_take - See we_contain.h. */
+int wpe_contain_git_hooks_take(const char *answer, size_t len, const char *dir)
+{
+ const char *listing;
+ size_t lines, rest;
+
+ wpe_contain_git_hooks_forget();
+ listing = answer ? memchr(answer, '\0', len) : NULL;
+ if (!listing)
+  return -1;
+ lines = (size_t)(listing - answer);
+ listing++;
+ rest = len - lines - 1;
+ if (contain_hook_watch_lines(answer, lines) == 0 && contain_hook_watch_usual() == 0 &&
+     contain_hook_names_read(listing, rest) == 0 && contain_hook_watch_read(listing, rest, dir) == 0)
+  return 0;
+ wpe_contain_git_hooks_forget();
+ return -1;
+}
+
 /** contain_env_append_list - Give every entry of a fixed list, each name once; -1 out of memory. */
 static int contain_env_append_list(char **vec, size_t *n, const char *const *entries)
 {
@@ -12654,6 +12892,42 @@ static int contain_env_add_setting(char **vec, size_t *n, int at, const char *ke
  return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_VALUE "%d=%s", at, value));
 }
 
+/** contain_env_add_hook_off - Switch the hook or the event @name off, as the setting number @at. */
+static int contain_env_add_hook_off(char **vec, size_t *n, int at, const char *name)
+{
+ char *key = wpe_fmt_dup(CONTAIN_HOOK_OFF_KEY, name);
+ const int rc = key ? contain_env_add_setting(vec, n, at, key, CONTAIN_HOOK_OFF_VALUE) : -1;
+
+ free(key);
+ return rc;
+}
+
+/**
+ * contain_env_add_hooks_off - Tell git to run no hook a settings file names, beside the settings it is told already.
+ * @vec, @n: the vector under construction.  Return: 0, or -1 out of memory.
+ */
+static int contain_env_add_hooks_off(char **vec, size_t *n)
+{
+ int at = contain_env_settings(vec);
+ size_t i;
+
+ for (i = 0; i < CONTAIN_GIT_EVENTS; i++)
+  if (contain_env_add_hook_off(vec, n, at++, contain_git_events[i]) != 0)
+   return -1;
+ for (i = 0; i < contain_hook_names_n; i++)
+  if (contain_env_add_hook_off(vec, n, at++, contain_hook_names[i]) != 0)
+   return -1;
+ return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_COUNT "=%d", at));
+}
+
+/** contain_runs_no_hooks - Is the git of @p one that runs no hook: the editor's own, or git work in namespaces? */
+static int contain_runs_no_hooks(const WpeContainProfile *p, int in_sandbox)
+{
+ if (p->view == WPE_CONTAIN_VIEW_GIT)
+  return !p->facts && p->git_form != WPE_CONTAIN_FORM_HOOKS;
+ return in_sandbox && p->with_git;
+}
+
 /**
  * contain_exported_keep - Keep @value for @key when it is one of the identity's keys; a later one replaces it.
  * @last: one slot a key; @value: NULL for a key written alone, which only a switch takes.
@@ -12876,7 +13150,8 @@ static size_t contain_env_room(const WpeContainProfile *p)
 {
  return CONTAIN_ENV_OWN_ENTRIES + CONTAIN_ENV_REPO_ENTRIES + CONTAIN_ENV_IDENTITY_ENTRIES + CONTAIN_ENV_END_ENTRY +
         contain_list_len(contain_sandbox_env) + contain_list_len(contain_git_work_env) +
-        contain_list_len(contain_git_facts_env) + contain_list_len(contain_git_view_env(p));
+        contain_list_len(contain_git_facts_env) + contain_list_len(contain_git_view_env(p)) +
+        2 * (CONTAIN_GIT_EVENTS + contain_hook_names_n);        /* a key and a value for each switch */
 }
 
 /** wpe_contain_test_env_make - The environment of @p as a command in namespaces (@in_sandbox) or not has it, for the unit tests. */
@@ -12911,6 +13186,8 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
  if (contain_env_add_identity(vec, n, p, in_sandbox) != 0)
   return -1;
  if ((p->facts || contain_commits(p)) && contain_env_add_exported_identity(vec, n, from) != 0)
+  return -1;
+ if (contain_runs_no_hooks(p, in_sandbox) && contain_env_add_hooks_off(vec, n) != 0)   /* after the settings above */
   return -1;
  if (p->view != WPE_CONTAIN_VIEW_GIT)
   return 0;

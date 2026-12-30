@@ -987,7 +987,18 @@ const char *wpe_contain_git_noattr_words(void);
    (WPE_CONTAIN_FORM_HOOKS): a private copy of the workspace and of the git
    folder that is dropped with the run, so nothing a hook writes reaches the
    real ones.  Every other git of the editor, the commit that follows
-   included, is told core.hooksPath=/dev/null, so no hook runs. */
+   included, is told core.hooksPath=/dev/null, so no hook runs, and to switch
+   off the hooks a settings file names (git 2.54 and later), by event and by
+   the names read below. */
+/** wpe_contain_git_hooks_take - Keep the names of the hooks the settings give, and note the settings files.
+ *  @answer: paths git reads by itself, one a line, a NUL, then `git config --show-origin --list -z`, both
+ *  asked in @dir.  Return: 0, or -1 when it is not whole or does not fit: nothing is kept then, and the
+ *  caller starts no git. */
+int wpe_contain_git_hooks_take(const char *answer, size_t len, const char *dir);
+/** wpe_contain_git_hooks_unchanged - Are the settings files what they were at the last take? */
+int wpe_contain_git_hooks_unchanged(void);
+/** wpe_contain_git_hooks_forget - Know no hook's name and watch no file. */
+void wpe_contain_git_hooks_forget(void);
 /* The words a `git diff` of the editor takes for that: "" normally. */
 const char *wpe_contain_git_diff_flags(void);
 

@@ -436,7 +436,7 @@ static void test_the_identity_is_in_the_environment_of_git_work_only(void)
 		         !strcmp(has(v, "GIT_CONFIG_KEY_6"), "user.email") && !strcmp(has(v, "GIT_CONFIG_VALUE_6"), ID_EMAIL));
 		chk_true("then the committer's own name, with no gap for a key that is not set", has(v, "GIT_CONFIG_KEY_7") &&
 		         !strcmp(has(v, "GIT_CONFIG_KEY_7"), "committer.name") && !strcmp(has(v, "GIT_CONFIG_VALUE_7"), ID_COMMITTER));
-		chk_true("and git is told how many there are", has(v, "GIT_CONFIG_COUNT") && !strcmp(has(v, "GIT_CONFIG_COUNT"), "8"));
+		chk_true("and git is told how many there are", has(v, "GIT_CONFIG_COUNT") && !strcmp(has(v, "GIT_CONFIG_COUNT"), "26"));   /* and a switch for each of 18 events */
 		total = env_count(v, "GIT_CONFIG_COUNT", &named);
 		chk("the count is in the vector once", named, 1);
 		chk_true("the room the owner counts holds the vector with its end", (size_t)total + 1 <=
@@ -8955,7 +8955,7 @@ static void test_git_is_told_no_hook_and_where_its_repository_is(void)
 
 	e = wpe_contain_env_make(&wpe_contain_git, from, root);
 	chk_true("a git command is told there are two settings",
-	         e && has(e, "GIT_CONFIG_COUNT") && !strcmp(has(e, "GIT_CONFIG_COUNT"), "5") &&
+	         e && has(e, "GIT_CONFIG_COUNT") && !strcmp(has(e, "GIT_CONFIG_COUNT"), "23") &&   /* and a switch for each of 18 events */
 	         has(e, "GIT_CONFIG_KEY_2") && !strcmp(has(e, "GIT_CONFIG_VALUE_2"), "never") &&
 	         has(e, "GIT_NO_REPLACE_OBJECTS"));
 	chk_true("no hook runs", e && has(e, "GIT_CONFIG_KEY_0") && !strcmp(has(e, "GIT_CONFIG_KEY_0"), "core.hooksPath") &&
@@ -13068,6 +13068,78 @@ static void run_folder_owner_rows(void)
 
 #endif
 
+/** The value of the setting @key in the environment @v, or NULL. */
+static const char *told_setting(char **v, const char *key)
+{
+	char name[64];
+	const char *count = v ? has(v, "GIT_CONFIG_COUNT") : NULL, *k;
+	int i;
+
+	for (i = 0; count && i < atoi(count); i++) {
+		snprintf(name, sizeof name, "GIT_CONFIG_KEY_%d", i);
+		k = has(v, name);
+		if (k && !strcmp(k, key)) {
+			snprintf(name, sizeof name, "GIT_CONFIG_VALUE_%d", i);
+			return has(v, name);
+		}
+	}
+	return NULL;
+}
+
+/** Add one "origin NUL key NL value NUL" entry at @at. */
+static size_t listed(char *buf, size_t at, const char *file, const char *key, const char *value)
+{
+	at += (size_t)sprintf(buf + at, "file:%s", file) + 1;
+	return at + (size_t)sprintf(buf + at, "%s\n%s", key, value) + 1;
+}
+
+static void test_a_hook_the_settings_name_is_switched_off(void)
+{
+	const char *const from[] = { "PATH=/usr/bin:/bin", NULL };
+	static char answer[16384];
+	char cfg[] = "/tmp/hooknames-XXXXXX", key[64];
+	size_t at = 0;
+	char **v;
+	int i, sandboxed;
+
+	i = mkstemp(cfg);
+	chk_true("a settings file", i >= 0);
+	close(i);
+	answer[at++] = '\0';
+	at = listed(answer, at, cfg, "hook.A b.c.D.command", "x");
+	at = listed(answer, at, cfg, "hook.only-event.event", "pre-commit");
+	at = listed(answer, at, cfg, "hook.off.enabled", "true");
+	for (i = 0; i < 40; i++) {
+		snprintf(key, sizeof key, "hook.n%d.command", i);
+		at = listed(answer, at, cfg, key, "x");
+	}
+	chk("the names are taken", wpe_contain_git_hooks_take(answer, at, "/tmp"), 0);
+	for (sandboxed = 0; sandboxed < 2; sandboxed++) {
+		v = wpe_contain_test_env_make(&wpe_contain_git, (char *const *)from, "/nonexistent-ws", sandboxed);
+		chk_true("a name with dots, blanks and capitals", told_setting(v, "hook.A b.c.D.enabled") != NULL);
+		chk_true("a name that has only an event", told_setting(v, "hook.only-event.enabled") != NULL);
+		chk_true("the fortieth name", told_setting(v, "hook.n39.enabled") != NULL);
+		chk_true("by event too", told_setting(v, "hook.reference-transaction.enabled") != NULL &&
+		         told_setting(v, "hook.post-index-change.enabled") != NULL);
+		chk_true("a line that only enables names no hook", told_setting(v, "hook.off.enabled") == NULL);
+		chk_true("the folder's hooks stay off", told_setting(v, "core.hooksPath") != NULL);
+		wpe_contain_env_free(v);
+	}
+	chk("nothing changed yet", wpe_contain_git_hooks_unchanged(), 1);
+	mk_file(cfg, "[hook \"new\"]\n\tcommand = x\n");
+	chk("a changed settings file is seen", wpe_contain_git_hooks_unchanged(), 0);
+	chk("an answer cut short is refused", wpe_contain_git_hooks_take(answer, at - 1, "/tmp"), -1);
+	chk("and no answer", wpe_contain_git_hooks_take(NULL, 0, "/tmp"), -1);
+	at = 1;
+	for (i = 0; i < 300; i++) {
+		snprintf(key, sizeof key, "hook.m%d.command", i);
+		at = listed(answer, at, cfg, key, "x");
+	}
+	chk("more names than fit are refused", wpe_contain_git_hooks_take(answer, at, "/tmp"), -1);
+	wpe_contain_git_hooks_forget();
+	unlink(cfg);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -13379,7 +13451,8 @@ int main(int argc, char **argv)
 	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();
 	test_the_version_managers_settings_are_shown_only_when_they_name_versions();
 	test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it();
-	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
+	test_a_hook_the_settings_name_is_switched_off();
+	test_a_lower_inherited_hard_limit_is_kept_not_raised();  /* last: the limit cannot be raised again */
 
 	drop_root();
 	fails += test_dir_failures;
