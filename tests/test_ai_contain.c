@@ -12997,8 +12997,14 @@ int main(int argc, char **argv)
 	test_a_swap_at_the_instant_the_watches_stand_is_seen();
 	make_root();
 	{
-		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];
+		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX], home[PATH_MAX];
 
+		/* A home of its own: a command is shown the build tools' caches of the
+		 * home, and a writable layer over one waits for the editor's word,
+		 * which a row that blocks on the command's end never gives. */
+		snprintf(home, sizeof home, "%s/home", root);
+		make_dir(home);
+		setenv("HOME", home, 1);
 		snprintf(ws, sizeof ws, "%s/ws", root);
 		snprintf(bin, sizeof bin, "%s/ws/bin", root);
 		snprintf(tools, sizeof tools, "%s/tools", root);
