@@ -30,6 +30,7 @@ import gui_owner
 import program_gate
 import procinfo
 import test_gui_owner as owner_rows
+import test_typed_before_the_program as typed_rows
 import wpe_driver
 from host_tools import require, require_absent, stand_in_head
 from mode_premise import file_mode_is_obeyed
@@ -8222,6 +8223,44 @@ def test_run_under_scala_saves_the_window_first(tmp_path):
         _runs_with_unsaved_text(w, tmp_path, "p.scala", 3)
 
 
+# The program writes the file "ran" and then waits to read a line, so the row
+# knows when it runs without looking at any window.
+RUST_SAYS_IT_RUNS = typed_rows.RUST.replace(
+    "    std::io::stdin().read_line(&mut n)",
+    "    std::fs::write(\"ran\", \"\").unwrap();\n"
+    "    std::io::stdin().read_line(&mut n)")
+RUST_AFTER_THE_READS = 9     # its println, past both reads: never reached
+ALT_NOTES = "\0333"          # window 3; the File Manager that opened it is 2
+ALT_HIS_MESSAGES = "\0334"   # window 4
+
+
+# @scenario SC-debug-174
+@pytest.mark.parametrize("name", ["gdb-dap", "lldb-dap"])
+def test_a_window_picked_while_an_adapter_starts_stays_in_front(tmp_path, name):
+    """A user who goes to another file while the debugger loads is still in it
+    once the program runs; the start does not take him anywhere."""
+    with typed_rows.Held(tmp_path, name, source=RUST_SAYS_IT_RUNS) as h:
+        (tmp_path / "his" / "notes.txt").write_text("my notes\n")
+        _open_a_second_file(h.w, "notes.txt")
+        h.w.key(ALT_1, delay=0.4)
+        _go_to_line(h.w, RUST_AFTER_THE_READS)
+        h.w.key(CTRL_G, "b", delay=0.5)
+        h.run()
+        h.w.key(ALT_NOTES, delay=0.5)
+        assert _wait_for(h.w, lambda: wpe_driver.active_window_title(
+            h.w.display()).text.endswith("notes.txt"), STEP_TIMEOUT_S), h.text()
+        h.go()
+        assert _wait_for(h.w, (tmp_path / "his" / "ran").exists,
+                         RUST_START_TIMEOUT_S), \
+            "the program should run to its first read:\n%s" % h.text()
+        # with the adapter's answer, before the program is let run: we_debug.c e_d_dap_start_give_back_front
+        assert wpe_driver.active_window_title(
+            h.w.display()).text.endswith("notes.txt"), \
+            "the window he picked should still be in front:\n%s" % h.text()
+        h.w.key(ALT_HIS_MESSAGES, delay=0.5)     # the program did run
+        h.sees("name? ")
+
+
 # Debug > Quit while Run builds the program for the session ends the build as
 # Esc does, and the session never starts: a compiler that takes three seconds
 # (tests/stubs/slowbuild) leaves the time to press it.
@@ -12215,6 +12254,33 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why_under_dlv(tmp_path):
         w.key(CTRL_G, "b", delay=1.0)
         _assert_says_why_it_is_hollow(w, DLV_NO_STATEMENT_TEXT,
                                       DLV_REFUSED_WORDS)
+        # with the refusal said on the status row: we_debug.c e_d_brk_say_refusal
+        assert ERROR_BOX_TITLE not in _screen(w), \
+            "the refusal is said on the status row, not in a box:\n%s" \
+            % _screen(w)
+        _quit_and_see_the_session_gone(w)
+
+
+NOT_IN_THE_PROGRAM_RS = "// a file the program does not contain\nfn q() {}\n"
+
+
+# @scenario SC-debug-07
+@pytest.mark.parametrize("debugger,why", [
+    ("gdb-dap", "pending"),
+    ("lldb-dap", "the debugger gave no reason")], ids=["gdb-dap", "lldb-dap"])
+def test_a_refused_breakpoint_stays_hollow_and_says_why_under_rust(
+        tmp_path, debugger, why):
+    """The adapter has no code for a file that is not part of the program:
+    the line stays drawn hollow and the status row says so, not a box."""
+    case = BRK_LIVE_CASES[debugger]
+    (tmp_path / "q.rs").write_text(NOT_IN_THE_PROGRAM_RS)
+    with _live_session(tmp_path, case) as w:
+        _stop_on_a_breakpoint_at(w, case["break"], case["start_s"])
+        _open_a_second_file(w, "q.rs")
+        _go_to_line(w, 2)
+        w.key(CTRL_G, "b", delay=1.0)
+        _assert_says_why_it_is_hollow(
+            w, "fn q() {}", "Breakpoint at line 2 not confirmed: " + why)
         # with the refusal said on the status row: we_debug.c e_d_brk_say_refusal
         assert ERROR_BOX_TITLE not in _screen(w), \
             "the refusal is said on the status row, not in a box:\n%s" \
