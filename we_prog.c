@@ -439,6 +439,7 @@ static void e_build_popd(char *saved)
   return; /* the saved directory vanished mid-action; nothing safe to do */
 }
 
+int e_check_c_file_w(FENSTER *fw);
 static void e_make_multifile_hint(FENSTER *f);
 static void e_p_set_compiled_source(const char *name);
 static char *e_p_compiled_source;   /* the source this editor's build compiles */
@@ -534,12 +535,70 @@ static void e_compile_after(FENSTER *f, int result, void *data)
 }
 
 /**
+ * e_build_path_silent - Say that @path is on a mount that does not answer.
+ * @f: a window of the desktop; @what: the noun; @path: what the build would read.
+ * Return: 1 when it is and the user has read so, else 0.
+ */
+static int e_build_path_silent(FENSTER *f, const char *what, const char *path)
+{
+ if (path == NULL || !wpe_read_path_silent_asked(path))
+  return(0);
+ e_say_path_refused(f, what, path, ETIMEDOUT);
+ return(1);
+}
+
+int e_build_window_silent(FENSTER *f)
+{
+ char *path;
+ int silent;
+
+ if (e_window_pane(f) != WPE_PANE_FILE || !f->dirct || !f->datnam)
+  return(0);
+ path = e_mkfilename(f->dirct, f->datnam);
+ silent = e_build_path_silent(f, "file", path);
+ if (path)
+  FREE(path);
+ return(silent);
+}
+
+/** e_build_source_place - The place of the topmost window a compiler entry fits, 0 for none. */
+static int e_build_source_place(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0 && !e_check_c_file_w(cn->f[i]); i--)
+  ;
+ return(i);
+}
+
+/**
+ * e_build_source_silent - Is what this build is made of on a mount that does
+ * not answer: the open project, else the source?
+ * @f: the window the key was pressed in.
+ *
+ * What the user gets: F9, Alt-C, Ctrl-F9 and the debugger say so in one
+ * sentence and he goes on typing, where the first look at the source would
+ * sleep in the kernel with every window's text.  It is asked at each key, so
+ * F9 builds once the folder answers again.
+ * Return: 1 when it is and the user has read so, else 0.
+ */
+int e_build_source_silent(FENSTER *f)
+{
+ int i;
+
+ if (e_project_is_open())
+  return(e_build_path_silent(f, "project file", e_prog.project));
+ i = e_build_source_place(f->ed);
+ return(e_build_window_silent(i > 0 ? f->ed->f[i] : f));
+}
+
+/**
  * e_compile - Alt-C: compile the current file without linking, in the
  * background.
  */
 int e_compile(FENSTER *f)
 {
- if (e_build_chain_begin(f, NULL, NULL))
+ if (e_build_source_silent(f) || e_build_chain_begin(f, NULL, NULL))
   return(-1);
  WpeMouseChangeShape(WpeWorkingShape);
  efildes[0] = efildes[1] = -1;
@@ -605,13 +664,13 @@ static void e_p_make_after_link(FENSTER *f, int result, void *data)
  * debugger starts), or NULL; it gets 0 for a success.
  * @data: handed to @done.
  *
- * Return: 0 when the build started, -1 when another build is running or
- * the user kept the debug session.
+ * Return: 0 when the build started, -1 when another build is running, the
+ * source's folder does not answer or the user kept the debug session.
  */
 int e_p_make_then(FENSTER *f, e_build_ask ask, e_build_cont done, void *data)
 {
  wpe_ui_trace("e_p_make ENTER");
- if (e_build_chain_begin(f, done, data))
+ if (e_build_source_silent(f) || e_build_chain_begin(f, done, data))
   return(-1);
  g_build_ask = ask;
 #ifdef DEBUGGER
@@ -805,7 +864,7 @@ static void e_build_real_name(const char *path, char out[WPE_PATH_SIZE])
   return;
  memcpy(folder, len ? path : ".", len ? len : 1);
  folder[len ? len : 1] = '\0';
- if (realpath(folder, real) &&
+ if (wpe_read_real_name(folder, real) &&
      WPE_FMT_WHOLE(folder, "%s/%s", real, path + len) == WPE_FMT_OK)
   wpe_fmt_shown(out, WPE_PATH_SIZE, "%s", folder);
 }
@@ -4146,11 +4205,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
   *handed = 1;
   return(e_c_project(f, done, data));
  }
- for (i = cn->mxedt; i > 0; i--)
- {
-  if (e_check_c_file_w(cn->f[i]))
-   break;
- }
+ i = e_build_source_place(cn);
  if (i == 0)
  {
   WPE_FMT_SHOWN(ostr, E_P_NO_CFILE_FMT, e_p_file_type(f->datnam));
@@ -6490,13 +6545,13 @@ static int e_err_window_at(ECNT *cn, const char *path)
 /** e_err_path_under - Is the file @path inside the folder @folder? */
 static int e_err_path_under(const char *path, const char *folder)
 {
- char *file = realpath(path, NULL), *dir = realpath(folder, NULL);
- size_t len = dir ? strlen(dir) : 0;
- int under = file && dir && !strncmp(file, dir, len) && file[len] == DIRC;
+ char file[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ size_t len;
 
- free(file);
- free(dir);
- return(under);
+ if (!wpe_read_real_name(path, file) || !wpe_read_real_name(folder, dir))
+  return(0);
+ len = strlen(dir);
+ return(!strncmp(file, dir, len) && file[len] == DIRC);
 }
 
 /**
@@ -9344,7 +9399,7 @@ static void e_prj_hold_take(const WpeSeen *seen, const char *path)
   return;
  }
  kept_path = WpeStrdup(path);
- kept_place = WpeStrdup(realpath(path, real) != NULL ? real : path);
+ kept_place = WpeStrdup(wpe_read_real_name(path, real) != NULL ? real : path);
  e_prj_hold_forget();
  if (kept_path == NULL || kept_place == NULL)
  {
@@ -9587,8 +9642,10 @@ static int e_prj_same_file(const char *a, const char *b)
  char ra[WPE_PATH_SIZE], rb[WPE_PATH_SIZE];
  struct stat sa, sb;
 
- if (realpath(a, ra) != NULL && realpath(b, rb) != NULL && strcmp(ra, rb) == 0)
+ if (wpe_read_real_name(a, ra) != NULL && wpe_read_real_name(b, rb) != NULL && strcmp(ra, rb) == 0)
   return(1);
+ if (wpe_read_path_silent(a) || wpe_read_path_silent(b))
+  return(strcmp(a, b) == 0);                 /* nobody can tell more than the names do */
  if (stat(a, &sa) != 0 || stat(b, &sb) != 0)
   return(0);
  return(sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino);
@@ -10611,7 +10668,7 @@ int e_exec_make(FENSTER *f)
  char saved_cwd[WPE_PATH_SIZE];
  int i, file, cwd_changed;
 
- if (e_build_chain_begin(f, NULL, NULL))
+ if (e_build_window_silent(f) || e_build_chain_begin(f, NULL, NULL))
   return(-1);
  if (e_make_plan_approve(f))
  {
@@ -10795,6 +10852,8 @@ int e_run_sh(FENSTER *f)
 
  if (!e_window_title_ends_with(f, E_RUN_SH_SUFFIX))
   return(1);
+ if (e_build_window_silent(f))
+  return(0);
 
  WpeMouseChangeShape(WpeWorkingShape);
  f->filemode |= 0100;

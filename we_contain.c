@@ -3428,6 +3428,7 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_WHY_NO_BWRAP "bubblewrap was not found"
 #define CONTAIN_WHY_NO_PASTA "passt (pasta) was not found: the network can only be off"
 #define CONTAIN_WHY_NO_IP    "ip was not found: the network can only be off"
+#define CONTAIN_WHY_PASTA_FAILS "passt (pasta) cannot make a network here: the network can only be off"
 #define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
 #define CONTAIN_WHY_NO_BWRAP_FORCED "no namespaces (forced by XWPE_AI_CONTAIN_FORCE): the helper's own restrictions alone"
 #define CONTAIN_FORCE_WORD_MAX 32
@@ -3931,6 +3932,8 @@ static void contain_probe_pasta(WpeContainSystem *s)
  s->pasta_forward = s->pasta;
  if (!s->pasta)
   s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path, 0);
+ if (!s->pasta)
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_PASTA_FAILS);
 }
 
 /** contain_probe_word - Copy the word after @key in the helper's probe line into @buf ("" when absent). */
@@ -4178,8 +4181,10 @@ static void contain_system_force(WpeContainSystem *s)
  s->lock_start_cap = contain_force_start_abi();
  s->lock_no_landlock = contain_force_is(WPE_CONTAIN_FORCE_NO_LANDLOCK);
  s->lock_no_filter = contain_force_is(WPE_CONTAIN_FORCE_NO_FILTER);
- if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA))
-  s->pasta = 0;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA) && s->pasta) {
+  s->pasta = 0;                       /* the seam stands for a pasta that is there and fails */
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_PASTA_FAILS);
+ }
  if (contain_force_is(WPE_CONTAIN_FORCE_NAIVE_PID1)) {
   s->supervised = 0;
   s->naive_pid1 = 1;
@@ -13723,6 +13728,7 @@ const char *wpe_contain_word(int engine)
 #define CONTAIN_PROBE_SEP       ", "
 #define CONTAIN_PROBE_HINT_BWRAP "; install bubblewrap"
 #define CONTAIN_PROBE_HINT_PASTA "; install passt"
+#define CONTAIN_PROBE_HINT_PASTA_FAILS "; passt fails here"
 #define CONTAIN_PROBE_HINT_HELPER "; no helper"
 #define CONTAIN_PROBE_OS_UNKNOWN "this system"
 #define CONTAIN_PROBE_WORD_MAX   48     /* one word: "seccomp (libseccomp)", "landlock 6" */
@@ -13793,6 +13799,8 @@ static void contain_probe_hints(const WpeContainSystem *sys, const char *os, Wpe
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_BWRAP);
  else if (sys->namespaces && !sys->pasta && !sys->pasta_path[0])
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA);
+ else if (sys->namespaces && !sys->pasta)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA_FAILS);
  if (!sys->supervised)
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_HELPER);
 }
@@ -14926,6 +14934,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   return -1;
  plan->child.prog = plan->wrapper;
  plan->child.argv = plan->wrap;
+ plan->child.own_pids = 1;       /* contain_argv_flags asks bubblewrap for it in every wrap */
  plan->child.supervised = sys->supervised && p->view != WPE_CONTAIN_VIEW_HOST;
  if (contain_net_uses_pasta(contain_network_in_force(p, sys, &names)))
   plan->child.no_new_privs = 0;  /* pasta cannot start its command with it; the helper sets it on the command */
@@ -16512,15 +16521,17 @@ int wpe_contain_room_make(WpeContainRoom *r, WpeRoomKind kind)
  }
  if (contain_room_made_at(path, sizeof path) != 0)
   return -1;
+ errno = 0;
  rec = contain_room_rec_new(path);
  if (!rec || contain_room_folders_make(path) != 0 || contain_room_record_write(rec, kind) != 0) {
   char lost[WPE_PATH_SIZE];
+  int full = errno == ENOSPC || errno == EDQUOT ? errno : 0;      /* he can mend that one: the caller tells him */
 
   if (rec) {
    contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost);
    rec->live = 0;
   }
-  errno = EIO;
+  errno = full ? full : EIO;
   return -1;
  }
  if (wpe_path_copy(r->path, sizeof r->path, path) != 0)
@@ -16546,7 +16557,9 @@ int wpe_contain_room_write_in(WpeContainRoom *r, const char *leaf, const void *b
 
  if (!contain_room_writable_in(r) || leaf[0] == '\0' || wpe_contain_room_in(r, leaf, path, sizeof path) != 0)
   return -1;
- return wpe_write_record(path, (const char *)bytes, len, &o);
+ if (wpe_write_record(path, (const char *)bytes, len, &o) == 0) return 0;
+ errno = o.err;
+ return -1;
 }
 
 /** contain_room_folder_make - Make the empty folder `<room>/<part>/<leaf>`. */

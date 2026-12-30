@@ -254,8 +254,8 @@ def test_long_arguments_are_shown_and_handed_over_whole(tmp_path, debugger):
         shown = _screen(s)
         page = 2
         for _ in range(PRESSES_MAX):             # Run it is offered on the last page
-            if "Run it" in _screen(s).replace("Run it comes", ""):     # page 1 says where
-                break
+            if any("Run it" in row and "Cancel" in row for row in _screen(s).split("\n")):
+                break                            # the button: the first page names it in a sentence too
             s.key(NEXT_PAGE, delay=0.4)          # too early a press is asked for again
             if wait_screen(s, "Page %d of" % page, tmo=1):
                 shown += _screen(s)

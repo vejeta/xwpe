@@ -49,7 +49,10 @@ step ends in a library (the end of a comparator that @code{qsort} or a
 sort of the language called, a callback), the editor steps out of it, up to
 a bound, to the line of your code that is below; when the bound is reached
 (a sort of a million elements), the status row says where you stand and that
-@key{F8} steps on and @key{F4} runs to a line of yours.  When no code of yours is below (after the end of
+@key{F8} steps on and @key{F4} runs to a line of yours.  Under the debug
+adapters, when the way out takes more than two seconds, the status row says
+@samp{Still leaving the library's code: Pause stops it} until the program
+stops.  When no code of yours is below (after the end of
 @code{main}) the program goes on to its end or to the next stop.  A
 breakpoint, a panic, a signal or an exception always stops and is always
 shown.  This holds for gdb (both of its interfaces) and for the debug

@@ -522,8 +522,9 @@ moment later.
   and a page that is being fetched is given up. The pane says so, the model is
   told that in place of the result, and the work goes on without the web. Where
   there is no sandbox, xwpe cannot close a command's network: the command is
-  ended, a program that detached itself runs on, and the pane and the model are
-  told exactly that.
+  ended, and the pane and the model are told that a program that detached
+  itself may run on. On Linux such a program is ended with the command unless it
+  was started with an emptied environment.
 - A reply or a task that the `claude` command-line program is still working on
   with the web is stopped, the pane says why, and you can ask again. A request
   you had queued behind it is kept and starts without the web, after your answer
@@ -2423,7 +2424,8 @@ project that leads out counts as outside) and judges where a path really lands:
   machine can hold (`this system: namespaces, landlock 6, seccomp (libseccomp),
   pasta`, or `this system: none (FreeBSD): environment and limits only`, with
   `install bubblewrap` or `install passt` after a semicolon when that tool is
-  missing, and `no helper` when `xwpe-contain` is not there). The dialog opens
+  missing, `passt fails here` when it is there and cannot make a network (the
+  commands then have none), and `no helper` when `xwpe-contain` is not there). The dialog opens
   at once: the line says `checking the sandbox...` until the editor has asked
   the system (a separate process does that, so Esc, Ok and every field work
   meanwhile), and the answer is written on the line when it is known; the
@@ -2559,9 +2561,17 @@ with words, or the status alone when it printed none (status 127 and
 `not found` for a program the sandbox does not show). The bound reaches the command's process
 group. With a sandbox nothing runs on after its command: a detached program
 (`setsid`, `nohup ... &`) and a background job (`server &`) end with it.
-Without one, a command that detaches itself from the group is beyond the limit
-and runs on, and a command whose shell ends by itself and leaves a job in the
-background leaves it running: the status row says
+Without one, on Linux a program that detaches itself from the group is still the
+command's: it is ended at the limit, by Esc and when you quit. It is known by a
+word xwpe puts into the command's environment (`XWPE_START`), so a program
+started with an emptied environment, or one that writes over its own, is beyond
+reach; on macOS and the BSDs every detached program is, and runs on. An `ssh`
+connection that `git` keeps open (`ControlPersist`) or a key agent that a
+command starts ends with that command in the same way, as with the sandbox on;
+one that ran before is not touched. If xwpe itself crashes or is killed while a
+command still runs, a program that had already detached itself runs on. A command
+whose shell ends by itself and leaves a job in the background, detached or not,
+leaves it running: the status row says
 `the tool command left programs running; they end with the editor`, and
 the job lives until you quit the editor, which asks it to end, kills one that
 ignores that after two seconds, and kills it at once when the editor is ended

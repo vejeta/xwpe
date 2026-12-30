@@ -1208,10 +1208,10 @@ NOT_ANSWERING_THE_FOLDER = "the folder does not answer"
 START_AFTER_ONE_WAIT_S = 6          # the start and one wait; a wait for each folder is 8 s
 
 
-def _editor_over_python_files(tmp_path, monkeypatch, names):
-    """_editor_over_dead_mount with the Python files @names written into the mount before the editor starts."""
+def _editor_over_python_files(tmp_path, monkeypatch, names, text="print(1)"):
+    """_editor_over_dead_mount with @text in the files @names of the mount before the editor starts."""
     inner = tmp_path / "wpe"
-    written = "".join("echo 'print(1)' > %s\n" % shlex.quote(str(tmp_path / name)) for name in names)
+    written = "".join("echo %s > %s\n" % (shlex.quote(text), shlex.quote(str(tmp_path / name))) for name in names)
     inner.write_text("#!/bin/sh\n%sexec %s \"$@\"\n" % (written, shlex.quote(os.path.abspath(wpe_driver.WPE_BIN))))
     inner.chmod(0o755)
     monkeypatch.setattr(wpe_driver, "WPE_BIN", str(inner))

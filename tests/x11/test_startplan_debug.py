@@ -74,7 +74,7 @@ def test_startplan_folder_arguments_reach_gdb_only_after_the_box(folder_argument
     assert _wait(lambda: "startcmd answer debug/gdb cancel" in _trace(folder_arguments),
                  ASK_WAIT_S), _trace(folder_arguments)
     said = _trace(folder_arguments)
-    assert "startplan line Then runs: r x ; touch %s" % (folder_arguments / "ran") in said, said
+    assert "startplan line Then runs: r x ';' touch %s" % (folder_arguments / "ran") in said, said
     assert drawn >= BOX_PX_MIN, "the question was not drawn (%d pixels changed)" % drawn
     _sleep(RAN_WAIT_S)
     assert not (folder_arguments / "ran").exists(), "the folder's Arguments ran after Escape"

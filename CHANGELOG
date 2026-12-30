@@ -20,6 +20,20 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant's sandbox: when passt is installed but cannot make a network
+  on your machine, the line under Containment in Options > AI now says "passt
+  fails here".  It only left the word out, and the commands had no network
+  without a reason.  Rows: tests/test_ai_contain_controls.py.
+* Under the debug adapters, a step that ended at code of no line in your own
+  function (F7 into a library whose source is not here, and back) put the mark
+  on line 1 of your file, and F7 had to be pressed once more.  The editor now
+  goes on to your next line.  A breakpoint, a signal or a Pause that stops at
+  such a place marks your caller's line, never line 1.
+  Rows: tests/test_stop_without_source.py.
+* Assistant: after r in a review, Alt-A O and r once more bring the
+  assistant's links back too, not only its files, and r after that makes
+  yours again.  A link you led elsewhere in between is named and left.
+  Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project
@@ -33,6 +47,11 @@ Bugs fixed in 1.6.x:
   stopping inside it.  The question where Python keeps its libraries is asked
   outside your project and ends after 30 seconds.  Rows:
   tests/test_pause_in_a_wait.py.
+* Under the debug adapters, a step out of a library's code that takes long
+  (F8 off the comparison a sort of many elements calls) no longer runs
+  without a word: after two seconds the status row says "Still leaving the
+  library's code: Pause stops it", until the program stops.
+  Rows: tests/test_finish_out_of_a_library.py.
 * What you type in Messages between Run under the debugger and the program's
   start (the build, the debugger's load) is the program's, as in a terminal:
   it is kept, the status row counts it ("Kept for the program: 5 letters"),
@@ -108,6 +127,14 @@ Bugs fixed in 1.6.x:
   mounted over one of the project's): the review was called empty and was never
   offered again.  Now it stays, the pane says why it cannot be shown and what to
   do, and Alt-A O or the next start shows it once git works.  Row:
+  tests/test_ai_open_run_dated.py.
+* The same with a disk that is full at the next start: the review was taken for
+  one whose old texts are lost, and once you answered it they were given up.  Now
+  the pane says that there is no room, and with room the whole review opens.  Row:
+  tests/test_ai_open_run_dated.py.
+* A review of which nothing can be shown any more, because what git needs for it
+  is damaged or gone, is not offered at every start for ever: the pane says that
+  it is lost, and a keeps the files as they are and ends it.  Row:
   tests/test_ai_open_run_dated.py.
 * In a terminal and on the Linux console the middle and the right mouse button do
   what they do on X11 and Wayland: the right button copies the marked text (with
@@ -306,6 +333,15 @@ Bugs fixed in 1.6.x:
   Grep passes a single file mounted from such a mount, where it hung, and a
   folder mounted anew is listed again however often the old one was asked.
   Rows: tests/test_dead_mount.py, tests/test_far_walks.py.
+* Starting xwpe with a file on a network mount that stopped answering, or in a
+  folder whose xwperc names a project there, showed an empty screen that took
+  no key.  The editor now comes up after about two seconds, says that the
+  folder is not answering, and works on.  Opening a file or a project there
+  says the same.  Rows: tests/test_dead_mount_work.py.
+* Building, running or debugging a file on a network mount that stopped
+  answering hung the editor with all your text.  F9, Run and the debugger now
+  say that the folder is not answering and you go on typing; F9 builds the
+  file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:
@@ -939,7 +975,7 @@ Bugs fixed in 1.6.x:
   network left it running, up to its time limit, and a page being fetched still
   reached the model.  Both are now ended at once, the pane says so, and the work
   goes on without the web.  Without a sandbox the pane says that a program that
-  detached itself runs on; a hosted command of your own is said to keep its
+  detached itself may run on; a hosted command of your own is said to keep its
   network.
 * A hosted engine that ended by itself in its first turn took the talk with it,
   though it had named its session.  /resume now goes on with it.
@@ -4502,6 +4538,12 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* With the sandbox off, a program that an assistant's command moved into a
+  session of its own no longer runs on unnoticed after the command's time
+  limit, Esc or Quit (Linux): it is ended like the rest of the command, and one
+  kept after its command ended is named on the status row.  A program started
+  with an emptied environment is still beyond reach.
 
 * What the hosted engine writes on its error stream ("Please run /login") now
   stands in the assistant's pane as the engine's own words, so a session that

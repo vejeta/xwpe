@@ -78,6 +78,8 @@ we_ai_ui.c:ai_pick_move:* 6 dialog field editing
 we_ai_ui.c:e_ai_prompt:* 10 dialog field editing
 we_ai_ws.c:ws_review_answer:* 1 dialog field editing
 we_ai_ws.c:ws_back_review:WPE_ESC 1 the cancel key has its own owner
+we_ai_ws.c:ws_cut_lost_answer:WPE_ESC 2 the cancel key has its own owner
+we_ai_ws.c:ws_cut_lost_say_keys:WPE_ESC 1 the cancel key has its own owner
 we_ai_ws.c:ws_review_commit_asked:* 1 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
 we_ai_ws.c:ws_hook_ask_each:* 1 AI pane text keys
@@ -510,6 +512,7 @@ we_debug.c:e_d_pdb_step_out_of_internal:F7 1 a key the line names, for a click o
 we_debug.c:e_d_pdb_step_out_of_internal:F8 1 a key the line names, for a click on it
 we_debug.c:e_d_pdb_step_out_of_internal:STR 1 a key the line names, for a click on it
 we_debug.c:e_d_stop_leaves_his_line:WPE_CR 1 a key the line names, for a click on it
+we_debug.c:e_d_dap_leaving_say:CtrlBrk 1 a key the line names, for a click on it
 we_debug.c:e_d_stands_in_library_say:F4 1 a key the line names, for a click on it
 we_debug.c:e_d_stands_in_library_say:F8 1 a key the line names, for a click on it
 we_debug.c:e_d_stands_in_library_say:STR 1 a key the line names, for a click on it

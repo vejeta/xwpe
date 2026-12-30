@@ -948,6 +948,34 @@ static void gw_sha1(const unsigned char *data, size_t n, unsigned char out[GW_ID
  }
 }
 
+#define GW_PACK_SIGNATURE "PACK"
+#define GW_PACK_HEADER    12      /* signature, version, object count */
+#define GW_SHA256_SUM     32      /* the checksum at the end of a pack in a repository of SHA-256 names */
+
+/** gw_ends_in_sha256 - Do the last bytes of @b hold the SHA-256 of those before them? */
+static int gw_ends_in_sha256(const unsigned char *b, size_t n)
+{
+ char want[WPE_RUNHASH_HEX], has[WPE_RUNHASH_HEX];
+ size_t i, end;
+
+ if (n < GW_PACK_HEADER + GW_SHA256_SUM) return 0;
+ end = n - GW_SHA256_SUM;
+ wpe_runhash_sha256_hex(b, end, want);
+ for (i = 0; i < GW_SHA256_SUM; i++) (void)wpe_fmt_shown(has + 2 * i, sizeof has - 2 * i, "%02x", b[end + i]);
+ return strcmp(want, has) == 0;
+}
+
+/** wpe_gitwatch_pack_is_whole - See we_gitwatch.h. */
+int wpe_gitwatch_pack_is_whole(const void *bytes, size_t n)
+{
+ const unsigned char *b = bytes;
+ unsigned char sum[GW_IDX_SUM];
+
+ if (n < GW_PACK_HEADER + GW_IDX_SUM || memcmp(b, GW_PACK_SIGNATURE, sizeof GW_PACK_SIGNATURE - 1) != 0) return 0;
+ gw_sha1(b, n - GW_IDX_SUM, sum);
+ return memcmp(sum, b + n - GW_IDX_SUM, GW_IDX_SUM) == 0 || gw_ends_in_sha256(b, n);
+}
+
 /** What the index walk tells for each entry: where its flags are, what they say, and its path's hash. */
 typedef void (*GwIdxEntryFn)(size_t flags_at, size_t ext_at, unsigned flags, unsigned ext, unsigned long long hash,
                              void *ctx);
