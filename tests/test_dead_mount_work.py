@@ -19,7 +19,7 @@ from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A
                              _assistant_in_the_project, _editor_over_dead_mount, _editor_over_python_files,
                              _ended_with, _hang_up, _mount_anew, _running, _screen, _session, _trace, _type_into,
                              dead_mount)
-from wpe_driver import WpeSession, wait_screen, wait_until  # noqa: E402
+from wpe_driver import ALT, WpeSession,wait_screen, wait_until  # noqa: E402
 
 SILENT = "not answering"
 
@@ -180,6 +180,61 @@ def test_the_assistant_in_a_git_project_with_a_dead_mount(tmp_path, monkeypatch,
         assert not [pid for pid in descendants(w.proc.pid) if (command_line(pid) or "").startswith("git ")]
         w.goes_to_questions = False                   # he works on in his file
         w.key(ESC, delay=1.0)                         # "later"
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
+
+
+def _question_waits(w, tmp_path):
+    return wait_until(w, lambda: "agent question waits for the user" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                      what="the review's question")
+
+
+@dead_mount
+@needs("git")
+def test_the_review_is_read_again_when_the_folder_is_back(tmp_path, monkeypatch):
+    """The folder died under the command, so git was not asked.  It answers again, though what was asked of it
+    before never gets an answer: Alt-A O then lists what the run did, and r puts his text back from git."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _git_project_over(tmp_path, False)
+    (tmp_path / "job.py").write_text("open('go').read()\nopen('keep.txt', 'w').write('by the run')\n")
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
+        flag.touch()
+        (tmp_path / "go").write_text("")
+        assert _question_waits(w, tmp_path), _screen(w) + _trace(tmp_path)[-3000:]
+        w.goes_to_questions = False
+        assert wait_until(w, lambda: "changeset review stays" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                          what="the review that could not be read"), _screen(w) + _trace(tmp_path)[-3000:]
+        flag.unlink()
+        w._read_for(PAST_ASKED_AGAIN_S, 0)
+        w.key(ALT.AI)
+        w.key("o")
+        assert wait_screen(w, "keep.txt:1: [AI] +1 -1", ASSISTANT_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key("r")
+        assert wait_until(w, lambda: (tmp_path / "keep.txt").read_text() == "kept\n", ASSISTANT_DEADLINE_S,
+                          what="his text back"), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
+@needs("git")
+def test_a_mount_inside_a_dead_one_does_not_hold_the_review(tmp_path, monkeypatch):
+    """A second folder is mounted inside the one that dies: even a look at its name sleeps in the first."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S, also=("mnt/d1",))
+    _git_project_over(tmp_path, False)
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", "none")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
+        flag.touch()
+        (tmp_path / "go").write_text("")
+        assert _question_waits(w, tmp_path), _screen(w) + _trace(tmp_path)[-3000:]
+        w.goes_to_questions = False
+        w.key(ESC, delay=1.0)
         w.key(ALT_WINDOW % 1, delay=1.0)
         w.key("TWO")
         assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]

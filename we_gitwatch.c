@@ -3172,14 +3172,18 @@ static void gw_host_name_new(WpeGitWatch *w, const WpeGitEntry *e)
              "run git there.", where, what);
 }
 
-/** gw_host_tell_short - Say once that a bound stopped the look. */
+/* The look ends at its bound and at each folder of another device, a mounted one: small projects have those too. */
+#define GW_SHORT_LINE \
+ "[AI] this workspace is larger than the editor checks for git repositories, or has a folder of another disk or of " \
+ "the network in it: repositories the editor did not look at are not protected and new ones there are not reported."
+
+/** gw_host_tell_short - Say once that a bound or a mounted folder stopped the look. */
 static void gw_host_tell_short(WpeGitWatch *w)
 {
  if (w->short_said)
   return;
  w->short_said = 1;
- gw_tell(w, "[AI] this workspace is larger than the editor checks for git repositories: repositories beyond what "
-            "it looked at are not protected and new ones there are not reported.");
+ gw_tell(w, GW_SHORT_LINE);
 }
 
 /** gw_host_tell_missed - Say, once each, what a look that ended with @rc did not see. */
@@ -3856,7 +3860,7 @@ int wpe_gitwatch_end(WpeGitWatch *w, WpeGitSayFn say, void *data)
  if (w->partial)
   gw_tell(w, "[AI] this workspace has more git folders than the editor follows: the others were not looked at.");
  if (w->scan.partial)
-  gw_tell(w, "[AI] this workspace is larger than the editor checks for git repositories: repositories beyond what it looked at are not protected and new ones there are not reported.");
+  gw_tell(w, GW_SHORT_LINE);
  w->say = NULL;
  return w->nheld;
 }

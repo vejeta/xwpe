@@ -1187,7 +1187,10 @@ typedef struct {
  int silent;
 } read_below_t;
 
-/** read_below_ask - wpe_seen_mounts: ask @point when it lies in the folder. */
+/** read_below_ask - wpe_seen_mounts: ask @point when it lies in the folder.
+ *
+ * Every mount on the way to it is asked first: one that lies inside a dead one
+ * cannot even be looked at. */
 static void read_below_ask(const char *point, void *data)
 {
  read_below_t *b = data;
@@ -1195,7 +1198,7 @@ static void read_below_ask(const char *point, void *data)
  size_t len = strlen(b->top);
 
  if (strncmp(point, b->top, len) != 0 || point[len] != '/' || point[len + 1] == '\0' ||
-     !read_mount_silent_lately(point, READ_LATELY))
+     !read_path_silent(point, READ_LATELY))
   return;
  b->silent++;
  if (!wpe_path_join(named, sizeof named, b->spelled, point + len + 1))

@@ -1758,7 +1758,7 @@ static void ws_git_silent_note(const char *point, void *data)
 }
 
 /**
- * ws_git_would_sleep -Would git sleep in a dead mount of the workspace over this question?
+ * ws_git_would_sleep - Would git sleep in a dead mount of the workspace over this question?
  * @q: the question.
  *
  * What the user gets: a network folder of the project that has died costs the checkpoint or the review about
@@ -1769,6 +1769,16 @@ static int ws_git_would_sleep(WsGitQ q)
  if (!ws_gitq_walks(q) || !ck_dir[0]) return 0;
  ws_git_silent_folder[0] = '\0';
  return wpe_read_mounts_below_silent(ck_dir, ws_git_silent_note, NULL) > 0;
+}
+
+/** ws_git_ask_silent_again - He asks for a review or a run: the folder that kept git from the last question is asked anew.
+ *
+ * What the user gets: a network folder that came back is seen by the key he presses, also when the first
+ * children sent to it never wake.  One that is still silent costs one wait here and next to none after it.
+ */
+static void ws_git_ask_silent_again(void)
+{
+ if (ws_git_silent_folder[0]) (void)wpe_read_path_silent_asked(ws_git_silent_folder);
 }
 
 /**
@@ -2544,8 +2554,10 @@ static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
  */
 static int ws_checkpoint_try_git(FENSTER *f, char *q, size_t qsz)
 {
- WsGitReply keeps = ws_quote_whole(q, qsz, ck_dir) == 0 ? ws_git_tracks_workspace(q) : WS_GIT_UNANSWERED;
+ WsGitReply keeps;
 
+ ws_git_ask_silent_again();
+ keeps = ws_quote_whole(q, qsz, ck_dir) == 0 ? ws_git_tracks_workspace(q) : WS_GIT_UNANSWERED;
  ws_say_checkpoint_copies_only(f, keeps);    /* a question git did not answer is said, never taken for "not tracked" */
  if (keeps == WS_GIT_YES && ws_checkpoint_git_taken(f, q)) return 1;
  wpe_ckrec_then_begin(ck_rec);
@@ -18401,7 +18413,7 @@ static void ws_facts_say_given_up(FENSTER *f)
 /* Whether the look for the workspace's repositories stopped at its bound, and the pane said so in this task. */
 enum { WS_PARTIAL_NO, WS_PARTIAL_TO_SAY, WS_PARTIAL_SAID };
 static int ws_projects_partial;
-#define WS_PARTIAL_LINE "[agent] this workspace holds more folders or git repositories than the editor looks at: a write to a hooks folder that a project past them shares is not asked about."
+#define WS_PARTIAL_LINE "[agent] this workspace holds more folders or git repositories than the editor looks at, or a folder of another disk or of the network: a write to a hooks folder that a project there shares is not asked about."
 
 /** ws_projects_say_partial - Say, once a task, that not every repository of the workspace was looked at.  @f: the window whose pane shows it. */
 static void ws_projects_say_partial(FENSTER *f)
@@ -22150,6 +22162,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { wpe_ai_message("[AI] no checkpoint - nothing to review", f); return 0; }
  if (ck_back_way) { ws_back_review(f); return 0; }
+ ws_git_ask_silent_again();
  ws_ways_settle(f);                   /* before the run's folders are looked at */
  if (ws_cut.waits && ws_cut_open(f) != 0) {
   if (ws_cut.lost) ws_cut_lost_answer(f);
