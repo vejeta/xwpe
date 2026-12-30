@@ -67,6 +67,7 @@ we_contain.o|r22k:opendir|1|keep|the sandbox's view lists the user's home and PA
 we_opt.c|r22f:e_opt_read_line|1|keep|its stream is the owner's memory stream of at most 1 MiB
 we_ai_ws.c|r22g:ws_ident_take|1|keep|a listed file is digested a block at a time from its descriptor, a file of any size with constant memory, judged by the owner and a link at the name refused
 we_ai_ws.c|r22g:ws_stage_put_file|1|keep|a listed file is copied from its descriptor into the stage with constant memory, and the owner's size is compared with the stage's limit before a byte is copied
+we_ai_ws.c|r22g:ws_stage_put_attrs|1|keep|an attributes file is copied the same way, from its descriptor, and held to the same limit before a byte is copied
 we_fileop.c|r22g:fileop_source_ask|2|keep|the copy reads its source to the end with constant memory, below the folder the walk holds, and a file ends
 we_edit.c|r22g:e_edit_open|1|keep|File > Open and the command line: the user asked for that file, so its size is not limited
 we_fl_fkt.c|r22g:e_i_open_judged|1|keep|a help or info file is read a node at a time from its descriptor (libc.info is over 10 MB)
