@@ -68,6 +68,7 @@ def _let_the_hooks_fix_in(ws):
     if HOOKS_ON_HIS_FILES in ws.trace():
         assert no_sandbox_here(), "the editor made no private copy, and this host gives it one:\n" + ws.trace()[-1200:]
         assert wait_until(s, lambda: "hooks run at a commit, and here" in shown(s), OWED_S, what="its words"), shown(s)
+        wait_box_keys(s, ws.ai, gui_owner.box_settled("commit-hooks-on-your-files"), OWED_S)
         s.key("y", delay=0.5)
         return False
     assert wait_until(s, lambda: gui_owner.QUESTION_QUIET in ws.trace().rpartition(HOOK_FIX_BOX)[2], OWED_S,
