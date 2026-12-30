@@ -10781,7 +10781,7 @@ static e_args_words e_d_args_words;
    instead.  One line while it fits inside the frame of 80 columns; else two,
    the redirections last, where Messages keeps them in view. */
 #define E_D_ARGS_LEFT_FMT   "Arguments: %s skips %s; the program %s"
-#define E_D_ARGS_FIRST_FMT  "The program %s:"
+#define E_D_ARGS_FIRST_FMT  "The program %s."
 #define E_D_ARGS_SECOND_FMT "Arguments: %s skips %s"
 #define E_D_ARGS_LINE_MAX_SHOWN 78
 #define E_D_ARGS_WRITES     "writes to Messages"
@@ -14795,6 +14795,7 @@ static void e_d_bsp_deliver_held(void)
 /* What the status row says after "Use mine" at a connection file that came with
    the folder: its server does start, only the folder's Arguments are left out. */
 #define E_D_BSP_MINE_SAID "Use mine: .bsp/%s's server starts without the folder's Arguments"
+#define E_D_BSP_MINE_WHAT "what Use mine started"
 #define E_D_BSP_SOURCE_MAX 512
 
 /**
@@ -14971,19 +14972,25 @@ static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, co
  return(E_D_OWN_ARGS_TEXT);
 }
 
+/** e_d_bsp_paint_mine - The paint owner's turn for e_d_bsp_say_mine's line. */
+static void e_d_bsp_paint_mine(void *data)
+{
+ e_status_hold(data);
+ e_status_paint(WpeEditor->fb, data);
+ e_refresh();
+}
+
 /**
  * e_d_bsp_say_mine - Say what "Use mine" started for a folder's connection
  * file, so the status row does not read as if its server was left alone.
- * @f: the window; @file: the connection file's name.
+ * @file: the connection file's name.
  */
-static void e_d_bsp_say_mine(FENSTER *f, const char *file)
+static void e_d_bsp_say_mine(const char *file)
 {
- char line[E_D_BSP_SOURCE_MAX];
+ static char line[E_D_BSP_SOURCE_MAX];
 
- snprintf(line, sizeof line, E_D_BSP_MINE_SAID, file);
- e_status_hold(line);
- e_status_paint(f->ed->fb, line);
- e_refresh();
+ (void)WPE_FMT_SHOWN(line, E_D_BSP_MINE_SAID, file);
+ wpe_paint_request(e_d_bsp_paint_mine, line, E_D_BSP_MINE_WHAT);
 }
 
 /**
@@ -15023,7 +15030,7 @@ static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *c
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  FREE(text);
  if (verdict == WPE_STARTCMD_USE_OWN && show.own && from == WPE_FROM_FOLDER)
-  e_d_bsp_say_mine(WpeEditor->f[WpeEditor->mxedt], file);
+  e_d_bsp_say_mine(file);
  if ((verdict == WPE_STARTCMD_RUN || (verdict == WPE_STARTCMD_USE_OWN && show.own)) &&
      e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1) == 0)
   return(p);
@@ -17907,16 +17914,11 @@ static void e_d_dap_start_on_program_output(int fd, void *data)
  */
 static int e_d_dap_start_messages(FENSTER *f)
 {
- ECNT *cn = f->ed;
- int i;
-
- for (i = cn->mxedt; i > 0; i--)
-  if (e_window_pane(cn->f[i]) == WPE_PANE_MESSAGES)
-  {
-   if (i != cn->mxedt)
-    e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-   return(0);
-  }
+ if (e_build_messages(f->ed))
+ {
+  e_build_raise_messages(f->ed);
+  return(0);
+ }
  e_window_pane_open(f->ed, WPE_PANE_MESSAGES);
  return(e_build_messages(f->ed) != NULL);
 }

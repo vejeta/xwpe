@@ -406,7 +406,7 @@ def _two_starts(tmp_path, debugger, case):
     p.folder.own_config("[Programming]\nArguments : %s\n" % args)
     before = sorted(f.name for f in p.folder.ws.glob("*.txt"))
     want = "".join("[%s]" % w for w in words)
-    with p.session(cols=WIDE, rows=TALL) as s:     # Messages' lines are read whole
+    with p.session(cols=WIDE) as s:       # Messages' line is read whole
         for start in (1, 2):
             got = p.run_on(s)
             assert got == want, "start %d: %s\n%s" % (start, got, _screen(s))
@@ -423,9 +423,8 @@ def _said_once(s, p, said):
     if said is None:
         assert SAID.replace(" ", "") not in text, screen
         return
-    lines = _said_lines(p, said)
-    assert text.count("".join(lines[-1].split())) == 1, "%s\n%s" % (lines, screen)
-    assert text.count("".join("".join(lines).split())) == 1, "%s\n%s" % (lines, screen)
+    line = _said_lines(p, said)[-1]       # the one that stays in view
+    assert text.count("".join(line.split())) == 1, "%s\n%s" % (line, screen)
 
 
 def _said_lines(p, said):
@@ -434,7 +433,7 @@ def _said_lines(p, said):
     one = "Arguments: %s %s %s; the program %s" % (p.label(), SAID, redirections, instead)
     if len(one) <= INSIDE_80:
         return [one]
-    return ["The program %s:" % instead,
+    return ["The program %s." % instead,
             "Arguments: %s %s %s" % (p.label(), SAID, redirections)]
 
 
@@ -452,11 +451,11 @@ def test_the_redirections_are_read_whole_at_80_columns(tmp_path, debugger, case)
     p = Program(tmp_path, debugger)
     p.folder.own_config("[Programming]\nArguments : %s\n" % args)
     (p.folder.ws / "old.txt").write_text("kept\n")
-    with p.session(cols=80) as s:
+    with p.session(cols=80, rows=TALL) as s:
         p.run_on(s)
         s._drain(2.0)
-        line = _said_lines(p, said)[-1]
-        assert "".join(line.split()) in _messages_text(s), "%s\n%s" % (line, _screen(s))
+        lines = "".join(_said_lines(p, said))
+        assert "".join(lines.split()) in _messages_text(s), "%s\n%s" % (lines, _screen(s))
 
 
 @pytest.mark.parametrize("case", list(REDIRECTIONS))
