@@ -187,6 +187,7 @@ static int walk_look(int at, const char *leaf, int flags, WalkLook *l)
  return(0);
 }
 
+#if WALK_TELLS_MOUNTS
 /** walk_trusts - Is the mount @dev one this child passes through? */
 static int walk_trusts(const WalkTrust *t, unsigned long long dev)
 {
@@ -209,7 +210,6 @@ static int walk_trust_more(WalkTrust *t, unsigned long long dev)
  return(1);
 }
 
-#if WALK_TELLS_MOUNTS
 /** walk_hand_back - In the child: @path leads into the mount @dev, which is another child's.
  *
  * Mounts may lie in each other deeper than a child can remember them: the child of
