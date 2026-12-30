@@ -7582,6 +7582,56 @@ static long long write_aside_pid_of(const char *leaf, const char *base)
 }
 
 /**
+ * write_aside_sweep_name - Remove one side file if the editor that made it has ended.
+ * @full: its path; @pid: the process its name gives; @alive: asks whether a process is there.
+ *
+ * Only a regular file of this user goes, and none of the last minutes: that one may be an editor's in a
+ * container or on another host, whose process cannot be asked about.
+ */
+static void write_aside_sweep_name(const char *full, long long pid, int (*alive)(long long pid))
+{
+ struct stat st;
+
+ if (pid < 0 || pid == (long long)getpid() || alive(pid))
+  return;
+ if (lstat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid())
+  return;
+ if (time(NULL) - st.st_mtime < WRITE_ASIDE_MIN_AGE)
+  return;
+ (void)unlink(full);
+}
+
+/** wpe_write_own_aside_sweep - See we_write.h. */
+void wpe_write_own_aside_sweep(WpeOwnKind kind, const char *lead, int (*alive)(long long pid))
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER("side files");
+ WpeReadOutcome why;
+ WpeWriteOutcome o;
+ WpeOwnDir own;
+ struct dirent *e;
+ DIR *d;
+
+ if (wpe_own_dir(kind, NULL, WPE_OWN_LOOK, &own, &o) != 0)
+  return;
+ d = wpe_read_folder(own.path, &ask, &why);
+ if (d == NULL)
+  return;
+ while ((e = readdir(d)) != NULL)
+ {
+  const char *mark = strstr(e->d_name, WRITE_ASIDE_MARK);
+  char base[WPE_NAME_SIZE], full[WPE_PATH_SIZE];
+
+  if (mark == NULL || strncmp(e->d_name, lead, strlen(lead)) != 0)
+   continue;
+  if (WPE_FMT_WHOLE(base, "%.*s", (int)(mark - e->d_name), e->d_name) != WPE_FMT_OK ||
+      wpe_path_join(full, sizeof full, own.path, e->d_name) != 0)
+   continue;
+  write_aside_sweep_name(full, write_aside_pid_of(e->d_name, base), alive);
+ }
+ closedir(d);
+}
+
+/**
  * write_aside_sweep_one - Sweep the side files beside one file.
  * @path: the file; @alive: asks whether a process is there; @kept/@kn:
  * receive the first kept copy's path; @found: counts the kept copies.
@@ -7592,7 +7642,6 @@ static void write_aside_sweep_one(const char *path, int (*alive)(long long pid),
  char dir[WPE_PATH_SIZE], full[WPE_PATH_SIZE];
  const char *slash = strrchr(path, '/'), *base = (slash ? slash + 1 : path);
  struct dirent *e;
- struct stat st;
  WpeReadAsk ask = WPE_READ_ASK_FOLDER("side files");
  WpeReadOutcome why;
  DIR *d;
@@ -7626,15 +7675,7 @@ static void write_aside_sweep_one(const char *path, int (*alive)(long long pid),
    (*found)++;
    continue;
   }
-  if (pid < 0 || pid == (long long)getpid() || alive(pid))
-   continue;
-  if (lstat(full, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid())
-   continue;
-  /* A side file of the last minutes may be an editor's in a container or on
-     another host, whose process cannot be asked about. */
-  if (time(NULL) - st.st_mtime < WRITE_ASIDE_MIN_AGE)
-   continue;
-  (void)unlink(full);
+  write_aside_sweep_name(full, pid, alive);
  }
  (void)blen;
  closedir(d);

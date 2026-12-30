@@ -2188,6 +2188,9 @@ static const char *ai_endpoint_now(void)
 
 void wpe_ai_config_init(void)
 {
+ /* a key an editor that was killed in the middle of a save left beside its file */
+ wpe_write_own_aside_sweep(WPE_OWN_CONFIG, WPE_AI_FILE_OPENAI, wpe_child_process_exists);
+ wpe_write_own_aside_sweep(WPE_OWN_CONFIG, WPE_AI_FILE_ANTHROPIC, wpe_child_process_exists);
  wpe_contain_ollama_endpoint_set(ai_endpoint_now);
  ai_config_bake_defaults();
  ai_file_remember_all();

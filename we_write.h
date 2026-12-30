@@ -632,6 +632,10 @@ WPE_WRITE_RESULT int wpe_write_own_bytes(WpeOwnKind kind, const char *sub, const
 WPE_WRITE_RESULT int wpe_write_own_aside_make(WpeWriteAside *a, WpeOwnKind kind, const char *leaf,
                                               const char *text, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_own_aside_commit(WpeWriteAside *a, WpeWriteOutcome *o);
+/* Remove what an editor that ended between the two left beside any file whose
+   name begins with @lead, by the rule of wpe_write_aside_sweep: an editor
+   that was killed leaves no key behind in a side file. */
+void wpe_write_own_aside_sweep(WpeOwnKind kind, const char *lead, int (*alive)(long long pid));
 /* Remove such a file: only a regular file of this user, else nothing. */
 void wpe_write_own_remove(WpeOwnKind kind, const char *sub, const char *leaf);
 /* Remove such a folder when it is empty and the user's own; one with anything
