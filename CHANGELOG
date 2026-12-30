@@ -35,7 +35,8 @@ Bugs fixed in 1.6.x:
   refused, and the refusal said that reading git still worked when it did not.
   After your yes to reading the whole repository it now adds, commits and the
   rest from the subfolder.  The files outside stay read-only: a checkout or a
-  switch to a branch that differs there does not start and says so.
+  switch to a branch that differs there, a stash that reaches there and a
+  bisect do not start and say so.
 * A commit the assistant made stayed after r, while the review said that all
   changes were reverted, or only that no files had changed.  The review names
   the commits now, and r says that they stay and how to take them back.

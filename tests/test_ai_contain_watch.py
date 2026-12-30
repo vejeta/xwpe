@@ -143,21 +143,78 @@ def test_git_work_below_the_top_commits_and_removes_nothing(tmp_path):
     assert (outer / "top.txt").read_text() == "outside the workspace\n"
 
 
-def test_stash_below_the_top_keeps_a_change_outside(tmp_path):
-    """A stash from the folder cannot take the user's change outside it away."""
+def _changed(outer):
+    """git's short status of what the whole repository tracks."""
+    return host_git.run(["-C", str(outer), "status", "--porcelain", "--untracked-files=no"],stdout=subprocess.PIPE, text=True).stdout
+
+
+def test_a_stash_that_reaches_outside_starts_nothing_and_one_of_the_folder_works(tmp_path):
+    """With a change of the user's outside, a stash would keep the folder's change where pop cannot reach it:
+    it does not start; the way it names, a stash of the folder alone, goes and comes back."""
     outer, ws, _ = _below(tmp_path)
     (outer / "top.txt").write_text("the user's own\n")
     (ws / "u.c").write_text(SEED + "int changed;\n")
-    results = _run_listed(tmp_path, ws, [GIT_TURN + "git stash; echo rc=$?"], outer)
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "git stash; echo rc=$?; git stash list; cat u.c",
+                                         GIT_TURN + "git stash push -q -- . && git stash pop -q; echo rc=$?"], outer)
+    assert "git stash push -- ." in results[0] and "rc=1" in results[0], results[0]
+    assert "stash@{" not in results[0] and "int changed;" in results[0], results[0]
+    assert "rc=0" in results[1] and (ws / "u.c").read_text() == SEED + "int changed;\n", results[1]
     assert (outer / "top.txt").read_text() == "the user's own\n", results
-    assert "Read-only file system" in results[0] and "open %s" % outer in results[0], results[0]
+
+
+@pytest.mark.parametrize("command, says", [
+    ("git stash pop", "this stash changes files outside"), ("git bisect start", "git bisect changes to commits"),
+    ("git checkout side -- ../top.txt", "can only be read here")])
+def test_what_cannot_be_put_right_outside_starts_nothing(tmp_path, command, says):
+    """Each of these would leave the index, the stash or HEAD in a state its own undo refuses."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    (outer / "top.txt").write_text("the user's own\n")
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    _git(outer, "stash", "-q")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + command + "; echo rc=$?"], outer)
+    assert says in results[0] and "open %s" % outer in results[0] and "rc=1" in results[0], results[0]
+    assert _changed(outer) == "" and not (outer / ".git" / "BISECT_START").exists(), results[0]
+
+
+def test_a_repository_that_holds_a_hidden_place_is_not_open_to_git_work(tmp_path):
+    """A tracked folder that is the user's ~/.ssh is hidden from commands, so `add -A` would record it as removed."""
+    outer, ws, _ = _below(tmp_path)
+    (outer / "ssh").mkdir()
+    (outer / "ssh" / "config").write_text("Host x\n")
+    _git(outer, "add", "-A")
+    _git(outer, "commit", "-q", "-m", "ssh")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".ssh").symlink_to(outer / "ssh")
+    head = _ref(outer, "HEAD")
+    results, _ = _run_turns_answering(
+        tmp_path, ws, [GIT_TURN + "git add -A; git commit -qm by-ai; echo ran"],
+        env_extra={"XWPE_AI_CONTAIN_READ": str(outer), "HOME": str(home)})
+    assert "git work is not available in a folder of this bigger repository" in results[0], results
+    assert "ran" not in results[0].split() and _ref(outer, "HEAD") == head and _changed(outer) == "", results
+
+
+def test_a_top_listed_through_a_link_loses_nothing(tmp_path):
+    """AIContainRead names the repository by a way that goes through a link: add -A records no removal."""
+    outer, ws, _ = _below(tmp_path)
+    (tmp_path / "way").symlink_to(tmp_path)
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "git add -A && git commit -qm by-ai; echo rc=$?"],
+                          tmp_path / "way" / "outer")
+    assert "rc=0" in results[0], results
+    said = host_git.run(["-C", str(outer), "show", "--name-status", "--format=", "HEAD"],
+                        stdout=subprocess.PIPE, text=True).stdout.splitlines()
+    assert "M\tsub/u.c" in said and not [s for s in said if s.startswith("D")], said
 
 
 @pytest.mark.parametrize("command", [
     "git checkout side", "git switch side", "git checkout -", "git checkout --detach side",
     "git checkout -qb new side", "git switch -c new side", "git checkout -B new side --",
-    "git checkout main...side", "git checkout far", "git checkout --no-such-option side",
-    "git -C . checkout -f side", "git checkout ':/side'"])
+    "git checkout side...side", "git checkout far", "git checkout --no-such-option side",
+    "git -C . checkout -f side", "git checkout ':/side'", "GIT_WORK_TREE=. git checkout side",
+    "git --literal-pathspecs checkout side", "git switch -- side", "git switch --orphan x",
+    "git -c diff.relative=true checkout side", "git -c alias.co='checkout -q' co side"])
 def test_a_branch_that_differs_outside_is_not_changed_to(tmp_path, command):
     """Below the top, no form of checkout or switch moves HEAD to files outside the folder that cannot
     be written."""
@@ -180,7 +237,8 @@ def test_the_branch_changes_that_leave_the_files_outside_work(tmp_path):
     _branch(outer, main, "near", "sub/u.c", "int near;\n")
     results = _run_listed(tmp_path, ws, [GIT_TURN + "git checkout -q near && git switch -q -c fresh && "
                                          "git checkout -q %s && echo x >> u.c && git checkout -- u.c && "
-                                         "echo y >> u.c && git checkout u.c && git checkout -q -b more; echo rc=$?"
+                                         "echo y >> u.c && git checkout u.c && echo z >> u.c && "
+                                         "echo y | git checkout -p && git checkout -q -b more; echo rc=$?"
                                          % main], outer)
     assert "rc=0" in results[0] and _ref(outer, "--abbrev-ref", "HEAD") == "more", results[0]
 
@@ -207,14 +265,40 @@ def test_a_commit_made_below_the_top_is_named_and_stays(tmp_path):
     assert last == ["[AI] files reverted; commit %s stays (git reset --soft HEAD~1 undoes it)" % short], last
 
 
-MOVED = "files outside the opened folder were not changed"
+MOVED = "files outside the opened folder stay as they were before"
+
+
+@pytest.mark.parametrize("work, named", [
+    ("git add -A && git commit -qm by-ai", None), ("git reset -q --soft side", "top.txt"),
+    ("git reset -q side~1", None), ("git update-ref --no-deref HEAD side", "top.txt")])
+def test_only_a_file_outside_that_did_not_follow_head_is_named(tmp_path, work, named):
+    """A commit of what the user had staged outside, with a later change of his on the disk, says nothing."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    if not named:
+        (outer / "top.txt").write_text("staged by the user\n")
+        _git(outer, "add", "top.txt")
+        (outer / "top.txt").write_text("and changed again\n")
+        work = work.replace("add -A", "add .")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "echo x >> u.c; " + work + "; echo rc=$?"], outer)
+    assert "rc=0" in results[0] and (MOVED in results[0]) == bool(named), results[0]
+    assert not named or "before: %s. In a terminal at %s" % (named, outer) in results[0], results[0]
+
+
+def test_the_offer_promises_no_git_work_below_a_linked_worktree(tmp_path):
+    """Git work stays refused there, also after the yes, so the offer names the reading only."""
+    outer, _, _ = _below(tmp_path)
+    _git(outer, "worktree", "add", "-q", "-b", "wt", str(tmp_path / "wt"))
+    results, _ = _run_turns_answering(tmp_path, tmp_path / "wt" / "sub", ["TOOL run_command git status; echo x"])
+    assert OFFER in results[0] and "[git]" not in results[0], results[0]
 
 
 def test_a_checkout_by_an_alias_is_told_after_the_fact(tmp_path):
-    """An alias passes the guard by: the result and the pane say HEAD moved and which files outside are old."""
+    """An alias that starts a shell passes the guard by: the result and the pane say HEAD moved and which files
+    outside are old."""
     outer, ws, main = _below(tmp_path)
     _branch(outer, main, "side", "top.txt", "of the side branch\n")
-    _git(outer, "config", "alias.co", "checkout")
+    _git(outer, "config", "alias.co", "!git checkout")
     pane = []
     results, _ = _run_turns_answering(
         tmp_path, ws, [GIT_TURN + "git co -q side; echo rc=$?"], env_extra={"XWPE_AI_CONTAIN_READ": str(outer)},

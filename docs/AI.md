@@ -2093,12 +2093,15 @@ project that leads out counts as outside) and judges where a path really lands:
   the other files of the repository too, also those git does not hold (a
   `.env`, build output). The files outside the folder stay read-only to
   commands: a `git checkout` or `git switch` to a commit that differs there
-  starts nothing and says to open the top. `merge`, `rebase`, `stash` and
-  `reset --hard` that reach such a file end with git's own error and the same
-  reason; they can leave files of the folder changed, so look with `git status`
-  at the top. Nothing of yours outside the folder is lost. When `HEAD` moved
-  another way (an alias, `git pull`) and files outside now differ from it, the
-  assistant and you are told which. Changes you had staged outside the folder
+  starts nothing and says to open the top. The same holds for a `git stash` or
+  `git stash pop` that reaches files outside (`git stash push -- .` stashes the
+  folder alone), for files outside taken from a commit, and for `git bisect`.
+  `merge`, `rebase` and `reset --hard` that reach such a file end with git's own
+  error and the same reason; they can leave files of the folder changed, so look
+  with `git status`. Nothing of yours outside the folder is lost. When `HEAD`
+  moved another way (an alias that starts a shell, a script, `git reset`) and
+  files outside stay as they were before, the assistant and you are told
+  which. Changes you had staged outside the folder
   go into a commit, as in your own shell. Below the top of a linked worktree or
   a submodule, or of a home kept as a repository, git work is not available.
   The review names the commits git work made; it does not take them back, and a

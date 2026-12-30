@@ -12404,21 +12404,22 @@ static struct {
  int    stays, reset, left;    /* commits that stay; how many `git reset --soft` takes back; HEAD elsewhere */
  char   first[WS_OBJECT_ID_ROOM];           /* the short name of the newest of them */
  char   at_head[WS_OBJECT_ID_ROOM], at_sym[WPE_PATH_SIZE];   /* where HEAD stood when that was judged */
- char  *outside;                /* below the top of a repository: what differed outside the folder before */
 } ws_run_git;
 
 #define WS_OUTSIDE_NAMES_SAID 3        /* how many of the files left behind are named */
 #define WS_OUTSIDE_NAMES_ROOM 512
-#define WS_OUTSIDE_STATUS "status --porcelain --untracked-files=all --no-renames -- ':(top)' "
-#define WS_OUTSIDE_NAME_AT 3           /* a status line is "XY name" */
+/* Names as they are, but for one with a quote or a control character in it, which git writes quoted. */
+#define WS_OUTSIDE_DIFF "-c core.quotePath=false diff --no-ext-diff --no-renames --no-relative "
+#define WS_OUTSIDE_REST " -- ':(top)' "
+#define WS_OUTSIDE_NAME_AT 2           /* a line of --name-status is "X<tab>name" */
+#define WS_OUTSIDE_GONE 'D'            /* ... with this for a file the new commit has no more */
 /* What the command that has just ended left behind outside the folder, "" for nothing. */
-static char ws_outside_note[WS_OUTSIDE_NAMES_ROOM + 256];
+static char ws_outside_note[WS_OUTSIDE_NAMES_ROOM + WPE_PATH_SIZE + 384];
 
 static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len);
 
 static void ws_run_git_forget(void)
 {
- free(ws_run_git.outside);
  memset(&ws_run_git, 0, sizeof ws_run_git);
 }
 
@@ -12565,54 +12566,66 @@ static void ws_run_git_unknown(void)
 }
 
 /**
- * ws_outside_now - The files of the repository outside the opened folder that differ from HEAD, as
- * git's status lines, malloc'd; NULL when the folder is its repository's top or git did not say.
- * @prefix: the folder's path below the top, as git gives it.
+ * ws_outside_asked - What git's diff says of the files of the repository outside the opened folder, malloc'd.
+ * @prefix: the folder's path below the top, as git gives it; @what: the options and the commits.
+ * Return: the lines, or NULL when git did not say.
  */
-static char *ws_outside_now(const char *prefix)
+static char *ws_outside_asked(const char *prefix, const char *what)
 {
- char spec[WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], args[WS_QUOTED_PATH_SIZE + sizeof WS_OUTSIDE_STATUS];
+ char spec[WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE];
+ char args[WS_QUOTED_PATH_SIZE + sizeof WS_OUTSIDE_DIFF WS_OUTSIDE_REST + 2 * WS_OBJECT_ID_ROOM + 32];
 
- if (!*prefix || !wpe_contain_in_outer_repo(NULL) ||
-     WPE_FMT_WHOLE(spec, ":(top,exclude,literal)%s", prefix) != WPE_FMT_OK ||
+ if (WPE_FMT_WHOLE(spec, ":(top,exclude,literal)%s", prefix) != WPE_FMT_OK ||
      ws_quote_whole(q, sizeof q, spec) != 0 ||
-     ws_git_fmt(args, sizeof args, WS_OUTSIDE_STATUS "%s", q) != WPE_FMT_OK)
+     ws_git_fmt(args, sizeof args, WS_OUTSIDE_DIFF "%s" WS_OUTSIDE_REST "%s", what, q) != WPE_FMT_OK)
   return NULL;
  return ws_run_git_asked(args);
 }
 
-/** ws_outside_listed - Does @status hold a line for the file of the line @line, @n bytes long? */
-static int ws_outside_listed(const char *status, const char *line, size_t n)
+/** ws_outside_listed - Is the name @name, @n bytes long, a line of @lines? */
+static int ws_outside_listed(const char *lines, const char *name, size_t n)
 {
  const char *at;
  size_t len;
 
- for (at = status; *at; at += len + (at[len] == '\n')) {
+ for (at = lines; *at; at += len + (at[len] == '\n')) {
   len = strcspn(at, "\n");
-  if (len == n && memcmp(at + WS_OUTSIDE_NAME_AT, line + WS_OUTSIDE_NAME_AT, n - WS_OUTSIDE_NAME_AT) == 0)
+  if (len == n && memcmp(at, name, n) == 0)
    return 1;
  }
  return 0;
 }
 
-/**
- * ws_outside_new - Name the files that differ outside the folder in @after and did not in @before.
- * @names, @room: receive the first few.  Return: how many there are.
- */
-static int ws_outside_new(const char *before, const char *after, char *names, size_t room)
+/** ws_outside_stands - Is there still something at @name, @n bytes long, below the top @top? */
+static int ws_outside_stands(const char *top, const char *name, size_t n)
 {
- const char *at;
- size_t len, used = 0;
- int count = 0;
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ return WPE_FMT_WHOLE(path, "%s/%.*s", top, (int)n, name) == WPE_FMT_OK && lstat(path, &st) == 0;
+}
+
+/**
+ * ws_outside_left - Name the files that a move of HEAD should have changed and that are as they were before.
+ * @moved: --name-status between the two commits; @edited: the names whose file on the disk is not the first
+ * commit's; @top: the repository's top; @names, @room: receive the first few.  Return: how many there are.
+ */
+static int ws_outside_left(const char *moved, const char *edited, const char *top, char *names, size_t room)
+{
+ const char *at, *name;
+ size_t len, n, used = 0;
+ int count = 0, left;
 
  names[0] = '\0';
- for (at = after; *at; at += len + (at[len] == '\n')) {
+ for (at = moved; *at; at += len + (at[len] == '\n')) {
   len = strcspn(at, "\n");
-  if (len <= WS_OUTSIDE_NAME_AT || ws_outside_listed(before, at, len))
+  if (len <= WS_OUTSIDE_NAME_AT)
    continue;
-  if (count++ < WS_OUTSIDE_NAMES_SAID) {
-   wpe_fmt_shown(names + used, room - used, "%s%.*s", used ? ", " : "",
-                 (int)(len - WS_OUTSIDE_NAME_AT), at + WS_OUTSIDE_NAME_AT);
+  name = at + WS_OUTSIDE_NAME_AT;
+  n = len - WS_OUTSIDE_NAME_AT;
+  left = at[0] == WS_OUTSIDE_GONE ? ws_outside_stands(top, name, n) : !ws_outside_listed(edited, name, n);
+  if (left && count++ < WS_OUTSIDE_NAMES_SAID) {
+   wpe_fmt_shown(names + used, room - used, "%s%.*s", used ? ", " : "", (int)n, name);
    used += strlen(names + used);
   }
  }
@@ -12620,25 +12633,40 @@ static int ws_outside_new(const char *before, const char *after, char *names, si
 }
 
 /**
- * ws_outside_judge - HEAD has moved: note the files outside the opened folder it left as they were.
- * @prefix: the folder below the top.
+ * ws_outside_judge - HEAD has moved: note the files outside the opened folder that did not follow it.
+ * @prefix: the folder below the top, "" when it is the top; @to: where HEAD stands now.
  *
  * What the user gets: a checkout or a reset that reached git past the guard, from a script or an alias,
- * cannot pass as done while files outside still hold the old text.
+ * cannot pass as done while files outside still hold the old text.  Nothing is asked while HEAD stays, and
+ * a commit of what he had staged outside, or a file he had changed himself, is not named.
  */
-static void ws_outside_judge(const char *prefix)
+static void ws_outside_judge(const char *prefix, const char *to)
 {
- char names[WS_OUTSIDE_NAMES_ROOM], more[32] = "";
- char *after = ws_run_git.outside ? ws_outside_now(prefix) : NULL;
- int count = after ? ws_outside_new(ws_run_git.outside, after, names, sizeof names) : 0;
+ char names[WS_OUTSIDE_NAMES_ROOM], more[32] = "", what[2 * WS_OBJECT_ID_ROOM + 32], top[WPE_PATH_SIZE];
+ char *moved, *edited = NULL;
+ int count = 0;
 
+ if (!*prefix || !ws_run_git.from_head[0] || !*to || !wpe_contain_outer_repo_top(top, sizeof top))
+  return;
+ WPE_FMT_SHOWN(what, "--name-status %s %s", ws_run_git.from_head, to);
+ moved = ws_outside_asked(prefix, what);
+ if (moved && *moved) {
+  WPE_FMT_SHOWN(what, "--name-only %s", ws_run_git.from_head);
+  edited = ws_outside_asked(prefix, what);
+ }
+ if (edited)
+  count = ws_outside_left(moved, edited, top, names, sizeof names);
  if (count > WS_OUTSIDE_NAMES_SAID)
   WPE_FMT_SHOWN(more, " and %d more", count - WS_OUTSIDE_NAMES_SAID);
  if (count)
-  WPE_FMT_SHOWN(ws_outside_note, "[AI] HEAD moved, but files outside the opened folder were not changed and now "
-                "differ from it: %s%s. Before you commit, look at them in a terminal at the repository's top: "
-                "they hold the text of before.", names, more);
- free(after);
+  WPE_FMT_SHOWN(ws_outside_note, "[AI] HEAD moved, and files outside the opened folder stay as they were before: "
+                "%s%s. In a terminal at %s, git status shows them, and git checkout HEAD -- FILE takes the file of "
+                "the commit HEAD is at now.", names, more, top);
+ else if (!moved || (*moved && !edited))
+  WPE_FMT_SHOWN(ws_outside_note, "[AI] HEAD moved, and git did not say which files outside the opened folder stay as "
+                "they were before. Look with git status in a terminal at %s.", top);
+ free(moved);
+ free(edited);
 }
 
 /**
@@ -12662,7 +12690,7 @@ static void ws_run_git_settle(const char *output)
  same_branch = strcmp(now.sym, ws_run_git.from_sym) == 0;
  if (same_branch && strcmp(now.head, ws_run_git.from_head) == 0) return;
  ws_run_git.moved = 1;
- ws_outside_judge(now.prefix);
+ ws_outside_judge(now.prefix, now.head);
  out = ws_run_git_log(ws_run_git.from_head, now.head);
  for (at = out; ws_run_git_log_line(&at, &l); )
   if (l.added) ws_run_git_count(&l, output, same_branch);
@@ -12694,8 +12722,6 @@ void wpe_ai_git_work_begins(void)
   ws_run_git_unknown();
   return;
  }
- free(ws_run_git.outside);
- ws_run_git.outside = ws_outside_now(where.prefix);
  ws_run_git.began = time(NULL);
  ws_run_git.running = 1;
 }

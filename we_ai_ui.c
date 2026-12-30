@@ -27527,14 +27527,18 @@ static int ai_text_has_any(const char *text, const char *const *words)
 #define AI_GIT_NO_REPO_WORDS "not a git repository"
 #define AI_GIT_OUTER_FMT \
  "[AI] this folder is part of the repository at %s, whose other files are not shown to commands. List %s with " \
- "list_dir: the user is asked, and after Yes for this folder git status, diff, log, show and [git] work run here."
+ "list_dir: the user is asked, and after Yes for this folder git status, diff, log%s here."
+/* What else runs then: not promised where git work stays refused (a linked worktree, a submodule). */
+#define AI_GIT_OUTER_READS " and show work"
+#define AI_GIT_OUTER_WORKS ", show and [git] work run"
 /* Git work below the top: what stopped at a file outside the folder. */
 #define AI_GIT_READ_ONLY_WORDS "Read-only file system"
 #define AI_GIT_BELOW_GUARDED_FMT "[AI] " CONTAIN_GIT_OUTSIDE_WORDS "; open %s to change to it"
 #define AI_GIT_BELOW_LOCKED_FMT \
- "[AI] files outside the opened folder are read-only to commands; open %s to run this"
+ "[AI] files outside the opened folder are read-only to commands; open %s to run this. " \
+ "What a git command changed in this folder before it stopped stays: look with git status."
 /* Room for that line: the folder is named twice. */
-#define AI_GIT_HINT_MAX (sizeof AI_GIT_OUTER_FMT + 2 * WPE_PATH_SIZE)
+#define AI_GIT_HINT_MAX (sizeof AI_GIT_OUTER_FMT + sizeof AI_GIT_OUTER_WORKS + 2 * WPE_PATH_SIZE)
 
 /**
  * ai_git_outer_line - The offer to show the repository above the workspace.
@@ -27545,11 +27549,13 @@ static int ai_text_has_any(const char *text, const char *const *words)
 static const char *ai_git_outer_line(ai_async_op *op, char *line)
 {
  char top[WPE_PATH_SIZE];
+ const char *runs;
 
  if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top))
   return NULL;
+ runs = wpe_contain_outer_git_may_run() ? AI_GIT_OUTER_WORKS : AI_GIT_OUTER_READS;
  if (!wpe_ai_scope_can_grant(top) || strcmp(top, ai_outer_repo_refused) == 0 ||
-     wpe_fmt_whole(line, AI_GIT_HINT_MAX, AI_GIT_OUTER_FMT, top, top) != WPE_FMT_OK)
+     wpe_fmt_whole(line, AI_GIT_HINT_MAX, AI_GIT_OUTER_FMT, top, top, runs) != WPE_FMT_OK)
   return NULL;
  op->outer_repo_offered = 1;
  return line;

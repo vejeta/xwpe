@@ -342,6 +342,9 @@ int wpe_contain_in_outer_repo(const char *workspace);
 /* The top folder of the repository the editor's workspace lies inside, into @buf of @n bytes.  Return: 1, or 0
    when there is none above the workspace or its name does not fit or cannot be shown on one line. */
 int wpe_contain_outer_repo_top(char *buf, size_t n);
+/* Does git work run in the current folder, below the top of its repository, once the user has allowed the top to be
+   read?  0 where it stays refused: a linked worktree, a submodule, a home kept as a repository. */
+int wpe_contain_outer_git_may_run(void);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \
  "[AI] git work needs the repository above this folder to be readable: list its top folder with list_dir " \
  "and choose \"Yes for this folder\" (or add it to AIContainRead), then run the command again"

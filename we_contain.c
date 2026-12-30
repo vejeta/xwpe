@@ -13652,61 +13652,141 @@ static void contain_dns_own_drop(void)
 
    Where git work runs in a folder below the top of its repository, the files outside the folder are
    read-only: a checkout or a switch to a commit that differs from HEAD there would move HEAD, leave
-   those files old and end with 0.  Such a call starts nothing.  A form that is not understood is
-   refused with the same words; a word is a commit when git says so, or when a remote's branch of that
-   name would be taken for it. */
+   those files old and end with 0.  Such a call starts nothing.  A word is a commit when git says so,
+   or when a remote's branch of that name would be taken for it.  Three more start nothing, since what
+   they leave cannot be put right by the command that undoes them: a stash that takes or brings changes
+   outside (the folder's part goes into it, and pop then refuses), files outside taken from a commit
+   (they stay staged), and a bisect (it changes from commit to commit).  An alias is read as the words
+   it stands for; one that starts a shell reaches git's own folder first and is not seen here: the
+   editor looks at HEAD after the command. */
 #define CONTAIN_GIT_GUARD_TEXT \
- "xwpe_outside() {\n" \
- " [ -n \"$xwpe_top\" ] || return 1\n" \
- " case $xwpe_name in checkout|switch) ;; *) return 1 ;; esac\n" \
- " xwpe_i=0 xwpe_word= xwpe_words=0 xwpe_take= xwpe_dash= xwpe_odd=\n" \
+ /* git with the call's own options before the command, asked in silence */ \
+ "xwpe_ask() { eval \"git $xwpe_pre --no-literal-pathspecs \\\"\\$@\\\"\" </dev/null 2>/dev/null; }\n" \
+ "xwpe_commit() {\n" /* the commit a word names, in xwpe_s */ \
+ " xwpe_w=$1; [ \"$1\" = - ] && xwpe_w='@{-1}'\n" \
+ " case $xwpe_w in\n" \
+ "  *...*) xwpe_l=${xwpe_w%%...*} xwpe_r=${xwpe_w#*...}\n" \
+ "   xwpe_s=$(xwpe_ask merge-base \"${xwpe_l:-HEAD}\" \"${xwpe_r:-HEAD}\") ;;\n" \
+ "  *) xwpe_s=$(xwpe_ask rev-parse -q --verify \"$xwpe_w\") &&\n" \
+ "   xwpe_s=$(xwpe_ask rev-parse -q --verify \"$xwpe_s^{commit}\") ;;\n" \
+ " esac\n" \
+ "}\n" \
+ "xwpe_differs() {\n" /* does the commit the word names differ from HEAD outside the folder? */ \
+ " xwpe_commit \"$1\" || xwpe_s=$(xwpe_ask for-each-ref '--format=%(objectname)' \"refs/remotes/*/$1\")\n" \
+ " for xwpe_c in $xwpe_s; do\n" \
+ "  xwpe_ask diff --no-ext-diff --no-relative --quiet HEAD \"$xwpe_c\" -- ':(top)' \":(top,exclude,literal)$xwpe_sub\" " \
+ ">/dev/null || return 0\n" \
+ " done\n" \
+ " return 1\n" \
+ "}\n" \
+ "xwpe_beyond() {\n" /* is one of the names read a file outside the folder? */ \
+ " while IFS= read -r xwpe_l; do\n" \
+ "  case $xwpe_l in \"$xwpe_sub\"/*|\\\"\"$xwpe_sub\"/*) ;; *) return 0 ;; esac\n" \
+ " done\n" \
+ " return 1\n" \
+ "}\n" \
+ "xwpe_reach() {\n" /* does a file outside the folder differ, for this diff? */ \
+ " xwpe_ask -c core.quotePath=false diff --no-ext-diff --no-relative --name-only \"$@\" | xwpe_beyond\n" \
+ "}\n" \
+ "xwpe_file() { eval \"xwpe_f$xwpe_i=\\$1\"; xwpe_files=\"$xwpe_files \\\"\\$xwpe_f$xwpe_i\\\"\"; }\n" \
+ "xwpe_checkout() {\n" \
+ " xwpe_i=0 xwpe_word= xwpe_files= xwpe_take= xwpe_dash= xwpe_odd= xwpe_orphan=\n" \
  " for xwpe_a do\n" \
  "  xwpe_i=$((xwpe_i+1))\n" \
- "  [ $xwpe_i -le $xwpe_n ] && continue\n" \
- "  [ -n \"$xwpe_dash\" ] && return 1\n" /* files after --: HEAD stays */ \
+ "  [ -n \"$xwpe_dash\" ] && { xwpe_file \"$xwpe_a\"; continue; }\n" \
  "  [ -n \"$xwpe_take\" ] && { xwpe_take=; continue; }\n" /* the new branch's name */ \
  "  case $xwpe_a in\n" \
- "   --) xwpe_dash=1 ;;\n" \
- "   --ours|--theirs|--pathspec-from-file*) return 1 ;;\n" \
+ "   --) [ $xwpe_name = switch ] || xwpe_dash=1 ;;\n" \
+ "   --ours|--theirs|--pathspec-from-file*|--patch|--help|-h) return 1 ;;\n" /* HEAD stays */ \
  "   --quiet|--force|--merge|--progress|--no-progress|--guess|--no-guess|--detach) ;;\n" \
  "   --track|--track=*|--no-track|--conflict=*|--discard-changes|--ignore-other-worktrees) ;;\n" \
  "   --overwrite-ignore|--no-overwrite-ignore|--recurse-submodules|--no-recurse-submodules) ;;\n" \
- "   --create=*|--force-create=*|--orphan=*) ;;\n" \
- "   --create|--force-create|--orphan) xwpe_take=1 ;;\n" \
+ "   --create=*|--force-create=*) ;;\n" \
+ "   --create|--force-create) xwpe_take=1 ;;\n" \
+ "   --orphan=*) xwpe_orphan=1 ;;\n" \
+ "   --orphan) xwpe_orphan=1 xwpe_take=1 ;;\n" \
  "   --*) xwpe_odd=1 ;;\n" \
  "   -?*) xwpe_rest=${xwpe_a#-}\n" \
  "    while [ -n \"$xwpe_rest\" ]; do\n" \
  "     xwpe_c=${xwpe_rest%\"${xwpe_rest#?}\"}; xwpe_rest=${xwpe_rest#?}\n" \
  "     case $xwpe_c in\n" \
- "      q|f|m|t|d) ;;\n" \
+ "      q|f|m|t|d|l) ;;\n" \
+ "      p) return 1 ;;\n" \
  "      b|B|c|C) [ -n \"$xwpe_rest\" ] || xwpe_take=1; xwpe_rest= ;;\n" \
  "      *) xwpe_odd=1 ;;\n" \
  "     esac\n" \
  "    done ;;\n" \
- "   *) xwpe_words=$((xwpe_words+1))\n" \
- "    [ $xwpe_words = 1 ] && { xwpe_word=$xwpe_a; [ \"$xwpe_a\" = - ] && xwpe_word='@{-1}'; } ;;\n" \
+ "   *) if [ -z \"$xwpe_word\" ]; then xwpe_word=$xwpe_a; else xwpe_file \"$xwpe_a\"; fi ;;\n" \
  "  esac\n" \
  " done\n" \
- " [ -n \"$xwpe_odd\" ] || [ $xwpe_words = 1 ] || return 1\n" /* no commit named, or a commit and files */ \
- " xwpe_i=1 xwpe_total=$#\n" \
- " for xwpe_a do\n" \
- "  [ $xwpe_i -lt $xwpe_n ] && set -- \"$@\" \"$xwpe_a\"\n" \
- "  xwpe_i=$((xwpe_i+1))\n" \
- " done\n" \
- " shift $xwpe_total\n" \
- " xwpe_t=$(git \"$@\" rev-parse --show-toplevel </dev/null 2>/dev/null)\n" \
- " [ \"$xwpe_t\" -ef \"$xwpe_top\" ] || return 1\n" /* another repository */ \
- " [ -n \"$xwpe_odd\" ] && return 0\n" \
- " case $xwpe_word in *...*) return 0 ;; esac\n" \
- " if xwpe_s=$(git \"$@\" rev-parse -q --verify \"$xwpe_word\" 2>/dev/null) &&\n" \
- "  xwpe_s=$(git \"$@\" rev-parse -q --verify \"$xwpe_s^{commit}\" 2>/dev/null); then :\n" \
- " else xwpe_s=$(git \"$@\" for-each-ref '--format=%(objectname)' \"refs/remotes/*/$xwpe_word\")\n" \
+ " if [ $xwpe_name = switch ] && [ -n \"$xwpe_orphan\" ]; then\n" /* it takes every file away */ \
+ "  xwpe_ask ls-files -- ':(top)' \":(top,exclude,literal)$xwpe_sub\" | read -r xwpe_l; return\n" \
  " fi\n" \
- " for xwpe_a in $xwpe_s; do\n" \
- "  git \"$@\" diff --no-ext-diff --quiet HEAD \"$xwpe_a\" -- ':(top)' \":(top,exclude,literal)$xwpe_sub\" " \
- "</dev/null >/dev/null 2>/dev/null || return 0\n" \
+ " [ -n \"$xwpe_word\" ] || return 1\n" \
+ " if [ -n \"$xwpe_odd\" ]; then\n" /* an option not known here may take a word: any of them can be the commit */ \
+ "  eval \"set -- \\\"\\$xwpe_word\\\" $xwpe_files\"\n" \
+ "  for xwpe_a do xwpe_differs \"$xwpe_a\" && return 0; done\n" \
+ "  return 1\n" \
+ " fi\n" \
+ " [ -n \"$xwpe_files\" ] || { xwpe_differs \"$xwpe_word\"; return; }\n" \
+ " xwpe_commit \"$xwpe_word\" && eval \"xwpe_reach \\\"\\$xwpe_s\\\" -- $xwpe_files\" || return 1\n" \
+ " xwpe_why=\"files outside the opened folder can only be read here; open $xwpe_top to change them\"\n" \
+ "}\n" \
+ "xwpe_stash() {\n" \
+ " xwpe_i=0 xwpe_word= xwpe_files= xwpe_take= xwpe_dash= xwpe_new= xwpe_known=--exclude-standard xwpe_c=push\n" \
+ " case ${1-} in\n" \
+ "  pop|apply) shift\n" \
+ "   for xwpe_a do case $xwpe_a in -*) ;; *) xwpe_word=$xwpe_a ;; esac; done\n" \
+ "   case $xwpe_word in '') xwpe_word='stash@{0}' ;; *[!0-9]*) ;; *) xwpe_word=\"stash@{$xwpe_word}\" ;; esac\n" \
+ "   xwpe_reach \"$xwpe_word^1\" \"$xwpe_word\" -- ':(top)' || return 1\n" \
+ "   xwpe_why=\"this stash changes files outside the opened folder; open $xwpe_top to take it back\"\n" \
+ "   return 0 ;;\n" \
+ "  push|save) xwpe_c=$1; shift ;;\n" \
+ "  ''|-*) ;;\n" \
+ "  *) return 1 ;;\n" \
+ " esac\n" \
+ " for xwpe_a do\n" \
+ "  xwpe_i=$((xwpe_i+1))\n" \
+ "  [ -n \"$xwpe_dash\" ] && { xwpe_file \"$xwpe_a\"; continue; }\n" \
+ "  [ -n \"$xwpe_take\" ] && { xwpe_take=; continue; }\n" /* the message */ \
+ "  case $xwpe_a in\n" \
+ "   --) xwpe_dash=1 ;;\n" \
+ "   -p|--patch|-h|--help|--pathspec-from-file*) return 1 ;;\n" \
+ "   --message) xwpe_take=1 ;;\n" \
+ "   --include-untracked) xwpe_new=1 ;;\n" \
+ "   --all) xwpe_new=1 xwpe_known= ;;\n" \
+ "   --*|-m?*) ;;\n" \
+ "   -*) case $xwpe_a in *u*) xwpe_new=1 ;; esac\n" \
+ "    case $xwpe_a in *a*) xwpe_new=1 xwpe_known= ;; esac\n" \
+ "    case $xwpe_a in *m) xwpe_take=1 ;; esac ;;\n" \
+ "   *) [ $xwpe_c = save ] || xwpe_file \"$xwpe_a\" ;;\n" /* the words of save are its message */ \
+ "  esac\n" \
  " done\n" \
- " return 1\n" \
+ " [ -n \"$xwpe_files\" ] || xwpe_files=\"':(top)'\"\n" \
+ " eval \"xwpe_reach HEAD -- $xwpe_files\" || { [ -n \"$xwpe_new\" ] &&\n" \
+ "  eval \"xwpe_ask ls-files --others $xwpe_known --full-name -- $xwpe_files\" | xwpe_beyond; } || return 1\n" \
+ " xwpe_why=\"this stash would take changes outside the opened folder, which can only be read here; \"\n" \
+ " xwpe_why=\"${xwpe_why}stash this folder alone with git stash push -- . or open $xwpe_top\"\n" \
+ "}\n" \
+ "xwpe_bisect() {\n" \
+ " case ${1-} in ''|log|view|visualize|terms|help|-h|--help) return 1 ;; esac\n" \
+ " xwpe_why=\"git bisect changes to commits that can differ outside the opened folder; open $xwpe_top to run it\"\n" \
+ "}\n" \
+ "xwpe_outside() {\n" /* would this call leave files outside the folder half changed? */ \
+ " xwpe_find \"$@\"\n" \
+ " shift $xwpe_n\n" \
+ " case $xwpe_name in\n" \
+ "  ''|add|commit|diff|log|ls-files|rev-parse|show|status) return 1 ;;\n" \
+ "  checkout|switch|stash|bisect) ;;\n" \
+ "  *) [ $xwpe_deep -lt 5 ] && xwpe_c=$(xwpe_ask config --get \"alias.$xwpe_name\") || return 1\n" \
+ "   case $xwpe_c in ''|!*) return 1 ;; esac\n" \
+ "   xwpe_deep=$((xwpe_deep+1))\n" \
+ "   set -f; eval \"set -- $xwpe_pre \\$xwpe_c \\\"\\$@\\\"\"; set +f\n" \
+ "   xwpe_outside \"$@\"; return ;;\n" \
+ " esac\n" \
+ " [ \"$(xwpe_ask rev-parse --absolute-git-dir)\" -ef \"$xwpe_top/.git\" ] || return 1\n" /* another repository */ \
+ " xwpe_why=\"" CONTAIN_GIT_OUTSIDE_WORDS "; open $xwpe_top to change to it\"\n" \
+ " case $xwpe_name in stash|bisect) xwpe_$xwpe_name \"$@\" ;; *) xwpe_checkout \"$@\" ;; esac\n" \
  "}\n"
 #define CONTAIN_GIT_NOTE_FMT \
  "#!/bin/sh\n" \
@@ -13719,19 +13799,18 @@ static void contain_dns_own_drop(void)
  "PATH=$xwpe_keep\n" \
  "xwpe_top='%s' xwpe_sub='%s'\n" /* where git work may not change files outside: the top and the folder */ \
  "xwpe_find() {\n" /* which git command is this? */ \
- " xwpe_name= xwpe_arg= xwpe_skip= xwpe_n=0\n" \
+ " xwpe_name= xwpe_arg= xwpe_skip= xwpe_n=0 xwpe_pre=\n" /* xwpe_pre: the words before it, quoted for eval */ \
  " for xwpe_a do\n" \
  "  [ -n \"$xwpe_name\" ] && { xwpe_arg=$xwpe_a; break; }\n" \
  "  xwpe_n=$((xwpe_n+1))\n" \
- "  [ -n \"$xwpe_skip\" ] && { xwpe_skip=; continue; }\n" \
- "  case $xwpe_a in\n" \
- "   -C|-c|--git-dir|--work-tree|--namespace|--config-env) xwpe_skip=1 ;;\n" \
- "   --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|-p|-P|--paginate|--no-pager) ;;\n" \
- "   --no-replace-objects|--literal-pathspecs|--no-optional-locks) ;;\n" \
- "   --icase-pathspecs|--glob-pathspecs|--noglob-pathspecs|--no-lazy-fetch|--no-advice|--exec-path=*) ;;\n" \
- "   -*) break ;;\n" \
- "   *) xwpe_name=$xwpe_a ;;\n" \
- "  esac\n" \
+ "  if [ -n \"$xwpe_skip\" ]; then xwpe_skip=\n" \
+ "  else case $xwpe_a in\n" \
+ "   -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source) xwpe_skip=1 ;;\n" \
+ "   -h|--help|-v|--version|--exec-path|--html-path|--man-path|--info-path) break ;;\n" \
+ "   -*) ;;\n" \
+ "   *) xwpe_name=$xwpe_a; continue ;;\n" \
+ "  esac; fi\n" \
+ "  eval \"xwpe_p$xwpe_n=\\$xwpe_a\"; xwpe_pre=\"$xwpe_pre \\\"\\$xwpe_p$xwpe_n\\\"\"\n" \
  " done\n" \
  "}\n" \
  "%s" /* the guard of a branch change */ \
@@ -13752,9 +13831,9 @@ static void contain_dns_own_drop(void)
  " xwpe_d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir </dev/null 2>/dev/null) &&\n" \
  "  [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d\" ]\n" \
  "}\n" \
+ "xwpe_deep=0\n" \
+ "[ -n \"$xwpe_top\" ] && xwpe_outside \"$@\" && { printf 'xwpe: %%s\\n' \"$xwpe_why\" >&2; exit 1; }\n" \
  "xwpe_find \"$@\"\n" \
- "xwpe_outside \"$@\" && {\n" \
- " echo \"xwpe: " CONTAIN_GIT_OUTSIDE_WORDS "; open $xwpe_top to change to it\" >&2; exit 1; }\n" \
  "xwpe_locked \"$@\" || exec '%s' \"$@\"\n" \
  "'%s' \"$@\"; xwpe_rc=$?\n" \
  "[ $xwpe_rc -ge 1 ] && [ $xwpe_rc -le 128 ] &&\n" /* 129 up: a usage error or a signal, nothing was tried */ \
@@ -14173,6 +14252,15 @@ int wpe_contain_outer_repo_top(char *buf, size_t n)
   return 0;
  memcpy(buf, top, strlen(top) + 1);
  return 1;
+}
+
+/** wpe_contain_outer_git_may_run - See we_contain.h. */
+int wpe_contain_outer_git_may_run(void)
+{
+ char here[WPE_PATH_SIZE], top[WPE_PATH_SIZE], sub[WPE_PATH_SIZE];
+ int state = contain_outer_state(getcwd(here, sizeof here), top, sub);
+
+ return state == CONTAIN_OUTER_UNREAD || state == CONTAIN_OUTER_SHOWN;
 }
 
 static const char *contain_outer_refusal(const char *workspace);

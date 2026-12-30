@@ -2236,13 +2236,15 @@ those git does not hold (a @file{.env}, build output).
 
 The files outside the folder stay read-only to commands.  A @code{git checkout}
 or @code{git switch} to a commit that differs there starts nothing and says to
-open the repository's top folder.  @code{merge}, @code{rebase}, @code{stash}
-and @code{reset --hard} that reach such a file end with git's own error and the
-same reason; they can leave files of the folder changed, and a stash keeps what
-it took, so look with @code{git status} at the top.  Nothing of yours outside
-the folder is lost.  When @code{HEAD} moved another way (an alias,
-@code{git pull}) and files outside now differ from it, the assistant and you
-are told which.  Changes you had staged outside the folder go into a commit,
+open the repository's top folder.  The same holds for a @code{git stash} or
+@code{git stash pop} that reaches files outside (@code{git stash push -- .}
+stashes the folder alone), for files outside taken from a commit, and for
+@code{git bisect}.  @code{merge}, @code{rebase} and @code{reset --hard} that
+reach such a file end with git's own error and the same reason; they can leave
+files of the folder changed, so look with @code{git status}.  Nothing of yours
+outside the folder is lost.  When @code{HEAD} moved another way (an alias that
+starts a shell, a script, @code{git reset}) and files outside stay as they were
+before, the assistant and you are told which.  Changes you had staged outside the folder go into a commit,
 as in your own shell.  Below the top of a linked worktree or a submodule, or of
 a home kept as a repository, git work is not available.
 
