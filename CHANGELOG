@@ -364,6 +364,13 @@ Bugs fixed in 1.6.x:
   answering hung the editor with all your text.  F9, Run and the debugger now
   say that the folder is not answering and you go on typing; F9 builds the
   file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
+* The assistant in a repository with a network folder that stopped answering:
+  the folder may now also lie beside the one you opened, where git waited for
+  it.  c says which folder is not answering and commits nothing.  When you quit
+  with a review that such a folder kept from being read, the editor no longer
+  says that it cannot be kept: the next start offers it.  The pane no longer
+  says that git did not answer when git was not started.
+  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:
