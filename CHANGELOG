@@ -4764,6 +4764,9 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* With subpixel smoothing (common on LCD screens) a wide symbol made smaller to
+  fit its cell no longer leaves a faint pixel in the cell beside it.
+
 * In a project on a slow folder, a task, a question or a hosted session no
   longer starts with a long silence: "reading the project" shows with its
   seconds, Esc stops it, nothing is sent, and what you typed is not lost.

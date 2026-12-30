@@ -132,6 +132,112 @@ def test_a_cursor_that_went_over_a_character_leaves_no_ink_beside_it(xwpe):
     assert box is None, "ink was left in %s" % (box,)
 
 
+def _text_rows(image):
+    """The picture of the seed's rows, without the window's frame."""
+    return image.crop((TEXT_X0, TEXT_Y0, image.width,
+                       TEXT_Y0 + CELL_H * (ACCENTED + 1)))
+
+
+# Subpixel smoothing, as on most LCD desktops, from a fontconfig file of the
+# row's own: the user's settings are never read or written.
+SUBPIXEL_FONTS = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+ <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+ <match target="font">
+  <edit name="antialias" mode="assign"><bool>true</bool></edit>
+  <edit name="rgba" mode="assign"><const>rgb</const></edit>
+  <edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>
+ </match>
+</fontconfig>
+"""
+
+
+def _subpixel_env(folder):
+    """The editor's environment that turns subpixel smoothing on: fontconfig
+    for the drawing a Wayland surface gets, and the X resource a desktop sets
+    for an X window, added to the row's own resource file (@folder is the
+    editor's HOME)."""
+    conf = folder / "fonts-subpixel.conf"
+    conf.write_text(SUBPIXEL_FONTS)
+    with open(folder / ".Xdefaults", "a", encoding="ascii") as resources:
+        resources.write("Xft.antialias: 1\nXft.rgba: rgb\n")
+    return {"FONTCONFIG_FILE": str(conf)}
+
+
+BLANKED = len(INKED)       # the row with a blank where the others have theirs
+ACCENTED = BLANKED + 1     # the row of a letter and its two spellings
+SIDE_SEED = {"XWPE_TEST_SOURCE":
+             "".join("xy%sxy\n" % c for c in INKED)
+             + "xy xy\nxye\u00e9\nend\n",
+             "XWPE_TEST_FILE": "t.txt",
+             "XWPE_TEST_ENV_FOR": _subpixel_env}
+CELL_W, CELL_H = 8, 17     # the cell of the pinned font
+TEXT_X0, TEXT_Y0 = 8, 34   # the top left of the first text cell
+COLOUR_STEP = 0.2          # channels this far apart in coverage are fringes
+
+
+def _cell(image, row, column):
+    """The picture of one cell of the text."""
+    left, top = TEXT_X0 + CELL_W * column, TEXT_Y0 + CELL_H * row
+    return image.crop((left, top, left + CELL_W, top + CELL_H))
+
+
+def _has_fringes(cell):
+    """Is any pixel of @cell covered differently in its colour channels?"""
+    pixels = [p for _, p in cell.getcolors(CELL_W * CELL_H)]
+    ground = max(cell.getcolors(CELL_W * CELL_H))[1]
+    ink = max(pixels, key=lambda p: sum(abs(a - b) for a, b in zip(p, ground)))
+    for pixel in pixels:
+        covered = [(p - g) / (i - g)
+                   for p, g, i in zip(pixel, ground, ink) if i != g]
+        if covered and max(covered) - min(covered) > COLOUR_STEP:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("xwpe", [SIDE_SEED], indirect=True)
+def test_under_subpixel_smoothing_a_symbol_has_no_ink_beside_its_cells(xwpe):
+    """The letters beside a wide symbol, an accent or a wide letter are the
+    letters beside a blank, pixel for pixel, and a plain letter keeps the
+    colour fringes the desktop asked for."""
+    from PIL import ImageChops
+    image = xwpe.screenshot()
+    assert _has_fringes(_cell(image, BLANKED, 3)), \
+        "a plain letter has no subpixel smoothing"
+    assert _has_fringes(_cell(image, ACCENTED, 3)), \
+        "an accented letter is smoothed unlike the letter beside it"
+    spilled = {}
+    for row, character in enumerate(INKED):
+        width = _cells_of(character[0], COLUMNS_BEFORE)
+        for column in (1, COLUMNS_BEFORE + width):
+            blank = 1 if column == 1 else COLUMNS_BEFORE + 1
+            box = ImageChops.difference(
+                _cell(image, row, column),
+                _cell(image, BLANKED, blank)).getbbox()
+            if box is not None:
+                spilled[(ascii(character), column)] = box
+    assert not spilled, "ink beside the cells, {(text, column): box}: %r" \
+        % spilled
+
+
+@pytest.mark.parametrize("xwpe", [SIDE_SEED], indirect=True)
+def test_under_subpixel_smoothing_the_cursor_leaves_no_ink(xwpe):
+    """The same walk of the cursor, with subpixel smoothing: the rows of the
+    text are as before it.  The line numbers of the frame are plain letters,
+    whose fringes are the desktop's."""
+    from PIL import ImageChops
+    before = _text_rows(xwpe.screenshot())
+    xwpe.key(*["Right"] * COLUMNS_BEFORE, delay=0.2)
+    xwpe.key(*["Down"] * len(INKED), delay=0.2)
+    away = _text_rows(xwpe.screenshot())
+    xwpe.key("Home", *["Up"] * len(INKED), delay=0.2)
+    after = _text_rows(xwpe.screenshot())
+    assert ImageChops.difference(before, away).getbbox(), "the cursor did not move"
+    box = ImageChops.difference(before, after).getbbox()
+    assert box is None, "ink was left in %s" % (box,)
+
+
 @pytest.mark.parametrize("xwpe", [_rows(SEEDS["tab"], name)
                                   for name in PAINTERS],
                          ids=PAINTERS, indirect=True)
