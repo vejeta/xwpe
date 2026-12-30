@@ -24,6 +24,7 @@
 #include "we_far.h"
 #include "we_shown.h"
 #include "we_render.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <wchar.h>
 #include "we_asktext.h"

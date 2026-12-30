@@ -940,6 +940,21 @@ int wpe_procid_hold_marked(const WpeProcidMark *mark)
  return WPE_PROCID_ANOTHER;
 }
 
+/** wpe_procid_hold_tagged - See we_procid.h. */
+int wpe_procid_hold_tagged(long pid, const char *entry, WpeProcidMark *mark)
+{
+ int held;
+
+ wpe_procid_mark(pid, mark);
+ held = wpe_procid_hold_marked(mark);
+ if (held < 0)
+  return WPE_PROCID_ANOTHER;
+ if (wpe_procid_carries(pid, entry))
+  return held;
+ close(held);
+ return WPE_PROCID_ANOTHER;
+}
+
 /** wpe_procid_signal_held - See we_procid.h. */
 int wpe_procid_signal_held(int held, int sig)
 {

@@ -92,6 +92,11 @@ Bugs fixed in 1.6.x:
   first, and Use mine starts the program with your own.  Under gdb a folder's
   Arguments are now plain words too, never shell text.  An Algol 68 program
   run by a68g with Arguments did not start at all, also not with Ctrl-F9.
+  Under the debuggers that are handed words (pdb, jdb, a68g, the debug
+  adapters) a redirection in your Arguments is not carried out, no file is
+  made or changed for it, and Messages says so; a pipe or a second command
+  starts nothing.  gdb takes Arguments as long as the system does; it
+  refused them from about 6,000 bytes on.
   Rows: tests/test_debug_arguments.py.
 * Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
   ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
@@ -647,9 +652,11 @@ Bugs fixed in 1.6.x:
   editor is gone: it asks first, waits a second, then kills.  On Linux it also
   ends what took a group of its own in the command's session (`timeout`, a
   shell with job control); other systems leave those.  A group that is stopped
-  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
-  session of its own (`setsid`) is not reached.  What you run yourself is not
-  touched.
+  (`kill -STOP 0`) is ended only when it goes on.  On Linux a program that made
+  a session of its own (`setsid`) ends too, also one that was kept after its
+  command had ended; one started with an emptied environment, or one that hides
+  it from other programs (`ssh-agent`), is not reached.
+  What you run yourself is not touched.  Rows: tests/test_child_end_letgo.py.
 * Quitting no longer waits two seconds for a background job of the
   assistant's that had ended at once.
 * In a container started without an init, commands of the assistant's that
