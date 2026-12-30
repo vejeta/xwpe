@@ -86,20 +86,49 @@
 #endif
 
 /**
- * WPE_PLATFORM_MOUNT_TABLE - Can the table of mounts be read as a file?
+ * WPE_PLATFORM_MOUNT_TABLE - Can the kernel's table of mounts be read?
+ * WPE_PLATFORM_MOUNT_LIST - Is it read with a call (the BSDs, macOS) and not as a file?
  *
- * Linux lists its mounts in /proc, and reading that asks no mount anything.
- * Always 0 or 1.  A file that reads it asks by defining
- * WPE_PLATFORM_WANTS_MOUNT_TABLE.
+ * Linux lists its mounts in /proc.  The BSDs and macOS hand the table to
+ * getfsstat or, on NetBSD, getvfsstat; told not to wait, neither asks a mount
+ * anything.  Both always 0 or 1.  A file that reads the table asks by defining
+ * WPE_PLATFORM_WANTS_MOUNT_TABLE.  With a list, one mount is a
+ * WPE_PLATFORM_MOUNT_ENTRY, WPE_PLATFORM_MOUNT_ENTRIES fills an array of them
+ * (NULL: says how many there are) and WPE_PLATFORM_MOUNT_FSID is word @k of its
+ * file system's number.  A test names its own list in WPE_PLATFORM_MOUNT_SHIM.
  */
 #ifdef WPE_PLATFORM_WANTS_MOUNT_TABLE
-# if defined(__linux__)
+# if defined(WPE_PLATFORM_MOUNT_SHIM)
+#  include WPE_PLATFORM_MOUNT_SHIM
+#  define WPE_PLATFORM_MOUNT_TABLE 1
+#  define WPE_PLATFORM_MOUNT_LIST 1
+# elif defined(__linux__)
 #  include <mntent.h>
 #  define WPE_PLATFORM_MOUNT_TABLE 1
+#  define WPE_PLATFORM_MOUNT_LIST 0
 #  define WPE_PLATFORM_MOUNT_TABLE_NAME "/proc/self/mounts"
 #  define WPE_PLATFORM_MOUNT_NUMBERS_NAME "/proc/self/mountinfo"  /* the same, each with its number */
 # else
-#  define WPE_PLATFORM_MOUNT_TABLE 0
+#  include <sys/types.h>
+#  include <sys/param.h>
+#  include <sys/mount.h>
+#  include <sys/statvfs.h>
+#  if defined(ST_NOWAIT)
+#   define WPE_PLATFORM_MOUNT_TABLE 1
+#   define WPE_PLATFORM_MOUNT_LIST 1
+#   define WPE_PLATFORM_MOUNT_ENTRY struct statvfs
+#   define WPE_PLATFORM_MOUNT_ENTRIES(buf, bytes) getvfsstat((buf), (bytes), ST_NOWAIT)
+#   define WPE_PLATFORM_MOUNT_FSID(entry, k) ((entry)->f_fsidx.__fsid_val[k])
+#  elif defined(MNT_NOWAIT)
+#   define WPE_PLATFORM_MOUNT_TABLE 1
+#   define WPE_PLATFORM_MOUNT_LIST 1
+#   define WPE_PLATFORM_MOUNT_ENTRY struct statfs
+#   define WPE_PLATFORM_MOUNT_ENTRIES(buf, bytes) getfsstat((buf), (bytes), MNT_NOWAIT)
+#   define WPE_PLATFORM_MOUNT_FSID(entry, k) ((entry)->f_fsid.val[k])
+#  else
+#   define WPE_PLATFORM_MOUNT_TABLE 0
+#   define WPE_PLATFORM_MOUNT_LIST 0
+#  endif
 # endif
 #endif
 

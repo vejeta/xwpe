@@ -1172,8 +1172,8 @@ done for a file that is a link into such a folder, for every folder on a
 mount that is not of this machine's own kinds (a network or FUSE one, or one of
 a kind the editor does not know, such as the overlay of a container), and for
 any folder that takes a tenth of a second or more to answer.  Where the system
-has no table of mounts the editor can read (macOS, the BSDs), only the time of
-the answer decides.  The copies go when the Save is over.  If the editor ends
+has no table of mounts the editor can read (Linux, macOS and the BSDs have
+one), only the time of the answer decides.  The copies go when the Save is over.  If the editor ends
 first, in whatever way, they stay and the next start names them.  The Save
 waits about a second for the copies at most: with very much unsaved text, the
 window you save is copied first and some others may have no copy.  When your

@@ -134,8 +134,16 @@ int  wpe_seen_folder_below(int rootfd, const char *rel_dir, size_t len, int as, 
 /* The same for a listed entry: a mount point is shown as the kernel holds it, so a
    list of the folder above a dead mount does not wait for that mount. */
 int  wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s);
-/* 1 when the name is a mount point, told without a word to the mount; 0 where the system cannot tell that. */
+/* 1 when the name is a mount point, told without a word to the mount; 0 where the system cannot tell that.
+   Linux asks the kernel about the name; the BSDs and macOS look the name up in the table of mounts. */
 int  wpe_seen_is_mount_point(int dirfd, const char *leaf);
+/* Where the table is a list (WPE_PLATFORM_MOUNT_LIST), for a child that has just been forked: take the
+   table with you, then ask of each name.  wpe_seen_taken_mount answers for the folder @folder (its whole
+   name without a slash at the end, "" for the root) followed by @rest ("": the folder itself): 0 when
+   that is no mount point, else a number of that mount point that every child tells alike.  Both do
+   nothing elsewhere. */
+void wpe_seen_mounts_take(void);
+unsigned long long wpe_seen_taken_mount(const char *folder, const char *rest);
 /* Hand every mount point of the system's table to @each; no mount is asked anything.
    Where the system has no such table to read (WPE_PLATFORM_MOUNT_TABLE) nothing is handed. */
 void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data);
@@ -143,16 +151,17 @@ void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data);
    or in memory (ext4, tmpfs), so that a look at it needs no asking first; 0 for a network or FUSE
    one, an automount point, an unknown kind, no mount, and where the system has no table to read. */
 int  wpe_seen_mount_is_local(const char *point);
-/* The same out of the lines of @table, which are written as in /proc/self/mounts. */
+/* The same out of the lines of @table, which are written as in /proc/self/mounts; 0 where the system
+   hands its table as a list. */
 int  wpe_seen_table_tells_local(FILE *table, const char *point);
 /* The number of the mount the whole name @path lies on, read from the table alone: a folder
    mounted anew at the same place has another as long as anybody sleeps in the old one.
-   0 where the system does not tell. */
+   0 where the system does not tell (a BSD may keep the number from a plain user). */
 long wpe_seen_mount_number(const char *path);
 /* 1 when what the whole name @path leads to lies on a mount of this machine's own kinds (wpe_seen_mount_is_local):
    the longest mount point of the table that holds the real path.  A link is followed while it lies on such a mount;
    nothing on another mount is asked anything.  0 for another mount and for a table that cannot be read.  Where
-   the system has no table (macOS, the BSDs) always 1: there nothing is known of a folder but how fast it answers. */
+   the system has no table to read always 1: there nothing is known of a folder but how fast it answers. */
 int  wpe_seen_path_is_local(const char *path);
 void wpe_seen_name_look(const char *path, WpeSeenName *n);
 void wpe_seen_from_stat(WpeSeen *s, const struct stat *st);

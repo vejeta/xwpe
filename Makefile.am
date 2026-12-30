@@ -892,6 +892,16 @@ test_seen_SOURCES = tests/test_seen.c tests/seam_arm.h we_testseam.c tests/seen_
 test_seen_CFLAGS = $(TEST_CFLAGS)
 test_seen_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 
+# The same owner where the table of mounts is a list, as on the BSDs and
+# macOS: the table is the test's own (tests/mount_shim.h), played where
+# getmntent writes it.
+if HAVE_MNTENT
+check_PROGRAMS += test_seen_list
+test_seen_list_SOURCES = tests/test_seen_list.c tests/interpose.h tests/linebuf.h tests/mount_shim.h we_testseam.c we_seen.c we_fmt.c
+test_seen_list_CFLAGS = $(TEST_CFLAGS) -I$(srcdir)/tests -DWPE_PLATFORM_MOUNT_SHIM='"mount_shim.h"'
+test_seen_list_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+endif
+
 # The owner of "a file is read by a name the editor did not choose"
 # (we_read.c): every kind of object under a name, with the link policy, the
 # four faces and the three bounds, against a reference function that says
@@ -1476,6 +1486,9 @@ TESTS += test_interpose tests/check-interpose.sh
 # a record kept from an earlier moment is judged SAME, OTHER or UNSURE, never
 # by an inode number alone.
 TESTS += test_seen
+if HAVE_MNTENT
+TESTS += test_seen_list
+endif
 
 # The owner of reading a file by a name the editor did not choose
 # (we_read.c, tested by test_read_owner): no open waits, the object is the

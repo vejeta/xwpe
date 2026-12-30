@@ -598,31 +598,14 @@ int wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s)
  return(seen_stat_at(dirfd, leaf, follow, s));
 }
 
-int wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s)
+/** One mount of the table, as the owner reads it. */
+typedef struct
 {
-#if WPE_SEEN_USE_STATX
- if (seen_statx_mount(dirfd, leaf, follow ? 0 : AT_SYMLINK_NOFOLLOW, s))
-  return(0);
-#endif
- return(wpe_seen_look_at(dirfd, leaf, follow, s));
-}
+ const char *point, *kind;
+ long number;     /* of its file system, where the table is a list; 0: not told */
+} SeenMount;
 
-void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
-{
-#if WPE_PLATFORM_MOUNT_TABLE
- FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
- struct mntent entry;
- char line[SEEN_MOUNT_LINE];
-
- if (table == NULL)
-  return;
- while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
-  (*each)(entry.mnt_dir, data);
- endmntent(table);
-#else
- (void)each; (void)data;
-#endif
-}
+typedef void (*SeenMountEach)(const SeenMount *m, void *data);
 
 #if WPE_PLATFORM_MOUNT_TABLE
 /** seen_kind_is_local - Does this machine's own kernel keep a file system of @kind?
@@ -636,9 +619,15 @@ void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
 static int seen_kind_is_local(const char *kind)
 {
  static const char *const local[] = {
+#if WPE_PLATFORM_MOUNT_LIST
+  /* The names of macOS and the BSDs; no network or FUSE kind has one of them. */
+  "apfs", "hfs", "ufs", "ffs", "lfs", "zfs", "ext2fs", "msdos", "msdosfs", "exfat", "ntfs", "cd9660", "udf",
+  "tmpfs", "mfs", "devfs", "procfs", "fdescfs", "kernfs", "ptyfs"
+#else
   "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs", "nilfs2",
   "vfat", "msdos", "exfat", "ntfs3", "iso9660", "udf", "squashfs", "erofs",
   "tmpfs", "ramfs", "devtmpfs", "devpts", "proc", "sysfs", "cgroup2"
+#endif
  };
  size_t i;
 
@@ -647,19 +636,157 @@ static int seen_kind_is_local(const char *kind)
    return(1);
  return(0);
 }
+
+/** seen_lies_below - Is @path the folder @point or something in it? */
+static int seen_lies_below(const char *path, const char *point)
+{
+ size_t len = strlen(point);
+
+ if (strcmp(point, "/") == 0)
+  return(1);
+ return(strncmp(path, point, len) == 0 && (path[len] == '/' || path[len] == '\0'));
+}
+
+#if WPE_PLATFORM_MOUNT_LIST
+
+#define SEEN_LIST_SPARE  8      /* mounts that may appear between the count and the read */
+#define SEEN_TAKEN_MOST  512    /* mounts a walking child keeps */
+#define SEEN_LIST_KEPT_S 1      /* a list of folder entries is told by a table this old at most */
+#define SEEN_NUMBER_HALF 32     /* bits of one word of a file system's number */
+
+/** seen_list_number - The number of the file system of @e, 0 where the system keeps it to itself. */
+static long seen_list_number(const WPE_PLATFORM_MOUNT_ENTRY *e)
+{
+ unsigned long long low = (unsigned int)WPE_PLATFORM_MOUNT_FSID(e, 0);
+ unsigned long long high = (unsigned int)WPE_PLATFORM_MOUNT_FSID(e, 1);
+
+ return((long)((high << SEEN_NUMBER_HALF) | low));
+}
+
+/** seen_list_read - The kernel's table of mounts, asked without waiting for any of them.
+ * Return: how many, with @all to be freed; -1 when it cannot be read. */
+static int seen_list_read(WPE_PLATFORM_MOUNT_ENTRY **all)
+{
+ int n = (int)WPE_PLATFORM_MOUNT_ENTRIES(NULL, 0);
+
+ if (n <= 0)
+  return(-1);
+ n += SEEN_LIST_SPARE;
+ *all = calloc((size_t)n, sizeof **all);
+ if (*all == NULL)
+  return(-1);
+ n = (int)WPE_PLATFORM_MOUNT_ENTRIES(*all, (long)((size_t)n * sizeof **all));
+ if (n < 0)
+  free(*all);
+ return(n);
+}
+
+/** seen_mounts_each - Hand every mount of the table to @each.  Return: -1 when it cannot be read. */
+static int seen_mounts_each(SeenMountEach each, void *data)
+{
+ WPE_PLATFORM_MOUNT_ENTRY *all;
+ SeenMount m;
+ int i, n = seen_list_read(&all);
+
+ if (n < 0)
+  return(-1);
+ for (i = 0; i < n; i++)
+ {
+  m.point = all[i].f_mntonname;
+  m.kind = all[i].f_fstypename;
+  m.number = seen_list_number(&all[i]);
+  (*each)(&m, data);
+ }
+ free(all);
+ return(0);
+}
+
+#else
+
+/** seen_table_each - Hand every mount written in @table to @each. */
+static void seen_table_each(FILE *table, SeenMountEach each, void *data)
+{
+ struct mntent entry;
+ char line[SEEN_MOUNT_LINE];
+ SeenMount m;
+
+ while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
+ {
+  m.point = entry.mnt_dir;
+  m.kind = entry.mnt_type;
+  m.number = 0;
+  (*each)(&m, data);
+ }
+}
+
+/** seen_mounts_each - Hand every mount of the table to @each.  Return: -1 when it cannot be read. */
+static int seen_mounts_each(SeenMountEach each, void *data)
+{
+ FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
+
+ if (table == NULL)
+  return(-1);
+ seen_table_each(table, each, data);
+ endmntent(table);
+ return(0);
+}
+
 #endif
+
+/** What a caller of wpe_seen_mounts asked to be handed the mount points. */
+typedef struct
+{
+ void (*each)(const char *point, void *data);
+ void *data;
+} SeenPointAsk;
+
+/** seen_hand_point - Hand the mount point alone to the caller's function. */
+static void seen_hand_point(const SeenMount *m, void *data)
+{
+ SeenPointAsk *a = data;
+
+ (*a->each)(m->point, a->data);
+}
+
+/** What is known of the mount at one place. */
+typedef struct
+{
+ const char *point;
+ int local;
+} SeenAtPoint;
+
+/** seen_note_point - Note the kind of @m when it stands at the place asked about. */
+static void seen_note_point(const SeenMount *m, void *data)
+{
+ SeenAtPoint *a = data;
+
+ if (strcmp(m->point, a->point) == 0)
+  a->local = seen_kind_is_local(m->kind);      /* of two at one place the later one is on top */
+}
+#endif
+
+void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
+{
+#if WPE_PLATFORM_MOUNT_TABLE
+ SeenPointAsk a;
+
+ a.each = each;
+ a.data = data;
+ (void)seen_mounts_each(seen_hand_point, &a);
+#else
+ (void)each; (void)data;
+#endif
+}
 
 int wpe_seen_table_tells_local(FILE *table, const char *point)
 {
-#if WPE_PLATFORM_MOUNT_TABLE
- struct mntent entry;
- char line[SEEN_MOUNT_LINE];
- int local = 0;
+#if WPE_PLATFORM_MOUNT_TABLE && !WPE_PLATFORM_MOUNT_LIST
+ SeenAtPoint a;
 
- while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
-  if (strcmp(entry.mnt_dir, point) == 0)
-   local = seen_kind_is_local(entry.mnt_type);      /* of two at one place the later one is on top */
- return(local);
+ a.point = point;
+ a.local = 0;
+ seen_table_each(table, seen_note_point, &a);
+ return(a.local);
 #else
  (void)table; (void)point;
  return(0);
@@ -669,14 +796,12 @@ int wpe_seen_table_tells_local(FILE *table, const char *point)
 int wpe_seen_mount_is_local(const char *point)
 {
 #if WPE_PLATFORM_MOUNT_TABLE
- FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
- int local;
+ SeenAtPoint a;
 
- if (table == NULL)
-  return(0);
- local = wpe_seen_table_tells_local(table, point);
- endmntent(table);
- return(local);
+ a.point = point;
+ a.local = 0;
+ (void)seen_mounts_each(seen_note_point, &a);
+ return(a.local);
 #else
  (void)point;
  return(0);
@@ -684,6 +809,272 @@ int wpe_seen_mount_is_local(const char *point)
 }
 
 #if WPE_PLATFORM_MOUNT_TABLE
+/** The mount that holds a real path: the one with the longest mount point over it. */
+typedef struct
+{
+ const char *path;
+ size_t deepest;
+ int local;
+ long number;
+} SeenHolding;
+
+/** seen_note_holding - Keep @m when it holds the path more closely than those before. */
+static void seen_note_holding(const SeenMount *m, void *data)
+{
+ SeenHolding *h = data;
+
+ if (!seen_lies_below(h->path, m->point) || strlen(m->point) < h->deepest)
+  return;
+ h->deepest = strlen(m->point);           /* of two at one place the later one is on top */
+ h->local = seen_kind_is_local(m->kind);
+ h->number = m->number;
+}
+
+/** seen_holding - The mount that holds the real path @path, out of the table alone. */
+static SeenHolding seen_holding(const char *path)
+{
+ SeenHolding h;
+
+ h.path = path;
+ h.deepest = 0;
+ h.local = 0;
+ h.number = 0;
+ (void)seen_mounts_each(seen_note_holding, &h);
+ return(h);
+}
+#endif
+
+#if WPE_PLATFORM_MOUNT_LIST
+
+#define SEEN_NOT_A_MOUNT   0
+#define SEEN_MOUNT_LOCAL   1
+#define SEEN_MOUNT_ASKED   2
+
+/** seen_point_is - Is the mount point @point the name @rest of the folder @folder?
+ * @folder: whole and without a slash at its end, "" for the root; @rest: "" for the folder itself. */
+static int seen_point_is(const char *point, const char *folder, const char *rest)
+{
+ size_t len = strlen(folder);
+
+ if (len == 0 && rest[0] == '\0')
+  return(strcmp(point, "/") == 0);
+ if (strncmp(point, folder, len) != 0)
+  return(0);
+ if (rest[0] == '\0')
+  return(point[len] == '\0');
+ return(point[len] == '/' && strcmp(point + len + 1, rest) == 0);
+}
+
+/** seen_list_at - The top mount at the whole name @name among @n of @all, or -1. */
+static int seen_list_at(const WPE_PLATFORM_MOUNT_ENTRY *all, int n, const char *name)
+{
+ while (--n >= 0 && strcmp(all[n].f_mntonname, name) != 0)
+  ;
+ return(n);
+}
+
+/** seen_list_kind_holds - Is the mount of @all that holds the real path @path of this machine's kinds? */
+static int seen_list_kind_holds(const WPE_PLATFORM_MOUNT_ENTRY *all, int n, const char *path)
+{
+ size_t deepest = 0;
+ int i, local = 0;
+
+ for (i = 0; i < n; i++)
+  if (seen_lies_below(path, all[i].f_mntonname) && strlen(all[i].f_mntonname) >= deepest)
+  {
+   deepest = strlen(all[i].f_mntonname);
+   local = seen_kind_is_local(all[i].f_fstypename);
+  }
+ return(local);
+}
+
+/** The folder a looked at name stands in: what names it, and what the system says it is. */
+typedef struct
+{
+ int dirfd;
+ char lead[WPE_PATH_SIZE];    /* the name's part before its last one; "" for the folder @dirfd itself */
+ const char *last;
+} SeenBeside;
+
+/** seen_beside_take - Split @leaf of @dirfd.  Return: 0 when it has no last name of its own. */
+static int seen_beside_take(SeenBeside *b, int dirfd, const char *leaf)
+{
+ const char *slash = strrchr(leaf, '/');
+ size_t len = slash == NULL ? 0 : (slash == leaf ? 1 : (size_t)(slash - leaf));
+
+ b->dirfd = dirfd;
+ b->last = slash == NULL ? leaf : slash + 1;
+ if (len >= sizeof b->lead || b->last[0] == '\0' || strcmp(b->last, ".") == 0 || strcmp(b->last, "..") == 0)
+  return(0);
+ memcpy(b->lead, leaf, len);
+ b->lead[len] = '\0';
+ return(1);
+}
+
+/** seen_beside_folder - Is the folder named @parent the one the name stands in? */
+static int seen_beside_folder(const SeenBeside *b, const char *parent)
+{
+ struct stat there, here;
+ int rc;
+
+ if (stat(parent, &there) != 0)
+  return(0);
+ if (b->lead[0] != '\0')
+  rc = fstatat(b->dirfd, b->lead, &here, 0);
+ else
+  rc = b->dirfd == AT_FDCWD ? stat(".", &here) : fstat(b->dirfd, &here);
+ return(rc == 0 && here.st_dev == there.st_dev && here.st_ino == there.st_ino);
+}
+
+/** seen_list_beside - The mount that is @leaf of @dirfd, found by its folder, or -1.
+ *
+ * For a name that is not written as the table writes it: an open folder and an
+ * entry, or a way through a link.  Only a folder of this machine's own mounts is
+ * looked at to compare, so no silent mount is asked. */
+static int seen_list_beside(const WPE_PLATFORM_MOUNT_ENTRY *all, int n, int dirfd, const char *leaf)
+{
+ SeenBeside b;
+ char parent[WPE_PATH_SIZE];
+ const char *point, *slash;
+ size_t len;
+ int i;
+
+ if (!seen_beside_take(&b, dirfd, leaf))
+  return(-1);
+ for (i = n - 1; i >= 0; i--)
+ {
+  point = all[i].f_mntonname;
+  slash = strrchr(point, '/');
+  if (slash == NULL || strcmp(slash + 1, b.last) != 0)
+   continue;
+  len = slash == point ? 1 : (size_t)(slash - point);
+  if (len >= sizeof parent)
+   continue;
+  memcpy(parent, point, len);
+  parent[len] = '\0';
+  if (seen_list_kind_holds(all, n, parent) && seen_beside_folder(&b, parent))
+   return(i);
+ }
+ return(-1);
+}
+
+/** seen_list_named - The mount at @leaf of @dirfd when its whole name is known without a look, or -1. */
+static int seen_list_named(const WPE_PLATFORM_MOUNT_ENTRY *all, int n, int dirfd, const char *leaf)
+{
+ char here[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
+
+ if (leaf[0] == '/')
+  return(seen_list_at(all, n, leaf));
+ if (dirfd != AT_FDCWD || getcwd(here, sizeof here) == NULL || WPE_FMT_WHOLE(whole, "%s/%s", here, leaf) != WPE_FMT_OK)
+  return(-1);
+ return(seen_list_at(all, n, whole));
+}
+
+/** seen_list_tells - What @leaf of @dirfd is by the @n mounts of @all. */
+static int seen_list_tells(const WPE_PLATFORM_MOUNT_ENTRY *all, int n, int dirfd, const char *leaf)
+{
+ int at = seen_list_named(all, n, dirfd, leaf);
+
+ if (at < 0)
+  at = seen_list_beside(all, n, dirfd, leaf);
+ if (at < 0)
+  return(SEEN_NOT_A_MOUNT);
+ return(seen_kind_is_local(all[at].f_fstypename) ? SEEN_MOUNT_LOCAL : SEEN_MOUNT_ASKED);
+}
+
+/** seen_listed_mount - What @leaf of @dirfd is, by the table as it is now. */
+static int seen_listed_mount(int dirfd, const char *leaf)
+{
+ WPE_PLATFORM_MOUNT_ENTRY *all;
+ int told, n = seen_list_read(&all);
+
+ if (n < 0)
+  return(SEEN_NOT_A_MOUNT);
+ told = seen_list_tells(all, n, dirfd, leaf);
+ free(all);
+ return(told);
+}
+
+/** seen_listing_mount - seen_listed_mount for the entries of a list: thousands of them share one
+ * read of the table, which is read again after SEEN_LIST_KEPT_S seconds. */
+static int seen_listing_mount(int dirfd, const char *leaf)
+{
+ static WPE_PLATFORM_MOUNT_ENTRY *all;
+ static int n = -1;
+ static time_t read_at;
+ struct timespec now;
+
+ (void)clock_gettime(CLOCK_MONOTONIC, &now);
+ if (n < 0 || now.tv_sec - read_at > SEEN_LIST_KEPT_S)
+ {
+  if (n >= 0)
+   free(all);
+  n = seen_list_read(&all);
+  read_at = now.tv_sec;
+ }
+ if (n < 0)
+  return(SEEN_NOT_A_MOUNT);
+ return(seen_list_tells(all, n, dirfd, leaf));
+}
+
+/** seen_fill_mount - Record a mount point nobody asked: a folder, and nothing more is known of it. */
+static void seen_fill_mount(WpeSeen *s)
+{
+ wpe_seen_forget(s);
+ s->known = 1;
+ s->seen_kind = S_IFDIR;
+}
+
+/* The table a walking child took with it: no memory is asked for after a fork. */
+static WPE_PLATFORM_MOUNT_ENTRY seen_taken[SEEN_TAKEN_MOST];
+static int seen_taken_n;
+#endif
+
+void wpe_seen_mounts_take(void)
+{
+#if WPE_PLATFORM_MOUNT_LIST
+ int n = (int)WPE_PLATFORM_MOUNT_ENTRIES(seen_taken, (long)sizeof seen_taken);
+
+ seen_taken_n = n > 0 ? n : 0;
+#endif
+}
+
+unsigned long long wpe_seen_taken_mount(const char *folder, const char *rest)
+{
+#if WPE_PLATFORM_MOUNT_LIST
+ const char *at;
+ unsigned long long name = 1469598103934665603ULL;     /* FNV-1a of the mount point: the same in every child */
+ int i = seen_taken_n;
+
+ while (--i >= 0 && !seen_point_is(seen_taken[i].f_mntonname, folder, rest))
+  ;
+ if (i < 0)
+  return(0);
+ for (at = seen_taken[i].f_mntonname; *at != '\0'; at++)
+  name = (name ^ (unsigned char)*at) * 1099511628211ULL;
+ return(name != 0 ? name : 1);
+#else
+ (void)folder; (void)rest;
+ return(0);
+#endif
+}
+
+int wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s)
+{
+#if WPE_PLATFORM_MOUNT_LIST
+ if (seen_listing_mount(dirfd, leaf) == SEEN_MOUNT_ASKED)
+ {
+  seen_fill_mount(s);
+  return(0);
+ }
+#elif WPE_SEEN_USE_STATX
+ if (seen_statx_mount(dirfd, leaf, follow ? 0 : AT_SYMLINK_NOFOLLOW, s))
+  return(0);
+#endif
+ return(wpe_seen_look_at(dirfd, leaf, follow, s));
+}
+
+#if WPE_PLATFORM_MOUNT_TABLE && !WPE_PLATFORM_MOUNT_LIST
 #define SEEN_MOUNT_POINT_WORD 4   /* the words before the mount point in a line with numbers */
 
 /** seen_octal - Is @c a digit of the table's octal escapes? */
@@ -722,21 +1113,13 @@ static char *seen_mount_line_point(char *line)
   seen_mount_word_plain(word);
  return(word);
 }
-
-/** seen_lies_below - Is @path the folder @point or something in it? */
-static int seen_lies_below(const char *path, const char *point)
-{
- size_t len = strlen(point);
-
- if (strcmp(point, "/") == 0)
-  return(1);
- return(strncmp(path, point, len) == 0 && (path[len] == '/' || path[len] == '\0'));
-}
 #endif
 
 long wpe_seen_mount_number(const char *path)
 {
-#if WPE_PLATFORM_MOUNT_TABLE
+#if WPE_PLATFORM_MOUNT_LIST
+ return(seen_holding(path).number);
+#elif WPE_PLATFORM_MOUNT_TABLE
  FILE *table = fopen(WPE_PLATFORM_MOUNT_NUMBERS_NAME, "re");
  char line[SEEN_MOUNT_LINE];
  const char *point;
@@ -773,22 +1156,7 @@ long wpe_seen_mount_number(const char *path)
 /** seen_holding_mount_is_local - The kind of the mount that holds the real path @path, out of the table alone. */
 static int seen_holding_mount_is_local(const char *path)
 {
- FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
- struct mntent entry;
- char line[SEEN_MOUNT_LINE];
- size_t deepest = 0;
- int local = 0;
-
- if (table == NULL)
-  return(0);
- while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
-  if (seen_lies_below(path, entry.mnt_dir) && strlen(entry.mnt_dir) >= deepest)
-  {
-   deepest = strlen(entry.mnt_dir);         /* of two at one place the later one is on top */
-   local = seen_kind_is_local(entry.mnt_type);
-  }
- endmntent(table);
- return(local);
+ return(seen_holding(path).local);
 }
 
 /** A name being resolved: the part that is real, the part not looked at yet, and the links met. */
@@ -891,7 +1259,9 @@ int wpe_seen_path_is_local(const char *path)
 
 int wpe_seen_is_mount_point(int dirfd, const char *leaf)
 {
-#if WPE_SEEN_USE_STATX
+#if WPE_PLATFORM_MOUNT_LIST
+ return(seen_listed_mount(dirfd, leaf) != SEEN_NOT_A_MOUNT);
+#elif WPE_SEEN_USE_STATX
  WpeSeen s;
 
  return(seen_statx_mount(dirfd, leaf, AT_SYMLINK_NOFOLLOW, &s));

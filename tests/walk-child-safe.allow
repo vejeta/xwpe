@@ -17,6 +17,9 @@ sigemptyset|SAFE|in the list (a macro on OpenBSD and an inline on NetBSD: no obj
 sigprocmask|SAFE|in the list (the child is single threaded)
 statx|SYSCALL|one system call into the caller's structure, takes no lock and allocates nothing|defined(__linux__)
 strcmp|SAFE|in the list since POSIX.1-2008 TC2
+strrchr|SAFE|in the list since POSIX.1-2008 TC2: the way of a link, part by part
+wpe_seen_mounts_take|SYSCALL|getfsstat or getvfsstat into static memory, told not to wait: one system call, no lock, no allocation|!defined(__linux__)
+wpe_seen_taken_mount|SAFE|compares names in the memory the call above filled; calls strlen, strcmp and strncmp only|!defined(__linux__)
 strcspn|SAFE|in the list since POSIX.1-2008 TC2|defined(__linux__)
 strlen|SAFE|in the list since POSIX.1-2008 TC2
 strncmp|SAFE|in the list since POSIX.1-2008 TC2: which folders are shut, asked where no mount can be told|!defined(__linux__)

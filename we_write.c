@@ -3965,7 +3965,7 @@ void wpe_write_set_ahead_hook(void (*ahead)(const FENSTER *f, long ms))
  *
  * It may when it was slow, and when the file lies on a mount that is not of this machine's own
  * kinds (a network or FUSE folder): one that answered at once can die before the next call.
- * Where the system has no table of mounts (macOS, the BSDs) the time alone decides.
+ * Where the system has no table of mounts the time alone decides.
  */
 static int write_may_fall_silent(const FENSTER *f, long ms)
 {

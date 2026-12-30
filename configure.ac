@@ -404,6 +404,10 @@ AS_IF([test "x$ac_cv_func_statx" = xyes && test "x$ac_cv_have_decl_STATX_BTIME" 
 # in f_type of statfs (<sys/vfs.h>), the BSDs and macOS in f_fstypename
 # (<sys/mount.h>).
 AC_CHECK_HEADERS([sys/vfs.h])
+# getmntent's header: the C test that plays the BSDs' table of mounts reads
+# its own table with it.
+AC_CHECK_HEADER([mntent.h], [have_mntent=yes], [have_mntent=no])
+AM_CONDITIONAL([HAVE_MNTENT], [test "x$have_mntent" = xyes])
 AC_CHECK_MEMBERS([struct statfs.f_fstypename], [], [], [[#include <sys/param.h>
 #include <sys/mount.h>]])
 

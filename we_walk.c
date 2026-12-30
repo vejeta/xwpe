@@ -23,10 +23,15 @@
 #include "we_fdloop.h"
 #include "we_path.h"
 #define WPE_PLATFORM_WANTS_FOLDER_WAY
+#define WPE_PLATFORM_WANTS_MOUNT_TABLE
 #include "we_platform.h"
+#include "we_seen.h"
 #include "we_walk.h"
 
-#if WPE_PLATFORM_STATX_BTIME && defined(AT_STATX_DONT_SYNC) && defined(STATX_ATTR_MOUNT_ROOT)
+/* Where the table of mounts is a list, a mount point is found in it by its whole name. */
+#if WPE_PLATFORM_MOUNT_LIST
+# define WALK_TELLS_MOUNTS 1
+#elif WPE_PLATFORM_STATX_BTIME && defined(AT_STATX_DONT_SYNC) && defined(STATX_ATTR_MOUNT_ROOT)
 # define WALK_TELLS_MOUNTS 1
 #else
 # define WALK_TELLS_MOUNTS 0
@@ -96,7 +101,8 @@ typedef struct {
  long long entries[WALK_ENTRIES / sizeof(long long)];    /* aligned as the kernel's records are */
  const char *shut[WALK_SHUT_MAX];        /* folders nobody may be sent to, whole paths of the editor's memory */
  int nshut;
- char here[WPE_PATH_SIZE];       /* the working folder, for those */
+ char here[WPE_PATH_SIZE];       /* the working folder, for those; "" for the root where the table is a list */
+ char where[WPE_PATH_SIZE];      /* the whole name a link's way has come to, where the table is a list */
  size_t *folder;                 /* where in @names each folder of the queue begins */
  char *names;
  size_t names_size;
@@ -164,12 +170,25 @@ static void walk_before_wait(WalkRoom *r)
 }
 
 /** walk_look - In the child: what @leaf of the folder @at is, a link as a link, without
- * a word to the mount that may stand there.  Return: 0, -1 when it cannot be told. */
-static int walk_look(int at, const char *leaf, int flags, WalkLook *l)
+ * a word to the mount that may stand there.  @folder, @rest: its whole name in two parts, for
+ * the table that is a list (wpe_seen_taken_mount).  Return: 0, -1 when it cannot be told. */
+static int walk_look(int at, const char *leaf, int flags, const char *folder, const char *rest, WalkLook *l)
 {
-#if WALK_TELLS_MOUNTS
+#if WPE_PLATFORM_MOUNT_LIST
+ struct stat st;
+
+ l->dev = wpe_seen_taken_mount(folder, rest);
+ l->is_mount = (l->dev != 0);
+ l->mode = S_IFDIR;
+ if (l->is_mount)
+  return(0);
+ if (fstatat(at, leaf, &st, flags | AT_SYMLINK_NOFOLLOW) != 0)
+  return(-1);
+ l->mode = st.st_mode;
+#elif WALK_TELLS_MOUNTS
  struct statx sx;
 
+ (void)folder; (void)rest;
  if (statx(at, leaf, flags | AT_SYMLINK_NOFOLLOW | AT_STATX_DONT_SYNC, STATX_BASIC_STATS, &sx) != 0)
   return(-1);
  l->mode = sx.stx_mode;
@@ -178,6 +197,7 @@ static int walk_look(int at, const char *leaf, int flags, WalkLook *l)
 #else
  struct stat st;
 
+ (void)folder; (void)rest;
  if (fstatat(at, leaf, &st, flags | AT_SYMLINK_NOFOLLOW) != 0)
   return(-1);
  l->mode = st.st_mode;
@@ -259,6 +279,42 @@ static int walk_link_before(WalkRoom *r, int at)
  r->rest[len] = '/';
  return(1);
 }
+
+/** walk_where_begins - The way of a link starts in a folder: the working one and what stands
+ * before @name in @whole. */
+static void walk_where_begins(WalkRoom *r, const char *name, const char *whole)
+{
+ size_t len = strlen(r->here), before = strlen(whole) - strlen(name);
+
+ memcpy(r->where, r->here, len + 1);
+ if (before > 0 && len + before < sizeof r->where)
+ {
+  r->where[len] = '/';
+  memcpy(r->where + len + 1, whole, before - 1);
+  r->where[len + before] = '\0';
+ }
+}
+
+/** walk_where_goes - The way takes the part @part: the name the table of mounts is asked for. */
+static void walk_where_goes(WalkRoom *r, const char *part)
+{
+ size_t len = strlen(r->where), more = strlen(part);
+ char *slash;
+
+ if (strcmp(part, ".") == 0)
+  return;
+ if (strcmp(part, "..") == 0)
+ {
+  slash = strrchr(r->where, '/');
+  if (slash != NULL)
+   *slash = '\0';
+  return;
+ }
+ if (len + more + 1 >= sizeof r->where)
+  return;
+ r->where[len] = '/';
+ memcpy(r->where + len + 1, part, more + 1);
+}
 #endif
 
 /**
@@ -278,8 +334,12 @@ static int walk_leads_to_file(WalkRoom *r, int at, const char *name, const char 
  if (strlen(name) >= sizeof r->rest)
   return(0);
  memcpy(r->rest, name, strlen(name) + 1);
- while (walk_next_part(r->rest, r->part) && walk_look(cur, r->part, 0, &l) == 0)
+ walk_where_begins(r, name, whole);
+ while (walk_next_part(r->rest, r->part))
  {
+  walk_where_goes(r, r->part);
+  if (walk_look(cur, r->part, 0, r->where, "", &l) != 0)
+   break;
   if (l.is_mount && !walk_trusts(&r->trust, l.dev))
   {
    walk_hand_back(r, WALK_SAYS_LINK, whole, l.dev);
@@ -289,8 +349,10 @@ static int walk_leads_to_file(WalkRoom *r, int at, const char *name, const char 
   {
    if (++links > WALK_LINKS_MAX || !walk_link_before(r, cur))
     break;
+   walk_where_goes(r, "..");             /* what it leads to is read from the folder it stands in */
    if (r->rest[0] != '/')
     continue;
+   r->where[0] = '\0';
    next = open("/", WPE_PLATFORM_FOLDER_WAY | O_DIRECTORY | O_CLOEXEC);
   }
   else if (S_ISDIR(l.mode))
@@ -347,7 +409,7 @@ static void walk_take_folder(WalkRoom *r, int at, const char *name)
 #if WALK_TELLS_MOUNTS
  WalkLook l;
 
- if (walk_look(at, name, 0, &l) == 0 && l.is_mount && !walk_trusts(&r->trust, l.dev))
+ if (walk_look(at, name, 0, r->here, r->path, &l) == 0 && l.is_mount && !walk_trusts(&r->trust, l.dev))
  {
   walk_hand_back(r, WALK_SAYS_MOUNT, r->path, l.dev);
   return;
@@ -397,9 +459,9 @@ static void walk_entry(WalkRoom *r, int at, size_t dir_len, int deep, const char
   return;
  if (kind == 0 || S_ISLNK(kind))
   walk_before_wait(r);                             /* each look may take a slow disk's time, or never end */
- if (kind == 0 && walk_look(at, name, 0, &l) == 0)
-  kind = l.mode & S_IFMT;
  memcpy(r->path + dir_len, name, len + 1);
+ if (kind == 0 && walk_look(at, name, 0, r->here, r->path, &l) == 0)
+  kind = l.mode & S_IFMT;
  if (S_ISREG(kind) || (S_ISLNK(kind) && walk_leads_to_file(r, at, name, r->path)))
   walk_take_file(r);
  else if (S_ISDIR(kind) && deep && strcmp(name, "node_modules") != 0)
@@ -498,8 +560,12 @@ static void walk_folder(WalkRoom *r, const char *dir)
  fd = openat(AT_FDCWD, dir[0] == '\0' ? "." : dir, flags);
  if (fd < 0)
   return;
-#if WALK_TELLS_MOUNTS
- if (r->trust.n < WALK_TRUST_MAX && walk_look(fd, "", AT_EMPTY_PATH, &l) == 0)
+#if WPE_PLATFORM_MOUNT_LIST
+ l.dev = wpe_seen_taken_mount(r->here, dir);
+ if (l.dev != 0 && r->trust.n < WALK_TRUST_MAX)
+  (void)walk_trust_more(&r->trust, l.dev);
+#elif WALK_TELLS_MOUNTS
+ if (r->trust.n < WALK_TRUST_MAX && walk_look(fd, "", AT_EMPTY_PATH, "", "", &l) == 0)
   (void)walk_trust_more(&r->trust, l.dev);
 #else
  (void)l;
@@ -531,6 +597,9 @@ static __attribute__((noinline)) void wpe_walk_child(WalkRoom *r, const char *pl
  if (dup2(wr, 0) < 0)
   _exit(1);
  wpe_child_close_from(1);
+#if WPE_PLATFORM_MOUNT_LIST
+ wpe_seen_mounts_take();
+#endif
  r->wr = 0;
  r->wrote_ms = walk_ms();
  if (place != NULL)
@@ -616,6 +685,12 @@ static WalkRoom *walk_room(const WpeWalk *w, size_t folders, size_t names)
  r->names_size = names;
  if (!WALK_TELLS_MOUNTS && getcwd(r->here, sizeof r->here) != NULL)
   r->nshut = wpe_far_shut_places(r->shut, WALK_SHUT_MAX);
+#if WPE_PLATFORM_MOUNT_LIST
+ if (getcwd(r->here, sizeof r->here) == NULL)
+  memcpy(r->here, ".", 2);                   /* a removed folder: no mount point begins so */
+ else if (strcmp(r->here, "/") == 0)
+  r->here[0] = '\0';
+#endif
  return(r);
 }
 
