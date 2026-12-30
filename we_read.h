@@ -184,16 +184,6 @@ WPE_READ_RESULT int wpe_read_open(const char *path, const WpeReadAsk *ask, WpeRe
    FIFO is refused by its kind, never opened.  Returns 0 or -1. */
 WPE_READ_RESULT int wpe_read_name_ok(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o);
 
-/* The folder of the resolved, judged place @real, reached from the root without
-   following a link, and in @leaf its name there: a file opened by @leaf in it
-   is the one that was judged.  The descriptor serves for names in the folder
-   only.  -1 with errno, ELOOP when a link was put on the way since. */
-int wpe_read_place_folder(const char *real, const char **leaf);
-/* The walk itself: the first @len bytes of @rel_dir below the open folder
-   @rootfd, one part at a time, no link followed; @as is O_RDONLY for a folder
-   that is to be used itself.  The descriptor, or -1 with errno. */
-int wpe_read_folder_below(int rootfd, const char *rel_dir, size_t len, int as);
-
 /* The stream face, for the fgets and getline readers.  A bound that refuses
    gives a stream over the bytes already read whole into memory, so the reader
    never sees more than the bound, never a byte the file does not hold and

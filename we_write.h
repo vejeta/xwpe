@@ -194,7 +194,7 @@ typedef struct {
                                     failed and the name is a link: err is ELOOP, whatever
                                     the system called the refusal; nothing was created */
  int way_is_a_link;              /* a folder on the way to a judged place is a link now
-                                    (WPE_WRITE_PLACE_JUDGED): err is ELOOP, nothing was written */
+                                    (WPE_WRITE_PLACE_JUDGED): nothing was written */
  int restore_err;                /* the write failed after the open and the old content
                                     is not back: the restore's errno, or ENOENT when
                                     no .bak was made (bak_path is then "") */

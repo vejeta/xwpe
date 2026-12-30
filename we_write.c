@@ -508,6 +508,21 @@ static const char *write_name_in(int dirfd, const char *path)
 }
 
 /**
+ * write_open_in - Open a name for the write owner: a path by open(), a name in an open folder by openat().
+ * @dirfd: the folder, or AT_FDCWD when @path is a path; @path: see write_name_in; @flags/@mode: as open().
+ * Return: the descriptor, or -1 with errno.
+ *
+ * A path still goes through open(), the one call the owner's own tests stand in for, so the saves of
+ * the editor behave exactly as before; only a caller that holds its folder open takes the other way.
+ */
+static int write_open_in(int dirfd, const char *path, int flags, mode_t mode)
+{
+ if (dirfd == AT_FDCWD)
+  return(open(path, flags, mode));
+ return(openat(dirfd, write_name_in(dirfd, path), flags, mode));
+}
+
+/**
  * write_name_kind_at - What kind of thing holds a name of an open folder right now.
  * @dirfd: the folder, open (or AT_FDCWD, when @leaf is a path); @leaf: the name in it.
  * Return: S_IFMT of what write_name_look sees (S_IFLNK for a link), or 0
@@ -1735,7 +1750,7 @@ static int write_backup_source(int dirfd, const char *path, const struct stat *t
  struct stat st;
  int result = 0;
 
- *src = openat(dirfd, write_name_in(dirfd, path), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+ *src = write_open_in(dirfd, path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0);
  if (*src < 0)
  {
   if (errno == ENOENT || errno == ENOTDIR)
@@ -1770,8 +1785,7 @@ typedef enum {
     anything is there. */
 static int write_backup_create_new(int dirfd, const char *name)
 {
- return(openat(dirfd, write_name_in(dirfd, name), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-               WPE_WRITE_COPY_MODE));
+ return(write_open_in(dirfd, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, WPE_WRITE_COPY_MODE));
 }
 
 /**
@@ -2653,21 +2667,6 @@ static int write_backup_refuses_save(const WriteBackup *bk, WpeWriteOutcome *o)
 }
 
 /**
- * write_open_in - Open a name for the write owner: a path by open(), a name in an open folder by openat().
- * @dirfd: the folder, or AT_FDCWD when @path is a path; @path/@flags/@mode: as open().
- * Return: the descriptor, or -1 with errno.
- *
- * A path still goes through open(), the one call the owner's own tests stand in for, so the saves of
- * the editor behave exactly as before; only a caller that holds its folder open takes the other way.
- */
-static int write_open_in(int dirfd, const char *path, int flags, mode_t mode)
-{
- if (dirfd == AT_FDCWD)
-  return(open(path, flags, mode));
- return(openat(dirfd, path, flags, mode));
-}
-
-/**
  * write_target_open_fd - Open the file for writing, and say whether this made it.
  * @path: the file; @created: receives 1 when the name did not exist.
  * Return: the descriptor, or -1 with errno.
@@ -3179,7 +3178,7 @@ static int write_target_open(const char *path, const WriteSource *s, const Write
  if (write_how_makes_new(aim->open))
   t->fd = write_target_make_new(path, &t->created, o, aim->open == WRITE_OPEN_NEW);
  else
-  t->fd = write_target_open_fd(aim->dirfd, write_name_in(aim->dirfd, path), aim->open,!(aim->expect != NULL && aim->expect->judged &&
+  t->fd = write_target_open_fd(aim->dirfd, path, aim->open, !(aim->expect != NULL && aim->expect->judged &&
                                                      aim->expect->exists), &t->created);
  if (t->fd < 0)
   return(errno);
@@ -4869,11 +4868,10 @@ static int write_place_hold(const char *path, int flags, int *dirfd, WpeWriteOut
  *dirfd = AT_FDCWD;
  if (!(flags & WPE_WRITE_PLACE_JUDGED))
   return(0);
- *dirfd = wpe_read_place_folder(path, &leaf);
+ *dirfd = wpe_seen_place_folder(path, &leaf, &o->way_is_a_link);
  if (*dirfd >= 0)
   return(0);
  o->err = write_error_number(errno);
- o->way_is_a_link = (o->err == ELOOP);
  return(-1);
 }
 
@@ -4994,7 +4992,7 @@ static int write_keep_open(int dirfd, const char *path, int flags, const WpeWrit
  int err;
 
  memset(t, 0, sizeof *t);
- t->fd = openat(dirfd, write_name_in(dirfd, path), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | follow);
+ t->fd = write_open_in(dirfd, path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | follow, 0);
  if (t->fd < 0 && errno == ENOENT)
  {
   if (expect == NULL || !expect->judged || !expect->exists)
@@ -6673,7 +6671,9 @@ int wpe_write_folders_make_private(int rootfd, const char *rel_dir, char made[][
  */
 int wpe_write_folder_open(int rootfd, const char *rel_dir)
 {
- return(wpe_read_folder_below(rootfd, rel_dir, strlen(rel_dir), O_RDONLY));
+ int by_link;
+
+ return(wpe_seen_folder_below(rootfd, rel_dir, strlen(rel_dir), O_RDONLY, &by_link));
 }
 
 /**
@@ -7984,6 +7984,16 @@ static const char *write_unsure_clause(char *out, size_t n, const WpeWriteOutcom
  return(out);
 }
 
+/** write_link_sentence - The words of a write refused because a link was put at @path, or at a folder above it. */
+static void write_link_sentence(const char *path, const WpeWriteOutcome *o, char *out, size_t n)
+{
+ if (o->way_is_a_link)
+  (void)wpe_fmt_shown(out, n, "Cannot write %s: its place changed after the check, a folder on the way to it "
+                      "is a link now.  Nothing was written.", path);
+ else
+  (void)wpe_fmt_shown(out, n, "Cannot write %s: a link has taken the name.  Nothing was written.", path);
+}
+
 /**
  * write_failed_head - The first sentence of a failed write.
  * @out, @n: the room; @o: the outcome.
@@ -8013,11 +8023,8 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
  else if (o->vanished)
   snprintf(out, n, "Cannot write %s: the file was removed after the check.  Nothing was "
            "written.", path);
- else if (o->way_is_a_link)
-  snprintf(out, n, "Cannot write %s: its place changed after the check, a folder on the way to it is "
-           "a link now.  Nothing was written.", path);
- else if (o->replaced_by_link)
-  snprintf(out, n, "Cannot write %s: a link has taken the name.  Nothing was written.", path);
+ else if (o->way_is_a_link || o->replaced_by_link)
+  write_link_sentence(path, o, out, n);
  else if (o->swapped && o->unsure)
   snprintf(out, n, "Cannot write %s: it may not be the file that was checked; it was changed or "
            "replaced since.  Nothing was written.", path);

@@ -738,11 +738,11 @@ char *wpe_path_read_place(const char *real, size_t maxlen, WpeReadOver over,
 {
  const char *leaf;
  char *text;
- int dirfd = wpe_read_place_folder(real, &leaf);
+ int by_link, dirfd = wpe_seen_place_folder(real, &leaf, &by_link);
  if (dirfd < 0) {
   if (len) *len = 0;
   wpe_read_outcome_errno(o, errno);
-  if (errno == ELOOP) o->why = WPE_READ_IS_A_LINK;
+  if (by_link) o->why = WPE_READ_IS_A_LINK;
   return NULL;
  }
  text = path_read_in(dirfd, leaf, maxlen, over, len, o);

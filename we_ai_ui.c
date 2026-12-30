@@ -26006,7 +26006,9 @@ static int ai_agent_write_asking(FENSTER *f, const char *path, const char *real,
                                  int box_skipped, WpeWriteOutcome *o)
 {
  WpeFileIdentity asked;
- int rc = wpe_ai_write_judged_file(f, real, content, look, NULL, o);
+ int rc;
+ wpe_ai_test_swap_at(AI_TEST_SWAP_BEFORE_OPEN);
+ rc = wpe_ai_write_judged_file(f, real, content, look, NULL, o);
  if (rc == WPE_AI_WRITE_STOPPED) return AI_WRITE_STOPPED;
  if (rc == 0) return AI_WRITE_PUT;
  if (!o->ask_overwrite) return AI_WRITE_REFUSED;

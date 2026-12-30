@@ -124,6 +124,13 @@ int  wpe_seen_ident_on_device(const struct stat *st, const WpeSeenIdent *dev);
 int  wpe_seen_look_fd(int fd, WpeSeen *s);
 int  wpe_seen_look_name(const char *path, int follow, WpeSeen *s);
 int  wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s);
+/* The folder of the resolved, judged place @real, reached from the root without following a link,
+   and in @leaf its name there: a file opened by @leaf in it is the one that was judged.  The
+   descriptor serves for names in the folder only.  -1 with errno, @by_link 1 when a link was put
+   on the way since.  The second is the walk itself, below the open folder @rootfd; @as is O_RDONLY
+   for a folder that is to be used itself. */
+int  wpe_seen_place_folder(const char *real, const char **leaf, int *by_link);
+int  wpe_seen_folder_below(int rootfd, const char *rel_dir, size_t len, int as, int *by_link);
 /* The same for a listed entry: a mount point is shown as the kernel holds it, so a
    list of the folder above a dead mount does not wait for that mount. */
 int  wpe_seen_look_listed(int dirfd, const char *leaf, int follow, WpeSeen *s);

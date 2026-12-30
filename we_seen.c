@@ -11,6 +11,7 @@
 #include <sys/types.h>
 
 #define WPE_PLATFORM_WANTS_MOUNT_TABLE
+#define WPE_PLATFORM_WANTS_FOLDER_WAY   /* a folder that is only gone through (wpe_seen_place_folder) */
 #include "we_fmt.h"
 #include "we_platform.h"
 #include "we_testseam.h"
@@ -495,6 +496,84 @@ int wpe_seen_look_fd(int fd, WpeSeen *s)
   return(rc);
 #endif
  return(seen_stat_fd(fd, s));
+}
+
+/** The longest name of one folder on the way to a place. */
+#define SEEN_PART_MAX 1024
+
+/**
+ * wpe_seen_folder_below - Go down from an open folder, one part at a time, never through a link.
+ * @rootfd: the folder to begin in; @rel_dir/@len: the folders below it, none for @rootfd itself;
+ * @as: how each is opened: O_RDONLY, or WPE_PLATFORM_FOLDER_WAY for one that is only a way;
+ * @by_link: receives 1 when a part of the way is a link.
+ * Return: the descriptor of the last one, or -1 with errno set (ENOENT for one that is not there).
+ *
+ * Each system has its own errno for a link met by an open, so the name is looked at instead.
+ */
+int wpe_seen_folder_below(int rootfd, const char *rel_dir, size_t len, int as, int *by_link)
+{
+ char part[SEEN_PART_MAX];
+ const char *p = rel_dir, *stop = rel_dir + len, *end;
+ int fd = fcntl(rootfd, F_DUPFD_CLOEXEC, 0), next, err;
+ struct stat st;
+
+ *by_link = 0;
+ while (fd >= 0 && p < stop)
+ {
+  end = memchr(p, '/', (size_t)(stop - p));
+  if (end == NULL)
+   end = stop;
+  if (end == p || (size_t)(end - p) >= sizeof part)
+  {
+   close(fd);
+   errno = EINVAL;
+   return(-1);
+  }
+  memcpy(part, p, (size_t)(end - p));
+  part[end - p] = '\0';
+  next = openat(fd, part, as | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  err = errno;
+  if (next < 0)
+   *by_link = (fstatat(fd, part, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode));
+  close(fd);
+  errno = err;
+  fd = next;
+  p = end < stop ? end + 1 : end;
+ }
+ return(fd);
+}
+
+/**
+ * wpe_seen_place_folder - Open the folder of a place that was resolved and judged, following no link.
+ * @real: the place, absolute, with no link left in it; @leaf: receives its name in the folder, a part
+ * of @real; @by_link: receives 1 when a folder on the way is a link now.
+ * Return: the descriptor, for names in the folder only, or -1 with errno set.
+ *
+ * What the user gets: a program that puts a link in place of a folder after the editor judged a file
+ * cannot lead the editor to another one.  A resolved place has no link in it, so a link met here was
+ * put there since; the user's own links were followed when the place was resolved and go on working.
+ * Where the system opens a folder as a way only, one that cannot be read is still gone through.
+ */
+int wpe_seen_place_folder(const char *real, const char **leaf, int *by_link)
+{
+ const char *slash = strrchr(real, '/');
+ int root, fd, err;
+
+ *by_link = 0;
+ if (real[0] != '/' || slash[1] == '\0')
+ {
+  errno = EINVAL;
+  return(-1);
+ }
+ *leaf = slash + 1;
+ root = open("/", WPE_PLATFORM_FOLDER_WAY | O_DIRECTORY | O_CLOEXEC);
+ if (root < 0 || slash == real)
+  return(root);
+ fd = wpe_seen_folder_below(root, real + 1, (size_t)(slash - real) - 1, WPE_PLATFORM_FOLDER_WAY, by_link);
+ err = errno;
+ close(root);
+ errno = err;
+ return(fd);
 }
 
 /**

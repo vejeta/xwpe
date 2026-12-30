@@ -114,8 +114,6 @@ void wpe_ai_free_list(char **list, int n)
 /* Test-only hook step (see wpe_ai_test_swap_at): between the walk reading a
    folder's entries and entering the folders it found. */
 #define WS_TEST_SWAP_BEFORE_ENTER WPE_TEST_FAULT_AI_WALK_SWAP_BEFORE_ENTER
-/* Test-only hook step: after every check of a write, just before the place is opened. */
-#define WS_TEST_SWAP_BEFORE_OPEN WPE_TEST_FAULT_AI_PLACE_SWAP_BEFORE_OPEN
 /* Test-only hook step: after a revert judged the way to its file, before it
    writes or removes there. */
 #define WS_TEST_SWAP_AFTER_REVERT_CHECK WPE_TEST_FAULT_REVERT_SWAP_AFTER_CHECK
@@ -4122,7 +4120,6 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
  }
  ws_write_plan(real, x, &door, &plan);
  ws_note_own_copy(real, &plan);
- wpe_ai_test_swap_at(WS_TEST_SWAP_BEFORE_OPEN);
  if (w)
   rc = wpe_write_save_text_ask(real, text, &w->file_id, plan.flags, asked, &plan.expect, o);
  else
