@@ -248,7 +248,8 @@ FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landl
               "port-rules", "make-names-its-line", "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
               "gdb-gets-the-interrupt", "qsort-nests", "file-holders",
               "read-count", "renamed-tool-runs", "resolver", "git-guessed-identity",
-              "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
+              "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "git-named-hooks",
+              "bubblewrap"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'
 PLAIN_SLEEP = "#!/bin/sh\nexit 0\n"
 PLANTED_NAME = "plantedperson"
