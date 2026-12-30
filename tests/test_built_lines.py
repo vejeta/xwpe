@@ -16,6 +16,7 @@ CTRL_U = "\x15"
 CTRL_Y = "\x19"
 F4 = dbg.F4
 F8 = dbg.F8
+END, HOME = "\033OF", "\033OH"
 
 PROG = (
     "#include <stdio.h>\n"
@@ -300,3 +301,98 @@ def test_an_adapter_is_told_and_shows_the_lines_of_the_text(tmp_path, adapter,
             dbg._go_to_line(w, R_FOUR)          # "two" now stands two lower
             w.key(F4, delay=0.5)
             _stands(w, tmp_path, R_FOUR, "one\n")
+
+
+CALLS = PROG.split("int main")[0] + (
+    "static void twice(void)\n"
+    "{\n"
+    ' say("a\\n");\n'
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    ' say("one\\n");\n'
+    " twice();\n"
+    " return 0;\n"
+    "}\n"
+)
+C_INNER, C_FIRST, C_CALL = 7, 11, 12
+R_CALLS = RUST.split("fn main")[0] + (
+    "fn twice() {\n"
+    '    say("a\\n");\n'
+    "}\n"
+    "fn main() {\n"
+    '    say("one\\n");\n'
+    "    twice();\n"
+    "}\n"
+)
+RC_INNER, RC_FIRST, RC_CALL = 8, 11, 12
+
+
+def _cursor_on_row(w, words):
+    """Move down in the Stack window to the row that holds @words."""
+    for _ in range(12):
+        if words in dbg._cursor_row_text(w):
+            return True
+        w.key(dbg.DOWN, delay=0.2)
+    return words in dbg._cursor_row_text(w)
+
+
+def _whole_row(w):
+    """The Stack window's row the cursor is on, its wrapped lines joined."""
+    rows = w.display(drain=0)
+    y = w.screen.cursor.y
+    col = rows[y].index("#")
+    text = ""
+    for row in rows[y:]:
+        part = row[col:].rstrip()[:-1].rstrip()     # without the right border
+        if not part.endswith("\\"):
+            return text + part
+        text += part[:-1]
+    return text
+
+
+def _the_caller_frame_is_the_line_on_the_screen(w, filename, call):
+    """Ctrl-G K: the caller's row names line @call, and Enter on it marks that
+    line."""
+    w.key(CTRL_G, "k", delay=0.8)
+    assert dbg._wait_for(w, lambda: "#1 " in dbg._screen(w),
+                         dbg.STEP_TIMEOUT_S), dbg._screen(w)
+    assert _cursor_on_row(w, "#1 "), dbg._screen(w)
+    row = _whole_row(w)
+    if row.endswith(filename):                  # cut at the window's edge
+        w.key(END, delay=0.5)
+        row = dbg._cursor_row_text(w)
+    assert "%s:%d" % (filename, call) in row, \
+        "the caller's row should name line %d:\n%s" % (call, dbg._screen(w))
+    w.key(HOME, delay=0.3)
+    w.key("\r", delay=0.8)
+    assert dbg._wait_for(w, lambda: dbg._mark_line(w) == call,
+                         dbg.STEP_TIMEOUT_S), \
+        "Enter on the caller's frame should mark line %d, mark %s:\n%s" \
+        % (call, dbg._mark_line(w), dbg._screen(w))
+
+
+@pytest.mark.parametrize("interface", dbg.GDB_INTERFACES)
+def test_the_stack_window_of_gdb_means_the_lines_of_the_text(tmp_path,
+                                                             interface):
+    dbg._need("gcc", "gdb")
+    with WpeSession(str(tmp_path), CALLS, filename="p.c", wait=1.5,
+                    env_extra={dbg.GDB_INTERFACE_ENV: interface}) as w:
+        _mark_at(w, C_INNER)
+        _run_to(w, tmp_path, C_INNER, "one\n")
+        _put_in_above(w, C_FIRST)
+        _the_caller_frame_is_the_line_on_the_screen(w, "p.c", C_CALL + 2)
+
+
+@pytest.mark.parametrize("adapter", ["lldb-dap", "gdb-dap"])
+def test_the_stack_window_of_an_adapter_means_the_lines_of_the_text(tmp_path,
+                                                                    adapter):
+    case = dbg.DAP_CASES[adapter]
+    dbg._need(*case["need"])
+    with WpeSession(str(tmp_path), R_CALLS, filename="main.rs", wait=2.0,
+                    env_extra=dict(case["env"])) as w:
+        _mark_at(w, RC_INNER)
+        _go_on(w)
+        _stands(w, tmp_path, RC_INNER, "one\n", case["start_s"])
+        _put_in_above(w, RC_FIRST)
+        _the_caller_frame_is_the_line_on_the_screen(w, "main.rs", RC_CALL + 2)

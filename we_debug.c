@@ -7402,6 +7402,10 @@ static char *e_d_text_take_row(const char **p)
  return(row);
 }
 
+#define E_D_LINE_DIGITS 11          /* a line number in decimal */
+
+static void e_d_stack_row_line_now(const char *row, char *shown, size_t n);
+
 /**
  * e_d_stack_shown_row - A row of the debugger's listing as the Stack window
  * shows it.
@@ -7415,12 +7419,43 @@ static char *e_d_text_take_row(const char **p)
  */
 static char *e_d_stack_shown_row(const char *row)
 {
- size_t n = strlen(row) + 1;
+ size_t n = strlen(row) + 1 + E_D_LINE_DIGITS;
  char *shown = MALLOC(n);
 
  if (shown)
+ {
   e_ds_stack_row_shown(e_deb_type, row, shown, n);
+  e_d_stack_row_line_now(row, shown, n);
+ }
  return(shown);
+}
+
+/**
+ * e_d_stack_row_line_now - Write into the shown row @shown (@n bytes) the
+ * line the frame's source line stands on now.
+ * @row: the row as the debugger printed it, which keeps the built number for
+ * following the frame.
+ *
+ * What the user gets: after lines were put in or taken out, a frame's
+ * "file:line" names the line he sees.
+ */
+static void e_d_stack_row_line_now(const char *row, char *shown, size_t n)
+{
+ char file[E_D_LINE_MAX], old[E_D_LINE_DIGITS + 2], tail[E_D_LINE_MAX];
+ char *at, *last = NULL;
+ int line, now, len;
+
+ if ((line = e_ds_line_num(e_deb_type, row, file, sizeof file)) < 1 ||
+     (now = e_d_line_said(file, line)) == line)
+  return;
+ len = snprintf(old, sizeof old, ":%d", line);
+ for (at = shown; (at = strstr(at, old)) != NULL; at += len)
+  if (!isdigit((unsigned char)at[len]))
+   last = at;
+ if (last == NULL)
+  return;
+ wpe_fmt_shown(tail, sizeof tail, "%s", last + len);
+ snprintf(last, n - (size_t)(last - shown), ":%d%s", now, tail);
 }
 
 /**
