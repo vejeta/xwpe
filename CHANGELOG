@@ -90,7 +90,8 @@ Bugs fixed in 1.6.x:
   When the build fails, or you give the start up with Esc or Quit, the row says
   how many letters never reached the program; none lands in your source or in
   the next session.  Messages is in front while a debug adapter starts, for
-  Rust too, where the letters typed then went into your source.
+  Rust too, where the letters typed then went into your source.  With nothing
+  typed, the window you started from is in front again once it has started.
   Rows: tests/test_typed_before_the_program.py.
 * A debugged program that stops in a source which is not on this disk opens no
   box "Can't find file" any more.  F7 into a library built elsewhere (Rust's

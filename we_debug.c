@@ -1863,7 +1863,7 @@ static int  e_d_frame_show(FENSTER *f, BUFFER *b);
 static int  e_d_frames_backend(void);
 static int  e_d_dap_start_watch(FENSTER *f);   /* the adapter's start (below) */
 static int  e_d_dap_start_finish(FENSTER *f);
-static void e_d_dap_start_close_messages(ECNT *cn);
+static void e_d_dap_start_give_back_front(ECNT *cn);
 static void e_scala_pin_jdk(FENSTER *f, const char *who);  /* pin Scala JVM (below) */
 static void e_d_brk_forget_start_entries(void);   /* breakpoints (below) */
 static int  e_d_lists_held(void);                 /* a chain reads them (below) */
@@ -16167,6 +16167,7 @@ static struct {
  int prompt_len;    /* the bytes held when the heartbeat last saw one       */
  int prompt_ticks;  /* heartbeats those bytes stood unchanged               */
  time_t last_word;  /* when a Scala adapter last said anything              */
+ const FENSTER *was_front; /* the window in front before an adapter's start */
 } e_d_start = { 0, E_D_START_WAITING, 0, E_D_START_TIMEOUT, 0,
                 WPE_TIMER_NONE, E_D_START_NO_FD, 0, E_D_START_NO_FD, 0, NULL };
 
@@ -17117,7 +17118,7 @@ static int e_d_start_after_answer(FENSTER *f)
 {
  ECNT *cn = f->ed;
 
- e_d_dap_start_close_messages(cn);
+ e_d_dap_start_give_back_front(cn);
  return(e_d_dap_start_finish(cn->f[cn->mxedt]));
 }
 
@@ -17952,24 +17953,47 @@ static int e_d_messages_empty(BUFFER *b)
 }
 
 /**
- * e_d_dap_start_close_messages - Close the Messages window the start opened
- * only for its waiting line.
+ * e_d_dap_start_show_again - Put a window back in front, when it is still
+ * open and not in front already.
+ * @cn: the desktop; @f: the window.
+ */
+static void e_d_dap_start_show_again(ECNT *cn, const FENSTER *f)
+{
+ int i = e_window_slot(cn, f);
+
+ if (i > 0 && i != cn->mxedt)
+  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+}
+
+/**
+ * e_d_dap_start_give_back_front - Once the adapter has answered, leave the
+ * user in the window he was in when he started.
  * @cn: the desktop.
  *
- * Messages and Watches share the bottom strip: an empty Messages left open
- * would hide the Watches a user added before Run, which the first stop
- * fills.  A Messages that received any output stays open, and so does one the
- * assistant's task was started from: the editor's tidying ends no task.  With
- * letters kept for the program he is typing in it: closed under his fingers,
- * his next letter would land in his source.
+ * Messages was in front for the start.  A window the user picked meanwhile
+ * stays his.  With letters kept for the program he is typing in Messages:
+ * taken from under his fingers, his next letter would land in his source.
+ *
+ * A Messages opened only for the waiting line is closed: it shares the bottom
+ * strip with Watches, and left open and empty it would hide the ones added
+ * before Run, which the first stop fills.  One that received output stays
+ * open and in front, and so does one the assistant's task was started from:
+ * the editor's tidying ends no task.
  */
-static void e_d_dap_start_close_messages(ECNT *cn)
+static void e_d_dap_start_give_back_front(ECNT *cn)
 {
  FENSTER *mf = e_build_messages(cn);
  FENSTER *top = cn->f[cn->mxedt];
- int i;
 
- if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)) || e_d_typed.n > 0)
+ if (!mf || e_d_typed.n > 0)
+  return;
+ if (!e_d_start.opened_messages)
+ {
+  if (top == mf)
+   e_d_dap_start_show_again(cn, e_d_start.was_front);
+  return;
+ }
+ if (!e_d_messages_empty(e_window_text(mf)))
   return;
  e_d_start.opened_messages = 0;
  if (e_window_put_away(mf) == WPE_CLOSE_KEPT)
@@ -17978,11 +18002,8 @@ static void e_d_dap_start_close_messages(ECNT *cn)
   return;
  }
  wpe_ui_trace("debug start closed its empty Messages window");
- if (top == mf)
-  return;
- i = e_window_slot(cn, top);
- if (i > 0 && i != cn->mxedt)
-  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+ if (top != mf)
+  e_d_dap_start_show_again(cn, top);
 }
 
 /**
@@ -17998,10 +18019,12 @@ static void e_d_dap_start_close_messages(ECNT *cn)
 static int e_d_dap_start_watch(FENSTER *f)
 {
  ECNT *cn = f->ed;
+ FENSTER *was_front = cn->f[cn->mxedt];
  int opened = e_d_dap_start_messages(f);
 
  e_d_start_begin(cn->f[cn->mxedt], 1);
  e_d_start.opened_messages = opened;
+ e_d_start.was_front = was_front;
  e_d_start_show();                    /* the heartbeat first: a refused fd ends the start */
  if (e_d_dap_start_follow_fd() < 0)
   return(E_D_STARTING);
