@@ -16167,7 +16167,7 @@ static struct {
  int prompt_len;    /* the bytes held when the heartbeat last saw one       */
  int prompt_ticks;  /* heartbeats those bytes stood unchanged               */
  time_t last_word;  /* when a Scala adapter last said anything              */
- const FENSTER *was_front; /* the window in front before an adapter's start */
+ int raised_messages; /* Messages was not in front before an adapter's start */
 } e_d_start = { 0, E_D_START_WAITING, 0, E_D_START_TIMEOUT, 0,
                 WPE_TIMER_NONE, E_D_START_NO_FD, 0, E_D_START_NO_FD, 0, NULL };
 
@@ -17988,9 +17988,9 @@ static void e_d_dap_start_give_back_front(ECNT *cn)
  if (!mf || e_d_typed.n > 0)
   return;
  if (!e_d_start.opened_messages)
- {
-  if (top == mf)
-   e_d_dap_start_show_again(cn, e_d_start.was_front);
+ {                        /* raised: the window he was in lies right below */
+  if (top == mf && e_d_start.raised_messages && cn->mxedt > 1)
+   e_d_dap_start_show_again(cn, cn->f[cn->mxedt - 1]);
   return;
  }
  if (!e_d_messages_empty(e_window_text(mf)))
@@ -18019,12 +18019,12 @@ static void e_d_dap_start_give_back_front(ECNT *cn)
 static int e_d_dap_start_watch(FENSTER *f)
 {
  ECNT *cn = f->ed;
- FENSTER *was_front = cn->f[cn->mxedt];
+ int behind = e_window_slot(cn, e_build_messages(cn)) != cn->mxedt;
  int opened = e_d_dap_start_messages(f);
 
  e_d_start_begin(cn->f[cn->mxedt], 1);
  e_d_start.opened_messages = opened;
- e_d_start.was_front = was_front;
+ e_d_start.raised_messages = behind;
  e_d_start_show();                    /* the heartbeat first: a refused fd ends the start */
  if (e_d_dap_start_follow_fd() < 0)
   return(E_D_STARTING);
