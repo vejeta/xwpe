@@ -8562,6 +8562,12 @@ static void own_aside(void)
   chk_int("private whatever the old mode", stat(key, &st) == 0 ? (int)(st.st_mode & 07777) : -1, 0600);
  }
 
+ (void)umask(0777);
+ chk_int("under a umask that takes all: made", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "next\n", &o), 0);
+ (void)umask(022);
+ chk_int("under a umask that takes all: placed", wpe_write_own_aside_commit(&a, &o), 0);
+ chk_int("you can still read it", stat(key, &st) == 0 ? (int)(st.st_mode & 07777) : -1, 0600);
+
  chk_int("made, then dropped", wpe_write_own_aside_make(&a, WPE_OWN_CONFIG, "k", "dropped\n", &o), 0);
  wpe_write_aside_drop(&a);
  chk_int("the old one stays", strcmp(read_at(key, buf, sizeof buf), "next\n"), 0);
