@@ -19331,9 +19331,11 @@ def test_gdb_never_takes_a_breakpoint_to_a_namesake_in_a_subfolder(tmp_path,
         _close_to_the_script(w, "work();")
         for _ in range(2):
             _run_to_the_end_or_a_stop(w)
-            assert "Program exited" in _screen(w), _screen(w)
             # the status row keeps the end of gdb's words: the marked file
-            assert str(tmp_path)[-12:] + "/b.c." in _screen(w), _screen(w)
+            refused = str(tmp_path)[-12:] + "/b.c."
+            assert _wait_for(w, lambda: "Program exited" in _screen(w)
+                             and refused in _screen(w),
+                             STEP_TIMEOUT_S), _screen(w)
             w.key(ESC, delay=1.0)
 
 

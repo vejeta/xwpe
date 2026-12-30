@@ -30611,10 +30611,10 @@ static int e_d_gb_look_cmd(char *cmd, size_t n)
  if (!e_d_gb_late.look)
   return(0);
  if (e_d_gdbmi_on())
-  snprintf(cmd, n, E_D_GDBMI_BRK_INFO, e_d_gb_late.look);
- else
-  snprintf(cmd, n, E_D_GDB_BRK_INFO, e_d_gb_late.look);
- return(1);
+  return(wpe_fmt_whole(cmd, n, E_D_GDBMI_BRK_INFO, e_d_gb_late.look) ==
+         WPE_FMT_OK);
+ return(wpe_fmt_whole(cmd, n, E_D_GDB_BRK_INFO, e_d_gb_late.look) ==
+        WPE_FMT_OK);
 }
 
 static int e_d_gb_add_cmd(char *cmd, size_t n, void *ctx)
@@ -30808,6 +30808,7 @@ static int e_d_gdb_again_by_name(const char *file, const E_D_ANSWER *ans)
 }
 
 static int e_d_gdb_told_short(const char *file, int line);   /* (below) */
+static int e_d_gm_read_line(const char *line, E_GDBMI_RECORD *r); /* (below) */
 
 /* How gdb's machine interface names a file, and a record that holds one
    such string alone, for the reader to take its escapes off. */
@@ -30837,9 +30838,9 @@ static int e_d_gdb_next_fullname(const char **p, char *file, size_t n)
     end++;
   *p = end;
   found = *end &&
-          wpe_fmt_whole(rec, sizeof rec, E_D_GDBMI_STRING_REC,
+          WPE_FMT_WHOLE(rec, E_D_GDBMI_STRING_REC,
                         (int)(end - at), at) == WPE_FMT_OK &&
-          e_gdbmi_parse_line(rec, &r) == E_GDBMI_OK &&
+          e_d_gm_read_line(rec, &r) &&
           e_gdbmi_get(&r, "f") != NULL &&
           wpe_path_copy(file, n, e_gdbmi_get(&r, "f")) == 0;
  }
@@ -30857,14 +30858,12 @@ static int e_d_gdb_next_fullname(const char **p, char *file, size_t n)
  */
 static int e_d_gdb_in_another_file(const char *text, const char *file)
 {
- struct stat marked, named;
+ struct stat named;
  char name[WPE_PATH_SIZE];
  const char *p = text ? text : "";
- int here = !stat(file, &marked);
 
  while (e_d_gdb_next_fullname(&p, name, sizeof name))
-  if (!stat(name, &named) && (!here || named.st_dev != marked.st_dev ||
-                              named.st_ino != marked.st_ino))
+  if (!stat(name, &named) && !wpe_seen_names_same_now(file, name))
    return(1);
  return(0);
 }
