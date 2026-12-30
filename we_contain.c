@@ -7283,6 +7283,54 @@ static int contain_hook_caches_show(WpeContainView *v)
  return 0;
 }
 
+/* The files of a folder that tell git what to leave out and how to store a file below it. */
+static const char *const contain_git_folder_rules[] = { ".gitignore", ".gitattributes", NULL };
+
+/**
+ * contain_git_rules_show - Show the rules files of @folder, read-only, those that are there.
+ * @v: the view; @folder: a real path.  Return: 0, or -1 out of memory.
+ *
+ * A link is left out: git follows none for these two names.  A folder behind a mount that does not
+ * answer is not looked into.
+ */
+static int contain_git_rules_show(WpeContainView *v, const char *folder)
+{
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+ int i;
+
+ for (i = 0; contain_git_folder_rules[i]; i++)
+  if (wpe_path_join(path, sizeof path, folder, contain_git_folder_rules[i]) == 0 && !wpe_read_path_silent(path) &&
+      lstat(path, &st) == 0 && S_ISREG(st.st_mode) && contain_view_show_file(v, path))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_git_rules_above - Show the rules git reads between a repository's top and a workspace below it.
+ * @v: the view; @top: the folder that holds the work tree; @root: the workspace.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: with a folder of a repository opened, what the .gitignore files above it leave
+ * out stays out, and the .gitattributes files above it say how a file is stored, as in a terminal.
+ * Nothing else of those folders is shown; a workspace that is the top has no folder above it here.
+ */
+static int contain_git_rules_above(WpeContainView *v, const char *top, const char *root)
+{
+ char folder[WPE_PATH_SIZE];
+ char *slash;
+
+ if (wpe_path_copy(folder, sizeof folder, root))
+  return 0;
+ while (strcmp(folder, top) != 0 && (slash = strrchr(folder, '/')) != NULL) {
+  slash[slash == folder] = '\0';
+  if (!contain_inside(folder, top))
+   break;
+  if (contain_git_rules_show(v, folder))
+   return -1;
+ }
+ return 0;
+}
+
 /**
  * contain_git_make - What a git of the checkpoint or the review is shown
  * besides the workspace: the repository's own folders, writable (its index and
@@ -7300,7 +7348,7 @@ static int contain_git_make(WpeContainView *v, const WpeContainProfile *p)
    return -1;     /* ... but the user's hooks, which write there: a private layer that is dropped, or no start at all */
   if (!contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top))
    continue;
-  if (contain_git_place(v, p, gitdir, common))
+  if (contain_git_place(v, p, gitdir, common) || contain_git_rules_above(v, top, v->roots.v[i]))
    return -1;
  }
  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_hook_caches_show(v))

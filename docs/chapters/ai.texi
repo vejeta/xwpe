@@ -3308,6 +3308,14 @@ so @kbd{c} also asks git what the last commit and the index hold: when the run
 committed or staged a @file{.gitattributes} that is not the one on your disk,
 @kbd{c} names it.  Your own file, committed by the run as it stands, does not
 stop @kbd{c}.
+
+When the folder you opened lies below the top of its repository, the
+@file{.gitignore} files above it, up to the top, hold as in your terminal: the
+review does not list what they leave out, a build product say, but names it on
+its @samp{not listed, ignored by your .gitignore} line, and @kbd{c} does not
+commit it.  The git of the review and of the commit is shown those files and the
+@file{.gitattributes} files beside them, read-only, and nothing else of the
+folders above yours; one that is a link is not followed, as git follows none.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file

@@ -10640,6 +10640,46 @@ static int layer_view(WpeContainView *v, const WpeContainProfile *p, const JFix 
 	return rc;
 }
 
+/* @scenario SC-ai-contain-git-rules-above */
+static void test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothing_else(void)
+{
+	WpeContainView v;
+	WpeContainRoom room;
+	JFix fx;
+	char base[PATH_MAX], mid[PATH_MAX + 8], sub[PATH_MAX + 16], ignore[PATH_MAX + 32], link[PATH_MAX + 32];
+	char attr[PATH_MAX + 32], other[PATH_MAX + 32];
+
+	if (!the_host_mount_table_is_there("the rules files above a workspace"))
+		return;
+	if (jfix_make(&fx) != 0 || !realpath(fx.ws, base)) {
+		chk("the repository is made", -1, 0);
+		return;
+	}
+	snprintf(mid, sizeof mid, "%s/mid", base);               mk_dir(mid);
+	snprintf(sub, sizeof sub, "%s/sub", mid);                mk_dir(sub);
+	snprintf(ignore, sizeof ignore, "%s/.gitignore", base);  mk_file(ignore, "*.o\n");
+	snprintf(attr, sizeof attr, "%s/.gitattributes", mid);   mk_file(attr, "*.txt text\n");
+	snprintf(other, sizeof other, "%s/notes", mid);          mk_file(other, "n\n");
+	snprintf(link, sizeof link, "%s/.gitignore", mid);
+	chk("a link is made", symlink(other, link), 0);
+
+	snprintf(fx.ws, sizeof fx.ws, "%s", sub);
+	chk("the view of a folder below the top is made", layer_view(&v, &wpe_contain_git, &fx, &room), 0);
+	chk_true("the top's .gitignore is shown read-only", list_has(&v.ro, ignore) && !list_has(&v.rw, ignore));
+	chk_true("the .gitattributes on the way is shown read-only", list_has(&v.ro, attr) && !list_has(&v.rw, attr));
+	chk_true("a link is not followed", !list_has(&v.ro, other) && !list_has(&v.ro, link));
+	chk_true("no folder above the workspace is shown", !list_has(&v.ro, base) && !list_has(&v.ro, mid));
+	wpe_contain_view_free(&v);
+	wpe_contain_room_drop(&room);
+
+	snprintf(fx.ws, sizeof fx.ws, "%s", base);
+	chk("the view of the top is made", layer_view(&v, &wpe_contain_git, &fx, &room), 0);
+	chk_true("the top adds no place for a rules file", !list_has(&v.ro, ignore) && !list_has(&v.ro, attr));
+	wpe_contain_view_free(&v);
+	wpe_contain_room_drop(&room);
+	rm_tree(fx.base);
+}
+
 /* @scenario SC-ai-contain-facts-no-layer */
 static void test_a_question_about_the_repository_has_no_layer_and_a_read_has_one(void)
 {
@@ -13210,6 +13250,7 @@ int main(int argc, char **argv)
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();
 	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();
 	test_a_question_about_the_repository_has_no_layer_and_a_read_has_one();
+	test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothing_else();
 	test_a_room_has_its_three_parts_a_record_and_a_drop();
 	test_a_room_waits_for_no_disk();
 	test_a_sealed_room_is_a_store_and_its_layers_are_gone();

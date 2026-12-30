@@ -16341,7 +16341,7 @@ static WsStageWhy ws_stage_copy_entry(WsStage *s, const WsStageEntry *e)
 #define WS_IGNORE_FMT \
  "cd %s && GIT_OPTIONAL_LOCKS=0 " WS_GIT_WORD " check-ignore -z --stdin < \"$" WS_ROOM_IN_VAR "/" WS_IGNORE_LIST_LEAF \
  "\" > " WS_IGNORE_RAW "; R=$?; if [ $R -gt 1 ]; then exit $R; fi; " \
- "if [ -s " WS_IGNORE_RAW " ]; then xargs -0 -n 1 sh -c '" WS_GIT_WORD " cat-file -e \"HEAD:$1\" 2>/dev/null || printf \"%%s\\0\" \"$1\"' sh < " \
+ "if [ -s " WS_IGNORE_RAW " ]; then xargs -0 -n 1 sh -c '" WS_GIT_WORD " cat-file -e \"HEAD:./$1\" 2>/dev/null || printf \"%%s\\0\" \"$1\"' sh < " \
  WS_IGNORE_RAW " > " WS_OUT_ANSWER "; else : > " WS_OUT_ANSWER "; fi"
 
 /** The line that asks which of the listed files the commit %s holds. */

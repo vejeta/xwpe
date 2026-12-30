@@ -245,6 +245,44 @@ def test_a_file_tracked_in_an_ignored_folder_is_committed(tmp_path, hook):
     assert "gen/new.o" in _words(shown), _words(shown)
 
 
+# @scenario SC-ai-big-project-14
+def test_below_the_top_of_the_repository_the_last_commit_is_asked_by_the_file_s_own_path(tmp_path):
+    """A new ignored file is not taken for the file of the same name that the last commit holds at the top."""
+    top = _project(tmp_path, tracked={".gitignore": "*.log\n", "sub/a.c": "int a;\n"}, forced={"new.log": "top\n"})
+    writes = ("TOOL write_file a.c\nint b;\n@@END@@TURN@@TOOL write_file new.log\nnew\n@@END@@TURN@@DONE wrote")
+    shown, trace = _run_c(tmp_path, top / "sub", "", {"XWPE_AI_MOCK_REPLY": writes})
+    assert _out(top, tmp_path, "show", "HEAD:sub/a.c") == EDITED_A, _words(shown) + "\n" + trace[-1500:]
+    held = _out(top, tmp_path, "ls-tree", "-r", "--name-only", "HEAD", "sub/").split()
+    assert held == ["sub/a.c"], _words(shown) + "\n" + trace[-1500:]
+
+
+# @scenario SC-ai-big-project-15
+def test_below_the_top_the_ignore_files_above_the_folder_leave_build_products_out(tmp_path):
+    """The .gitignore of the top and of a folder on the way hold for the folder that was opened."""
+    top = _project(tmp_path, tracked={".gitignore": "*.o\n", "mid/.gitignore": "*.tmp\n", "mid/sub/a.c": "int a;\n"})
+    command = "printf 'int b;\\n' > a.c && printf 'o\\n' > a.o && printf 't\\n' > b.tmp && echo ok"
+
+    shown, trace = _run_c(tmp_path, top / "mid" / "sub", command)
+    held = _out(top, tmp_path, "ls-tree", "-r", "--name-only", "HEAD", "mid/sub/").split()
+    assert held == ["mid/sub/a.c"], _words(shown) + "\n" + trace[-1500:]
+    assert _out(top, tmp_path, "show", "HEAD:mid/sub/a.c") == EDITED_A, trace[-1500:]
+    left = _words(shown).partition("not listed, ignored by your .gitignore: ")[2][:SENTENCE_MAX]
+    assert "a.o" in left and "b.tmp" in left, _words(shown)
+
+
+# @scenario SC-ai-big-project-16
+def test_below_the_top_the_attributes_files_above_the_folder_say_how_a_file_is_stored(tmp_path):
+    """git stores a text file with LF endings when a committed file at the top or on the way says so."""
+    top = _project(tmp_path, tracked={".gitattributes": "*.txt text\n", "mid/.gitattributes": "*.dat text\n",
+                                      "mid/sub/n.txt": "one\n", "mid/sub/m.dat": "one\n"})
+    command = "printf 'two\\r\\n' > n.txt && printf 'two\\r\\n' > m.dat && echo ok"
+
+    shown, trace = _run_c(tmp_path, top / "mid" / "sub", command)
+    for name in ("mid/sub/n.txt", "mid/sub/m.dat"):
+        assert _out(top, tmp_path, "show", "HEAD:" + name).startswith("two"), _words(shown) + "\n" + trace[-1500:]
+        assert _out(top, tmp_path, "cat-file", "-s", "HEAD:" + name).strip() == "4", name + "\n" + trace[-1500:]
+
+
 # @scenario SC-ai-big-project-12
 @SIZES
 def test_his_own_settings_committed_by_the_run_do_not_refuse(tmp_path, more):
