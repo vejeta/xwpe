@@ -411,8 +411,7 @@ static void e_d_built_owe_word(FENSTER *f);      /* a change the next resume say
 static void e_d_built_closing_word(FENSTER *f);  /* a saved change closed away */
 static void e_d_brk_say_new(ECNT *cn, int i);    /* a mark on a new line */
 static void e_d_brk_revive_moved(const char *file, int from);
-static int  e_d_brk_lines_added(BUFFER *b, const char *file, const int *rows,
-                                int nrows);
+static int  e_d_brk_lines_added(BUFFER *b, const char *file, const int *rows, int n);
 static int  e_d_brk_route(ECNT *cn);
 static int  e_d_brk_is_new(int i);               /* not in the running program */
 static int  e_d_line_told(const char *file, int line);   /* now -> built */

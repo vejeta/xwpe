@@ -10,6 +10,7 @@ R1|we_debug.c|snprintf(buf,sizeof(buf),"%s:%d:%d:%s:%s",e_d_dap_basename(g_lsp_f
 R1|we_debug.c|snprintf(line,sizeof(line),"%s:%d:%d",a->rows[i].path?e_d_dap_basename(a->rows[i].path):"?",a->rows[i].line+1,a->rows[i].character+1);|1|a row of the language server's list shown to the user
 R1|we_debug.c|snprintf(line,sizeof(line),"%s%s:%d:%d",a->rows[i].name?a->rows[i].name:"?",a->rows[i].path?e_d_dap_basename(a->rows[i].path):"?",a->rows[i].line+1,a->rows[i].character+1);|1|a row of the language server's list shown to the user
 R1|we_debug.c|snprintf(row,n,"%c%d%sat%s:%d",E_D_FRAME_ROW_MARK,index,fr->func,base,e_d_line_said(fr->file,fr->line));|1|a row of the Stack window, shown to the user
+R1|we_debug.c|(void)wpe_fmt_shown(said,n,"%.*s:%d%s",(int)(last-shown),shown,now,last+len);|1|gdb's row of the Stack window with the line of the text, shown to the user
 R1|we_debug.c|snprintf(tail,sizeoftail,"-%s:%d",base,r->line+1);|1|the end of a row of the symbol list, shown to the user
 R1|we_debug.c|strcat(row,wpe_row_text(b,i,0));|1|a row of text drawn for the user, no file
 R1|we_debug.c|strcat(text,p->word[i].text);|1|joins words of a dialog's text, no file
