@@ -31,6 +31,8 @@ pytestmark = requires("enable-ai")
 ALT_K = "\033k"                    # Make: runs the folder's makefile
 F1, F5, ALT_F3 = "\033OP", "\033[15~", "\033[13;3~"
 OUTSIDE_S = 20                     # for what another program does
+# The yes of a command, and of one after the first where no sandbox can close the internet for it.
+YES_OF_A_COMMAND = ("y = allow", "y yes")
 BUILD_LINES = 40                   # more than Messages shows
 GATED_MAKEFILE = ("all:\n\t@cat go\n"          # a fifo: read when the row writes to it
                   "\t@seq -f 'BUILD_LINE %%g' 1 %d\n\t@touch built\n" % BUILD_LINES)
@@ -132,7 +134,7 @@ def test_a_newer_question_is_not_answered_by_the_older_press(tmp_path, monkeypat
         s.key_at_his_pace(key)
         assert wait_until(s, lambda: r.ai().count(SETTLED) > 1, OUTSIDE_S, what="the second question"), r.scr()
         quiet_since(r, SETTLED)
-        rows = [(row.index("y = allow"), y) for y, row in enumerate(s.display()) if "y = allow" in row]
+        rows = [(row.index(words), y) for y, row in enumerate(s.display()) for words in YES_OF_A_COMMAND if words in row]
         release(s, rows[-1], RACE_PACE_S)
         s._drain(1.0)
         assert CLICKED not in r.ai() and "arg=touch TWO" in r.ai(), r.ai()[-900:]
