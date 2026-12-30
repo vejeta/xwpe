@@ -572,8 +572,52 @@ static void row_dated_by_the_work(void)
  test_dir_remove_tree(dir);
 }
 
+/** gone_to - The end of the one time of work, last said at 101 s, once the keepers' file @lines is taken; @over: the
+ * command's end it tells, 0 for none. */
+static long gone_to(const char *run, const char *lines, int ends, long *over)
+{
+ WpeOpenRunWork kind[2] = { WPE_OPENRUN_BEGINS, WPE_OPENRUN_WORKS };
+ WpeOpenRunClock c[2];
+ WpeOpenRun o;
+ char *head = wpe_gone_head(run, "boot"), *text = head ? wpe_fmt_dup("%s%s", head, lines) : NULL;
+ long to = 0;
+
+ if (ends) kind[1] = WPE_OPENRUN_ENDS;
+ c[0] = clock_at(100, 5000, "boot");
+ c[1] = clock_at(101, 5000, "boot");
+ *over = 0;
+ if (text && read_work(&o, kind, c, 2) == WPE_OPENRUN_READ) {
+  wpe_openrun_gone_take(&o, text, "7-12");
+  to = (long)o.span[0].to.moment_at.tv_sec;
+  if (o.has_over) *over = (long)o.over.moment_at.tv_sec;
+  wpe_openrun_free(&o);
+ }
+ free(head);
+ free(text);
+ return to;
+}
+
+/** row_the_keepers_words - What the processes beside the commands said when the editor had gone. */
+static void row_the_keepers_words(void)
+{
+ long over;
+
+ chk("gone: the time of work goes on to the editor's end", gone_to("7-12", "g 102 0 5000\ne 103 0 5000\n", 0, &over) == 102 && over == 103);
+ chk("gone: the first of two that saw it, the last of two ends",
+     gone_to("7-12", "g 103 0 5000\ng 102 0 5000\ne 104 0 5000\ne 105 0 5000\n", 0, &over) == 102 && over == 105);
+ chk("gone: one command's end is not told", gone_to("7-12", "g 102 0 5000\ng 102 0 5000\ne 104 0 5000\n", 0, &over) == 102 && !over);
+ chk("gone: nothing was at work", gone_to("7-12", "g 102 0 5000\n", 1, &over) == 101);
+ chk("gone: the editor had hung", gone_to("7-12", "g 104 0 5000\n", 0, &over) == 101);
+ chk("gone: another run", gone_to("7-13", "g 102 0 5000\ne 103 0 5000\n", 0, &over) == 101 && !over);
+ chk("gone: a cut line", gone_to("7-12", "g 102 0 50", 0, &over) == 101);
+ chk("gone: a foreign line", gone_to("7-12", "g 102 0 5000\nhis\n", 0, &over) == 101);
+ chk("gone: the clock was set", gone_to("7-12", "g 102 0 9000\n", 0, &over) == 101);
+ chk("gone: before the last line", gone_to("7-12", "g 99 0 5000\n", 0, &over) == 101);
+}
+
 int main(void)
 {
+ row_the_keepers_words();
  row_times_of_work();
  row_dated_by_the_work();
  row_a_save_stays_his();

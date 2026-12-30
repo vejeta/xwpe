@@ -276,6 +276,9 @@ typedef struct {
 #define WPE_CHILD_REFUSE_UNSAID_TEXT \
  "not started: a program the editor starts must say what becomes of what it leaves running"
 void wpe_child_trace_set(void (*trace)(const char *line));
+/* The open file in which the keepers of the assistant's commands say when the editor went (we_ai_gone.h): given to those
+   that live and to each made later, until another takes its place.  Takes @fd, which is closed on exec; -1 for none. */
+void wpe_child_keepers_note(int fd);
 /* One line of the containment owner (we_contain.c) into the same trace and the same status row. */
 void wpe_child_trace_note(const char *line);
 void wpe_child_say_note(const char *line);

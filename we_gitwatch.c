@@ -1471,12 +1471,23 @@ void wpe_gitwatch_dies_with_editor(WpeGitWatch *w)
  w->dies = 1;
 }
 
-/** gw_over_since - From a journal: the moment from which the command was surely over.  0 when nobody can tell. */
+/**
+ * gw_over_since - From a journal: the moment from which the command was over.  0 when nobody can tell.
+ *
+ * The process beside the command saw the sandbox end, and the system ends what is in it right then: such a moment needs
+ * no margin.  It is not the date of the last program inside, so a hook in a younger .git is asked about all the same.
+ */
 static int gw_over_since(const WpeGitWatch *w, WpeSeenMoment *over)
 {
- if (!w->dies || !w->owner_pid || !gw_last_sign || !gw_last_sign(w->root, (long)w->owner_pid, over))
+ int sign;
+
+ if (!w->dies || !w->owner_pid || !gw_last_sign)
   return 0;
- over->moment_at.tv_sec += GW_SIGN_MARGIN_S;
+ sign = gw_last_sign(w->root, (long)w->owner_pid, over);
+ if (!sign)
+  return 0;
+ if (sign == WPE_GIT_SIGN_LAST)
+  over->moment_at.tv_sec += GW_SIGN_MARGIN_S;
  return 1;
 }
 

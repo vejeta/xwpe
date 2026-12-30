@@ -49,6 +49,11 @@ Bugs fixed in 1.6.x:
   assistant's links back too, not only its files, and r after that makes
   yours again.  A link you led elsewhere in between is named and left.
   Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
+* Assistant: when the editor was killed right after a command wrote many
+  files, r at the next start left all that was written in the last second.
+  Those files come back now too.  What you change after the kill stays
+  yours, and so does what changed while the editor hung before it.
+  Rows: tests/test_ai_open_run_gone.py.
 * Assistant: when the editor was killed while a command worked and you then
   began a repository of your own there (git init), the next start left you
   without it: it was set aside, and with git the review was offered at every

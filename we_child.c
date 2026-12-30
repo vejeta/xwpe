@@ -1674,6 +1674,59 @@ static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
  return(1);
 }
 
+static int wpe_child_note_fd = WPE_CHILD_NO_FD;    /* the file the keepers say the editor's end in */
+
+/**
+ * wpe_child_keeper_note - Hand the record's keeper the file it says the
+ * editor's end in.  One that cannot be given it says nothing, which the next
+ * start takes for a doubt.
+ */
+static void wpe_child_keeper_note(const WpeChildRest *r)
+{
+ unsigned char order = WPE_KEEP_NOTE;
+ union {
+  struct cmsghdr align;
+  char bytes[CMSG_SPACE(sizeof(int))];
+ } control;
+ struct iovec from;
+ struct msghdr m;
+ struct cmsghdr *c;
+
+ if (!r->kept || r->keep_fd < 0 || wpe_child_note_fd < 0)
+  return;
+ memset(&m, 0, sizeof m);
+ memset(&control, 0, sizeof control);
+ from.iov_base = &order;
+ from.iov_len = 1;
+ m.msg_iov = &from;
+ m.msg_iovlen = 1;
+ m.msg_control = control.bytes;
+ m.msg_controllen = sizeof control.bytes;
+ c = CMSG_FIRSTHDR(&m);
+ c->cmsg_level = SOL_SOCKET;
+ c->cmsg_type = SCM_RIGHTS;
+ c->cmsg_len = CMSG_LEN(sizeof(int));
+ memcpy(CMSG_DATA(c), &wpe_child_note_fd, sizeof wpe_child_note_fd);
+ if (sendmsg(r->keep_fd, &m, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
+  wpe_child_trace_note("child keeper: it could not be given its file");
+}
+
+/** wpe_child_keepers_note - See we_child.h. */
+void wpe_child_keepers_note(int fd)
+{
+ sigset_t saved;
+ int i;
+
+ WpeChildSignalBlock(&saved);
+ if (wpe_child_note_fd >= 0)
+  close(wpe_child_note_fd);
+ wpe_child_note_fd = fd;
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+  if (wpe_child_rests[i].id)
+   wpe_child_keeper_note(&wpe_child_rests[i]);
+ WpeChildSignalRestore(&saved);
+}
+
 /**
  * wpe_child_keeper_drop - Let the record's keeper go and close its socket.
  *
@@ -5150,6 +5203,7 @@ static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid,
   r->keep_fd = *keeper;
   r->kept = 1;
   *keeper = WPE_CHILD_NO_FD;
+  wpe_child_keeper_note(r);
  }
  return(r != NULL);
 }

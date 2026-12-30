@@ -486,7 +486,11 @@ static inline const char *wpe_contain_ipc_word(int abi)
                      same, whatever still carries the word elsewhere, and
                      stays until it is let go: the editor looks for that
                      itself, and it is to end with the editor;
-       WPE_KEEP_LET_GO: the group is let go: it ends and signals nothing.
+       WPE_KEEP_LET_GO: the group is let go: it ends and signals nothing;
+       WPE_KEEP_NOTE: with it comes an open file (SCM_RIGHTS), in the place of
+                     one that came before: when the editor is gone the keeper
+                     adds a line there, and one more when nothing of the
+                     command that it can see is left (we_ai_gone.h).
      The editor's end closes with no let go: the editor is gone, and the keeper
      ends the group, and what carries the word outside it (SIGTERM, then
      SIGKILL after the grace). */
@@ -497,6 +501,7 @@ static inline const char *wpe_contain_ipc_word(int abi)
 #define WPE_KEEP_MEMBERS  'm'
 #define WPE_KEEP_ALONE    'a'
 #define WPE_KEEP_LET_GO   0
+#define WPE_KEEP_NOTE     0xf0          /* above every signal's number */
 #define WPE_KEEP_GRACE_MS      1000     /* what a command has to end once its editor has gone */
 #define WPE_KEEP_GRACE_STEP_MS 50       /* and how often the keeper looks meanwhile */
 

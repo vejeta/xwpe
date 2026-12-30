@@ -36,10 +36,13 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "we_ai_gone.h"
 #include "we_contain_proto.h"
 #define WPE_PLATFORM_WANTS_PINNED_SIGNAL
 #include "we_platform.h"
@@ -272,10 +275,47 @@ static int keep_ended(pid_t group, const char *word)
  return keep_done(group) && !outside;
 }
 
+static int keep_note = -1;         /* the open file for the keeper's words, none before the editor sent one */
+
+/**
+ * keep_read - Read orders from the editor, and take the file that comes with
+ * WPE_KEEP_NOTE: of two the last, which is that of the run open now.
+ * Return: as read(2).
+ */
+static ssize_t keep_read(unsigned char *orders, size_t room)
+{
+ union {
+  struct cmsghdr align;
+  char bytes[CMSG_SPACE(sizeof(int))];
+ } control;
+ struct iovec into;
+ struct msghdr m;
+ struct cmsghdr *c;
+ ssize_t n;
+
+ memset(&m, 0, sizeof m);
+ into.iov_base = orders;
+ into.iov_len = room;
+ m.msg_iov = &into;
+ m.msg_iovlen = 1;
+ m.msg_control = control.bytes;
+ m.msg_controllen = sizeof control.bytes;
+ n = recvmsg(WPE_KEEP_FD, &m, 0);
+ c = n > 0 ? CMSG_FIRSTHDR(&m) : NULL;
+ if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int)))
+ {
+  if (keep_note >= 0)
+   close(keep_note);
+  memcpy(&keep_note, CMSG_DATA(c), sizeof keep_note);
+ }
+ return n;
+}
+
 /**
  * keep_editor_gone - The editor has gone and the command has not: ask it to
  * end, give it the grace, then kill it.  Returns as soon as nothing of the
- * command is left beside the keeper; the kill of the group ends the keeper.
+ * command is left beside the keeper; the kill of the group ends the keeper,
+ * which then says no moment for the command's end.
  * @word: what the command carries in its environment, or NULL.
  */
 static void keep_editor_gone(pid_t group, const char *word)
@@ -356,7 +396,7 @@ static void keep_serve(pid_t group, const char *word)
 
  for (;;)
  {
-  n = read(WPE_KEEP_FD, orders, sizeof orders);
+  n = keep_read(orders, sizeof orders);
   if (n < 0 && errno == EINTR)
    continue;
   if (n == 0 || (n < 0 && errno == ECONNRESET))
@@ -367,7 +407,9 @@ static void keep_serve(pid_t group, const char *word)
    if (!keep_order(group, word, orders[i]))
     return;
  }
+ wpe_gone_say(keep_note, WPE_GONE_EDITOR);      /* first: every step after it takes time */
  keep_editor_gone(group, word);
+ wpe_gone_say(keep_note, WPE_GONE_COMMAND);
 }
 
 /** keep_is_word - Is @text a command's word, with a value of its own? */
