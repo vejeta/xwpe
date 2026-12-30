@@ -2081,6 +2081,44 @@ static void test_an_engine_that_sits_in_a_dropped_workspace_folder_is_explained(
 	reset_notes();
 }
 
+/* The editor's own git is never taken from the workspace, its home included, whatever holds a command there: so
+   the reason is the folder, and neither the sandbox nor a second name of the file is blamed.
+   @scenario SC-ai-contain-15 */
+static void test_the_editors_git_in_a_home_is_refused_for_its_folder_alone(void)
+{
+	char ws[PATH_MAX], dot[PATH_MAX], bin[PATH_MAX], file[PATH_MAX], to[PATH_MAX], path[3 * PATH_MAX], note[600], want[PATH_MAX + 256];
+	const char *old = getenv("PATH"), *home = getenv("HOME");
+	char oldpath[PATH_MAX], oldhome[PATH_MAX];
+
+	clear_settings();
+	snprintf(oldpath, sizeof oldpath, "%s", old ? old : "/usr/bin:/bin");
+	snprintf(oldhome, sizeof oldhome, "%s", home ? home : "");
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(dot, sizeof dot, "%s/ws/.local", root);
+	snprintf(bin, sizeof bin, "%s/ws/.local/bin", root);
+	snprintf(file, sizeof file, "%s/ws/.local/bin/" NOTE_NAME, root);
+	snprintf(to, sizeof to, "%s/ws/bin/" NOTE_NAME, root);
+	(void)mkdir(dot, 0755);
+	(void)mkdir(bin, 0755);
+	chk("a program in the home's own folder", symlink(to, file), 0);
+	snprintf(path, sizeof path, "%s:%s", bin, oldpath);
+	setenv("PATH", path, 1);
+	setenv("HOME", ws, 1);
+
+	chk("the editor's git gets a note",
+	    wpe_contain_engine_note(&wpe_contain_git, NOTE_NAME, ws, note, sizeof note), 1);
+	snprintf(want, sizeof want, "%s is in %s, which is inside the workspace: an engine does not run programs from there. ",
+	         NOTE_NAME, bin);
+	chk_true("and it blames the folder alone", strncmp(note, want, strlen(want)) == 0);
+
+	setenv("HOME", oldhome, 1);
+	setenv("PATH", oldpath, 1);
+	unlink(file);
+	rmdir(bin);
+	rmdir(dot);
+	clear_settings();
+}
+
 /* How long each of the two nested folder names of the long-folder row is. */
 #define LONG_PART 200
 
@@ -13034,6 +13072,7 @@ int main(int argc, char **argv)
 	test_off_keeps_the_environment_and_nothing_else();
 	test_an_engine_never_runs_a_program_the_workspace_planted();
 	test_an_engine_that_sits_in_a_dropped_workspace_folder_is_explained();
+	test_the_editors_git_in_a_home_is_refused_for_its_folder_alone();
 	test_the_note_names_a_long_folder_whole();
 	test_an_allowed_folder_of_any_length_is_kept_whole();
 	test_a_word_cut_short_never_allows_the_folder_it_begins_with();

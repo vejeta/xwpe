@@ -1360,6 +1360,12 @@ static int contain_git_entry_ok(const WpeContainProfile *p, const char *entry, c
 /** The rule one PATH entry is judged by: contain_path_entry_ok or contain_git_entry_ok. */
 typedef int (*ContainEntryRule)(const WpeContainProfile *p, const char *entry, const char *root);
 
+/** contain_entry_rule - The rule the PATH of @p is made by. */
+static ContainEntryRule contain_entry_rule(const WpeContainProfile *p)
+{
+ return contain_profile_is_editor_git(p) ? contain_git_entry_ok : contain_path_entry_ok;
+}
+
 /**
  * contain_path_make_by - The PATH a profile's child gets, by the rule given.
  * @p: the profile; @path: the editor's PATH; @workspace: the folder the child
@@ -1410,11 +1416,7 @@ static char *contain_path_make_by(const WpeContainProfile *p, const char *path, 
 /** wpe_contain_path_make - See we_contain.h. */
 char *wpe_contain_path_make(const WpeContainProfile *p, const char *path, const char *workspace)
 {
- ContainEntryRule rule = contain_path_entry_ok;
-
- if (contain_profile_is_editor_git(p))
-  rule = contain_git_entry_ok;
- return contain_path_make_by(p, path, workspace, rule);
+ return contain_path_make_by(p, path, workspace, contain_entry_rule(p));
 }
 
 /** contain_is_runnable - Is @file a regular file the user may run? */
@@ -1589,17 +1591,24 @@ static void contain_note_make(const char *name, const char *dir, int why, char *
 
 /**
  * contain_note_make_loose - The same for a program whose folder the engine's PATH keeps: the program is the reason.
- * @name, @dir, @buf, @n: as for contain_note_make; @file: the program as it was found.
+ * @p: the engine's profile; @name, @dir, @buf, @n: as for contain_note_make; @file: the program as it was found;
+ * @root: the workspace's real path.
  */
-static void contain_note_make_loose(const char *name, const char *dir, const char *file, char *buf, size_t n)
+static void contain_note_make_loose(const WpeContainProfile *p, const char *name, const char *dir, const char *file,
+                                    const char *root, char *buf, size_t n)
 {
+ const char *what = "a file with a second name", *how = "inside the workspace, which a command can write";
  char real[WPE_PATH_SIZE];
 
  if (contain_real(file, real, sizeof real) < 0)
   real[0] = '\0';
- (void)wpe_fmt_shown(buf, n, "%s in %s is %s inside the workspace, which a command can write: an engine does not "
-                     "run it. Name the folder in AIContainPathAllow, or start the editor in a project folder",
-                     name, dir, strcmp(real, file) == 0 ? "a file with a second name" : real);
+ if (strcmp(real, file) != 0) {
+  what = real;
+  if (contain_home_keeps(p, real, root) == CONTAIN_HOME_KEEPS)     /* the program is his, the way to it is not */
+   how = "reached through a folder a command can write";
+ }
+ (void)wpe_fmt_shown(buf, n, "%s in %s is %s %s: an engine does not run it. Name the folder in AIContainPathAllow, "
+                     "or start the editor in a project folder", name, dir, what, how);
 }
 
 /**
@@ -1678,8 +1687,10 @@ int wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
       wpe_path_join(cand, sizeof cand, real, name) < 0)
    continue;
   if (contain_inside(real, root) && contain_is_runnable(cand)) {
-   if (contain_path_entry_ok(p, entry, root))
-    contain_note_make_loose(name, real, cand, buf, n);
+   if (contain_profile_is_editor_git(p))
+    contain_note_make(name, real, CONTAIN_HOME_LOOSE, buf, n);     /* whatever holds a command: its rule asks no more */
+   else if (contain_path_entry_ok(p, entry, root))
+    contain_note_make_loose(p, name, real, cand, root, buf, n);
    else
     contain_note_make(name, real, contain_home_keeps(p, cand, root), buf, n);
    found = 1;
@@ -15242,7 +15253,7 @@ static int contain_line_program_refused(const WpeContainProfile *p, const WpeChi
                                         const char *workspace, char *buf, size_t n)
 {
  const char *path = contain_env_value(env, "PATH"), *line;
- char name[WPE_NAME_SIZE], root[WPE_PATH_SIZE], *first, *may;
+ char name[WPE_NAME_SIZE], root[WPE_PATH_SIZE], file[WPE_PATH_SIZE], *first, *may;
  size_t len;
  int refused = 0;
 
@@ -15258,9 +15269,9 @@ static int contain_line_program_refused(const WpeContainProfile *p, const WpeChi
  first = wpe_contain_resolve(name, path);
  may = contain_resolve_for(p, name, path, root);
  if (first && (!may || strcmp(first, may) != 0)) {
+  refused = wpe_path_copy(file, sizeof file, first) == 0;
   *strrchr(first, '/') = '\0';
-  refused = wpe_path_join(root, sizeof root, first, name) == 0;
-  contain_note_make_loose(name, first, root, buf, n);
+  contain_note_make_loose(p, name, first, file, root, buf, n);
  } else if (!first) {
   refused = wpe_contain_engine_note(p, name, workspace, buf, n);
  }
