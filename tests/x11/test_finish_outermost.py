@@ -30,6 +30,8 @@ SOURCE = (
     "  return 0;\n"
     "}\n")
 BREAK_LINE = 8
+IN_SQ_LINE = 4                    # return v * v;
+CALL_LINE = 9                     # int y = sq(x);
 STOP_WAIT_S = 40
 SAID = "finish said Finish function: not meaningful in the outermost frame."
 SESSIONS = [
@@ -73,3 +75,23 @@ def test_finish_in_main_says_there_is_no_caller(xwpe):
         % ([t for t in _traced(xwpe) if "said" in t],)
     assert _traced(xwpe).count(stop) == 1, \
         "the session should stay stopped on line %d" % BREAK_LINE
+
+
+# @scenario SC-debug-34
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", SESSIONS[:1], indirect=True, ids=["cli"])
+def test_finish_in_a_called_function_marks_the_caller(xwpe):
+    """Stopped in sq, Ctrl-G F runs it to its end and the stop shown is the
+    caller's line."""
+    for _ in range(IN_SQ_LINE - 1):
+        xwpe.key("Down", delay=0.1)
+    xwpe.key("ctrl+g", "b", delay=0.4)
+    xwpe.key("ctrl+g", "r", delay=0.6)
+    stop = "stop shown line %d" % IN_SQ_LINE
+    assert _wait(lambda: stop in _traced(xwpe), "gdb to stop in sq"), \
+        "gdb never stopped on line %d: %r" % (IN_SQ_LINE, _traced(xwpe))
+    xwpe.key("ctrl+g", "f", delay=0.8)
+    caller = "stop shown line %d" % CALL_LINE
+    assert _wait(lambda: caller in _traced(xwpe), "the caller to be marked"), \
+        "Finish should mark line %d: %r" \
+        % (CALL_LINE, [t for t in _traced(xwpe) if t.startswith("stop ")])
