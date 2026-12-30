@@ -33071,8 +33071,8 @@ static void e_d_gdb_source_verdict(E_D_GA_GO *go, const char *text)
  if (!at)
   return;
  at += strlen(E_D_GDB_LOCATED_IN);
- if (wpe_fmt_whole(other, sizeof other, "%.*s", (int)strcspn(at, "\r\n"),
-                   at) == WPE_FMT_OK &&
+ if (WPE_FMT_WHOLE(other, "%.*s", (int)strcspn(at, "\r\n"), at) ==
+     WPE_FMT_OK &&
      !strcmp(e_ds_file_last_name(other), name) &&
      e_d_gdb_is_elsewhere(other, file))
   WPE_FMT_SHOWN(go->place_why, E_D_GOTO_OTHER_FMT, name,
@@ -33092,10 +33092,7 @@ static int e_d_gg_place_cmd(char *cmd, size_t n, void *ctx)
  if (go->how != E_D_GO_CURSOR)
   return(0);
  if (go->place_look == E_D_LOOK_SOURCE)
- {
-  snprintf(cmd, n, "%s", E_D_GDB_SOURCE_CMD);
-  return(1);
- }
+  return(wpe_fmt_whole(cmd, n, "%s", E_D_GDB_SOURCE_CMD) == WPE_FMT_OK);
  if (go->place_look == E_D_LOOK_LIST)
   fmt = E_D_GDB_LIST_FMT;
  if (e_d_place_verb(fmt, E_D_SYNTAX_GDB, e_d_goto_path(),
