@@ -25,6 +25,7 @@ TEXT = "int main(void){return 0;}\n"
 WROTE = "wrote-after-init.txt"
 GATE = "gate"
 TURN_WAIT_S = 12
+FOLDER_SHOWN_MAX = 120    # the letters of a folder's name that a sentence shows
 MOCK = r'''
 import json, sys
 INIT = json.loads(%r)
@@ -208,7 +209,10 @@ def test_another_server_at_the_second_turn_is_told(tmp_path):
 
 # @scenario SC-ai-sandbox-init-1
 def test_an_engine_that_works_in_another_folder_is_told(tmp_path):
-    line = "the engine works in /usr, not in %s: a relative path it names is another file here." % tmp_path
+    folder = str(tmp_path)
+    if len(folder) > FOLDER_SHOWN_MAX:                 # a long name keeps its end
+        folder = "..." + folder[-FOLDER_SHOWN_MAX:]
+    line = "the engine works in /usr, not in %s: a relative path it names is another file here." % folder
     pane = _turns(tmp_path, [_record(cwd="/usr")], [line, "TURN-1-TEXT"], own=False)
     assert "TURN-1-TEXT" in pane, "the session did not go on:\n" + pane
     assert line in pane, "the pane did not name both folders:\n" + pane

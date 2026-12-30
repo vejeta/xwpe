@@ -90,7 +90,11 @@ def test_the_front_becomes_git(tmp_path, wpe_bin):
     assert started == as_git, out
 
 
-@pytest.mark.parametrize("named,status", [("none", 127), ("itself", 126)])
+# The front stands in git's place only in a sandbox, which only Linux has: elsewhere it need not know its own file.
+KNOWS_ITSELF = pytest.mark.skipif(not os.path.exists("/proc/self/exe"), reason="this system does not name a program's own file")
+
+
+@pytest.mark.parametrize("named,status", [("none", 127), pytest.param("itself", 126, marks=KNOWS_ITSELF)])
 def test_a_real_git_that_cannot_start_is_said(tmp_path, wpe_bin, named, status):
     ws = _repo(tmp_path)
     front = _front(tmp_path, wpe_bin, "git")

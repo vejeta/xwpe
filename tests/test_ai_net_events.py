@@ -16,9 +16,10 @@ import textwrap
 
 import pytest
 import gui_owner
+import premise
 from build_config import requires
 from test_ai_box_clicks import PRESS, RELEASE, cell_of
-from wpe_driver import (ALT, OwnWaySession, go_to_the_pane, wait_question_readable,
+from wpe_driver import (ALT, QUIET_SECOND_S, OwnWaySession, go_to_the_pane, wait_question_readable,
                         wait_screen, wait_trace, wait_until)
 
 pytestmark = requires("enable-ai")
@@ -124,9 +125,12 @@ def test_a_y_pressed_every_so_often_says_what_to_do(tmp_path, pace):
     of silence, answers."""
     with OwnWaySession(str(tmp_path), ORIG, env_extra=_hosted(tmp_path, 2), filename="t.c") as s:
         _first_question(s, tmp_path)
-        _write(s, "y", pace)
-        _write(s, "y", pace)
-        _write(s, "y", pace)
+        gap = 0
+        for _ in range(3):
+            since = gui_owner.Stopwatch()
+            _write(s, "y", pace)
+            gap = max(gap, since.took())
+        premise.skip_unless(gap < QUIET_SECOND_S, "this machine left %.2f s between two presses: a second of silence" % gap)
         assert PRESS_AGAIN in _screen(s), "the question did not say what to do:\n" + _screen(s)
         s._drain(SILENCE_S)
         assert _answers(tmp_path) == 1, _read(tmp_path / "answers.txt")
