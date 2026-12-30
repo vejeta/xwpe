@@ -23,6 +23,9 @@ Bugs fixed in 1.6.x:
 * macOS, NetBSD and OpenBSD: what the assistant had started, a commit with
   its hook too, went on when the editor was killed, and git's lock stayed on
   your index.  It ends with the editor now, as on Linux.
+* macOS: what a killed editor left, its temporary folder and the record of the
+  assistant's last command, was not taken up while another program had the
+  dead editor's process number.  It is taken up at the next start now.
 * xwpe on a machine without xterm: File > Shell, Execute and the run of a
   script did nothing.  A box now says that xterm was not found.
 * At `c`, the questions about hooks that run on your own files and about a

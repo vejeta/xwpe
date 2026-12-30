@@ -478,6 +478,27 @@ static void test_a_start_of_another_shape_is_never_compared(void)
 	}
 }
 
+/* What an editor with no reader for its system wrote: the bare 0.  Beside a reader of any shape
+   it is no start, so a record from before the update never tells "another program". */
+/* @scenario SC-procid-shapes */
+static void test_a_record_from_before_the_reader_is_never_another_program(void)
+{
+	static const int tables[] = { WPE_PLATFORM_PROC_KINFO_UPTIME, WPE_PLATFORM_PROC_KINFO2_WALL,
+	                              WPE_PLATFORM_PROC_KINFO_UPTIME_CUT, WPE_PLATFORM_PROC_KINFO_WALL };
+	WpePlatformProcRow row;
+	WpeProcid now;
+	WpeProcidStart recorded;
+	size_t i;
+
+	plant(&row, PLANT_PID, WALL_START_S, WALL_START_US, PLANT_BOOT_S, PLANT_BOOT_US);
+	chk("the old record's word is a start", wpe_procid_start_take("0", &recorded), 0);
+	for (i = 0; i < sizeof tables / sizeof tables[0]; i++) {
+		now = from_row(tables[i], &row);
+		chk_true("the reader gives a start now", now.start.value != 0);
+		chk("the old record is not compared with it", wpe_procid_same_start(&recorded, &now.start), WPE_PROCID_NOT_COMPARED);
+	}
+}
+
 /** word_is_no_start - Is @word refused as a start? */
 static int word_is_no_start(const char *word)
 {
@@ -1000,6 +1021,7 @@ int main(void)
 	test_a_process_in_the_middle_of_an_exec_is_read_again();
 	test_a_boot_id_that_cannot_be_read_now_is_not_a_missing_one();
 	test_a_start_of_another_shape_is_never_compared();
+	test_a_record_from_before_the_reader_is_never_another_program();
 	test_a_start_is_written_and_read_as_its_word();
 	test_the_group_and_the_threads_are_read_from_the_stat_line();
 	test_a_group_is_ended_only_when_nobody_of_it_runs();

@@ -257,8 +257,9 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
  * a kernel that keeps the wall clock moves with every clock step.  So a
  * shape is named by the compiler's system macro, never by a member alone,
  * and any other system is WPE_PLATFORM_PROC_NONE whatever members it has.
- * The Linux file and the kinfo_proc of FreeBSD, NetBSD and OpenBSD are on;
- * the macOS reader joins with its own measured system.
+ * The Linux file and the kinfo_proc of FreeBSD, NetBSD and OpenBSD were read
+ * on the systems themselves.  What a macOS start means is taken from Apple's
+ * public kernel source (the wall clock at fork, never moved afterwards).
  *
  * WPE_PLATFORM_BOOT_FILE - Is this boot's id read from the Linux file?
  *
@@ -282,6 +283,8 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO2_WALL
 #elif defined(__OpenBSD__) && WPE_HAS_PROCESS_START && defined(HAVE_STRUCT_KINFO_PROC_P_USTART_SEC)
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
+#elif defined(__APPLE__) && WPE_HAS_PROCESS_START && defined(HAVE_STRUCT_KINFO_PROC_KP_PROC_P_STARTTIME)
+# define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_KINFO_WALL
 #else
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_NONE
 #endif
@@ -327,9 +330,14 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 #  include <sys/time.h>
 #  include <sys/sysctl.h>
 #  include <sys/proc.h>
+# elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_WALL
+#  include <sys/param.h>
+#  include <sys/time.h>
+#  include <sys/proc.h>       /* extern_proc, and p_starttime: a macro for a member of the union in it */
+#  include <sys/sysctl.h>     /* kinfo_proc, which holds one */
 # endif
 
-#define WPE_PLATFORM_PROC_ROW     1   /* the system gave the process's row */
+#define WPE_PLATFORM_PROC_ROW     1  /* the system gave the process's row */
 #define WPE_PLATFORM_PROC_GONE     2   /* the table has no such process */
 #define WPE_PLATFORM_PROC_REFUSED  3   /* the call failed, or was not made */
 
@@ -580,6 +588,48 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
  row->boot_s = before.tv_sec;
  row->boot_us = before.tv_usec;
  row->boot_moved = !wpe_platform_boot_same(&before, &after);
+}
+
+#elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_WALL
+
+/** wpe_platform_proc_fill - Put the kinfo_proc @kp, @len bytes long, into @row; p_stat there is the whole process's. */
+static inline void wpe_platform_proc_fill(const struct kinfo_proc *kp, size_t len, WpePlatformProcRow *row)
+{
+ row->answer = WPE_PLATFORM_PROC_ROW;
+ row->got_len = len;
+ row->want_len = sizeof *kp;
+ row->pid = kp->kp_proc.p_pid;
+ row->ended = kp->kp_proc.p_stat == SZOMB;
+ row->start_s = kp->kp_proc.p_starttime.tv_sec;
+ row->start_us = kp->kp_proc.p_starttime.tv_usec;
+}
+
+/**
+ * wpe_platform_proc_row - One attempt to read macOS's row of @pid.
+ *
+ * The start is the wall clock at fork, kept as it was written, so no boot time is read with it.
+ * proc_pidinfo gives a start too, but refuses the process of another user; this call does not.
+ * A pid that is gone gives success with a length of 0.
+ */
+static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
+{
+ int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+ struct kinfo_proc kp;
+ size_t len = sizeof kp;
+
+ memset(row, 0, sizeof *row);
+ row->answer = WPE_PLATFORM_PROC_REFUSED;
+ memset(&kp, 0, sizeof kp);
+ if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) {
+  if (errno == ESRCH)
+   row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ if (len == 0) {
+  row->answer = WPE_PLATFORM_PROC_GONE;
+  return;
+ }
+ wpe_platform_proc_fill(&kp, len, row);
 }
 
 #else   /* no reader of a process table here */

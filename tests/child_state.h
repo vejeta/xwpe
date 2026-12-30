@@ -16,6 +16,9 @@
  *	OpenBSD		sysctl KERN_PROC, struct kinfo_proc: p_stat (a zombie is
  *			SDEAD; SZOMB is accepted too), p_ustart_sec and
  *			p_ustart_usec
+ *	macOS		sysctl KERN_PROC_PID, struct kinfo_proc: kp_proc.p_stat
+ *			(SZOMB), kp_proc.p_starttime (from Apple's public kernel
+ *			source; test_child_state on macOS is the measure)
  *	any other	kill(pid, 0) alone, the answer CHILD_UNKNOWN: the system
  *			gives no state this header has measured, and a test
  *			that needs one says SKIP by the system's name
@@ -73,6 +76,11 @@
 # include <sys/time.h>
 # include <sys/sysctl.h>
 # include <sys/proc.h>
+#elif defined(__APPLE__)
+# include <sys/param.h>
+# include <sys/time.h>
+# include <sys/proc.h>
+# include <sys/sysctl.h>
 #endif
 
 /** What the process table says about one pid. */
@@ -269,6 +277,32 @@ static inline void child_read_system(pid_t pid, ChildRead *r)
  }
  r->state = (kp.p_stat == SZOMB || kp.p_stat == SDEAD) ? CHILD_ZOMBIE : CHILD_RUNNING;
  r->start = (long long)kp.p_ustart_sec * CHILD_USEC_PER_S + kp.p_ustart_usec;
+ r->has_start = 1;
+}
+
+#elif defined(__APPLE__)
+
+/** child_read_system - Read one pid with sysctl KERN_PROC_PID (macOS). */
+static inline void child_read_system(pid_t pid, ChildRead *r)
+{
+ int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+ struct kinfo_proc kp;
+ size_t len = sizeof kp;
+
+ memset(&kp, 0, sizeof kp);
+ if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0)
+ {
+  r->err = errno;
+  r->state = (errno == ESRCH) ? CHILD_GONE : CHILD_UNKNOWN;
+  return;
+ }
+ if (len == 0)
+ {
+  r->state = CHILD_GONE;
+  return;
+ }
+ r->state = (kp.kp_proc.p_stat == SZOMB) ? CHILD_ZOMBIE : CHILD_RUNNING;
+ r->start = (long long)kp.kp_proc.p_starttime.tv_sec * CHILD_USEC_PER_S + kp.kp_proc.p_starttime.tv_usec;
  r->has_start = 1;
 }
 

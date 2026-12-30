@@ -309,17 +309,18 @@ AS_IF([test "x$xwpe_cv_netlink_routes" != xyes],
 
 # Which process a pid is now, and which boot this is (we_procid.c).  Each system gives them
 # its own way and the way is measured on that system alone: the Linux files are read only
-# where the system is Linux, FreeBSD, NetBSD or OpenBSD.  Any other system is read as "not
-# known" until its reader is added.  What can be compiled against (the members, the calls) is
+# where the system is Linux.  FreeBSD, NetBSD, OpenBSD and macOS are read through sysctl; any other
+# system is read as "not known".  What can be compiled against (the members, the calls) is
 # probed; what a value means (uptime kept, or the wall clock kept) is not, so the system is
 # named by host_os, as for closefrom above, and we_platform.h names it again by the compiler's
 # macro.  Each fact needs every call its reader makes: FreeBSD reads its boot time by name
-# (sysctlbyname), OpenBSD by number (sysctl), NetBSD has no boot time to read.
+# (sysctlbyname), OpenBSD by number (sysctl), NetBSD and macOS need no boot time.  On macOS
+# p_starttime is a macro for a member of a union, which the probe takes as it takes a name.
 AC_CHECK_HEADERS([sys/sysctl.h sys/user.h], [], [],
   [[#include <sys/types.h>
 #include <sys/param.h>]])
 AC_CHECK_FUNCS([sysctl sysctlbyname])
-AC_CHECK_MEMBERS([struct kinfo_proc.ki_start, struct kinfo_proc.p_ustart_sec, struct kinfo_proc2.p_ustart_sec], [], [],
+AC_CHECK_MEMBERS([struct kinfo_proc.ki_start, struct kinfo_proc.p_ustart_sec, struct kinfo_proc2.p_ustart_sec, struct kinfo_proc.kp_proc.p_starttime], [], [],
   [[#include <sys/types.h>
 #include <sys/param.h>
 #include <sys/time.h>
@@ -343,7 +344,8 @@ AS_CASE([$xwpe_proc_system],
     [AS_IF([test "x$ac_cv_member_struct_kinfo_proc_ki_start:$ac_cv_func_sysctl:$ac_cv_func_sysctlbyname" = xyes:yes:yes], [xwpe_proc_start=yes])
      AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])],
   [darwin],
-    [AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])],
+    [AS_IF([test "x$ac_cv_member_struct_kinfo_proc_kp_proc_p_starttime:$ac_cv_func_sysctl" = xyes:yes], [xwpe_proc_start=yes])
+     AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])],
   [netbsd],
     [AS_IF([test "x$ac_cv_member_struct_kinfo_proc2_p_ustart_sec:$ac_cv_func_sysctl" = xyes:yes], [xwpe_proc_start=yes])],
   [openbsd],
@@ -354,6 +356,7 @@ AS_CASE([$xwpe_proc_system:$xwpe_proc_start],
   [freebsd:yes], [xwpe_say_process_start="FreeBSD kinfo_proc ki_start minus kern.boottime"],
   [netbsd:yes],  [xwpe_say_process_start="NetBSD kinfo_proc2 p_ustart (the wall clock at fork)"],
   [openbsd:yes], [xwpe_say_process_start="OpenBSD kinfo_proc p_ustart minus kern.boottime"],
+  [darwin:yes],  [xwpe_say_process_start="macOS kinfo_proc p_starttime (the wall clock at fork)"],
   [xwpe_say_process_start="no (a record left by an editor that ended is tied to its process number alone)"])
 WPE_FACT([BOOT_ID], [test "x$xwpe_proc_boot" = xyes], [the system gives an id of this boot])
 AS_CASE([$xwpe_proc_system:$xwpe_proc_boot],
