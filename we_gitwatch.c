@@ -1494,26 +1494,67 @@ static int gw_in_the_middle(const char *gitdir)
 }
 
 /**
+ * gw_has_links - Is one of the names git keeps its data under a link in @gitdir?
+ *
+ * What the user gets: a config or a hooks folder that leads to a place a later command can write, also one that is not
+ * there yet, names no program today and one tomorrow.  No git of his makes such a link.
+ */
+static int gw_has_links(const char *gitdir)
+{
+ const char *const *name;
+ char p[WPE_PATH_SIZE];
+ struct stat st;
+
+ for (name = wpe_git_data_names(); *name; name++)
+  if (wpe_path_join(p, sizeof p, gitdir, *name) != 0 || (lstat(p, &st) == 0 && S_ISLNK(st.st_mode)))
+   return 1;
+ return 0;
+}
+
+/** gw_is_harmless - Does nothing in the git folder @path name a program or lead git to another place? */
+static int gw_is_harmless(const char *path)
+{
+ char what[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+
+ return !gw_has_commondir(path, common, sizeof common) && !gw_in_the_middle(path) && !gw_has_links(path) &&
+        !wpe_git_names_work_tree(path) && !wpe_git_runs_programs(path, path, what, sizeof what);
+}
+
+/**
  * gw_made_by_him - Was the .git at @path made after the command was over, so by the user?
  *
  * What the user gets: after a kill he makes a repository of his own, or puts a clone there, and the next start leaves
  * it where it is.  Two things have to hold.  The folder was made after the ended editor's last sign of life, with a
- * margin, by a birth time that only the kernel sets; its command ended with it.  And nothing in it names a program: an
+ * margin, by a birth time that only this machine's kernel sets; its command ended with it.  And it is harmless: an
  * editor that hung for long before it was killed gave no sign while its command worked, and then a hook that the
  * command left is still set aside.  Any doubt is a 0.
  */
 static int gw_made_by_him(const WpeGitWatch *w, const char *path)
 {
- char what[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
  WpeSeenMoment over;
  WpeSeen look;
 
  if (!gw_over_since(w, &over) || wpe_seen_look_name(path, 0, &look) != 0 || !S_ISDIR(wpe_seen_kind(&look)))
   return 0;
- if (!wpe_seen_birth_told(&look) || wpe_seen_made_before(&look, &over))
+ if (!wpe_seen_birth_told(&look) || wpe_seen_made_before(&look, &over) || !wpe_seen_disk_stamps_here(path))
   return 0;
- return !gw_has_commondir(path, common, sizeof common) && !gw_in_the_middle(path) &&
-        !wpe_git_runs_programs(path, path, what, sizeof what);
+ return gw_is_harmless(path);
+}
+
+/**
+ * gw_leave_his - Leave the .git at @path when the user made it after the command was over, and say so.
+ * Return: 1 when it is left.
+ *
+ * What the user gets: a .git that a command made while the editor hung cannot be told from his by its time, so none
+ * stays without a word.
+ */
+static int gw_leave_his(WpeGitWatch *w, const char *path)
+{
+ if (!gw_made_by_him(w, path))
+  return 0;
+ gw_tellf(w, "[AI] %s was made after the editor ended, so it is taken for yours and stays. If you did not make it, "
+             "look at it before you run git there.", path);
+ return 1;
 }
 
 /** gw_check_identity - Item 1: an entry that is not the one that was there. */
@@ -1526,7 +1567,7 @@ static int gw_check_identity(WpeGitWatch *w)
   const GwSnap *s = &w->snaps[i];
   struct stat st;
 
-  if (s->e.outside || lstat(s->e.path, &st) != 0 || gw_made_by_him(w, s->e.path))
+  if (s->e.outside || lstat(s->e.path, &st) != 0 || gw_leave_his(w, s->e.path))
    continue;
   if (s->mode == 0) {
    if (gw_hold(w, s->e.path, "a .git made by the command"))
@@ -1603,7 +1644,7 @@ static int gw_check_one_new(WpeGitWatch *w, const WpeGitEntry *e)
   return gw_hold(w, e->path, "a link named .git made by the command");
  if (gw_was_held(e->path))
   return gw_hold(w, e->path, "a repository that was set aside, put back by a command");
- if (gw_made_by_him(w, e->path))
+ if (gw_leave_his(w, e->path))
   return 0;
  if (!gw_new_entry_existed(w, e)) {
   if (e->top[0] && wpe_path_copy(top, sizeof top, e->top) == 0)
