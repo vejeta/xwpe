@@ -223,6 +223,7 @@ static E_BL_SRC *e_bl_new(const char *path)
 {
  E_BL_SRC *s;
  char *name;
+ size_t size = strlen(path) + 1;
 
  if (e_bl_n == e_bl_cap)
  {
@@ -232,12 +233,12 @@ static E_BL_SRC *e_bl_new(const char *path)
   e_bl_src = s;
   e_bl_cap += 8;
  }
- name = e_bl_alloc(NULL, strlen(path) + 1);
+ name = e_bl_alloc(NULL, size);
  if (!name)
   return(NULL);
  s = &e_bl_src[e_bl_n++];
  memset(s, 0, sizeof *s);
- s->path = strcpy(name, path);
+ s->path = memcpy(name, path, size);
  return(s);
 }
 

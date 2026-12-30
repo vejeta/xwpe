@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "we_builtlines.h"
+#include "linebuf.h"
 
 #define ROW_MAX 48
 #define ROWS_MAX 200000
