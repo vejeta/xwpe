@@ -1017,7 +1017,8 @@ void wpe_contain_env_free(char **vec);
 char *wpe_contain_resolve(const char *name, const char *path);
 /* The PATH a profile's child gets: @path with the entries it may not trust
    removed (empty, "." and relative ones; for an engine also those inside
-   @workspace).  malloc'd. */
+   @workspace, but for the user's own when that is his home: see
+   wpe_home_hold_keeps).  malloc'd. */
 char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
                             const char *workspace);
 

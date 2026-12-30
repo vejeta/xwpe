@@ -93,6 +93,8 @@ static void contain_dns_system_in_run(char *out, size_t n);
 static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
+static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys);
+static void contain_system_for(const WpeContainProfile *p, WpeContainSystem *s);
 static int contain_force_abi(void);
 static int contain_force_start_abi(void);
 static int contain_force_is(const char *word);
@@ -1222,6 +1224,14 @@ static int contain_profile_is_editor_git(const WpeContainProfile *p)
         strcmp(p->name, CONTAIN_PROBE_PROFILE) == 0;
 }
 
+/** contain_room_holds - Does @real lie in the folder that holds the rooms of the editor's git starts? */
+static int contain_room_holds(const char *real)
+{
+ char rooms[WPE_PATH_SIZE];
+
+ return contain_rooms_real(rooms, sizeof rooms) == 0 && contain_inside(real, rooms);
+}
+
 /**
  * contain_writable_place_holds - Does @real lie in a place a command of this session can write?
  * @real: a real path; @workspace: the real path of the folder the child works in.
@@ -1238,9 +1248,68 @@ static int contain_writable_place_holds(const char *real, const char *workspace)
   return 1;
  if (contain_root[0] && contain_real(contain_root, other, sizeof other) == 0 && contain_inside(real, other))
   return 1;
- if (contain_rooms_real(other, sizeof other) == 0 && contain_inside(real, other))
-  return 1;
- return 0;
+ return contain_room_holds(real);
+}
+
+/* May an engine run what lies at a place of the home, when the home is the workspace? */
+#define CONTAIN_HOME_KEEPS   0   /* it may: nothing a command did can have put it there */
+#define CONTAIN_HOME_LOOSE   1   /* a command can have put or changed it, here or in a project */
+#define CONTAIN_HOME_OFF     2   /* its place is the user's own, but AIContain is off, so a command can write it */
+#define CONTAIN_HOME_UNHELD  3   /* ... but nothing holds a command on this system */
+
+/**
+ * contain_home_unheld - Why a command of this session can write the held places of the home.
+ * @p: the engine's profile.
+ *
+ * The assistant's own commands are held by the sandbox, and those of the user's hosted command by the one it runs in.  Those of the login engine are never held in the home: each is put to the user
+ * at every dial with those words, and it could change his shell's start files as well, so its yes counts as his.
+ * Return: CONTAIN_HOME_*.
+ */
+static int contain_home_unheld(const WpeContainProfile *p)
+{
+ WpeContainSystem sys;
+
+ if (wpe_contain_mode() == WPE_CONTAIN_MODE_OFF)
+  return CONTAIN_HOME_OFF;
+ contain_system_for(&wpe_contain_tool, &sys);
+ if (!contain_in_namespaces(&wpe_contain_tool, &sys))
+  return CONTAIN_HOME_UNHELD;
+ if (p->engine == WPE_CONTAIN_ENGINE_CLAUDE)
+  return CONTAIN_HOME_KEEPS;
+ contain_system_for(p, &sys);
+ return contain_in_namespaces(p, &sys) ? CONTAIN_HOME_KEEPS : CONTAIN_HOME_UNHELD;
+}
+
+/** contain_host_write_holds - Does @real lie in a folder the user lets his hosted command write (AIHostWrite)? */
+static int contain_host_write_holds(const char *real)
+{
+ WpeContainList listed;
+ int holds;
+
+ memset(&listed, 0, sizeof listed);
+ holds = contain_host_write_list(&listed) != 0 || contain_under_any(&listed, real);
+ wpe_contain_list_free(&listed);
+ return holds;
+}
+
+/**
+ * contain_home_keeps - May an engine run @path, a PATH folder or a program inside the workspace?
+ * @p: the engine's profile; @path: the folder or the program, as it is spelled; @root: the workspace's real path.
+ *
+ * What the user gets: he opens his home, and the engine in ~/.local/bin starts as it does from his shell.  In a
+ * project, and for a place a command can write, the answer is no, as ever.
+ * Return: CONTAIN_HOME_*.
+ */
+static int contain_home_keeps(const WpeContainProfile *p, const char *path, const char *root)
+{
+ char real[WPE_PATH_SIZE];
+ int loose;
+
+ if (!wpe_home_hold_keeps(root, path) || contain_real(path, real, sizeof real) < 0 || contain_host_write_holds(real))
+  return CONTAIN_HOME_LOOSE;
+ loose = contain_inside(real, root) ? contain_room_holds(real)       /* the checkpoint's folder is the home itself here */
+                                    : contain_writable_place_holds(real, NULL);
+ return loose ? CONTAIN_HOME_LOOSE : contain_home_unheld(p);
 }
 
 /** contain_name_has_dotdot - Does the path @name hold a ".." part? */
@@ -1270,25 +1339,41 @@ static int contain_path_entry_ok(const WpeContainProfile *p, const char *entry,
 
  if (entry[0] != '/')
   return 0;
- if (!p->path_skips_workspace || (!root && !contain_profile_is_editor_git(p)))
+ if (!p->path_skips_workspace || !root)
   return 1;
  if (contain_real(entry, real, sizeof real) < 0)
   return 0;
- if (contain_profile_is_editor_git(p))
-  return !contain_writable_place_holds(real, root);   /* no list of the user's opens it */
  if (!contain_inside(real, root))
   return 1;
- return contain_path_allowed_inside(real);
+ return contain_path_allowed_inside(real) || contain_home_keeps(p, entry, root) == CONTAIN_HOME_KEEPS;
+}
+
+/** contain_git_entry_ok - The same for the editor's own git: no folder a command can write, and nothing opens one. */
+static int contain_git_entry_ok(const WpeContainProfile *p, const char *entry, const char *root)
+{
+ char real[WPE_PATH_SIZE];
+
+ (void)p;
+ return entry[0] == '/' && contain_real(entry, real, sizeof real) == 0 && !contain_writable_place_holds(real, root);
+}
+
+/** The rule one PATH entry is judged by: contain_path_entry_ok or contain_git_entry_ok. */
+typedef int (*ContainEntryRule)(const WpeContainProfile *p, const char *entry, const char *root);
+
+/** contain_entry_rule - The rule the PATH of @p is made by. */
+static ContainEntryRule contain_entry_rule(const WpeContainProfile *p)
+{
+ return contain_profile_is_editor_git(p) ? contain_git_entry_ok : contain_path_entry_ok;
 }
 
 /**
- * wpe_contain_path_make - The PATH a profile's child gets.
+ * contain_path_make_by - The PATH a profile's child gets, by the rule given.
  * @p: the profile; @path: the editor's PATH; @workspace: the folder the child
- * works in, or NULL.
+ * works in, or NULL; @entry_ok: the rule.
  * Return: malloc'd, entries in their order; NULL out of memory.
  */
-char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
-                            const char *workspace)
+static char *contain_path_make_by(const WpeContainProfile *p, const char *path, const char *workspace,
+                                  ContainEntryRule entry_ok)
 {
  size_t cap = strlen(path) + 1, count = 1;
  char *out, *copy = strdup(path), *entry, *save = NULL, root[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
@@ -1314,7 +1399,7 @@ char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
   rootp = root;       /* the editor's own folder is the workspace of a git it starts with none named */
  }
  for (entry = strtok_r(copy, ":", &save); entry; entry = strtok_r(NULL, ":", &save)) {
-  if (!contain_path_entry_ok(p, entry, rootp))
+  if (!entry_ok(p, entry, rootp))
    continue;
   use = entry;
   if (contain_name_has_dotdot(entry) && contain_real(entry, real, sizeof real) == 0)
@@ -1328,12 +1413,37 @@ char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
  return out;
 }
 
+/** wpe_contain_path_make - See we_contain.h. */
+char *wpe_contain_path_make(const WpeContainProfile *p, const char *path, const char *workspace)
+{
+ return contain_path_make_by(p, path, workspace, contain_entry_rule(p));
+}
+
 /** contain_is_runnable - Is @file a regular file the user may run? */
 static int contain_is_runnable(const char *file)
 {
  struct stat st;
 
  return stat(file, &st) == 0 && S_ISREG(st.st_mode) && access(file, X_OK) == 0;
+}
+
+/**
+ * contain_program_ok - May @p run the program @file, found in a folder its PATH kept?
+ * @p: the profile; @entry: the PATH folder; @root: the workspace's real path, or NULL.
+ *
+ * What the user gets: ~/.local/bin is his, but a link in it that leads into a project leads to what a command
+ * wrote there, so the program is judged as its folder was.  A folder he named himself is taken with what is in it.
+ */
+static int contain_program_ok(const WpeContainProfile *p, const char *entry, const char *file, const char *root)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!root || !p->path_skips_workspace || contain_profile_is_editor_git(p))
+  return 1;
+ if (contain_real(entry, real, sizeof real) < 0)
+  return 0;
+ return !contain_inside(real, root) || contain_path_allowed_inside(real) ||
+        contain_home_keeps(p, file, root) == CONTAIN_HOME_KEEPS;
 }
 
 /**
@@ -1368,6 +1478,27 @@ char *wpe_contain_resolve(const char *name, const char *path)
  return found;
 }
 
+/**
+ * contain_resolve_for - Where the program a profile's start runs is: the first one along the PATH that it may run.
+ * @p: the profile; @name: a bare program name; @path: the PATH the child gets; @root: the workspace's real path, or
+ * NULL.
+ * Return: the absolute path, malloc'd; NULL when there is none it may run.
+ */
+static char *contain_resolve_for(const WpeContainProfile *p, const char *name, const char *path, const char *root)
+{
+ char *copy = strdup(path), *entry, *save = NULL, *found = NULL;
+
+ for (entry = copy ? strtok_r(copy, ":", &save) : NULL; entry && !found; entry = strtok_r(NULL, ":", &save)) {
+  found = wpe_contain_resolve(name, entry);
+  if (found && !contain_program_ok(p, entry, found, root)) {
+   free(found);
+   found = NULL;
+  }
+ }
+ free(copy);
+ return found;
+}
+
 static char contain_git_program[WPE_PATH_SIZE];    /* the pinned git, "" until found */
 static WpeSeen contain_git_seen;                    /* the git as it was when found */
 static int contain_git_looked;                      /* the search ran (found or not) */
@@ -1387,7 +1518,7 @@ static void contain_git_find(void)
  contain_git_program[0] = '\0';
  if (!have || !getcwd(here, sizeof here))
   return;
- safe = wpe_contain_path_make(&wpe_contain_git, have, here);
+ safe = contain_path_make_by(&wpe_contain_git, have, here, contain_git_entry_ok);
  found = safe ? wpe_contain_resolve("git", safe) : NULL;
  free(safe);
  if (!found)
@@ -1442,13 +1573,42 @@ int wpe_contain_git_program(char *out, size_t n)
 /**
  * contain_note_make - The sentence for an engine whose program sits in a
  * folder its PATH does not trust.
- * @name: the program; @dir: the folder it was found in; @buf, @n: the text.
+ * @name: the program; @dir: the folder it was found in; @why: what the home, as the workspace, says of the program
+ * (CONTAIN_HOME_*); @buf, @n: the text.
  */
-static void contain_note_make(const char *name, const char *dir, char *buf, size_t n)
+static void contain_note_make(const char *name, const char *dir, int why, char *buf, size_t n)
 {
+ const char *when = "";
+
+ if (why == CONTAIN_HOME_OFF)
+  when = " while AIContain is off";
+ else if (why == CONTAIN_HOME_UNHELD)
+  when = " where no sandbox keeps commands from changing them";
  snprintf(buf, n, "%s is in %s, which is inside the workspace: an engine does not run "
-          "programs from there. Name the folder in AIContainPathAllow, or start the "
-          "editor in a project folder", name, dir);
+          "programs from there%s. Name the folder in AIContainPathAllow, or start the "
+          "editor in a project folder", name, dir, when);
+}
+
+/**
+ * contain_note_make_loose - The same for a program whose folder the engine's PATH keeps: the program is the reason.
+ * @p: the engine's profile; @name, @dir, @buf, @n: as for contain_note_make; @file: the program as it was found;
+ * @root: the workspace's real path.
+ */
+static void contain_note_make_loose(const WpeContainProfile *p, const char *name, const char *dir, const char *file,
+                                    const char *root, char *buf, size_t n)
+{
+ const char *what = "a file with a second name", *how = "inside the workspace, which a command can write";
+ char real[WPE_PATH_SIZE];
+
+ if (contain_real(file, real, sizeof real) < 0)
+  real[0] = '\0';
+ if (strcmp(real, file) != 0) {
+  what = real;
+  if (contain_home_keeps(p, real, root) == CONTAIN_HOME_KEEPS)     /* the program is his, the way to it is not */
+   how = "reached through a folder a command can write";
+ }
+ (void)wpe_fmt_shown(buf, n, "%s in %s is %s %s: an engine does not run it. Name the folder in AIContainPathAllow, "
+                     "or start the editor in a project folder", name, dir, what, how);
 }
 
 /**
@@ -1474,7 +1634,7 @@ char *wpe_contain_engine_program(const WpeContainProfile *p, const char *name, c
  safe = wpe_contain_path_make(p, have, root);
  if (!safe)
   return NULL;
- found = wpe_contain_resolve(name, safe);
+ found = contain_resolve_for(p, name, safe, root);
  free(safe);
  if (!found)
   return NULL;
@@ -1512,7 +1672,7 @@ int wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
  if (contain_real(workspace ? workspace : here, root, sizeof root) < 0)
   return 0;
  safe = wpe_contain_path_make(p, have, root);
- if (safe && (copy = wpe_contain_resolve(name, safe)) != NULL) {
+ if (safe && (copy = contain_resolve_for(p, name, safe, root)) != NULL) {
   free(copy);
   free(safe);
   return 0;
@@ -1527,7 +1687,12 @@ int wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
       wpe_path_join(cand, sizeof cand, real, name) < 0)
    continue;
   if (contain_inside(real, root) && contain_is_runnable(cand)) {
-   contain_note_make(name, real, buf, n);
+   if (contain_profile_is_editor_git(p))
+    contain_note_make(name, real, CONTAIN_HOME_LOOSE, buf, n);     /* whatever holds a command: its rule asks no more */
+   else if (contain_path_entry_ok(p, entry, root))
+    contain_note_make_loose(p, name, real, cand, root, buf, n);
+   else
+    contain_note_make(name, real, contain_home_keeps(p, cand, root), buf, n);
    found = 1;
   }
  }
@@ -15054,22 +15219,77 @@ static int contain_workspace_too_long(const char *workspace)
 
 /**
  * contain_resolve_program - The path execve runs.
- * @spec: the start; @env: the child's environment (its PATH is searched).
+ * @p: the profile; @spec: the start; @env: the child's environment (its PATH is searched); @workspace: where it works.
  * Return: malloc'd.  A name with a '/' is used as written; a bare name is
- * looked for along the child's PATH; one that is not there becomes "", which
- * execve refuses with ENOENT, so a program in the working folder is never run
- * by accident.
+ * looked for along the child's PATH; one that is not there, or that the
+ * profile may not run, becomes "", which execve refuses with ENOENT, so a
+ * program in the working folder is never run by accident.
  */
-static char *contain_resolve_program(const WpeChildSpec *spec, char *const *env)
+static char *contain_resolve_program(const WpeContainProfile *p, const WpeChildSpec *spec, char *const *env,
+                                     const char *workspace)
 {
  const char *name = spec->argv[0];
  const char *path = contain_env_value(env, "PATH");
- char *found;
+ char *found, root[WPE_PATH_SIZE];
+ int known = workspace && *workspace && contain_real(workspace, root, sizeof root) == 0;
 
  if (strchr(name, '/'))
   return strdup(name);
- found = path ? wpe_contain_resolve(name, path) : NULL;
+ found = path ? contain_resolve_for(p, name, path, known ? root : NULL) : NULL;
  return found ? found : strdup("");
+}
+
+/* What ends the first word of a shell line, and what makes it more than the bare name of a program. */
+#define CONTAIN_LINE_BLANKS " \t\n"
+#define CONTAIN_LINE_NOT_A_NAME "/=$`'\"\\;&|<>(){}*?[~#"
+
+/**
+ * contain_line_program_refused - Does the line of the user's hosted command begin with a program it may not run?
+ * @p: the profile; @spec: the start, a shell with "-c" and his line; @env: the child's environment; @workspace:
+ * where it works; @buf, @n: receive the sentence.
+ *
+ * What the user gets: his command by a bare name follows the rule of the built-in engine and gives the same reason.
+ * The shell looks the name up along the PATH by itself, so a link into a project is found out here, before it runs.
+ * Return: 1 with the sentence, 0 when the line may run.
+ */
+static int contain_line_program_refused(const WpeContainProfile *p, const WpeChildSpec *spec, char *const *env,
+                                        const char *workspace, char *buf, size_t n)
+{
+ const char *path = contain_env_value(env, "PATH"), *line;
+ char name[WPE_NAME_SIZE], root[WPE_PATH_SIZE], file[WPE_PATH_SIZE], *first, *may;
+ size_t len;
+ int refused = 0;
+
+ if (p->engine != WPE_CONTAIN_ENGINE_COMMAND || !path || !spec->argv[1] || strcmp(spec->argv[1], "-c") != 0 ||
+     !spec->argv[2] || !workspace || !*workspace || contain_real(workspace, root, sizeof root) < 0)
+  return 0;
+ line = spec->argv[2] + strspn(spec->argv[2], CONTAIN_LINE_BLANKS);
+ len = strcspn(line, CONTAIN_LINE_BLANKS);
+ if (len == 0 || len >= sizeof name || strcspn(line, CONTAIN_LINE_NOT_A_NAME) < len)
+  return 0;
+ memcpy(name, line, len);                    /* shorter than the room, judged above */
+ name[len] = '\0';
+ first = wpe_contain_resolve(name, path);
+ may = contain_resolve_for(p, name, path, root);
+ if (first && (!may || strcmp(first, may) != 0)) {
+  refused = wpe_path_copy(file, sizeof file, first) == 0;
+  *strrchr(first, '/') = '\0';
+  contain_note_make_loose(p, name, first, file, root, buf, n);
+ } else if (!first) {
+  refused = wpe_contain_engine_note(p, name, workspace, buf, n);
+ }
+ free(first);
+ free(may);
+ return refused;
+}
+
+/** contain_program_refused - Is there a program this start may not run, by its name or by the user's line?  The words go into @plan. */
+static int contain_program_refused(const WpeContainProfile *p, const WpeChildSpec *spec, WpeContainPlan *plan,
+                                   const char *workspace)
+{
+ if (!plan->prog[0])
+  return wpe_contain_engine_note(p, spec->argv[0], workspace, plan->refusal, sizeof plan->refusal);
+ return contain_line_program_refused(p, spec, plan->vec, workspace, plan->refusal, sizeof plan->refusal);
 }
 
 /**
@@ -16182,7 +16402,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
   errno = ENOMEM;
   return -1;
  }
- plan->prog = contain_resolve_program(spec, plan->vec);
+ plan->prog = contain_resolve_program(p, spec, plan->vec, workspace);
  if (!plan->prog) {
   wpe_contain_env_free(plan->vec);
   errno = ENOMEM;
@@ -16216,8 +16436,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
   wpe_path_say_too_long(plan->refusal, sizeof plan->refusal, "workspace");
   plan->child.refusal = plan->refusal;
   plan->host_refused = 0;   /* a path problem, not the sandbox's: it keeps its own words and kind */
- } else if (!plan->prog[0] &&
-     wpe_contain_engine_note(p, spec->argv[0], workspace, plan->refusal, sizeof plan->refusal))
+ } else if (contain_program_refused(p, spec, plan, workspace))
   plan->child.refusal = plan->refusal;
  if (plan->wrap && !plan->child.words_apart && !plan->child.errors_marked)
   contain_refuse_own_stderr(plan);

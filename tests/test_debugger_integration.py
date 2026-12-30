@@ -19289,3 +19289,92 @@ def test_gdb_steps_back_out_of_a_library_that_names_a_source_not_here(
                          or "helper(3)" in (_marked_text(w) or ""), STEP_TIMEOUT_S), _screen(w)
         assert _wait_for(w, lambda: "Can't find file" not in _screen(w),
                          STEP_TIMEOUT_S), _screen(w)
+
+
+# ---- a breakpoint and a namesake of its file ----
+
+TWIN_WORK = ('static void work(void)\n{\n  int mine = 1;\n'
+             '  printf("in %s %%d\\n", mine);\n}\n')
+TWIN_MAIN = ('#include <stdio.h>\n#include "%s"\nint main(void)\n{\n'
+             '  work();\n  puts("done");\n  return 0;\n}\n')
+TWIN_LINE = 3
+
+
+def _twin_tree(tmp_path, folder):
+    """@folder/b.c is part of the program, b.c beside main.c is not."""
+    (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / folder / "b.c").write_text(TWIN_WORK % "a")
+    (tmp_path / "b.c").write_text(TWIN_WORK % "the top one")
+
+
+def _run_to_the_end_or_a_stop(w):
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: "Program exited" in _screen(w)
+                     or "int mine = 1;" in (_marked_text(w) or ""),
+                     START_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("folder", ["a", "a/x"])
+def test_gdb_never_takes_a_breakpoint_to_a_namesake_in_a_subfolder(tmp_path,
+                                                                   folder):
+    """The program holds @folder/b.c; a breakpoint in b.c beside main.c, which
+    is not part of it, does not stop the program there, at the second Run
+    neither, and the editor says gdb knows no such file."""
+    require("gdb")
+    require("gcc")
+    _twin_tree(tmp_path, folder)
+    with WpeSession(str(tmp_path), TWIN_MAIN % (folder + "/b.c"),
+                    filename="main.c", wait=1.5) as w:
+        _open_source_file(w, "b.c")
+        _toggle_breakpoint_at(w, TWIN_LINE)
+        _close_to_the_script(w, "work();")
+        for _ in range(2):
+            _run_to_the_end_or_a_stop(w)
+            # the status row keeps the end of gdb's words: the marked file
+            refused = str(tmp_path)[-12:] + "/b.c."
+            assert _wait_for(w, lambda: "Program exited" in _screen(w)
+                             and refused in _screen(w),
+                             STEP_TIMEOUT_S), _screen(w)
+            w.key(ESC, delay=1.0)
+
+
+# @scenario SC-debug-05
+def test_gdb_stops_in_a_marked_link_to_the_programs_own_file(tmp_path):
+    """b.c beside main.c is a link to the program's a/b.c: it is that file,
+    so its breakpoint stops the program."""
+    require("gdb")
+    require("gcc")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "b.c").write_text(TWIN_WORK % "a")
+    (tmp_path / "b.c").symlink_to("a/b.c")
+    with WpeSession(str(tmp_path), TWIN_MAIN % "a/b.c", filename="main.c",
+                    wait=1.5) as w:
+        _open_source_file(w, "b.c")
+        _toggle_breakpoint_at(w, TWIN_LINE)
+        _close_to_the_script(w, "work();")
+        _run_to_the_end_or_a_stop(w)
+        assert "int mine = 1;" in (_marked_text(w) or ""), _screen(w)
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("folder", ["a", "a/x"])
+def test_gdb_go_to_cursor_does_not_run_into_a_namesake(tmp_path, folder):
+    """Go to cursor in b.c, which is not part of the program, says why it does
+    not run and does not stop in @folder/b.c."""
+    require("gdb")
+    require("gcc")
+    _twin_tree(tmp_path, folder)
+    with WpeSession(str(tmp_path), TWIN_MAIN % (folder + "/b.c"),
+                    filename="main.c", wait=1.5) as w:
+        _toggle_breakpoint_at(w, 5)         # work(); in main.c
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: "work();" in (_marked_text(w) or ""),
+                         START_TIMEOUT_S), _screen(w)
+        _open_source_file(w, "b.c")
+        _go_to_line(w, TWIN_LINE)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: "Not run:" in _screen(w)
+                         or "int mine = 1;" in (_marked_text(w) or ""),
+                         START_TIMEOUT_S), _screen(w)
+        assert "Not run:" in _screen(w), _screen(w)
