@@ -377,7 +377,8 @@ def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path, monkeypatch,
     monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", how)
     ws = tmp_path / "ws"
     ran = tmp_path / "hook-ran"
-    _hooks(ws, {"pre-commit": "#!/bin/sh\ntouch '%s'\nsleep 8\n" % ran if how else SLOW_HOOK})
+    says_it_ran = SLOW_HOOK.replace("\n", "\ntouch '%s'\n" % ran, 1)
+    _hooks(ws, {"pre-commit": says_it_ran if how else SLOW_HOOK})
 
     def commit(s, trace):
         if how:
