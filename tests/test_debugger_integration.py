@@ -30,6 +30,7 @@ import gui_owner
 import program_gate
 import procinfo
 import test_gui_owner as owner_rows
+import test_typed_before_the_program as typed_rows
 import wpe_driver
 from host_tools import require, require_absent, stand_in_head
 from mode_premise import file_mode_is_obeyed
@@ -8220,6 +8221,44 @@ def test_run_under_scala_saves_the_window_first(tmp_path):
     _need("scala-cli")
     with _scala_session(tmp_path) as w:
         _runs_with_unsaved_text(w, tmp_path, "p.scala", 3)
+
+
+# The program writes the file "ran" and then waits to read a line, so the row
+# knows when it runs without looking at any window.
+RUST_SAYS_IT_RUNS = typed_rows.RUST.replace(
+    "    std::io::stdin().read_line(&mut n)",
+    "    std::fs::write(\"ran\", \"\").unwrap();\n"
+    "    std::io::stdin().read_line(&mut n)")
+RUST_AFTER_THE_READS = 9     # its println, past both reads: never reached
+ALT_NOTES = "\0333"          # window 3; the File Manager that opened it is 2
+ALT_HIS_MESSAGES = "\0334"   # window 4
+
+
+# @scenario SC-debug-174
+@pytest.mark.parametrize("name", ["gdb-dap", "lldb-dap"])
+def test_a_window_picked_while_an_adapter_starts_stays_in_front(tmp_path, name):
+    """A user who goes to another file while the debugger loads is still in it
+    once the program runs; the start does not take him anywhere."""
+    with typed_rows.Held(tmp_path, name, source=RUST_SAYS_IT_RUNS) as h:
+        (tmp_path / "his" / "notes.txt").write_text("my notes\n")
+        _open_a_second_file(h.w, "notes.txt")
+        h.w.key(ALT_1, delay=0.4)
+        _go_to_line(h.w, RUST_AFTER_THE_READS)
+        h.w.key(CTRL_G, "b", delay=0.5)
+        h.run()
+        h.w.key(ALT_NOTES, delay=0.5)
+        assert wpe_driver.active_window_title(
+            h.w.display()).text.endswith("notes.txt"), h.text()
+        h.go()
+        assert _wait_for(h.w, (tmp_path / "his" / "ran").exists,
+                         RUST_START_TIMEOUT_S), \
+            "the program should run to its first read:\n%s" % h.text()
+        h.w._drain(0.5)
+        assert wpe_driver.active_window_title(
+            h.w.display()).text.endswith("notes.txt"), \
+            "the window he picked should still be in front:\n%s" % h.text()
+        h.w.key(ALT_HIS_MESSAGES, delay=0.5)     # the program did run
+        h.sees("name? ")
 
 
 # Debug > Quit while Run builds the program for the session ends the build as

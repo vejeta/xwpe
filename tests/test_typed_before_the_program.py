@@ -51,8 +51,9 @@ CALLS = 64                      # more calls of one tool than a start makes
 class Held:
     """A session whose @tool waits until the row lets it go, at its start or, with @question, before it is asked."""
 
-    def __init__(self, tmp_path, name, tool=None, question=False):
+    def __init__(self, tmp_path, name, tool=None, question=False, source=None):
         filename, self.source, own, more, env = CASES[name]
+        self.source = source or self.source
         tool = tool or own
         require(own, tool, *more)
         folder = tmp_path / "his"
