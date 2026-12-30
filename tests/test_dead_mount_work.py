@@ -421,3 +421,45 @@ def test_start_where_the_project_is_on_a_dead_mount(tmp_path, monkeypatch):
         _refusal_read_and_closed(w)
         _type_into(w, "ONE")
         _leave(w)
+
+
+FM_DIR_FIELD, FM_FILE_LIST, FM_DIR_TREE = "\x1bd", "\x1bf", "\x1bt"
+UP, DOWN, REMOVE = "\x1b[A", "\x1b[B", "\x1br"
+# the pick after the folder died: where the File Manager stands, the keys to the entry, the key that
+# acts on it, what the folder showed
+PICKS = {
+    "file": ("", (FM_FILE_LIST,), "\r", "a.txt"),
+    "remove": ("", (FM_FILE_LIST,), REMOVE, "a.txt"),
+    "subfolder": ("", (FM_DIR_TREE, DOWN), "\r", "d1"),
+    "parent": ("d1", (FM_DIR_TREE, UP), "\r", "x"),
+}
+
+
+def _listed_by_the_file_manager(w, folder, shown):
+    w.key(F3, delay=1.5)
+    w.key(FM_DIR_FIELD, delay=0.5)
+    w.key("\x1b[F" + "\x7f" * 200 + str(folder), delay=0.5)
+    w.key("\r")
+    assert wait_screen(w, shown, END_DEADLINE_S), _screen(w)
+
+
+@dead_mount
+@pytest.mark.parametrize("pick", sorted(PICKS))
+def test_pick_in_the_file_manager_after_its_folder_died(tmp_path, monkeypatch, pick):
+    """The list was on the screen, then the folder died: one sentence, then the File Manager closes with Esc."""
+    below, keys, act, shown = PICKS[pick]
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch)
+    with _session(tmp_path, "local.txt") as w:
+        _type_into(w, "ONE")
+        _listed_by_the_file_manager(w, tmp_path / "mnt" / below, shown)
+        for key in keys:
+            w.key(key, delay=0.7)
+        flag.touch()
+        w.key(act)
+        _refusal_read_and_closed(w)
+        w.key(ESC, delay=0.5)                      # one box only: this one closes the File Manager
+        assert wait_until(w, lambda: "File-Manager" not in _screen(w) and SILENT not in _screen(w),
+                          END_DEADLINE_S, what="the File Manager to close"), _screen(w)
+        w.key("TWO", delay=0.5)
+        assert "ONETWO" in _screen(w), _screen(w)
+        _leave(w)

@@ -1181,21 +1181,17 @@ static void fm_stand_at_home(ECNT *cn)
 }
 
 /**
- * fm_leave_silent_folder - When the folder the editor stands in stopped
- * answering, stand in one that answers (the home, else the root) and say which
- * did not.
- *
- * What the user gets: File Manager and Save As open although he started the
- * editor on a network folder that died, where the first look at it would put
- * the editor to sleep with its unsaved text.
+ * fm_step_out_of_silent_folder - When the folder the editor stands in stopped
+ * answering, stand in one that answers (the home, else the root).
+ * Return: the folder left, to be freed, or NULL when it answers.
  */
-static void fm_leave_silent_folder(ECNT *cn)
+static char *fm_step_out_of_silent_folder(ECNT *cn)
 {
   char home[WPE_PATH_SIZE];
   char *was;
 
   if(cn->dirct == NULL || wpe_far_answers_asked(cn->dirct, WPE_FAR_ANSWER_MS))
-    return;
+    return(NULL);
   if(wpe_user_home(home, sizeof home) != 0 || !wpe_far_answers_asked(home, WPE_FAR_ANSWER_MS) || chdir(home) != 0)
   {
     if(chdir("/") != 0)
@@ -1203,8 +1199,62 @@ static void fm_leave_silent_folder(ECNT *cn)
   }
   was = cn->dirct;
   cn->dirct = WpeGetCurrentDir(cn);
+  return(was);
+}
+
+/**
+ * fm_leave_silent_folder - fm_step_out_of_silent_folder, saying which folder
+ * did not answer.
+ *
+ * What the user gets: File Manager and Save As open although he started the
+ * editor on a network folder that died, where the first look at it would put
+ * the editor to sleep with its unsaved text.
+ */
+static void fm_leave_silent_folder(ECNT *cn)
+{
+  char *was = fm_step_out_of_silent_folder(cn);
+
+  if(was == NULL)
+    return;
   e_say_path_refused(cn->f[cn->mxedt], "folder", was, ETIMEDOUT);
   FREE(was);
+}
+
+/** fm_acts_in_the_folder - Does the key @c act on a name of the folder listed? */
+static int fm_acts_in_the_folder(int c)
+{
+  static const int acts[] = { AltL, AltO, AltM, ENTF, AltR, AltE, AltW, AltS, EINFG, AltK, AltA };
+  size_t i;
+
+  for(i = 0; i < sizeof acts / sizeof acts[0]; i++)
+    if(c == acts[i])
+      return(1);
+  return(0);
+}
+
+/**
+ * fm_listed_folder_fell_silent - The folder on the screen stopped answering
+ * since it was listed: say so once and stand in one that answers.
+ *
+ * What the user gets: Enter, Remove, Move and the other actions on an entry of
+ * that list do nothing to a file of another folder and never put the editor to
+ * sleep.
+ * Return: 1 when the list has to be read again, for the folder now stood in.
+ */
+static int fm_listed_folder_fell_silent(ECNT *cn, FENSTER *f)
+{
+  char *was = fm_step_out_of_silent_folder(cn);
+  char *now;
+
+  if(was == NULL)
+    return(0);
+  e_say_path_refused(f, "folder", was, ETIMEDOUT);
+  FREE(was);
+  now = WpeStrdup(cn->dirct);
+  FREE(f->dirct);
+  f->dirct = now;
+  cn->dirct[0] = '\0';                    /* what the lists show is of no folder any more */
+  return(1);
 }
 
 /**
@@ -1263,7 +1313,7 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
   {
     /* it stays where it is: going to sleep on the folder would take the unsaved text along */
     e_say_path_refused(over, "folder", dir, ETIMEDOUT);
-    fm_leave_silent_folder(cn);
+    free(fm_step_out_of_silent_folder(cn));   /* one sentence for one key */
     return;
   }
   if(chdir(dir) == 0)
@@ -1786,6 +1836,13 @@ int WpeHandleFileManager(ECNT * cn)
   while(c != WPE_ESC)
   {
     fm_show_lists(f, b, c);                    /* the dir tree and the file list */
+
+    if(fm_acts_in_the_folder(c) && fm_listed_folder_fell_silent(cn, f))
+    {
+      cold = AltN;
+      c = AltC;
+      continue;
+    }
 
     switch(c)
     {

@@ -407,6 +407,11 @@ Bugs fixed in 1.6.x:
   says that it cannot be kept: the next start offers it.  The pane no longer
   says that git did not answer when git was not started.
   Rows: tests/test_dead_mount_work.py.
+* A folder that stopped answering while the File Manager or Save As showed it:
+  Enter, Remove, Move and the other actions on its list now say once that the
+  folder is not answering, do nothing, and show a folder that answers.  Remove
+  could hang the editor there, and one Enter could bring two or three boxes.
+  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:
