@@ -3620,8 +3620,8 @@ static pid_t foreign_group(void)
 		if (pid <= 1)
 			continue;
 		snprintf(path, sizeof path, "/proc/%d/stat", pid);
-		if (stat(path, &st) != 0 || st.st_uid == geteuid())
-			continue;
+		if (stat(path, &st) != 0 || st.st_uid == geteuid() || child_pid_ended(pid))
+			continue;   /* a group with nobody left but the ended is an empty one */
 		fp = fopen(path, "r");
 		if (!fp)
 			continue;
