@@ -393,7 +393,7 @@ selftest() {
   selftest_expect "a pytest row with no helper" "$out" \
     "bad_py.py:3: rule 3: sets a special-bit mode and never calls workdir_in_my_group(" \
     "bad_py.py:3: rule 3: sets a special-bit mode and never calls special_bits_settable("
-  for good in good_helper.c good_bits_premise.c good_folder_bits.cgood_mask.c good_deny.c good_py.py good_py_mask.py good_premise_forms.c good_py_deny.py good_py_folder.py good_py_deny_mask.py good_py_modes.py good_py_methods.py; do
+  for good in good_helper.c good_bits_premise.c good_folder_bits.c good_mask.c good_deny.c good_py.py good_py_mask.py good_premise_forms.c good_py_deny.py good_py_folder.py good_py_deny_mask.py good_py_modes.py good_py_methods.py; do
     if printf '%s\n' "$out" | grep -q "^$good:"; then
       echo "FAIL: $good must pass, and the scan named it:"
       printf '%s\n' "$out" | grep "^$good:" | sed 's/^/    | /'
