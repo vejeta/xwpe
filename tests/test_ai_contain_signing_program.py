@@ -399,6 +399,21 @@ def test_the_signing_start_fetches_nothing_that_is_missing(agent_row):
     assert "left-by-the-repository" not in str(_keys(row)), "git's fetch program reached the agent"
 
 
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_the_commit_goes_to_the_branch_it_was_asked_on_or_nowhere(agent_row):
+    row = agent_row(committed=ACTS)
+    git = row.ws / ".git"
+    asked_on = (git / "HEAD").read_text().split("refs/heads/", 1)[1].strip()
+    _git(row.ws, "branch", "other")
+    _filter_at_the_staging(row, "echo 'ref: refs/heads/other' > %s/HEAD" % git)
+    head = _head(row.ws, row.tmp_path)
+    out = row.commit(failing=True)
+    there = _out(row.ws, row.tmp_path, "rev-parse", "refs/heads/other", "refs/heads/" + asked_on).split()
+    assert there == [head] * 2, "a branch moved from %s to %r, made=%s" % (head, there, out["made"])
+    assert not out["made"], out["commit"]
+    assert "HEAD left %s" % asked_on in " ".join(out["pane"].split()), out["pane"]
+
+
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 

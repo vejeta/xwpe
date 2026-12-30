@@ -1770,7 +1770,8 @@ static void ws_git_room_finish(WpeContainRoom *room, WsGitRoom *use, int answers
  X(KEPT_TEXTS,    23, "kept-texts") \
  X(TAKE_UP,       24, "take-up") \
  X(REST,          25, "rest") \
- X(ATTRS_HELD,    26, "attrs-held")
+ X(ATTRS_HELD,    26, "attrs-held") \
+ X(HOOK_NAMES,    27, "hook-names")
 
 #define WS_GITQ_ENUM_ROW(id, number, name) WS_GITQ_##id,
 /** What a start of the editor's git asks. */
@@ -2045,12 +2046,21 @@ static int ws_git_side_of(int kind, int signing)
  return WS_GIT_SIDE_COMMIT;
 }
 
-/** ws_git_run_forget - A new checkpoint: a refusal of the sandbox in the run before does not bind this one. */
+/** Do the names of the hooks the settings give still hold for this run of questions? */
+static int ws_hook_names_read;
+/** Is a commit under way?  Settings that change below it stop it; they are not read again. */
+static int ws_hook_names_held;
+/** 1: git runs hooks a settings file names (2.54 on); 0: it does not; -1: git has not said its version yet. */
+static int ws_git_names_hooks = -1;
+
+/** ws_git_run_forget - A new checkpoint: a refusal of the sandbox in the run before does not bind this one,
+ *  and the hooks' names are read again. */
 static void ws_git_run_forget(void)
 {
  int side;
 
  for (side = 0; side < WS_GIT_SIDE_COUNT; side++) ws_git_refused_in_run[side] = 0;
+ ws_hook_names_read = 0;
 }
 
 #define WS_GIT_SAID_MAX 120    /* bytes of git's own first line that one trace line carries */
@@ -2120,6 +2130,119 @@ static void ws_git_note_disk_full(int err)
  * start.  The only place that starts a git of the checkpoint or the review.  A start that got no
  * answer is one line of the trace that names its question.
  */
+static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, int signing, WsGitRoom *use);
+static int ws_git_version_note(const char *out, int *major, int *minor);
+
+#define WS_HOOK_NAMES_MAX      ((size_t)1 << 20)    /* bytes of a settings listing that is read */
+#define WS_HOOK_VERSION_LINE   "cd %s && " WS_GIT_WORD " --version 2>/dev/null"
+/* The paths git reads settings from by itself and the file that names the branch, a NUL, the listing git reads
+   here, and the settings of the submodules, which a git of the editor enters. */
+#define WS_HOOK_NAMES_LINE \
+ "cd %s || exit 4; T=$(" WS_GIT_WORD " rev-parse --show-toplevel 2>/dev/null) && { cd \"$T\" || exit 4; }; " \
+ "{ " WS_GIT_WORD " rev-parse --path-format=absolute --git-path HEAD --git-path config " \
+ "--git-path config.worktree --git-path modules 2>/dev/null; printf '\\0'; " \
+ WS_GIT_WORD " config --show-origin --list -z || exit 4; " \
+ "M=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path modules 2>/dev/null) && [ -d \"$M\" ] && " \
+ "find \"$M\" -name config -type f -exec " WS_GIT_WORD " config --includes --show-origin --list -z --file {} \\; ; " \
+ ":; } > " WS_OUT_ANSWER " 2>/dev/null"
+#define WS_GIT_EXIT_NO 1          /* a line that ends so answers "no", which a failed question must not */
+
+/**
+ * ws_git_hook_names_listing - One question for the settings git reads.
+ * @cmd: the line; @len: receives the answer's length; @status: receives how the start ended.
+ * Return: the malloc'd answer, or NULL.
+ */
+static char *ws_git_hook_names_listing(const char *cmd, size_t *len, int *status)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_NAMES_MAX);
+ WsGitRoom use;
+ WsRoomAnswer ans;
+
+ ws_git_answer_use(&use, &ans, &ask);
+ free(ws_git_run_with(WS_GITQ_HOOK_NAMES, cmd, status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE, &use));
+ if (*status != 0) {
+  free(ans.text);
+  return NULL;
+ }
+ *len = ans.len;
+ return ans.text;
+}
+
+/**
+ * ws_git_hook_names_take - Read the hooks' names, twice: the settings files are noted between the two, so the
+ * same answer again says they are the files the names came from.
+ * @q: the folder, quoted; @dir: the folder.  Return: 0, or the status of a git that may not start.
+ */
+static int ws_git_hook_names_take(const char *q, const char *dir)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE], *first, *again = NULL;
+ size_t len = 0, len2 = 0;
+ int status = 0, held = 0;
+
+ ws_hook_names_read = 0;
+ wpe_contain_git_hooks_forget();
+ if (ws_git_fmt(cmd, sizeof cmd, WS_HOOK_NAMES_LINE, q) != WPE_FMT_OK) return WS_GIT_ROOM_REFUSED;
+ first = ws_git_hook_names_listing(cmd, &len, &status);
+ if (first && wpe_contain_git_hooks_take(first, len, dir) == 0) {
+  again = ws_git_hook_names_listing(cmd, &len2, &status);
+  held = again && len2 == len && memcmp(again, first, len) == 0;
+ }
+ free(first);
+ free(again);
+ if (held) {
+  ws_hook_names_read = 1;
+  return 0;
+ }
+ wpe_contain_git_hooks_forget();
+ wpe_ai_trace("hook names not read");
+ return status != 0 && status != WS_GIT_EXIT_NO ? status : WS_GIT_ROOM_REFUSED;
+}
+
+/** ws_git_hook_version - Ask git its version once: does it run hooks a settings file names?  Return: as above. */
+static int ws_git_hook_version(const char *q)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE], *out;
+ int status = 0, major = 0, minor = 0;
+
+ if (ws_git_fmt(cmd, sizeof cmd, WS_HOOK_VERSION_LINE, q) != WPE_FMT_OK) return WS_GIT_ROOM_REFUSED;
+ out = ws_git_run_with(WS_GITQ_HOOK_NAMES, cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE, NULL);
+ if (status == 0 && !ws_git_version_note(out, &major, &minor))
+  ws_git_names_hooks = 1;           /* a version that cannot be read is taken for a new one */
+ free(out);
+ return status == WS_GIT_EXIT_NO ? WS_GIT_ROOM_REFUSED : status;
+}
+
+/**
+ * ws_git_hooks_ready - May a git with the hooks off start, as far as hooks a settings file names go?
+ * @q: the question it asks; @kind: WS_GIT_KIND_*.
+ * Return: 0, or the status that says why it is not started.
+ *
+ * What the user gets: a hook their settings name is never run by a git the editor starts for itself; when the
+ * names cannot be read, or the settings changed below a commit, that git is not started and the pane says git
+ * did not answer.  A git that only says what the user's own git reads is told nothing and needs no names.
+ */
+static int ws_git_hooks_ready(WsGitQ q, int kind)
+{
+ static char dir[WPE_PATH_SIZE];
+ char quoted[WS_QUOTED_PATH_SIZE];
+ const char *here = ck_dir[0] ? ck_dir : "/";
+ int status;
+
+ if (q == WS_GITQ_HOOK_NAMES || kind == WS_GIT_KIND_FACTS_REPO || kind == WS_GIT_KIND_FACTS_USER) return 0;
+ if (ws_quote_whole(quoted, sizeof quoted, here) != 0) return WS_GIT_ROOM_REFUSED;
+ if (ws_git_names_hooks < 0 && (status = ws_git_hook_version(quoted)) != 0) return status;
+ if (!ws_git_names_hooks) return 0;
+ if (ws_hook_names_read && strcmp(dir, here) == 0) {
+  if (wpe_contain_git_hooks_unchanged()) return 0;
+  if (ws_hook_names_held) {
+   wpe_ai_trace("hook names not read again: the settings changed below a commit");
+   return WS_GIT_ROOM_REFUSED;
+  }
+ }
+ if (wpe_fmt_whole(dir, sizeof dir, "%s", here) != WPE_FMT_OK) return WS_GIT_ROOM_REFUSED;
+ return ws_git_hook_names_take(quoted, here);
+}
+
 static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, int signing, WsGitRoom *use)
 {
  WpeContainRoom room;
@@ -2151,6 +2274,12 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
+ if ((st = ws_git_hooks_ready(q, kind)) != 0) {
+  *status = st;
+  ws_git_trace_reply(q, st, NULL);
+  return ws_strdup("");
+ }
+ st = WS_GIT_ROOM_REFUSED;
  if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) {
   ws_git_note_disk_full(errno);
   ws_git_trace_reply(q, *status, NULL);
@@ -13782,6 +13911,9 @@ static char *ws_hook_report_note(int own, int *offer)
  "update-index --add --remove --replace -z --stdin < " WS_STAGE_FILE(WS_STAGE_LIST_LEAF) " && " \
  "xargs -0 " WS_GIT_WORD " ls-files -s -z -- < " WS_STAGE_FILE(WS_STAGE_LIST_TOP) " ) " \
  "> \"$" WS_ROOM_OUT_VAR "/" WS_HOOKCMT_AFTER_LEAF "\"; } 2>/dev/null; " \
+ /* a filter the note ran may have switched HEAD since the first look */ \
+ "if [ \"$(" WS_GIT_WORD " symbolic-ref -q HEAD)\" != \"$Y\" ]; then " \
+ "echo 'your branch moved while you were asked: nothing was committed'; exit 96; fi; " \
  WS_GIT_WORD " commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --only --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_TOP) \
  " --pathspec-file-nul 2>&1; }; R=$?; " \
  /* what the index holds of the listed files when the line ends: the settle takes back only entries still so */ \
@@ -17581,8 +17713,13 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "%s" \
  "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$I.lock\"; exit 19; }; " \
  "%s" \
- "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
- "H=$(" WS_GIT_WORD " rev-parse -q --verify HEAD); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
+ /* the branch he pressed `c` on gets the commit: a filter may have switched HEAD meanwhile */ \
+ "Y=%s; if [ \"$(" WS_GIT_WORD " symbolic-ref -q HEAD)\" != \"$Y\" ]; then rm -f \"$I.lock\"; " \
+ "if [ -n \"$Y\" ]; then echo \"HEAD left ${Y#refs/heads/}, the branch you pressed c on: nothing was committed\"; " \
+ "else echo 'HEAD was on no branch when you pressed c and names one now: nothing was committed'; fi; exit 97; fi; " \
+ "if [ -n \"$Y\" ]; then B=\"$Y\"; D=; else B=HEAD; D=--no-deref; fi; " \
+ "if ! " WS_GIT_WORD " update-ref $D -m \"$K: $S\" \"$B\" \"$N\" \"$O\"; then " \
+ "H=$(" WS_GIT_WORD " rev-parse -q --verify \"$B\"); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
  "%s" \
  "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
  "echo tree=$TR; echo commit=$N"
@@ -17745,18 +17882,20 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
 {
  char q[WS_QUOTED_PATH_SIZE], qold[WS_OBJECT_ID_ROOM + 8], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
  char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM], seam_moved[WS_SEAM_ROOM], tree[WS_OBJECT_ID_ROOM];
+ char qsym[WS_QUOTED_PATH_SIZE];
  const char *info, *ref, *moved;
  int built;
 
  memset(made, 0, sizeof *made);
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0) return -1;
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0 ||
+     wpe_ai_shell_quote_whole(qsym, sizeof qsym, w->sym) != 0) return -1;
  info = ws_commit_seam("info", seam_info, sizeof seam_info);
  ref = ws_commit_seam("ref", seam_ref, sizeof seam_ref);
  moved = ws_commit_seam("moved", seam_moved, sizeof seam_moved);
  if (w->signing == WPE_CONTAIN_SIGN_NONE)
-  built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, "", info, ref, moved);
+  built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, "", info, ref, qsym, moved);
  else if (ws_commit_stage_tree(s, q, qold, tree, sizeof tree, made) == 0 && ws_commit_signing_still(q, &w->sign, made))
-  built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_SIGNED_FMT, q, qold, tree, "-S", info, ref, moved);
+  built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_SIGNED_FMT, q, qold, tree, "-S", info, ref, qsym, moved);
  else
   return -1;
  if (built != WPE_FMT_OK) return -1;
@@ -18487,11 +18626,14 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
  int made = 0, ignored = wpe_contain_git_attrs_ignored();
 
  wpe_ai_trace("changeset hooks run=1");
+ ws_hook_names_read = 0;                  /* `c` is a run of questions of its own */
+ ws_hook_names_held = 1;
  if (!ws_commit_folder_silent(f) && ws_git_new_enough(f) && ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
   if (ws_commit_signing_settle(f, &where))
    made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
   ws_stage_drop(&stage);
  }
+ ws_hook_names_held = 0;
  wpe_contain_git_attrs_ignore(ignored);   /* the commit alone read the attributes it had asked about */
  if (!made) {
   wpe_ai_message("[AI] not committed (the pane says why)", f);
@@ -18521,6 +18663,8 @@ static int ws_commit_folder_silent(FENSTER *f)
    git 2.31) and take their paths from files (--pathspec-from-file, git 2.25). */
 #define WS_GIT_MAJOR_MIN   2
 #define WS_GIT_MINOR_MIN   31
+#define WS_GIT_NAMES_MAJOR 2              /* the first git that runs hooks a settings file names */
+#define WS_GIT_NAMES_MINOR 54
 #define WS_GIT_VERSION_ROOM 48
 
 static int ws_git_is_old = -1;            /* 1: older than 2.31; -1: git has not said its version yet */
@@ -18534,6 +18678,7 @@ static int ws_git_version_note(const char *out, int *major, int *minor)
 {
  if (!out || sscanf(out, "git version %d.%d", major, minor) != 2) return 0;
  ws_git_is_old = *major < WS_GIT_MAJOR_MIN || (*major == WS_GIT_MAJOR_MIN && *minor < WS_GIT_MINOR_MIN);
+ ws_git_names_hooks = *major > WS_GIT_NAMES_MAJOR || (*major == WS_GIT_NAMES_MAJOR && *minor >= WS_GIT_NAMES_MINOR);
  return 1;
 }
 
