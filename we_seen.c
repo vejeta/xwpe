@@ -1012,7 +1012,7 @@ int wpe_seen_fs_stamps_here(unsigned long type)
  * clock a program can read there, which has the same effect on what a command writes first.
  */
 typedef struct {
- int         system;           /* WPE_PLATFORM_SYSTEM_* */
+ int         os;               /* WPE_PLATFORM_SYSTEM_* */
  const char *name;             /* f_fstypename */
 } SeenNamedFs;
 
@@ -1027,12 +1027,12 @@ static const SeenNamedFs SEEN_DATED_BY_NAME[] = {
 
 /** wpe_seen_named_fs_stamps_here - May change times of the file system of this name, on this system, be compared with
     the machine's clock?  (we_seen.h) */
-int wpe_seen_named_fs_stamps_here(int system, const char *name)
+int wpe_seen_named_fs_stamps_here(int os, const char *name)
 {
  size_t i;
 
  for (i = 0; i < sizeof SEEN_DATED_BY_NAME / sizeof SEEN_DATED_BY_NAME[0]; i++)
-  if (SEEN_DATED_BY_NAME[i].system == system && strcmp(SEEN_DATED_BY_NAME[i].name, name) == 0) return(1);
+  if (SEEN_DATED_BY_NAME[i].os == os &&strcmp(SEEN_DATED_BY_NAME[i].name, name) == 0) return(1);
  return(0);
 }
 
