@@ -310,7 +310,7 @@ typedef struct STR {
  unsigned char *s;
  int len; /* Length of string not counting '\n' at the end */
  int nrc;
- /*int size;*/ /* Memory allocated for the string */
+ int room; /* bytes of memory at s, the last of them always zero */
 } STRING;
 
 typedef struct BFF {

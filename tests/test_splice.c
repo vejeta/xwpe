@@ -5113,8 +5113,249 @@ static void case_a_splice_record_carries_its_sum_and_a_replay_on_moved_rows_is_r
  fixture_free();
 }
 
+/* ---- a row has its own room: random changes against a plain byte array ---- */
+
+#define RANDOM_SEED      0x5eed2030u
+#define RANDOM_CHANGES   20000
+#define RANDOM_ROWS      30        /* no split or tighten past this many rows */
+#define RANDOM_ROW_BYTES 120       /* no row grows past this */
+#define RANDOM_WIDTH     200       /* the width the writes run under */
+#define RANDOM_TIGHT     8         /* the width the tight rows are cut at */
+#define RANDOM_TEXT      (64 * 1024)
+
+static unsigned int random_state;
+
+static int below(int n)
+{
+ random_state = random_state * 1103515245u + 12345u;
+ return((int) ((random_state >> 16) % (unsigned int) n));
+}
+
+/* The buffer's text as one byte array, a newline for each line break. */
+static void text_of_rows(char *out)
+{
+ int y, n = 0;
+
+ for (y = 0; y < buf.mxlines && n + buf.bf[y].nrc + 1 < RANDOM_TEXT; y++) {
+  memcpy(out + n, buf.bf[y].s, (size_t) buf.bf[y].len);
+  n += buf.bf[y].len;
+  if (buf.bf[y].s[buf.bf[y].len] == WPE_WR)
+   out[n++] = '\n';
+ }
+ out[n] = '\0';
+}
+
+/* The byte of the plain array where column @x of row @y is. */
+static int offset_of(int y, int x)
+{
+ int i, off = 0;
+
+ for (i = 0; i < y; i++)
+  off += buf.bf[i].nrc;
+ return(off + x);
+}
+
+/* Is every row inside its own room, measured right, its last byte zero? */
+static int rows_in_their_room(void)
+{
+ int y;
+
+ for (y = 0; y < buf.mxlines; y++) {
+  STRING *l = &buf.bf[y];
+
+  if (l->nrc >= l->room || l->s[l->room - 1] != '\0' || l->s[l->nrc] != '\0' ||
+      l->nrc != l->len + (l->s[l->len] == WPE_WR))
+   return(0);
+ }
+ return(1);
+}
+
+static void model_cut(char *m, int off, int n)
+{
+ memmove(m + off, m + off + n, strlen(m + off + n) + 1);
+}
+
+static void model_put(char *m, int off, const char *s)
+{
+ size_t n = strlen(s);
+
+ memmove(m + off + n, m + off, strlen(m + off) + 1);
+ memcpy(m + off, s, n);
+}
+
+/* A column of row @y at the start of a character. */
+static int random_column(int y)
+{
+ int x = below(buf.bf[y].len + 1);
+
+ while (x > 0 && (buf.bf[y].s[x] & 0xC0) == 0x80)
+  x--;
+ return(x);
+}
+
+static void random_insert(char *model, int y, int x)
+{
+ static const char *piece[] = {"a", " ", "-", "\xc3\xa9", "\xce\xbb",
+                               "\xe4\xb8\xad", "\xf0\x9f\x98\x80", "e\xcc\x81"};
+ char run[128] = "";
+ int i, pieces = 1 + below(below(4) ? 4 : 20), n;
+
+ for (i = 0; i < pieces; i++)
+  strcat(run, piece[below(8)]);
+ n = (int) strlen(run);
+ if (buf.bf[y].len + n > RANDOM_ROW_BYTES)
+  return;
+ model_put(model, offset_of(y, x), run);
+ chk("R the insert opens", e_buffer_change_begin(&buf, y, x, 0, n, 'a'), E_BUFFER_OK);
+ chk("R the insert goes in",
+     e_buffer_row_bytes_insert(&buf, y, x, (const unsigned char *) run, n), E_BUFFER_OK);
+ e_buffer_change_end(&buf);
+}
+
+static void random_delete(char *model, int y, int x)
+{
+ unsigned char tail[RANDOM_WIDTH + 2];
+ int to = x + 1 + below(8), n;
+
+ if (x >= buf.bf[y].len)
+  return;
+ if (to > buf.bf[y].len)
+  to = buf.bf[y].len;
+ while (to < buf.bf[y].len && (buf.bf[y].s[to] & 0xC0) == 0x80)
+  to++;
+ n = buf.bf[y].nrc - to;
+ memcpy(tail, buf.bf[y].s + to, (size_t) n);
+ model_cut(model, offset_of(y, x), to - x);
+ chk("R the deletion opens", e_buffer_change_begin(&buf, y, x, to - x, 0, 'r'), E_BUFFER_OK);
+ chk("R the tail moves left", e_buffer_row_bytes_put(&buf, y, x, tail, n), E_BUFFER_OK);
+ e_buffer_change_end(&buf);
+}
+
+static void random_split(char *model, int y, int x)
+{
+ if (buf.mxlines >= RANDOM_ROWS)
+  return;
+ model_put(model, offset_of(y, x), "\n");
+ chk("R the split", e_buffer_split_line(&buf, y, x, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR),
+     E_BUFFER_OK);
+}
+
+/* Row @y takes the row below up behind its text, as a deletion at its end
+   pulls it. */
+static void random_join(char *model, int y)
+{
+ int len, n;
+
+ if (y + 1 >= buf.mxlines)
+  return;
+ len = buf.bf[y].len;
+ n = buf.bf[y + 1].nrc;
+ if (len + n > RANDOM_ROW_BYTES)
+  return;
+ if (buf.bf[y].s[len] == WPE_WR)
+  model_cut(model, offset_of(y, len), 1);
+ chk("R the join opens", e_buffer_change_begin(&buf, y, len, n + 1, 0, 'r'), E_BUFFER_OK);
+ chk("R the row comes up",
+     e_buffer_row_bytes_put(&buf, y, len, buf.bf[y + 1].s, n), E_BUFFER_OK);
+ e_buffer_delete_lines(&buf, y + 1, 1, E_BUFFER_STEP_COVERED);
+ e_buffer_change_end(&buf);
+}
+
+/* Cut row @y into rows that have room for a narrow width only, so the next
+   write on one of them needs more. */
+static void random_tighten(int y)
+{
+ char text[RANDOM_WIDTH + 2];
+ STRING *lines;
+ int n, len = buf.bf[y].len;
+
+ if (buf.mxlines >= RANDOM_ROWS || len == 0 || buf.bf[y].s[len] != WPE_WR)
+  return;
+ memcpy(text, buf.bf[y].s, (size_t) len);
+ text[len] = '\0';
+ lines = e_buffer_lines_from_text(text, RANDOM_TIGHT, &n);
+ chk("R tight rows made", lines != NULL && n > 0, 1);
+ chk("R tight rows in", e_buffer_splice(&buf, y, 1, lines, n, NULL, 0, E_BUFFER_STEP_NEW),
+     E_BUFFER_OK);
+ free(lines);
+}
+
+static void case_random_changes_keep_the_text(void)
+{
+ static char model[RANDOM_TEXT], before[RANDOM_TEXT], text[RANDOM_TEXT];
+ int i, y, x, kind, undone = 0, before_fails = fails;
+
+ printf("test_splice: random changes, seed %#x\n", RANDOM_SEED);
+ fflush(stdout);
+ random_state = RANDOM_SEED;
+ fixture(4, E_BUFFER_HISTORY_FULL);
+ buf.mx.x = RANDOM_WIDTH;
+ text_of_rows(model);
+ for (i = 0; i < RANDOM_CHANGES && fails == before_fails; i++) {
+  y = below(buf.mxlines);
+  x = random_column(y);
+  kind = below(12);
+  strcpy(before, model);
+  if (kind < 4)
+   random_insert(model, y, x);
+  else if (kind < 6)
+   random_delete(model, y, x);
+  else if (kind < 8)
+   random_split(model, y, x);
+  else if (kind < 10)
+   random_join(model, y);
+  else if (kind == 10)
+   random_tighten(y);
+  else
+   continue;
+  chk("R rows in their room", rows_in_their_room(), 1);
+  text_of_rows(text);
+  chk("R the text is the plain array's", strcmp(text, model), 0);
+  if (strcmp(model, before) != 0 && below(6) == 0) {
+   chk("R one Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+   strcpy(model, before);
+   undone++;
+   text_of_rows(text);
+   chk("R Undo gives the text back", strcmp(text, model), 0);
+   chk("R rows in their room after Undo", rows_in_their_room(), 1);
+  }
+  if (fails != before_fails)
+   printf("test_splice: random change %d, kind %d, row %d, column %d\n", i, kind, y, x);
+ }
+ chk("R many undos ran", fails != before_fails || undone > 1000, 1);
+ fixture_free();
+}
+
+/* A row that would be wider than the buffer takes is refused whole, never
+   copied short; a write that cannot have its memory changes nothing. */
+static void case_a_row_is_never_cut_short(void)
+{
+ STRING *lines;
+ int n;
+
+ fixture(1, E_BUFFER_HISTORY_FULL);
+ lines = e_buffer_lines_from_text("abcdefgh", 8, &n);
+ e_buffer_splice(&buf, 0, 1, lines, n, NULL, 0, E_BUFFER_STEP_NEW);
+ free(lines);
+ buf.mx.x = RANDOM_WIDTH;
+ e_buffer_test_fail_allocs(1);
+ chk("R no memory, said", e_buffer_row_bytes_insert(&buf, 0, 8,
+     (const unsigned char *) "more", 4), E_BUFFER_NOMEM);
+ e_buffer_test_fail_allocs(0);
+ chk_str("R no memory, the row as it was", (char *) buf.bf[0].s, "abcdefgh\n");
+ buf.mx.x = 4;
+ chk("R a split too wide is refused",
+     e_buffer_split_line(&buf, 0, 6, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR), E_BUFFER_RANGE);
+ chk_str("R refused, the row as it was", (char *) buf.bf[0].s, "abcdefgh\n");
+ chk("R refused, no row added", buf.mxlines, 1);
+ buf.mx.x = RANDOM_WIDTH;
+ fixture_free();
+}
+
 int main(void)
 {
+ case_random_changes_keep_the_text();
+ case_a_row_is_never_cut_short();
  case_a_splice_record_carries_its_sum_and_a_replay_on_moved_rows_is_refused();
  case_the_first_refused_change_of_a_step_refuses_the_rest();
  case_a_change_can_name_the_cursor_ctrl_r_puts_back();
