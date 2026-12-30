@@ -83,7 +83,7 @@ site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|keep|the waiting box takes 
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|keep|the waiting box says its seconds again, inside wpe_paint_owner_draws: the box's own drawing
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb
 site|we_closed.c|wpe_closed_reason_over|e_refresh|1|M5|reached from ai_complete_fd_cb
-site|we_debug.c|e_d_dap_start_close_messages|e_switch_window|1|M2|reached from e_d_start_on_output
+site|we_debug.c|e_d_dap_start_show_again|e_switch_window|1|M2|reached from e_d_start_on_output
 site|we_debug.c|e_d_delbreak|e_refresh|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_delbreak|e_rep_win_tree|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_frames_put_in_window|e_rep_win_tree|1|M2|reached from e_d_ga_frames_show_stack

@@ -33,6 +33,11 @@ Bugs fixed in 1.6.x:
   folder and back out of it (docs/sub/../../dots/bashrc): it put a link in the
   place of that folder.  The folder is now held like the file itself.
   Row: tests/test_ai_home_workspace.py.
+* gdb: a breakpoint in a file that is not part of the program no longer stops
+  it in another file of the same name, such as b.c stopping in a/b.c.  The mark
+  stays hollow and gdb's "No source file named ..." is shown.  A program that
+  was built in another place, or moved since, stops as before.
+  Rows: tests/test_debugger_integration.py, tests/test_brk_closed_window.py.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and
@@ -97,7 +102,9 @@ Bugs fixed in 1.6.x:
   and the program reads it when it asks.  It was refused as "Read-only window".
   When the build fails, or you give the start up with Esc or Quit, the row says
   how many letters never reached the program; none lands in your source or in
-  the next session.
+  the next session.  Messages is in front while a debug adapter starts, for
+  Rust too, where the letters typed then went into your source.  With nothing
+  typed, the window you started from is in front again once it has started.
   Rows: tests/test_typed_before_the_program.py.
 * A debugged program that stops in a source which is not on this disk opens no
   box "Can't find file" any more.  F7 into a library built elsewhere (Rust's
