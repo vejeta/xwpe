@@ -387,9 +387,10 @@ int wpe_ckrec_more_sentences(char *out, size_t n, int more);
 int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
 /* What git work of the run left in git, which r keeps.  @ids: the first short names of the commits, at most
    WPE_CK_COMMITS_NAMED; @subject: the newest one's; @reset: how many `git reset --soft` takes back, 0 when it is
-   not the right command. */
+   not the right command; @printed: 1 when the assistant's commands said that they made every one of them, 0 when
+   only the time is known and one may be the user's. */
 #define WPE_CK_COMMITS_NAMED 3
-int wpe_ckrec_commits_line(char *out, size_t n, int count, const char *const *ids, const char *subject);
+int wpe_ckrec_commits_line(char *out, size_t n, int count, const char *const *ids, const char *subject, int printed);
 int wpe_ckrec_branch_line(char *out, size_t n, const char *was, const char *now, const char *head);
 int wpe_ckrec_moved_line(char *out, size_t n, const char *branch, const char *from, const char *to);
 int wpe_ckrec_stays_line(char *out, size_t n, int count, const char *first, int reset);

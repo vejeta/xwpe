@@ -16,7 +16,7 @@
 #include "we_ai_ckrec.h"
 #include "we_ai_lines.h"
 #include "we_ai_ownnames.h"
-#include "we_utf8.h"
+#include "we_shown.h"
 #include "we_fmt.h"
 
 /** The noun of the read owner's sentences for what the walk opens. */
@@ -3903,47 +3903,64 @@ int wpe_ckrec_unseen_line(char *out, size_t n, int unseen)
  return ck_say(out, n,"[AI] %d not seen (the pane says why)", unseen);
 }
 
-/* The most bytes of a commit's subject shown, so the line stays within 80 columns, and of a commit's name. */
-#define CK_SUBJECT_SHOWN 28
-#define CK_ID_SHOWN      7
+#define CK_COMMIT_LINE_COLS 80    /* the line that names one commit stays within a terminal's width ... */
+#define CK_SUBJECT_LEAST    12    /* ... but shows this much of the commit's subject */
+#define CK_ID_SHOWN         7
+#define CK_BRANCH_ROOM      300   /* a branch's name as it is shown: longer than a file system lets one part be */
 
-/** ck_subject_cut - How many bytes of @subject are shown, never half a UTF-8 character. */
-static int ck_subject_cut(const char *subject)
+/**
+ * ck_commit_line - The line that names one commit, with as much of its subject as the row holds.
+ * A subject is anybody's text: a control byte or a mark that turns the text round is written as an escape.
+ */
+static int ck_commit_line(char *out, size_t n, const char *made, const char *id, const char *subject)
 {
- int l = (int)strlen(subject);
+ int l = ck_say(out, n, "[AI] 1 commit made %s stays: %s ", made, id), room = CK_COMMIT_LINE_COLS - l;
+ char shown[CK_COMMIT_LINE_COLS + 1];
 
- if (l <= CK_SUBJECT_SHOWN) return l;
- return e_utf8_cluster_before((const unsigned char *)subject, CK_SUBJECT_SHOWN + 1, l);
+ if (room < CK_SUBJECT_LEAST) room = CK_SUBJECT_LEAST;
+ wpe_shown_copy(shown, (size_t)room + 1, subject);
+ return l + ck_say(out + l, n - (size_t)l, "%s", shown);
 }
 
 /** wpe_ckrec_commits_line - Under the review's head: the commits of the run, which r does not take back. */
-int wpe_ckrec_commits_line(char *out, size_t n, int count, const char *const *ids, const char *subject)
+int wpe_ckrec_commits_line(char *out, size_t n, int count, const char *const *ids, const char *subject, int printed)
 {
+ const char *made = printed ? "by the assistant" : "during the assistant's git work";
+
  if (count == 1)
-  return ck_say(out, n, "[AI] 1 commit made by the assistant stays: %s %.*s", ids[0], ck_subject_cut(subject), subject);
+  return ck_commit_line(out, n, made, ids[0], subject);
  if (count == 2)
-  return ck_say(out, n, "[AI] 2 commits made by the assistant stay: %s %s", ids[0], ids[1]);
+  return ck_say(out, n, "[AI] 2 commits made %s stay: %s %s", made, ids[0], ids[1]);
  if (count == WPE_CK_COMMITS_NAMED)
-  return ck_say(out, n, "[AI] %d commits made by the assistant stay: %s %s %s", count, ids[0], ids[1], ids[2]);
- return ck_say(out, n, "[AI] %d commits made by the assistant stay: %s %s %s and %d more", count, ids[0], ids[1],
+  return ck_say(out, n, "[AI] %d commits made %s stay: %s %s %s", count, made, ids[0], ids[1], ids[2]);
+ return ck_say(out, n, "[AI] %d commits made %s stay: %s %s %s and %d more", count, made, ids[0], ids[1],
                ids[2], count - WPE_CK_COMMITS_NAMED);
 }
 
 /** wpe_ckrec_branch_line - HEAD is not on the branch it was on at the checkpoint ("HEAD": on none). */
 int wpe_ckrec_branch_line(char *out, size_t n, const char *was, const char *now, const char *head)
 {
+ char then_on[CK_BRANCH_ROOM], now_on[CK_BRANCH_ROOM];
+
+ wpe_shown_copy(then_on, sizeof then_on, was);
+ wpe_shown_copy(now_on, sizeof now_on, now);
  if (!*now)
-  return ck_say(out, n, "[AI] HEAD is detached at %.*s, it was on %s", CK_ID_SHOWN, head, was);
+  return ck_say(out, n, "[AI] HEAD is detached at %.*s, it was on %s", CK_ID_SHOWN, head, then_on);
  if (!*was)
-  return ck_say(out, n, "[AI] HEAD is on %s now, it was detached at the checkpoint", now);
- return ck_say(out, n, "[AI] HEAD is on %s now, it was on %s at the checkpoint", now, was);
+  return ck_say(out, n, "[AI] HEAD is on %s now, it was detached at the checkpoint", now_on);
+ return ck_say(out, n, "[AI] HEAD is on %s now, it was on %s at the checkpoint", now_on, then_on);
 }
 
 /** wpe_ckrec_moved_line - The branch names another commit than at the checkpoint, not only newer ones. */
 int wpe_ckrec_moved_line(char *out, size_t n, const char *branch, const char *from, const char *to)
 {
- return ck_say(out, n, "[AI] %s moved from %.*s to %.*s while the assistant worked", *branch ? branch : "HEAD",
-               CK_ID_SHOWN, from, CK_ID_SHOWN, to);
+ char on[CK_BRANCH_ROOM];
+
+ wpe_shown_copy(on, sizeof on, *branch ? branch : "HEAD");
+ if (!*from)
+  return ck_say(out, n, "[AI] %s had no commit at the checkpoint, it is at %.*s now", on, CK_ID_SHOWN, to);
+ return ck_say(out, n, "[AI] %s moved from %.*s to %.*s while the assistant worked", on, CK_ID_SHOWN, from,
+               CK_ID_SHOWN, to);
 }
 
 /** wpe_ckrec_stays_line - The last line of a whole revert when git keeps something of the run. */

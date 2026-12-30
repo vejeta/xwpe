@@ -1010,9 +1010,12 @@ char *wpe_ai_workspace_root(struct FNST *f);
 void  wpe_ai_git_identity_hand(struct FNST *f);
 /* A command marked as git work starts, and has ended.  Between the two the editor reads where HEAD stands, so
    the review can name the commits such a command made: they stay after r.  A commit made outside these two is
-   not counted as the assistant's.  Each asks git once; nothing is asked for a command without git work. */
+   not counted as the assistant's, and one made between them is called the assistant's only when @output, what the
+   command printed (NULL when that is not known), holds git's own line about it.  Each asks git once; nothing is
+   asked for a command without git work.  _never_ran: the command was refused before it started; asks nothing. */
 void  wpe_ai_git_work_begins(void);
-void  wpe_ai_git_work_ends(void);
+void  wpe_ai_git_work_ends(const char *output);
+void  wpe_ai_git_work_never_ran(void);
 /* Who a commit in this workspace would be made as when the project's own configuration names another than the
    user's files do for this folder: "NAME <ADDRESS>", with the committer when that is another, malloc'd; NULL when
    it does not, or when git could not be asked.  Shown on the screen only: it reaches no trace and no report. */

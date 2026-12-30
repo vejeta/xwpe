@@ -282,7 +282,10 @@ def test_a_home_kept_as_a_repository_is_not_offered(tmp_path):
 STAYS = "made by the assistant stay"
 ALL_BACK = "ALL changes reverted to the checkpoint"
 GIT_TURN = "TOOL run_command " + GIT_MARK
-COMMIT_TURN = GIT_TURN + "echo x >> t.c; git commit -qam by-ai"
+COMMIT_TURN = GIT_TURN + "echo x >> t.c; git commit -am by-ai"
+QUIET_TURN = GIT_TURN + "echo x >> t.c; git commit -qam by-ai"
+OFFER_RESET = "git reset"
+LONG_AGO = "2001-02-03T04:05:06Z"
 
 
 def _named_repo(folder):
@@ -304,10 +307,10 @@ def _traced(trace, head):
     return [line.split(head, 1)[1] for line in trace.splitlines() if head in line]
 
 
-def _to_the_review(tmp_path, ws, turns, meanwhile=None):
+def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None):
     """Run the mock agent through @turns, wait for the review and press r when it has keys; (the screen as the
     review stood, the lines on what git keeps, the last lines of r, the trace).  @meanwhile: called while the
-    run works."""
+    run works; @before_r: called while the review stands open."""
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]), HOME=str(home),
@@ -322,6 +325,8 @@ def _to_the_review(tmp_path, ws, turns, meanwhile=None):
             read_text(trace)[-800:]
         wait_review_answerable(s, str(trace))
         seen = "\n".join(s.display(drain=0.5))
+        if before_r:
+            before_r()
         if REVIEW_KEYS in seen:
             s.key("r", delay=1.0)
             assert wait_until(s, lambda: "changeset revert all failed=" in read_text(trace), RUN_TIMEOUT_S,
@@ -346,7 +351,7 @@ def test_a_run_that_only_committed_is_not_just_no_files_changed(tmp_path):
     """A run that changed no file but committed ends with a review that names the commits."""
     ws = tmp_path / "ws"
     _named_repo(ws)
-    one = "git commit -q --allow-empty -m n%d"
+    one = "git commit --allow-empty -m n%d"
     seen, said, _, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "; ".join(one % i for i in range(5))])
     assert "no files changed" in seen, seen
     assert len(said) == 1 and said[0].startswith("[AI] 5 commits %s: " % STAYS), said
@@ -373,6 +378,180 @@ def test_a_commit_of_the_users_own_is_not_called_the_assistants(tmp_path):
         meanwhile=commit_meanwhile)
     assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % mine[0]], said
     assert last == ["[AI] files reverted; the commit %s stays" % mine[0]], last
+
+
+def _commit_by_me(ws):
+    """The user commits a file of their own in a terminal."""
+    (ws / "mine.c").write_text("int mine;\n")
+    _git(ws, "add", "mine.c")
+    _git(ws, "commit", "-q", "-m", "by-me")
+
+
+def test_a_commit_of_the_users_own_during_git_work_is_not_called_the_assistants(tmp_path):
+    """The user commits while a [git] command of the assistant is at work: the words say when the commits were
+    made and not by whom, and no reset that would take the user's away is offered."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+
+    def commit_meanwhile(s):
+        assert wait_until(s, lambda: (ws / "waits").exists(), RUN_TIMEOUT_S, what="the git command")
+        _commit_by_me(ws)
+        (ws / "go").write_text("")
+
+    _, said, last, _ = _to_the_review(
+        tmp_path, ws, [COMMIT_TURN + "; : > waits; until test -e go; do :; done"], meanwhile=commit_meanwhile)
+    assert len(said) == 1 and said[0].startswith("[AI] 2 commits made during the assistant's git work stay: "), said
+    assert last == ["[AI] files reverted; 2 commits stay (see above)"], last
+
+
+def test_a_quiet_commit_is_named_by_its_time_only(tmp_path):
+    """git commit -q prints nothing that tells the assistant's commit from one of the user's: no claim, no reset."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [QUIET_TURN])
+    short = _head(ws)[0]
+    assert said == ["[AI] 1 commit made during the assistant's git work stays: %s by-ai" % short], said
+    assert last == ["[AI] files reverted; the commit %s stays" % short], last
+
+
+@pytest.mark.parametrize("how", ["ff", "merge"])
+def test_the_users_commits_a_merge_brings_are_not_the_assistants(tmp_path, monkeypatch, how):
+    """The assistant merges a branch the user worked on: those commits were there before and are not counted."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    with monkeypatch.context() as then:
+        then.setenv("GIT_COMMITTER_DATE", LONG_AGO)
+        _git(ws, "checkout", "-q", "-b", "feature")
+        _commit_by_me(ws)
+        _git(ws, "checkout", "-q", "-")
+    merge = {"ff": "git merge feature", "merge": "git merge --no-ff -m joined feature"}[how]
+    _, said, last, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "echo x >> t.c; " + merge])
+    if how == "ff":
+        assert len(said) == 1 and " moved from " in said[0], said
+    else:
+        assert said == ["[AI] 1 commit made during the assistant's git work stays: %s joined" % _head(ws)[0]], said
+    assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
+
+
+def _push(ws):
+    """What a push leaves in the repository: the remote branch's name at the commit."""
+    _git(ws, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def _amend(ws):
+    _git(ws, "commit", "-q", "--amend", "-m", "reworded")
+
+
+def _other_branch(ws):
+    _git(ws, "checkout", "-q", "-b", "elsewhere")
+
+
+@pytest.mark.parametrize("meanwhile", [_commit_by_me, _push, _amend, _other_branch])
+def test_no_reset_is_offered_for_a_branch_that_changed_while_the_review_stood(tmp_path, meanwhile):
+    """What the review saw may be an hour old: r offers the reset only when it still takes back what it says."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN], before_r=lambda: meanwhile(ws))
+    assert len(said) == 1 and STAYS in said[0], said
+    assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
+
+
+@pytest.mark.parametrize("work", ["git commit --amend -am again", "git checkout --detach; git commit -am loose",
+                                  "git commit -am one; git merge --no-ff -m two side"])
+def test_no_reset_is_offered_for_other_work_than_commits_in_a_line(tmp_path, work):
+    """An amend, a commit on no branch, a merge: `git reset --soft HEAD~N` is not what undoes them."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _git(ws, "checkout", "-q", "-b", "side")
+    _commit_by_me(ws)
+    _git(ws, "checkout", "-q", "-")
+    _, said, last, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "echo x >> t.c; " + work])
+    assert said and any("stay" in line for line in said), said
+    assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
+
+
+def test_a_branch_made_and_committed_on_in_one_command_names_both(tmp_path):
+    """A new branch with a commit: the review names where HEAD is and the commit that stays there."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "git checkout -b other; echo x >> t.c; git commit -am by-ai"])
+    short = _head(ws)[0]
+    assert len(said) == 2 and said[0].startswith("[AI] HEAD is on other now, it was on "), said
+    assert said[1] == "[AI] 1 commit made by the assistant stays: %s by-ai" % short, said
+    assert last == ["[AI] files reverted; the commit %s stays" % short], last
+
+
+def test_a_strange_subject_and_a_long_branch_stay_plain_text(tmp_path):
+    """Control characters, a right-to-left mark and 10,000 bytes of subject on a branch of 200 letters: one short
+    line, and nothing in it that acts on the screen."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _git(ws, "checkout", "-q", "-b", "b" * 200)
+    subject = "a\x1b[31mred\x07\u202etfel" + "z" * 10000
+    (ws / "msg").write_text(subject)
+    seen, said, last, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "echo x >> t.c; git commit -a -F msg"])
+    assert len(said) == 1 and len(said[0]) <= 80 and STAYS in said[0], said
+    assert not any(ch in said[0] for ch in "\x1b\x07\u202e"), said
+    assert "\u202e" not in seen, seen
+    assert last and "HEAD~1" in last[0], last
+
+
+def test_a_repository_with_no_commit_yet_reviews_as_before(tmp_path):
+    """The first commit of a repository is named, and no reset is offered: there is nothing under it."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _git(ws, "init", "-q")
+    _git(ws, "config", "user.name", "p")
+    _git(ws, "config", "user.email", "p@x")
+    (ws / "t.c").write_text(SEED)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "echo x >> t.c; git add t.c; git commit -m first"])
+    assert said == ["[AI] 1 commit made by the assistant stays: %s first" % _head(ws)[0]], said
+    assert last == ["[AI] files reverted; the commit %s stays" % _head(ws)[0]], last
+
+
+@pytest.mark.parametrize("kind", ["--depth=1", "--filter=tree:0"])
+def test_a_clone_without_its_whole_history_is_asked_without_fetching_or_running_anything(tmp_path, kind):
+    """A shallow or partial clone whose origin is gone, with a program of the settings set for signatures: the
+    review names the commit all the same, and the program never ran."""
+    origin, ws, ran = tmp_path / "origin", tmp_path / "ws", tmp_path / "ran"
+    _named_repo(origin)
+    _commit_by_me(origin)
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    _git(tmp_path, "clone", "-q", kind, origin.as_uri(), str(ws))
+    origin.rename(tmp_path / "gone")
+    program = tmp_path / "program"
+    program.write_text("#!/bin/sh\n: > %s\n" % ran)
+    program.chmod(0o755)
+    for name, value in (("user.name", "p"), ("user.email", "p@x"), ("log.showSignature", "true"),
+                        ("gpg.program", str(program)), ("core.pager", str(program)), ("pager.log", "true")):
+        _git(ws, "config", name, value)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN])
+    assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % _head(ws)[0]], said
+    assert last and "HEAD~1" in last[0], last
+    assert not ran.exists()
+
+
+def test_the_commit_of_c_is_not_the_assistants_at_the_next_review(tmp_path):
+    """After c the next run starts from the user's commit: its review names what that run made, and no more."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    env = agent_env(tmp_path, "@@TURN@@".join([COMMIT_TURN, "TOOL run_command echo y >> t.c", "DONE one",
+                                              GIT_TURN + "echo z >> t.c; git commit -am second", "DONE two"]),
+                    HOME=str(tmp_path), XDG_STATE_HOME=str(tmp_path / "state"))
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(ws), SEED, env_extra=env) as s:
+        s.key(ALT.AI); s.key("g"); s.key("work"); s.key("\r", delay=0.4)
+        wait_review_answerable(s, str(trace))
+        first = _head(ws)[0]
+        s.key("c", delay=0.8); s.key("\r", delay=1.0)
+        assert wait_until(s, lambda: _head(ws)[0] != first, RUN_TIMEOUT_S, what="the commit of c")
+        by_c = _head(ws)[0]
+        s.key(ALT.AI); s.key("g"); s.key("more"); s.key("\r", delay=0.4)
+        assert wait_until(s, lambda: len(_traced(read_text(trace), "changeset git says ")) > 1, RUN_TIMEOUT_S,
+                          what="the second review"), read_text(trace)[-800:]
+        said = _traced(read_text(trace), "changeset git says ")
+    assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % first,
+                    "[AI] 1 commit made by the assistant stays: %s second" % _head(ws)[0]], (by_c, said)
 
 
 def test_a_branch_the_run_left_is_named(tmp_path):

@@ -2238,8 +2238,11 @@ When git work of the assistant made commits or left @code{HEAD} elsewhere, the
 review says so under its first line, also when no file differs.  @kbd{r} puts
 files back and leaves commits and branches as they are: its last line says
 that the commits stay, and names @samp{git reset --soft HEAD~@var{n}} when they
-are the newest of the branch and all the assistant's.  A commit you make outside
-the assistant's git commands is not counted as its own.  A commit left on a
+are the newest of the branch, all the assistant's, and on no remote branch.
+A commit is called the assistant's when git said so in the output of its command
+(@samp{[main 1a2b3c4] subject}).  When it did not, as with @samp{git commit -q},
+the review says that the commit was made during the assistant's git work: it may
+be one you made in a terminal meanwhile, so no reset is named.  A commit left on a
 branch the run came back from is not named, and neither is a command that
 deletes commits by hand.  Setting @samp{safe.bareRepository} to
 @samp{explicit} in your own git config is recommended.  A program on your
