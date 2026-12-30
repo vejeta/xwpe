@@ -502,6 +502,10 @@ Bugs fixed in 1.6.x:
 * After a Change All that changed the text the autosave copy is written at once,
   as after a paste or a block command.  Before, many changes in few lines could
   leave it waiting.  Rows: tests/test_edit_model_followups.py.
+* On OpenBSD, and on any file system that keeps no time of birth: when a command
+  had given one file two names, r took one away and left the other, "1 file not
+  put back".  It takes both now; a file you change meanwhile still stays.  Rows:
+  tests/test_ai_revert_basket.py.
 * After a Change Case (Ctrl-K D) that changed the text the autosave copy is
   written at once, as after every block command, and Undo and Redo put the
   cursor and the block back where they stood at the command, wherever you had

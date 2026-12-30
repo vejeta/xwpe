@@ -3168,6 +3168,36 @@ int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const c
 }
 
 /**
+ * ck_only_lost_a_name - Did an object change in nothing but the name that was just taken from it?
+ * @before: the look right before the removal; @after: the look at another of its names now;
+ * @held: 1 when the removal was a move, so the object kept as many names as it had.
+ */
+static int ck_only_lost_a_name(const WpeSeen *before, const WpeSeen *after, int held)
+{
+ nlink_t left = wpe_seen_nlink(after);
+ if (wpe_seen_judge_after_own_change(before, after) != WPE_SEEN_SAME) return 0;
+ if (wpe_seen_mode(before) != wpe_seen_mode(after)) return 0;
+ return left + 1 == wpe_seen_nlink(before) || (held && left == wpe_seen_nlink(before));
+}
+
+/** wpe_ckrec_name_taken - See we_ai_ckrec.h. */
+void wpe_ckrec_name_taken(WpeCkRecord *r, const WpeSeen *before, int held)
+{
+ CkSide *s;
+ int i;
+ if (!r || !ck_has_more_names(before, 1)) return;
+ s = ck_side(r, WPE_CK_NOW);
+ for (i = 0; i < s->n; i++) {
+  CkEntry *e = &s->e[i];
+  WpeSeen after;
+  if (e->is_folder || wpe_seen_nlink(&e->seen) != wpe_seen_nlink(before)) continue;
+  if (wpe_seen_judge_untouched(&e->seen, before) != WPE_SEEN_SAME) continue;
+  if (wpe_seen_look_name(e->path, 0, &after) != 0 || !ck_only_lost_a_name(before, &after, held)) continue;
+  e->seen = after;
+ }
+}
+
+/**
  * wpe_ckrec_then_mode - The permission bits the checkpoint saw on a folder or file.
  * @path: the name; @mode: receives the bits (the permission and special bits only).
  *

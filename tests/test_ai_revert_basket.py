@@ -1164,3 +1164,44 @@ def test_what_goes_over_the_reviews_limit_stays_and_is_named(tmp_path, other_dis
         assert not (ws.dir / "n1.bin").exists() and (ws.dir / "n2.bin").stat().st_size == 1000
         assert ALL not in screen and "n2.bin" in screen and "1 new file in the wastebasket" in screen, screen
         assert "256 MB in all" in ws.trace() or "256" in screen, screen
+
+
+TWO_NAMES = "echo run > a.txt; ln a.txt z.txt"
+
+
+# @scenario SC-ai-revert-basket-58
+@GIT
+@pytest.mark.parametrize("remove", ["basket", "now"])
+def test_both_names_of_one_file_of_the_run_go_without_a_birth_time(tmp_path, git, remove):
+    """Taking the first name away moves the file's change time.  That is r's own doing, so the second goes too, also
+    where no time of birth says that it is the same file: into the wastebasket, or for good."""
+    ws = _ws(tmp_path, TWO_NAMES, git=git, remove=remove)
+    ws.env.update(BIRTHS["none"])
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+        assert not (ws.dir / "a.txt").exists() and not (ws.dir / "z.txt").exists(), screen
+        assert ALL in screen, screen
+
+
+# @scenario SC-ai-revert-basket-59
+def test_a_second_name_touched_after_the_first_went_stays(tmp_path):
+    """He changes the bits of the second name and back while r stands between the two: that is not r's change."""
+    ws = _ws(tmp_path, TWO_NAMES, git=False)
+    ws.env.update(BIRTHS["none"])
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "name-taken=%s" % fifo
+    with ws.start() as s:
+        _review(ws)
+        ws.answer("r")
+        assert wait_until(s, lambda: "mock hold name-taken" in ws.trace(), 40, what="the stop"), ws.trace()[-800:]
+        bits = stat.S_IMODE(os.lstat(ws.dir / "z.txt").st_mode)
+        (ws.dir / "z.txt").chmod(0o700)
+        (ws.dir / "z.txt").chmod(bits)
+        fifo.write_text("g")
+        assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="the revert"), shown(s)
+        s._drain(0.5)
+        screen = shown(s)
+        assert not (ws.dir / "a.txt").exists() and (ws.dir / "z.txt").read_text() == "run\n", screen
+        assert ALL not in screen and "z.txt" in screen, screen
