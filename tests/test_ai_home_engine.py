@@ -5,7 +5,6 @@ home is not a project: ~/.local/bin is where the user's own installer puts the e
 can write there.  So it starts from there with no setting, and only from a place like that: a program a command could
 have put or changed, in this session or in a project's, is still refused with its reason in the pane.
 """
-import json
 import os
 import textwrap
 
@@ -77,8 +76,8 @@ class Home:
             s.key(self.key, delay=0.6)
             s.key("hello\r", delay=0.6)
             needle = until or "ENGINERAN"
-            wait_until(s, lambda: self.ran.exists() or pane_says("\n".join(pane_text_with_history(s, [needle])),
-                                                                 needle), 40)
+            assert wait_until(s, lambda: self.ran.exists() or
+                              pane_says("\n".join(pane_text_with_history(s, [needle])), needle), 40), s.display()
             s._drain(1.0)
             pane = "\n".join(pane_text_with_history(s, [needle, reason] if reason else [needle]))
         return self.ran.read_text().split("\n")[:-1] if self.ran.exists() else [], pane
@@ -149,6 +148,11 @@ def _no_sandbox_here(home):
     return ".local/bin", {"XWPE_AI_CONTAIN_FORCE": "none"}
 
 
+def _no_bubblewrap_here(home):
+    home.program(".local/bin/" + home.name)
+    return ".local/bin", {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}
+
+
 def _folder_he_lets_a_command_write(home):
     home.program(".local/bin/" + home.name)
     return ".local/bin", {"XWPE_AI_HOST_WRITE": str(home.dir / ".local")}
@@ -163,6 +167,7 @@ REFUSED = {
     "folder-is-a-link": (_folder_is_a_link, "is inside the workspace"),
     "sandbox-off": (_sandbox_off, "while AIContain is off"),
     "no-sandbox-here": (_no_sandbox_here, "where no sandbox keeps commands from changing them"),
+    "no-bubblewrap-here": (_no_bubblewrap_here, "where no sandbox keeps commands from changing them"),
     "listed-to-write": (_folder_he_lets_a_command_write, "is inside the workspace"),
 }
 
@@ -199,28 +204,24 @@ def test_a_project_below_the_home_keeps_the_rule_of_a_project(tmp_path, face):
 
 
 # @scenario SC-ai-contain-home-engine
-@pytest.mark.parametrize("step", ["", "no-bwrap"])
-def test_what_an_engine_may_start_from_is_what_no_command_can_write(tmp_path, step):
-    """The rule stands on this: with each step of the sandbox a command leaves the program and its folder as they are."""
-    home = Home(tmp_path, ("claude", "g", {"XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "ask"}))
-    mine = home.program(".local/share/claude/versions/1")
-    home.link(".local/bin/claude", "../share/claude/versions/1")
+def test_what_an_engine_may_start_from_is_what_no_command_can_write(tmp_path):
+    """The rule stands on this: a command he said yes to leaves the program and its folder as they are."""
+    home = Home(tmp_path, ("myengine", "g", {"XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "ask"}))
+    mine = home.program(".local/share/myengine/versions/1")
+    home.link(".local/bin/myengine", "../share/myengine/versions/1")
     before = mine.read_text()
     (home.dir / "docs" / "run.sh").write_text(textwrap.dedent('''\
-        echo PLANTED >> .local/bin/claude
-        rm -f .local/bin/claude
+        echo PLANTED >> .local/bin/myengine
+        rm -f .local/bin/myengine
         echo PLANTED > .local/bin/other
-        echo PLANTED >> .local/share/claude/versions/1
+        echo PLANTED >> .local/share/myengine/versions/1
         mv .local/share docs/share
         mv .local docs/local
         echo RAN > docs/done
     '''))
     env = {"XWPE_AI_MOCK_REPLY": "TOOL run_command sh docs/run.sh@@TURN@@DONE ok", "XWPE_AI_ENABLE": "1",
-           "HOME": str(home.dir), "XWPE_TEST_HOME_IS_A_PROJECT": "0", "XWPE_AI_CONTAIN_FORCE": step,
-           "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+           "HOME": str(home.dir), "XWPE_TEST_HOME_IS_A_PROJECT": "0", "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
     env.update(home.settings)
-    if not step:
-        del env["XWPE_AI_CONTAIN_FORCE"]
     done = home.dir / "docs" / "done"
     with WpeSession(str(home.dir), "x\n", env_extra=env, filename="notes.txt", cols=120, rows=50) as s:
         s.key(ALT.AI, delay=0.6)
@@ -228,8 +229,6 @@ def test_what_an_engine_may_start_from_is_what_no_command_can_write(tmp_path, st
         s.key("go\r", delay=0.6)
         assert wait_until(s, lambda: "run.sh" in "\n".join(s.display()), 40), "\n".join(s.display())
         s.key("y", delay=0.6)
-        # The helper alone cannot hide the logins of a home, so it runs no command there: nothing is written at all.
-        over = done.exists if not step else lambda: pane_says("\n".join(s.display()), "this command is not run")
-        assert wait_until(s, over, 40), "the command came to no end:\n" + "\n".join(s.display())
-    assert os.readlink(home.dir / ".local/bin/claude") == "../share/claude/versions/1"
-    assert mine.read_text() == before and os.listdir(home.dir / ".local/bin") == ["claude"], json.dumps(env)
+        assert wait_until(s, done.exists, 40), "the command did not run:\n" + "\n".join(s.display())
+    assert os.readlink(home.dir / ".local/bin/myengine") == "../share/myengine/versions/1"
+    assert mine.read_text() == before and os.listdir(home.dir / ".local/bin") == ["myengine"]

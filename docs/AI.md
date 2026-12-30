@@ -2560,9 +2560,8 @@ project that leads out counts as outside) and judges where a path really lands:
   why, when a command could have put or changed it: in a folder with an ordinary
   name (`~/project/bin`), through a link that leads to one, in a git repository
   below a dot folder (`~/.local/src/x`), when the file has a second name (a hard
-  link), in a folder of `AIHostWrite`, with `AIContain` off, and where no sandbox
-  works (macOS, the BSDs; for a hosted command of your own, also where
-  bubblewrap is missing). Then name the folder in `AIContainPathAllow`
+  link), in a folder of `AIHostWrite`, with `AIContain` off, and where
+  bubblewrap is missing or cannot work (macOS, the BSDs). Then name the folder in `AIContainPathAllow`
   (colon separated folders, your own config file only; `XWPE_AI_CONTAIN_PATH_ALLOW`
   for one session; a folder may be any length the system takes and may hold
   spaces, and one longer than that is ignored) or start the editor in a
