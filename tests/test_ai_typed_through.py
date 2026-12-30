@@ -335,15 +335,25 @@ HOOKS_QUESTION = "commit-hooks-on-your-files"
 SIGNING_QUESTION = "commit-signing-program"
 
 
+def says_what_waits(s, typed):
+    """The box's key row counts the letters that wait for his file, and nothing on the screen calls them ignored."""
+    screen = " ".join(shown(s).split())
+    assert "Letters kept for your file: %d " % len(typed) in screen + " ", shown(s)
+    assert "keys typed before this" not in screen, shown(s)
+
+
 def type_on_at_the_question(s, trace, question, ran):
     """c and the Enter of the message with abc on its heels; xyz at the question that opened over his typing,
     none of which answers it, its y among them; then the arming key and his y."""
     s.key("c", delay=1.2)
     s.burst("\r", *"abc", delay=0.2)
     wait_box_keys(s, trace, gui_owner.box_settled(question), 60)
+    s._drain(0.5)
+    says_what_waits(s, "abc")
     for letter in "xyz":
         s.key(letter, delay=0.4)
     assert not ran.exists(), "a letter he typed for his file said yes:\n" + shown(s)
+    says_what_waits(s, "abcxyz")
     arm_the_open_question(s)
     s.key("y", delay=0.8)
     _end_of_commit(s, trace)

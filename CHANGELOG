@@ -29,6 +29,10 @@ Bugs fixed in 1.6.x:
   repository's signing program no longer take the letters you were still
   typing: they stay for your file, and none of them says yes.  Answer with
   y or n; Enter does nothing.
+* The question about an edit reply that would leave almost nothing of your
+  file is asked the same way: y or n, and Enter no longer says yes.
+* Under a question's box, the pane no longer says that keys you had typed
+  were ignored when they are waiting to be written into your file.
 * macOS and BSD: `r` could move away a file that a command had linked into
   the project after the name it was linked from was cleared, so it was the
   only copy.  It now stays.

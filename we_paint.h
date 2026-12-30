@@ -245,6 +245,7 @@ typedef struct WpeAsk
  int keeps_letters;    /* a question that opened by itself takes no plain key
                           as an answer: what he types for his file while it
                           is up is kept for his window (set by its box) */
+ int kept;             /* of what it ignored, the presses that still wait to be read */
 } WpeAsk;
 #define WPE_ASK(what) { (what), 0, 0, 0, 0, 0, 0 }
 /* The box of a series the user answers on purpose, as a field is typed in:
@@ -280,6 +281,7 @@ void wpe_paint_ask_drop_piece(WpeAsk *ask);
 int  wpe_paint_ask_key(WpeAsk *ask);
 int  wpe_paint_box_key(WpeAsk *ask);
 int  wpe_paint_ask_dropped(const WpeAsk *ask);
+int  wpe_paint_ask_lost(const WpeAsk *ask);      /* of those, the presses nothing will read any more */
 int  wpe_paint_ask_pasted(const WpeAsk *ask);
 int  wpe_paint_ask_shown(const WpeAsk *ask);
 int  wpe_paint_take_key(int want);

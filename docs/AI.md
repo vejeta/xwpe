@@ -66,7 +66,8 @@ the model works):
   the file untouched. A reply that could not be the new file -- prose, blank, an
   empty fence pair, or so much shorter than the file that it reads as a
   truncation -- is questioned first in a box naming both line counts
-  (`reply has 1 line, file has 3: review anyway?`); No or Esc ends the edit with
+  (`reply has 1 line, file has 3: review anyway?`). Answer with `y` or `n`;
+  Enter does nothing. `n` or Esc ends the edit with
   buffer and file untouched. When the model wraps the file in markdown fences,
   only the content of the outermost fence pair becomes the file (language tag
   dropped, exactly one final newline); the prose around it, and any second

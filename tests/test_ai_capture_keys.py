@@ -175,7 +175,8 @@ def test_k3_a_question_after_the_hooks_drops_the_kept_keys_and_says_so(tmp_path)
     shown, trace = _run(tmp_path, ws, steps)
     assert any("kept=3" in l for l in _ui_lines(tmp_path, HOLD)), _ui_lines(tmp_path, "keys")
     assert _ui_lines(tmp_path, "ask review-hook-apply dropped=3"), _ui_lines(tmp_path, "ask")
-    assert "keys typed before this" in " ".join(seen["screen"].split()), seen["screen"]
+    # the three wait for his file under the box, so nothing calls them ignored
+    assert "keys typed before this" not in " ".join(seen["screen"].split()), seen["screen"]
     assert "changeset hooks stopped" not in trace, trace[-600:]
 
 

@@ -121,7 +121,7 @@ def test_confirming_the_question_opens_the_review_as_usual(tmp_path):
                     filename="t.c") as s:
         _start_edit(s)
         assert wait_screen(s, QUESTION), "no confirmation box"
-        s.key("\r", delay=0.8)                        # Enter = Yes, review it
+        s.key("y", delay=0.8)                         # y = review it
         assert wait_screen(s, BOX), \
             "confirming did not open the review:\n" + "\n".join(s.display())
         s.key("q", delay=0.8)

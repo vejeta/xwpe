@@ -18,7 +18,8 @@ import wpe_driver  # noqa: E402
 from host_tools import needs  # noqa: E402
 from test_dead_mount import (ASSISTANT_DEADLINE_S, _ask_the_assistant, _assistant_in_the_project,  # noqa: E402
                              _screen, _session, _trace)
-from wpe_driver import pane_logical_lines, wait_until  # noqa: E402
+from wpe_driver import pane_logical_lines, wait_box_keys, wait_until  # noqa: E402
+import gui_owner  # noqa: E402
 
 # Every row mounts its folder in namespaces that `unshare -Urm` makes; a host
 # that lets only programs with a security profile have them cannot make the mount.
@@ -71,6 +72,8 @@ def _commit_after_the_run(w, tmp_path, answer=None):
     if answer:
         assert wait_until(w, lambda: "This repository's hooks run at a commit" in _screen(w), ASSISTANT_DEADLINE_S,
                           what="the question about the hooks"), _screen(w) + _trace(tmp_path)[-3000:]
+        wait_box_keys(w, str(tmp_path / "trace"), gui_owner.box_settled("commit-hooks-on-your-files"),
+                      ASSISTANT_DEADLINE_S)
         w.key(answer)
     assert wait_until(w, lambda: "changeset commit end" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
                       what="the answer to c"), _screen(w) + _trace(tmp_path)[-3000:]

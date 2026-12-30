@@ -19,7 +19,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
-from wpe_driver import ALT, wait_screen, wait_until
+from wpe_driver import ALT, wait_box_keys, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), needs("git"), pytest.mark.wpe_row_budget(300)]
 NEW = ("new.c", "a name with \"quotes\" and blanks.c")
@@ -53,7 +53,7 @@ class Killed(Ws):
         s.key("all of it", delay=0.3)
         s.key("\r", delay=0.8)
         assert wait_screen(s, "hooks run at a commit", 60), shown(s)
-        s._drain(1.6)                         # past the quiet second of the question
+        wait_box_keys(s, self.ai, gui_owner.box_settled("commit-hooks-on-your-files"), 60)
         s.key("y", delay=0.5)
         assert wait_until(s, self.began.exists, 60, what="the hook"), shown(s) + self.trace()[-1500:]
         s.kill_editor(signal.SIGKILL)
