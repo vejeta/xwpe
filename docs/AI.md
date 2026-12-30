@@ -1990,8 +1990,9 @@ project that leads out counts as outside) and judges where a path really lands:
   engine's (politely first, a second later by force; what you ran yourself is
   left; on Linux what took a group of its own in the command's session, as
   `timeout` or a shell with job control does, ends too, and other systems leave
-  it; a group that is stopped is ended only when it goes on; a program that
-  makes a session of its own, as `setsid` does, is not reached); what the
+  it; a group that is stopped is ended only when it goes on; on Linux a program
+  that made a session of its own, as `setsid` does, ends too unless it was
+  started with an emptied environment, and other systems leave it); what the
   command left stands until the editor is next used: before a command starts
   the editor writes a record of what it saw (a `j-<pid>-<n>` file in the `ai-watch`
   folder of its state folder, written whole and then renamed into place, tied to
@@ -2574,11 +2575,12 @@ Without one, on Linux a program that detaches itself from the group is still the
 command's: it is ended at the limit, by Esc and when you quit. It is known by a
 word xwpe puts into the command's environment (`XWPE_START`), so a program
 started with an emptied environment, or one that writes over its own, is beyond
-reach; on macOS and the BSDs every detached program is, and runs on. An `ssh`
-connection that `git` keeps open (`ControlPersist`) or a key agent that a
-command starts ends with that command in the same way, as with the sandbox on;
-one that ran before is not touched. If xwpe itself crashes or is killed while a
-command still runs, a program that had already detached itself runs on. A command
+reach, and so is one that hides its environment from every other program, as
+`ssh-agent` does: it runs on until you end it (`ssh-agent -k`); on macOS and the
+BSDs every detached program is, and runs on. An `ssh` connection that `git`
+keeps open (`ControlPersist`) ends with the command that started it, as with the
+sandbox on; one that ran before is not touched. If xwpe itself crashes or is killed, such
+programs end too: they are asked first and killed a second later. A command
 whose shell ends by itself and leaves a job in the background, detached or not,
 leaves it running: the status row says
 `the tool command left programs running; they end with the editor`, and

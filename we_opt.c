@@ -32,6 +32,7 @@
 #include "we_winkind.h"   /* e_window_file_name: the file a window shows */
 #include "we_read.h"      /* wpe_read_real_name: where a project really is */
 #include <ctype.h>
+#include <errno.h>
 #include <limits.h>
 #include <sys/types.h>
 #include <sys/stat.h>

@@ -170,7 +170,7 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
  * program can get one.  Once the group is empty and only such programs run
  * (group_gone), the group's number is never signalled again.
  */
-#define WPE_CHILD_TAG_NAME      "XWPE_START="
+#define WPE_CHILD_TAG_NAME      WPE_KEEP_WORD_NAME
 #define WPE_CHILD_TAG_MAX       80    /* the name, the editor's number and start, a count */
 #define WPE_CHILD_OUT_MAX       16    /* held at once; the rest are found again when a signal goes out */
 #define WPE_CHILD_OUT_SEEN      1024  /* what one walk may name */
@@ -1627,7 +1627,7 @@ static int wpe_child_rest_ended_with_editor(int policy, int state)
 
 /* What a keeper asked whether anybody is left answered. */
 #define WPE_CHILD_KEEPER_MEMBERS 1     /* "members" */
-#define WPE_CHILD_KEEPER_ALONE   2     /* "nobody but me", and it ends */
+#define WPE_CHILD_KEEPER_ALONE   2     /* "nobody but me"; it ends, unless it has the command's word */
 #define WPE_CHILD_KEEPER_SILENT  0     /* nothing in time: a stopped one */
 #define WPE_CHILD_KEEPER_GONE    (-1)  /* its end is closed: alone and ended, or killed */
 #define WPE_CHILD_KEEPER_HEARD   16    /* what one read of its socket takes */
@@ -2084,6 +2084,10 @@ static int wpe_child_group_has_members(int pgid, WpeChildRest *r, long *runs)
      one of its own.  Its members, or its silence, keep the record. */
   if (said != WPE_CHILD_KEEPER_ALONE && said != WPE_CHILD_KEEPER_GONE)
    return(1);
+  /* It stays for what left the group, which the caller looks for next, and is
+     let go with the record: a killed editor ends a kept job too. */
+  if (said == WPE_CHILD_KEEPER_ALONE && r->tag[0])
+   return(0);
   wpe_child_keeper_drop(r);
   if (said == WPE_CHILD_KEEPER_ALONE)
    r->keep_fd = WPE_CHILD_KEEPER_EMPTIED;
@@ -2249,15 +2253,9 @@ static int wpe_child_rest_hold_out(WpeChildRest *r, long pid, int sig)
 
  if (wpe_child_rest_out_place(r, pid, &at))
   return(0);
- wpe_procid_mark(pid, &mark);
- held = wpe_procid_hold_marked(&mark);
+ held = wpe_procid_hold_tagged(pid, r->tag, &mark);
  if (held < 0)
   return(0);
- if (!wpe_procid_carries(pid, r->tag))
- {
-  close(held);
-  return(0);
- }
  if (r->state == WPE_CHILD_REST_KILLED)
   wpe_child_signal_out(held, pid, SIGKILL);
  else if (at < 0 && sig != WPE_CHILD_NO_SIGNAL)
@@ -4574,11 +4572,17 @@ void wpe_child_close_from(int lo)
  * Only system calls: the memory is still the leader's.  Every signal but
  * SIGKILL and SIGSTOP that may be sent to the group is ignored, which the
  * helper keeps over its exec.
+ *
+ * Its environment is empty.  An editor started inside a command of another
+ * editor has that command's word in its own: a keeper that carried it too
+ * would be killed together with this editor, and what it is kept for would run
+ * on.  And what stays for hours holds no secret of the user's.
  */
 static WPE_CHILD_NOINLINE WPE_CHILD_NORETURN void
 wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
                       int ceiling)
 {
+ static char *const no_environment[] = { NULL };
  static const int ignored[] = { SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGTSTP,
                                 SIGTTIN, SIGTTOU, SIGPIPE, SIGUSR1, SIGUSR2,
                                 SIGALRM };
@@ -4602,7 +4606,7 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  wpe_child_close_span(WPE_KEEP_FD + 1, WPE_CHILD_FD_TO_END, ceiling);
  if (chdir("/") != 0)
   _exit(1);
- execv(path, argv);
+ execve(path, argv, no_environment);
  _exit(1);
 }
 
@@ -4610,7 +4614,8 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  * wpe_child_put_keeper - In the child: leave a keeper in the group it leads,
  * so that the group ends with the editor even when the editor is killed.
  * @path: the helper, or NULL; @sock: the keeper's end of the socket, or
- * none; @ceiling: the highest descriptor there may be.
+ * none; @ceiling: the highest descriptor there may be; @word: the word the
+ * command carries, "" for none, by which the keeper finds what left the group.
  *
  * The helper forks once more, writes the number of the keeper and ends, and
  * is waited for, so the command finds no child that it did not start and the
@@ -4618,11 +4623,11 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  * group gets no keeper: what the keeper signals is the group it is in.
  */
 static WPE_CHILD_NOINLINE void
-wpe_child_put_keeper(const char *path, int sock, int ceiling)
+wpe_child_put_keeper(const char *path, int sock, int ceiling, const char *word)
 {
  char number[WPE_CHILD_KEEPER_DIGITS];
  char *at = number + sizeof number - 1;
- char *argv[4];
+ char *argv[5];
  long group = (long)getpgrp();
  pid_t started;
 
@@ -4635,7 +4640,8 @@ wpe_child_put_keeper(const char *path, int sock, int ceiling)
  argv[0] = (char *)path;
  argv[1] = (char *)WPE_CONTAIN_HELPER_KEEP;
  argv[2] = at;
- argv[3] = NULL;
+ argv[3] = word[0] ? (char *)word : NULL;
+ argv[4] = NULL;
  started = vfork();
  if (started == 0)
   wpe_child_keeper_exec(path, argv, sock, ceiling);
@@ -4836,7 +4842,7 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
 
  wpe_child_default_signals();
  wpe_child_take_group(spec);
- wpe_child_put_keeper(spec->keeper, keeper_end, k->ceiling);
+ wpe_child_put_keeper(spec->keeper, keeper_end, k->ceiling, w->tag);
  if (spec->die_with_editor && wpe_child_die_with_editor(editor) != 0)
   wpe_child_stop(w, WPE_CHILD_STAGE_EDITOR_GONE);
  wpe_child_io(spec, p, t, w);

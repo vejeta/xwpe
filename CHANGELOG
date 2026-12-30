@@ -651,9 +651,11 @@ Bugs fixed in 1.6.x:
   editor is gone: it asks first, waits a second, then kills.  On Linux it also
   ends what took a group of its own in the command's session (`timeout`, a
   shell with job control); other systems leave those.  A group that is stopped
-  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
-  session of its own (`setsid`) is not reached.  What you run yourself is not
-  touched.
+  (`kill -STOP 0`) is ended only when it goes on.  On Linux a program that made
+  a session of its own (`setsid`) ends too, also one that was kept after its
+  command had ended; one started with an emptied environment, or one that hides
+  it from other programs (`ssh-agent`), is not reached.
+  What you run yourself is not touched.  Rows: tests/test_child_end_letgo.py.
 * Quitting no longer waits two seconds for a background job of the
   assistant's that had ended at once.
 * In a container started without an init, commands of the assistant's that

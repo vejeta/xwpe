@@ -468,8 +468,10 @@ static inline const char *wpe_contain_ipc_word(int abi)
  return "seccomp-no-unix";
 }
 
-/* The keeper's mode (xwpe-keep.c): xwpe-contain --keep <group>, a member of
-   the group of an assistant's command.  The editor holds one end of a socket
+/* The keeper's mode (xwpe-keep.c): xwpe-contain --keep <group> [<word>], a
+   member of the group of an assistant's command.  <word> is what the command
+   carries in its environment (WPE_KEEP_WORD_NAME and a value of its own),
+   where it has one.  The editor holds one end of a socket
    pair and the keeper the other, on WPE_KEEP_FD.  The program that was
    started forks the keeper, writes the keeper's pid on it (a pid_t) and ends
    with status 0, so its starter has no child left when it goes on.
@@ -479,12 +481,17 @@ static inline const char *wpe_contain_ipc_word(int abi)
        WPE_KEEP_ASK: is anybody left but you?  With members, in its group or
                      in one of their own in its session, it answers
                      WPE_KEEP_MEMBERS; alone it answers WPE_KEEP_ALONE and
-                     ends.  Its word is final: a look at the group would not
-                     show what left it;
+                     ends.  That answer is final: a look at the group would not
+                     show what left it.  A keeper with a <word> answers the
+                     same, whatever still carries the word elsewhere, and
+                     stays until it is let go: the editor looks for that
+                     itself, and it is to end with the editor;
        WPE_KEEP_LET_GO: the group is let go: it ends and signals nothing.
      The editor's end closes with no let go: the editor is gone, and the keeper
-     ends the group (SIGTERM, then SIGKILL after the grace). */
+     ends the group, and what carries the word outside it (SIGTERM, then
+     SIGKILL after the grace). */
 #define WPE_CONTAIN_HELPER_KEEP "--keep"
+#define WPE_KEEP_WORD_NAME "XWPE_START="
 #define WPE_KEEP_FD       3
 #define WPE_KEEP_ASK      'q'
 #define WPE_KEEP_MEMBERS  'm'

@@ -2128,9 +2128,9 @@ assistant command ends that command's whole group, and the engine's: it asks
 first and a second later uses force.  What you ran yourself is left.  On
 Linux what took a group of its own in the command's session, as
 @command{timeout} or a shell with job control does, ends too; other systems
-leave it.  A group that is stopped is ended only when it goes on, and a
-program that makes a session of its own, as @command{setsid} does, is not
-reached.
+leave it.  A group that is stopped is ended only when it goes on.  On Linux a
+program that made a session of its own, as @command{setsid} does, ends too
+unless it was started with an emptied environment; other systems leave it.
 What the command left stands until the editor is next used.  Before a command
 starts the editor writes a
 record of what it saw (a @file{j-@var{pid}-@var{n}} file in the @file{ai-watch}
@@ -2791,12 +2791,13 @@ background job (@command{server &}) end with it.  Without one, on GNU/Linux a
 program that detaches itself from the group is still the command's: it is ended
 at the limit, by @key{Esc} and when you quit.  It is known by a word xwpe puts
 into the command's environment (@env{XWPE_START}), so a program started with an
-emptied environment, or one that writes over its own, is beyond reach; on macOS
-and the BSDs every detached program is, and runs on.  An @command{ssh} connection
-that @command{git} keeps open (@code{ControlPersist}) or a key agent that a
-command starts ends with that command in the same way, as with the sandbox on;
-one that ran before is not touched.  If xwpe itself crashes or is killed while a
-command still runs, a program that had already detached itself runs on.  A command whose shell ends
+emptied environment, or one that writes over its own, is beyond reach, and so is
+one that hides its environment from every other program, as @command{ssh-agent}
+does: it runs on until you end it (@samp{ssh-agent -k}); on macOS and the BSDs
+every detached program is, and runs on.  An @command{ssh} connection that
+@command{git} keeps open (@code{ControlPersist}) ends with the command that
+started it, as with the sandbox on; one that ran before is not touched.  If xwpe itself crashes or is killed, such
+programs end too: they are asked first and killed a second later.  A command whose shell ends
 by itself and leaves a job in the background, detached or not, leaves it running:
 the status row says
 @samp{the tool command left programs running; they end with the
@@ -3721,9 +3722,9 @@ the model @samp{TOOL ERROR: timed out after @var{N} s}; default 600.  Also
 settable with @env{XWPE_AI_TOOL_TIMEOUT}, for one session.  Covers the agent's
 @code{run_command}, the read-only tools (@code{list_dir}, @code{grep},
 @code{glob}) in every loop, and the post-edit hook (@code{AIEditHook}).  The
-bound ends the command's process group; without a sandbox, a command that
-detaches itself from it (@command{setsid}, @command{nohup @dots{} &}) is beyond
-it.  The value is whole
+bound ends the command's process group; without a sandbox, a program that
+detaches itself from it (@command{setsid}) is reached on GNU/Linux alone, and
+not when it was started with an emptied environment.  The value is whole
 seconds, at most 86400 (a day); a value that is not all digits (@samp{30s},
 @samp{-5}, an empty one), is 0, or is above 86400 means the default, so a
 mistyped key never leaves a command running for as long as it likes.  The key is
