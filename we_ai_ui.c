@@ -14745,22 +14745,41 @@ static void ai_question_names_keys(WpeNetKey key)
  g_ai_flash_keys = g_ai_net_is.say_keys != NULL;
 }
 
+/** ai_question_file_below - The file window a box leaves him in when it closes: the topmost one, or NULL. */
+static FENSTER *ai_question_file_below(void)
+{
+ int i;
+
+ for (i = WpeEditor->mxedt; i > 0; i--) {
+  FENSTER *f = WpeEditor->f[i];
+
+  if (e_window_is_text(f) && e_window_pane(f) == WPE_PANE_FILE)
+   return f;
+ }
+ return NULL;
+}
+
 /**
  * ai_question_text_window - The window that what he types belongs to while the question waits for him, or NULL.
  *
  * What the user gets: he writes in his file as a question of the assistant opens beside it or over it.  The
  * question takes none of his letters, so they are that file's.  The pane and Messages take no text, and the
- * words of a task have a place of their own (ai_task_type).
+ * words of a task have a place of their own (ai_task_type).  A box asked from a review has Messages under it:
+ * what he types on then is for the file he is left in, not lost.
  */
 static FENSTER *ai_question_text_window(void)
 {
  FENSTER *front = WpeEditor ? e_window_top(WpeEditor) : NULL;
  WpePane pane;
 
- if (g_ai_net_state != WPE_NET_ASLEEP || g_ai_net_unasked || !front || !e_window_is_text(front))
+ if (g_ai_net_state != WPE_NET_ASLEEP || g_ai_net_unasked || !front)
   return NULL;
- pane = e_window_pane(front);
- return pane == WPE_PANE_FILE || pane == WPE_PANE_COMPOSER ? front : NULL;
+ if (e_window_is_text(front)) {
+  pane = e_window_pane(front);
+  if (pane == WPE_PANE_FILE || pane == WPE_PANE_COMPOSER)
+   return front;
+ }
+ return g_ai_net_in_pane ? NULL : ai_question_file_below();
 }
 
 /** ai_key_writes - Is this a key that writes in a text, or moves in it? */

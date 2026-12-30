@@ -23,11 +23,15 @@ from git_standin import GitStandin
 from host_tools import needs
 from test_ai_capture_keys import _commit_with
 from test_ai_changeset import _git_repo
-from test_ai_contain_d185_commit import RUN_EDIT, _session
+from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _out, _session
+from test_ai_contain_round13 import _head
+from test_ai_contain_git_escapes import _git
+from test_ai_contain_signing_program import Signing
 from test_ai_contain_d185_hooks import SLOW as SLOW_HOOK
 from test_ai_contain_round13 import _hooks
 from test_ai_queue import SLOW, _start_agent
-from wpe_driver import ALT, OwnWaySession, go_to_the_pane, wait_screen, wait_until
+from wpe_driver import (ALT, OwnWaySession, arm_the_open_question, go_to_the_pane, wait_box_keys, wait_screen,
+                        wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -325,25 +329,88 @@ def test_what_he_types_while_a_queued_task_takes_its_checkpoint_is_in_his_file(t
     in_his_file(tmp_path, he)
 
 
-@needs("git")
-def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path):
-    """His commit's hooks hold a box over his file: what he types before and under it is in the file after it."""
-    ws = tmp_path / "ws"
-    _hooks(ws, {"pre-commit": SLOW_HOOK})
+SANDBOXES = [pytest.param("", id="private-copy", marks=needs("fact:namespaces")),
+             pytest.param("none", id="on-his-files")]      # the suite's word for a system with no sandbox
+HOOKS_QUESTION = "commit-hooks-on-your-files"
+SIGNING_QUESTION = "commit-signing-program"
+
+
+def type_on_at_the_question(s, trace, question, ran):
+    """c and the Enter of the message with abc on its heels; xyz at the question that opened over his typing,
+    none of which answers it, its y among them; then the arming key and his y."""
+    s.key("c", delay=1.2)
+    s.burst("\r", *"abc", delay=0.2)
+    wait_box_keys(s, trace, gui_owner.box_settled(question), 60)
+    for letter in "xyz":
+        s.key(letter, delay=0.4)
+    assert not ran.exists(), "a letter he typed for his file said yes:\n" + shown(s)
+    arm_the_open_question(s)
+    s.key("y", delay=0.8)
+    _end_of_commit(s, trace)
+
+
+def commit_typing(tmp_path, ws, how, steps_of_the_commit):
+    """Run @steps_of_the_commit on a review of @ws and assert that abcxyz came to his file, which stayed in front.
+    Return the editor's trace."""
     seen = {}
     ui = tmp_path / "ui.trace"
 
     def steps(s, trace):
-        _commit_with(s, trace, "abc", "xyz")
+        steps_of_the_commit(s, trace)
         seen["came"] = wait_screen(s, "abcxyz", 20)      # the kept keys are read one by one, after the box
         seen["front"], seen["screen"] = front(s), shown(s)
 
-    _, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_UI_TRACE": str(ui)})
+    _, trace = _session(tmp_path, ws, RUN_EDIT, steps, more=dict(how, XWPE_UI_TRACE=str(ui)))
     where = [l for l in ui.read_text(errors="replace").splitlines() if l.startswith(("keys ", "ask ", "work end "))]
     assert "t.c" in seen["front"], "he was taken out of his file:\n" + seen["screen"]
     assert seen["came"], "not every letter is in his file, in order:\n%s\nWhere the keys went:\n%s" % (
         seen["screen"], "\n".join(where[-30:]))
     assert "chat prompt=" not in trace, trace[-600:]
+    return trace
+
+
+@needs("git")
+@pytest.mark.parametrize("how", SANDBOXES)
+def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path, monkeypatch, how):
+    """His commit's hooks hold a box over his file: what he types before and under it is in the file after it.
+    Where they run on his own files a question comes first, and no letter of his file answers it."""
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", how)
+    ws = tmp_path / "ws"
+    ran = tmp_path / "hook-ran"
+    _hooks(ws, {"pre-commit": "#!/bin/sh\ntouch '%s'\nsleep 8\n" % ran if how else SLOW_HOOK})
+
+    def commit(s, trace):
+        if how:
+            type_on_at_the_question(s, trace, HOOKS_QUESTION, ran)
+        else:
+            _commit_with(s, trace, "abc", "xyz")
+
+    commit_typing(tmp_path, ws, {}, commit)
+    assert not how or ran.exists(), "his y after the arming key ran no hook"
+
+
+@needs("git", "fact:namespaces")
+@pytest.mark.parametrize("how", SANDBOXES)
+def test_what_he_types_at_the_signing_question_is_in_his_file(tmp_path, monkeypatch, how):
+    """The repository names the program that signs: the question opens over his typing and no letter of his file
+    lets the program run."""
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", how)
+    row = Signing(tmp_path, "ssh")
+    _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
+    before = _head(row.ws, tmp_path)
+
+    class Signed:
+        """A signed commit is there: the signer ran (it may run in a private copy, so the commit says so)."""
+
+        def exists(self):
+            return _head(row.ws, tmp_path) != before and \
+                "SSH SIGNATURE" in _out(row.ws, tmp_path, "cat-file", "commit", "HEAD")
+
+    ran = Signed()
+    his = {"HOME": str(row.home), "SSH_AUTH_SOCK": row.agent_path}
+
+    commit_typing(tmp_path, row.ws, his,lambda s, trace: type_on_at_the_question(s, trace, SIGNING_QUESTION, ran))
+    assert ran.exists(), "his y after the arming key signed nothing"
 
 
 def uncover_messages(s):

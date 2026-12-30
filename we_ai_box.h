@@ -35,6 +35,9 @@ typedef struct WpeBoxRows WpeBoxRows;
 WpeBoxRows *wpe_box_rows_new(void);
 void        wpe_box_rows_free(WpeBoxRows *b);
 
+/* The lines are sentences, not code: a row ends before a word that does not fit.  Set before the first wrap. */
+void        wpe_box_prose(WpeBoxRows *b);
+
 /* Start a section with its heading as its first source line (@heading NULL or empty: no heading line).
    Return its index, or -1 when memory is short. */
 int         wpe_box_section(WpeBoxRows *b, const char *heading);

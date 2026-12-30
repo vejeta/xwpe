@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* At `c`, the questions about hooks that run on your own files and about a
+  repository's signing program no longer take the letters you were still
+  typing: they stay for your file, and none of them says yes.  Answer with
+  y or n; Enter does nothing.
 * macOS and BSD: `r` could move away a file that a command had linked into
   the project after the name it was linked from was cleared, so it was the
   only copy.  It now stays.
