@@ -775,6 +775,31 @@ static int e_field_paste_fit(const unsigned char *text, int len, int room)
 }
 
 /**
+ * e_field_paste_line - Paste the clipboard's first line into a field, at its caret.
+ * @tmp, @l, @jc, @max: the field's text, length, caret and room.
+ * @len: the bytes of the line, as e_field_clipboard_len() gave them.
+ * @replaces: 1 while the field shows the text it opened with: the paste then
+ *     takes its place, as a first letter does.
+ */
+static void e_field_paste_line(unsigned char *tmp, int *l, int *jc, int max,
+                               int len, int replaces)
+{
+ int i;
+
+ if (replaces)
+  e_field_replace_shown(tmp, l, jc);
+ len = e_field_paste_fit(wpe_row_bytes(e_window_text(WpeEditor->f[0]), 0, NULL), len, max - *l);
+ for (i = *l; i >= *jc; i--)
+  tmp[i+len] = tmp[i];
+ for (i = *jc; i < *jc + len; i++)
+  tmp[i] = wpe_row_byte(e_window_text(WpeEditor->f[0]), 0, i - *jc);
+ *jc += len;
+ *l += len;
+ if (len > 0)
+  e_field_note_edit();
+}
+
+/**
  * e_field_take_pasted_break - Keep a pasted line break in a field that hands
  * multi-line pastes over.
  * @tmp, @l, @jc, @max: the field's text, length, caret and room.
@@ -971,17 +996,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
       len = e_field_clipboard_len(0);
      if (!e_hold_until_release("a click that pastes into a field"))
       continue;          /* the click is not the user's: nothing is pasted */
-     if (first == 1)
-      e_field_replace_shown(tmp, &l, &jc);
-     len = e_field_paste_fit(wpe_row_bytes(e_window_text(WpeEditor->f[0]), 0, NULL), len, max - l);
-     for (i = l; i >= jc; i--)
-      tmp[i+len] = tmp[i];
-     for (i = jc; i < jc + len; i++)
-      tmp[i] = wpe_row_byte(e_window_text(WpeEditor->f[0]), 0, i-jc);
-     jc += len;
-     l += len;
-     if (len > 0)
-      e_field_note_edit();
+     e_field_paste_line(tmp, &l, &jc, max, len, first == 1);
     }
    }
    else
@@ -1009,17 +1024,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     len = e_field_clipboard_len(1);
    else
     len = e_field_clipboard_len(0);
-   if (first == 1)
-    e_field_replace_shown(tmp, &l, &jc);
-   len = e_field_paste_fit(wpe_row_bytes(e_window_text(WpeEditor->f[0]), 0, NULL), len, max - l);
-   for (i = l; i >= jc; i--)
-    tmp[i+len] = tmp[i];
-   for (i = jc; i < jc + len; i++)
-    tmp[i] = wpe_row_byte(e_window_text(WpeEditor->f[0]), 0, i-jc);
-   jc += len;
-   l += len;
-   if (len > 0)
-    e_field_note_edit();
+   e_field_paste_line(tmp, &l, &jc, max, len, first == 1);
   }
   else if (c == WPE_DC && !sond)
   {
