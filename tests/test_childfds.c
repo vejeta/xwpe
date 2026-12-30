@@ -42,6 +42,8 @@
 
 #define HANG_SECONDS       30
 #define FD_PROBE_ARG       "--fd-probe"
+#define ERR_FLAGS_ARG      "--stderr-flags"
+#define ERR_FLAGS_LEAD     "flags:"
 #define PROBE_SCAN_MAX     1024  /* above every number a row plants */
 #define REPORT_MAX         64
 #define PROBE_TYPE_MAX     16
@@ -565,18 +567,27 @@ static void test_the_commands_errors_are_read_after_the_mark(void)
 	wpe_child_trace_set(NULL);
 }
 
+/** err_flags_main - In the child: say on stderr, in octal, how stderr was
+ * opened.  The system is asked directly: not every one has a /proc to read. */
+static int err_flags_main(void)
+{
+	fprintf(stderr, ERR_FLAGS_LEAD " %o\n",
+	        (unsigned)fcntl(STDERR_FILENO, F_GETFL));
+	return 0;
+}
+
 /** The command's own stream: a pipe of its own, its end blocking. */
 static void test_a_command_stderr_pipe_is_the_callers_and_blocks(void)
 {
-	static char *argv[] = { "/bin/sh", "-c",
-	                        "grep ^flags: /proc/self/fdinfo/2 >&2", NULL };
+	const size_t lead = strlen(ERR_FLAGS_LEAD);
+	char *argv[4];
 	WpeChildSpec spec;
 	char got[128] = "";
 	ssize_t n;
 	Run r;
 
-	spec_probe(&spec, (char *[4]){ 0 }, WPE_CHILD_IO_PIPES);
-	spec.argv = argv;
+	spec_probe(&spec, argv, WPE_CHILD_IO_PIPES);
+	argv[1] = (char *)ERR_FLAGS_ARG;
 	spec.stderr_to_stdout = 0;
 	spec.command_stderr_pipe = 1;
 	memset(&r, 0, sizeof r);
@@ -586,9 +597,10 @@ static void test_a_command_stderr_pipe_is_the_callers_and_blocks(void)
 	chk("errors pipe: no mark is due", r.c.errors_mark_due, 0);
 	n = wpe_child_command_errors(&r.c, got, sizeof got - 1);
 	chk_true("errors pipe: the command's words came", n > 0 &&
-	         strncmp(got, "flags:", 6) == 0);
+	         strncmp(got, ERR_FLAGS_LEAD, lead) == 0);
 	chk_true("errors pipe: its end blocks",
-	         n > 0 && !(strtol(got + 6, NULL, 8) & O_NONBLOCK));
+	         n > 0 && strncmp(got, ERR_FLAGS_LEAD, lead) == 0 &&
+	         !(strtol(got + lead, NULL, 8) & O_NONBLOCK));
 	close(r.c.command_errors_fd);
 	r.c.command_errors_fd = WPE_CHILD_NO_FD;
 	run_close_ends(&r);
@@ -600,6 +612,8 @@ int main(int argc, char **argv)
 
 	if (argc > 2 && strcmp(argv[1], FD_PROBE_ARG) == 0)
 		return probe_main(argv[2]);
+	if (argc > 1 && strcmp(argv[1], ERR_FLAGS_ARG) == 0)
+		return err_flags_main();
 	self_path = realpath(argv[0], resolved) ? strdup(resolved) : argv[0];
 	snprintf(report_path, sizeof report_path, "%s/childfds-report.%ld",
 	         getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
