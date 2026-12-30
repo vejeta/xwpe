@@ -213,7 +213,8 @@ int wpe_openrun_work_note(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunCl
   memcpy(o->boot, c->boot, sizeof o->boot);
   o->off_ms = c->off_ms;
  }
- if (strcmp(c->boot, OPENRUN_NO_BOOT) == 0 || strcmp(c->boot, o->boot) != 0 || openrun_clock_was_set(o->off_ms, c->off_ms))
+ if ((strcmp(c->boot, OPENRUN_NO_BOOT) == 0 && !o->living) || strcmp(c->boot, o->boot) != 0 ||
+     openrun_clock_was_set(o->off_ms, c->off_ms))
   o->undated = 1;
  if (work == WPE_OPENRUN_BEGINS && !o->at_work) return openrun_span_new(o, &c->at);
  if (!o->at_work) return 0;              /* a line of a time whose beginning was never written dates nothing */

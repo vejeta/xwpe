@@ -83,6 +83,8 @@ typedef struct {
  int             spans, span_cap;
  int             at_work;       /* the last one has no end line yet */
  int             undated;       /* the lines tell of two boots, of none, or of a clock that was set: no date counts */
+ int             living;        /* these are the times of the editor that reads them: no boot lies between two lines,
+                                   also where the system names none */
  long long       off_ms;        /* the clock and the boot of the first of those lines */
  char            boot[WPE_OPENRUN_BOOT_MAX];
  int             has_over;      /* a keeper outlived the editor and saw the end of its command (we_ai_gone.h), at: */
