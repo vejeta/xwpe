@@ -4269,7 +4269,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_read_waits_load.py \
   tests/test_resize_ncurses.py \
   tests/test_resize_last_cell.py \
-  tests/test_key_codes_narrow.py \  tests/test_walk_no_memory_ncurses.py \
+  tests/test_key_codes_narrow.py \
+  tests/test_walk_no_memory_ncurses.py \
   tests/test_row_clock.py \
   tests/test_row_budget_mark.py \
   tests/test_run_ends.py \
