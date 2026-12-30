@@ -98,6 +98,15 @@ missing_from() {
         }' "$SCRATCH/named" "$3"
 }
 
+# broken_joins MAKEFILE -- the lines of a list where a backslash stands before a
+# blank, with their numbers: two lines run into one, or a blank typed behind the
+# backslash.  make then reads a file of the name " " or ends the list there, and
+# `make dist` stops.  The lines of a recipe (they start with a tab) are the
+# shell's.
+broken_joins() {
+    grep -n '\\[[:blank:]]' "$1" | grep -v -e '^[0-9]*:	' -e '^[0-9]*:[[:blank:]]*#'
+}
+
 # run_selftest -- plant the canaries and check each is named, or not.
 run_selftest() {
     printf '%s\n' \
@@ -138,6 +147,17 @@ run_selftest() {
     if ! grep -q 'NOREASON we_noreason.h' "$SCRATCH/noreason"; then
         echo "SELFTEST FAIL: allow entry without a reason not refused"; bad=1
     fi
+    printf '%s\n' \
+        'EXTRA_DIST = \' \
+        '  tests/one.py \  tests/two.py \' \
+        '  tests/three.py \ ' \
+        '  tests/four.py' \
+        '# a \ in a comment' \
+        'rule:' \
+        '	sed "s/a\ b/c/" x' > "$SCRATCH/joins"
+    if [ "$(broken_joins "$SCRATCH/joins" | cut -d: -f1 | tr '\n' ' ')" != "2 3 " ]; then
+        echo "SELFTEST FAIL: broken joins of lines not told from good ones"; bad=1
+    fi
     [ $bad -eq 0 ] && echo "check-dist-files selftest: ok"
     return $bad
 }
@@ -176,6 +196,12 @@ fi
 
 missing_from "$MAKEFILE" "$ALLOW" "$SCRATCH/list" > "$SCRATCH/missing"
 status=0
+broken_joins "$MAKEFILE" > "$SCRATCH/joins"
+if [ -s "$SCRATCH/joins" ]; then
+    echo "check-dist-files: lines of $MAKEFILE with a backslash before a blank (make dist stops there):"
+    sed 's/^/  /' "$SCRATCH/joins"
+    status=1
+fi
 if [ -s "$SCRATCH/noreason" ]; then
     echo "check-dist-files: allow entries with no reason:"
     sed 's/^NOREASON /  /' "$SCRATCH/noreason"
