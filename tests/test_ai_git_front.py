@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 import host_git
+import procinfo
 from build_config import default_binary, requires
 from host_tools import needs
 
@@ -91,7 +92,7 @@ def test_the_front_becomes_git(tmp_path, wpe_bin):
 
 
 # The front stands in git's place only in a sandbox, which only Linux has: elsewhere it need not know its own file.
-KNOWS_ITSELF = pytest.mark.skipif(not os.path.exists("/proc/self/exe"), reason="this system does not name a program's own file")
+KNOWS_ITSELF = pytest.mark.skipif(not procinfo.has_procfs(), reason="this system does not name a program's own file")
 
 
 @pytest.mark.parametrize("named,status", [("none", 127), pytest.param("itself", 126, marks=KNOWS_ITSELF)])

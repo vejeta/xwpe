@@ -508,7 +508,9 @@ def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
             # The review came by itself: the user opens it, then keeps everything.
             wait_review_answerable(s, trace, he_opens_it=True)
             s.key("a", delay=0.5)
-            ended = wait_screen(s, "session ended", 4)
+            # Read where the editor notes what it said: under a long folder name the review's own
+            # lines are more, and that line is no longer among those the pane shows.
+            ended = wait_trace(s, trace, " session ended\n", 4)
             gone = pid is not None and _gone_within(s, pgid, GONE_LIMIT_S)
             txt = _trace(trace)
     finally:
