@@ -19,7 +19,7 @@ import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
 from seen_premise import BIRTHS, proves_age
-from test_ai_changeset import ORIG
+from test_ai_changeset import ORIG, _messages_now
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import HOLDS, Cut, says_to_each
 from test_ai_review_kept import ALT_X, AT_THE_START, Ws
@@ -174,7 +174,8 @@ def test_a_folder_the_run_closed_is_opened_and_what_is_in_it_judged(tmp_path, gi
     try:
         with ws.start() as s:
             screen = _reviewed(ws)
-            assert "d:1: [AI] folder mode 0755 to 0000" in screen and "in.txt" not in screen, screen
+            changes = "\n".join(_messages_now(s))      # the pane beside it repeats the command, which names them
+            assert "d:1: [AI] folder mode 0755 to 0000" in changes and "in.txt" not in changes, screen
             ws.answer("r")
             assert wait_until(s, lambda: _bits(ws.dir / "d") == 0o755 and _bits(ws.dir / "d/deep") == 0o755, 60, what="the folders"), shown(s)
             if not git:
@@ -701,12 +702,15 @@ def test_a_file_whose_every_name_is_in_the_project_stays(tmp_path, git, how):
 
 # @scenario SC-ai-revert-bits-51
 @GIT
+@pytest.mark.parametrize("birth", ["as-here", "can-be-set"])
 @pytest.mark.parametrize("when", ["open-review", "next-start"])
-def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when):
-    """The store is cleared between the look and r: the name in the project is the last one.  Where the system does not
-    tell when a file was made, its change time says so in the open review; the next start takes it for the run's."""
-    told = proves_age(tmp_path)
+def test_a_linked_file_whose_other_name_went_meanwhile_stays(tmp_path, git, when, birth):
+    """The store is cleared between the look and r: the name in the project is the last one.  In the open review it
+    stays on every system.  The next start takes it for the run's where the system does not prove when a file was
+    made."""
+    told = proves_age(tmp_path, BIRTHS[birth])
     ws = _with_folder(tmp_path, git, "ln ../out/p1 .; ln ../out/p2 .")
+    ws.env.update(BIRTHS[birth])
     ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     out = _store(tmp_path, ["p1", "p2"])
     with ws.start() as s:

@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* macOS and BSD: `r` could move away a file that a command had linked into
+  the project after the name it was linked from was cleared, so it was the
+  only copy.  It now stays.
 * `c` in the assistant's review asks before it signs with a program that the
   repository's own settings name, and shows the program: it could use your
   keys.  Esc makes no commit.  Your own signing program is not asked about.
