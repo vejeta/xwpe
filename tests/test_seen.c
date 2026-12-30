@@ -1470,6 +1470,22 @@ static void test_the_dated_file_systems(void)
  chk_int("a FUSE folder is not dated", wpe_seen_fs_stamps_here(0x65735546UL), 0);
 }
 
+/** The same where a system names its file systems: each name is judged for its own system. */
+static void test_the_dated_file_system_names(void)
+{
+ chk_int("apfs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_MACOS, "apfs"), 1);
+ chk_int("hfs keeps whole seconds", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_MACOS, "hfs"), 0);
+ chk_int("FreeBSD's ufs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "ufs"), 1);
+ chk_int("FreeBSD's zfs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "zfs"), 1);
+ chk_int("FreeBSD's tmpfs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "tmpfs"), 1);
+ chk_int("NetBSD's ffs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "ffs"), 1);
+ chk_int("NetBSD's tmpfs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "tmpfs"), 1);
+ chk_int("OpenBSD's ffs stamps behind the clock", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_OPENBSD, "ffs"), 0);
+ chk_int("NFS has its server's clock", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "nfs"), 0);
+ chk_int("a FUSE folder of FreeBSD is not dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "fusefs"), 0);
+ chk_int("a name counts on its own system only", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "apfs"), 0);
+}
+
 /** The number of a mount: one for all that lies on it, another for another mount. */
 static void test_the_number_of_a_mount(void)
 {
@@ -1554,6 +1570,7 @@ int main(void)
   return 2;
  test_the_number_of_a_mount();
  test_the_dated_file_systems();
+ test_the_dated_file_system_names();
  test_the_table();
  test_the_disk_rows();
  printf("test_seen: %d failure(s), %d skip(s)\n", fails + test_dir_failures, skips);

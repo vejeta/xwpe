@@ -3239,6 +3239,7 @@ static void ws_work_say(WpeOpenRunWork work)
 static void ws_live_begin(void)
 {
  wpe_openrun_free(&ws_live);
+ ws_live.living = 1;           /* NetBSD names no boot: his edits are told all the same while this editor lives */
  ws_work_clock(&ws_turn.from, WPE_OPENRUN_BEGINS);
  ws_turn.has_from = 1;
  (void)wpe_openrun_work_note(&ws_live, WPE_OPENRUN_BEGINS, &ws_turn.from);

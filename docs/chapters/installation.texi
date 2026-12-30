@@ -30,6 +30,11 @@ X11 client library (optional).  Needed for the X11 binaries
 (@command{xwpe}, @command{xwe}).  Pass @option{--without-x} to
 @command{configure} to disable.
 
+@item xterm
+Needed at run time by the graphical editors (optional).  File > Shell,
+Execute and the run of a script open their window with it.  Where it is not
+installed, a box says so.
+
 @item libwayland-dev, wayland-protocols, libxkbcommon-dev
 Wayland client libraries and protocol data (optional).  Enable the native
 Wayland backend for the graphical @command{xwpe} / @command{xwe}, so they

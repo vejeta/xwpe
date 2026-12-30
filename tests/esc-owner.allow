@@ -33,6 +33,8 @@
 # ---- K4: every string that holds the word Esc -----------------------------
 K4|loop|e_error_wait_notice|we_wind.c|E_ERROR_UNASKED_HINT|1|says what the box nobody asked for takes: Esc closes it at once and Enter after its second, which is what its reader does (e_error_wait_notice)
 K4|loop|ws_hook_words|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: Esc stops the hooks
+K4|loop|wpe_ai_box_ask|we_ai_ws.c|WS_COMMIT_ASK_HINT|1|the key row of a commit's question: Esc makes no commit
+K4|loop|wpe_ai_box_ask|we_ai_ws.c|WS_COMMIT_ASK_FREE|1|the same row while its y is closed: Esc makes no commit
 K4|loop|ws_look_begin|we_ai_ws.c|WS_WAIT_KEYS|1|the key row of the review's families (a round, a revert, the commit's steps, a look): Esc stops the family
 K4|word|ai_wait_words|we_ai_ui.c|AI_LEAVE_FIRST|1|the row of a waiting question or review away from a text window names the key that closes the File Manager, dialog or palette that has Alt-A as its own; it promises no more than that window's own Esc
 K4|word|ai_wait_words|we_ai_ui.c|ai_wait_keys_open|2|the name of the key as the line spells it, given to the row for a click

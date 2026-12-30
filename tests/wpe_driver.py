@@ -296,6 +296,16 @@ def session_env_extra(env_extra):
     return gui_owner.answer_silence_seam(extra)
 
 
+SLOW_SEAM = "-slow"      # how every seam that makes the editor pause in its work ends (we_testseam.h)
+
+
+def slowed_on_purpose(env):
+    """True when XWPE_TEST_FAULT of @env has a seam that makes the editor
+    pause in its work (key-slow:300, save-slow:300)."""
+    faults = (env.get(gui_owner.TEST_FAULT_VARIABLE) or "").split(",")
+    return any(fault.split(":")[0].endswith(SLOW_SEAM) for fault in faults)
+
+
 # The variables of an environment that decide its locale: LC_ALL, LANG,
 # every LC_<category> (setlocale(LC_ALL, "") fails as a whole, and leaves
 # the C locale, when any one category names a locale that is not there),
@@ -1083,7 +1093,7 @@ def no_sandbox_here():
     return bool(os.environ.get(CONTAIN_FORCE_VARIABLE)) or not host_tools.fact_holds("namespaces")
 
 
-def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
+def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end", engine=False):
     """wait_until(@predicate), answering @key to each question the assistant asks of the user meanwhile.
 
     A system with no sandbox (macOS) cannot close the network of a command, so after the assistant read
@@ -1098,14 +1108,19 @@ def wait_answering_asks(session, path, predicate, tmo, key="y", what="the end"):
     after the questions the first one answered.
 
     @key is pressed once the question has settled and takes the keys (_takes_his_answer): a key sent as it opens was
-    typed before it, and the editor drops it."""
+    typed before it, and the editor drops it.
+
+    @engine: the run is a hosted engine's.  Where no sandbox can be made the engine is not held, and where the system
+    still has Landlock the editor asks about its command after a read text without the words of a system with no
+    sandbox: that question is answered too, only where there is no sandbox."""
     answered = _asks_answered(session, path)
 
     def ready():
         text = gui_owner.trace_text(path)
         kinds = questions_opened(text)
         if len(kinds) > answered[0]:
-            if not kinds[answered[0]]:
+            engines = engine and "taint asks command after " in text.split(APPROVE_OPEN)[answered[0]]
+            if not kinds[answered[0]] and not (engines and no_sandbox_here()):
                 raise AssertionError(
                     "a question opened that is not the one of a system with no sandbox (the trace has no %r "
                     "before it): the row is not about it and does not answer it:\n%s"
@@ -2329,6 +2344,9 @@ class WpeSession(HisPace, procinfo.ChildAsker):
     # (_note_master_identity); reads compare it with what the number names
     # now, as the owner's waited sources do.
     _master_identity = None
+    # True when the row slows the editor down with a seam (slowed_on_purpose):
+    # a pause of its output says nothing then, and a read lasts its whole time.
+    _pauses_on_purpose = False
 
     @staticmethod
     def _refuse_account_login(login_home):
@@ -2439,6 +2457,7 @@ class WpeSession(HisPace, procinfo.ChildAsker):
             shutil.copyfile(_synt, os.path.join(_xd, "syntax_def"))
         self._widen_rows_for_a_gate(workdir, env_extra)
         extra_env = session_env_extra(env_extra)
+        self._pauses_on_purpose = slowed_on_purpose(extra_env)
         owner = gui_owner.current()
         if filename.endswith(SERVER_PROGRAM_SUFFIXES) \
                 and "XWPE_UI_TRACE" not in owner.merged_env(extra_env):
@@ -2592,7 +2611,11 @@ class WpeSession(HisPace, procinfo.ChildAsker):
 
         The scale is for ceilings.  The grain of looking (TURN_S in
         wait_until) is read through here unscaled, so that a state shown for
-        a second is not missed between two looks on a slow machine."""
+        a second is not missed between two looks on a slow machine.  An
+        editor slowed on purpose is silent in the middle of its work: its
+        quiet ends no read."""
+        if self._pauses_on_purpose:
+            settle = 0
         deadline = time.time() + seconds
         last_output = None
         self._answer_server_box()       # a box the owner's reads painted

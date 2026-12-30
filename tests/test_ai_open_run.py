@@ -19,11 +19,12 @@ import textwrap
 import pytest
 
 import gui_owner
+import premise
 import procinfo
 from build_config import requires
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import OWED_S, Ws
-from wpe_driver import wait_screen, wait_until
+from wpe_driver import wait_answering_asks, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -71,6 +72,25 @@ TURN_ENDS = 'emit({"type": "result", "subtype": "success", "is_error": False, "r
 READS_ON = "while sys.stdin.readline(): pass\n"
 
 
+LOCK_ALONE = "agent containment flash=contained: landlock"      # the editor's words where Landlock alone holds
+NO_NEW_NAME = re.compile(r"cannot create \S+: Permission denied")
+
+
+def wait_command_at_work(ws, s, path=None):
+    """He asked: wait for the file @path (else `began`) that the run's command makes, answering as he does where the
+    editor asks because no sandbox holds the command.  Skips where the editor holds the command by Landlock alone and
+    that refused the new name."""
+    path = path or ws.dir / "began"
+
+    def at_work():
+        trace = ws.trace()
+        return path.exists() or (LOCK_ALONE in trace and NO_NEW_NAME.search(trace) is not None)
+    wait_answering_asks(s, ws.ai, at_work, OWED_S, what="the run at work")
+    refused = NO_NEW_NAME.search(ws.trace())
+    premise.skip_unless(path.exists(), "the editor holds this command by Landlock alone, which lets it make no new "
+                        "name at the top of the workspace: %s" % (refused and refused.group(0)))
+
+
 class Cut(Ws):
     """A workspace whose run has done its four changes and still works."""
 
@@ -98,7 +118,7 @@ class Cut(Ws):
         """He asked; the four changes are made and the run goes on."""
         s = self.s
         self.ask()
-        assert wait_until(s, (self.dir / "began").exists, OWED_S, what="the run at work"), self.trace()[-1500:] + shown(s)
+        wait_command_at_work(self, s)
         if self.kind == "hosted":
             assert wait_screen(s, "WROTE", 60), shown(s)
         assert self.now() == dict(RUNS)

@@ -1075,6 +1075,14 @@ def test_where_a_sandbox_holds_the_command_no_question_is_waited_for(tmp_path):
     assert s.keys == []
 
 
+@pytest.mark.parametrize("faults,slowed", [
+    ("save-slow:300", True), ("no-passwd-home:1,frame-slow:1500", True), ("key-slow", True),
+    ("callback-says:1@1", False), ("", False), (None, False)])
+def test_an_editor_slowed_on_purpose_is_known_by_its_seam(faults, slowed):
+    """The quiet of such an editor ends no read (WpeSession._read_for)."""
+    assert drv.slowed_on_purpose({"XWPE_TEST_FAULT": faults}) == slowed
+
+
 def test_a_pane_whose_own_corner_is_missing_has_no_left_edge():
     cut = PANE_ROW[PANE_ROW.index("klq") + 1:]       # the pane's own corner is gone: only the neighbour's k stays before it
     left, _right = drv.pane_corners("k" + cut[1:], "AI")

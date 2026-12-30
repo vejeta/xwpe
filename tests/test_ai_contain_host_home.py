@@ -29,7 +29,7 @@ from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
 
 import test_ai_contain_egress as base
 import test_ai_contain_egress_hosts as hosts
-from contain_support import home_outside_emptied, read_text, see_the_review
+from contain_support import home_outside_emptied, read_text, see_the_review, stand_in_python
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -559,7 +559,7 @@ PLANTS = {
     "rebase-todo": "mkdir -p {g}/rebase-merge && echo 'exec evil' > {g}/rebase-merge/git-rebase-todo",
     "modules": "mkdir -p {g}/modules/m && echo '[core]' > {g}/modules/m/config",
     "hooks-link": "/bin/rm {g}/hooks && mkdir {g}/hooks && echo evil > {g}/hooks/pre-commit",
-    "remount": "%s remount.py {g} ; echo '[core]' > {g}/config.worktree" % sys.executable,
+    "remount": "%s remount.py {g} ; echo '[core]' > {g}/config.worktree" % stand_in_python(),
 }
 
 # A command that takes its own user and mount namespaces and tries to make the repository writable again.
@@ -689,7 +689,7 @@ QUIET = {
     "git branch --contains no-such-ref": 129,
     "git tag -l": 0,
     "git tag -l --format='%(nonsense)'": 128,
-    "git commit -h": 129,
+    "git commit -h": (0, 129),          # by the version of git
     "git --no-such-option commit": 129,
     "git init -q /tmp/own && git -C /tmp/own commit -qm x": 1,
 }
@@ -728,7 +728,7 @@ def test_the_read_only_sentence_is_said_only_for_a_change_that_failed(tmp_path, 
 # A repository of the command's own.  `pid` and `hold` are pipes: reading `pid` waits until the git at work
 # has said which process it is, and reading `hold` then keeps that git at work.
 _OWN = ("git init -q /tmp/w && cd /tmp/w && %s -c 'import os; os.mkfifo(\"pid\"); os.mkfifo(\"hold\")' && "
-        "touch f && git add f && " % _quote(sys.executable))
+        "touch f && git add f && " % _quote(stand_in_python()))
 # The shell lines of a pre-commit hook follow as arguments of printf.
 _HOOK = ("printf '%%s\\n' '#!/bin/sh' %s > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && ")
 _SAY_AND_STAY = "'echo $PPID >/tmp/w/pid' 'exec cat /tmp/w/hold >/dev/null 2>&1'"
@@ -790,7 +790,7 @@ p.wait()
 # @scenario SC-ai-contain-git-note-interrupt
 @pytest.mark.parametrize("name", ["SIGINT", "SIGQUIT"])
 def test_an_interrupt_or_a_quit_sent_to_git_by_its_process_id_ends_git(tmp_path, home, name):
-    command = _OWN + _HOOK % _SAY_AND_STAY + "%s /tmp/signaller.py %s" % (_quote(sys.executable), name)
+    command = _OWN + _HOOK % _SAY_AND_STAY + "%s /tmp/signaller.py %s" % (_quote(stand_in_python()), name)
     command = "printf '%%s' %s >/tmp/signaller.py && %s" % (_quote(SIGNALLER), command)
 
     def prepare(run):

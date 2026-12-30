@@ -420,6 +420,18 @@ static void row_times_of_work(void)
  c[0] = clock_at(100, 5000, "");
  chk("work: a boot nobody can name", read_work(&o, kind, c, 1) == WPE_OPENRUN_READ && o.undated);
  wpe_openrun_free(&o);
+ /* The running editor's own times: where the system names no boot, none lies between two of its lines. */
+ c[0] = clock_at(100, 5000, "-");
+ c[1] = clock_at(101, 5000, "-");
+ memset(&o, 0, sizeof o);
+ o.living = 1;
+ (void)wpe_openrun_work_note(&o, WPE_OPENRUN_BEGINS, &c[0]);
+ (void)wpe_openrun_work_note(&o, WPE_OPENRUN_ENDS, &c[1]);
+ chk("work: a living editor's times are dated with no boot id", o.spans == 1 && !o.undated);
+ c[2] = clock_at(102, 5000 - 3600000LL, "-");
+ (void)wpe_openrun_work_note(&o, WPE_OPENRUN_BEGINS, &c[2]);
+ chk("work: but not after the clock was set", o.undated);
+ wpe_openrun_free(&o);
  for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
   behind(all, text, &bad[i], 1);
   chk(bad[i], read_text(&o, all) == WPE_OPENRUN_UNREADABLE);

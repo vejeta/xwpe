@@ -21,6 +21,10 @@ from test_dead_mount import (ASSISTANT_DEADLINE_S, _ask_the_assistant, _assistan
 from wpe_driver import pane_logical_lines, wait_box_keys, wait_until  # noqa: E402
 import gui_owner  # noqa: E402
 
+# Every row mounts its folder in namespaces that `unshare -Urm` makes; a host
+# that lets only programs with a security profile have them cannot make the mount.
+pytestmark = needs("fact:plain-userns")
+
 SMALL = {"XWPE_TEST_TOOLS": "unshare mount"}
 LARGE = dict(SMALL, XWPE_TEST_FAULT="walk-entries:1")
 IGNORED = "/starter/\n/trace\n"

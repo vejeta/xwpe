@@ -1444,13 +1444,15 @@ In the session `r` leaves a file that was changed while none of the assistant's
 commands or tools ran and that its write tools did not leave: it is listed as
 `by it or by you`, and `f` asks you. A turn of a hosted engine that reports no
 tool counts as at work as a whole. What you save in another program while a
-command runs counts as the assistant's. The times are read on Linux ext4 and
-tmpfs; on other file systems nothing is dated. An editor that
+command runs counts as the assistant's. The times are read on local disks:
+ext4, btrfs, xfs and tmpfs on Linux, APFS on macOS, UFS, ZFS and tmpfs on
+FreeBSD, FFS and tmpfs on NetBSD. On other file systems (network folders among
+them, HFS+ on macOS) and on OpenBSD nothing is dated. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them, and
 those changed while a command of the run was at work (same boot of the computer,
-Linux ext4 or tmpfs). Any
+one of the file systems above; not on NetBSD, which names no boot). Any
 other changed file is listed as `by it or by you`, or `missing` when it is gone:
 `r` leaves it, and `f` asks you about each. For this the folder (mode 0700) holds,
 from the start of a run until its review is answered, the text of every tracked

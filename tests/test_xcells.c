@@ -418,6 +418,12 @@ void wpe_layout_screen_resized(int old_scol, int old_slns)
 	(void)old_scol; (void)old_slns;
 }
 void wpe_render_chrome(void) { }
+/** No error box is drawn in this display-only cell test. */
+int e_error(char *text, int sw, FARBE *f)
+{
+	(void)text; (void)sw; (void)f;
+	return 0;
+}
 /** Keep terminal command planning outside this display-only cell test. */
 int wpe_startplan_terminal_carrier(WpeStartPlan *p, const char *script,
                                    const char *title)

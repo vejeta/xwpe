@@ -42,9 +42,9 @@
 #include "../we_seen.h"
 
 /* NetBSD has no statfs (its struct statvfs carries the file system's name in
-   f_fstypename and the mount flags in f_flag), so the build's statfs fact says
-   "none" there; the name and flags are read from statvfs. */
-#if defined(__NetBSD__) && WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_NONE
+   f_fstypename and the mount flags in f_flag); the name and flags are read
+   from statvfs. */
+#if WPE_PLATFORM_STATFS_KIND == WPE_PLATFORM_STATFS_STATVFS
 # define SEEN_ROWS_STATVFS 1
 # include <sys/statvfs.h>
 #else
