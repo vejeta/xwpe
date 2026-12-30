@@ -1161,7 +1161,7 @@ def test_a_commit_hook_runs_once_on_the_users_files_only_when_he_says_so(tmp_pat
         s.key(ENTER_KEY, delay=1.0)
         asked = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
         wait_box_keys(s, trace, gui_owner.box_settled("commit-hooks-on-your-files"), 30)
-        screen = box_text(s.display(), "run your hooks on your files?").replace("\\", "")
+        screen = box_text(s.display(), "hooks on your files?").replace("\\", "")
         s.key(answer, delay=1.0)
         end = wait_trace(s, trace, "changeset commit end", 60)
     assert asked, "the question about the hooks never came:\n" + _trace_text(trace)
@@ -1344,7 +1344,7 @@ def _hooks_on_real_files(tmp_path, hook, files=None, setup=None, answer="y", aft
         else:
             out["asked"] = wait_screen(s, "This repository's hooks run at a commit", tmo=30)
             wait_box_keys(s, trace, gui_owner.box_settled("commit-hooks-on-your-files"), 30)
-            out["question"] = box_text(s.display(), "run your hooks on your files?").replace("\\", "")
+            out["question"] = box_text(s.display(), "hooks on your files?").replace("\\", "")
             s.key(answer, delay=1.0)
             if esc_on:
                 assert wait_until(s, lambda: esc_on.exists(), 30, what="the hook to start")

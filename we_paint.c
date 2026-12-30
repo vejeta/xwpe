@@ -2427,6 +2427,7 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  paint_drop_opener_repeats();
  if (paint_desk_known)
   ask->dropped = paint_keys_count_kept(&pasted);
+ ask->kept = ask->dropped;     /* these wait in the store; what the display drops next does not */
  if (paint_desk_known && paint_desk.settle_and_drop)
  {
   int displays = 0;
@@ -2819,6 +2820,17 @@ int wpe_paint_ask_dropped_text(const WpeAsk *ask)
 int wpe_paint_ask_dropped(const WpeAsk *ask)
 {
  return ask->dropped;
+}
+
+/**
+ * wpe_paint_ask_lost - Of the presses the question ignored, how many are gone.
+ * @ask: the question, after its first read or settle.
+ *
+ * For a question that keeps his text for his file: only what is gone may be called ignored.
+ */
+int wpe_paint_ask_lost(const WpeAsk *ask)
+{
+ return ask->dropped - ask->kept;
 }
 
 /**

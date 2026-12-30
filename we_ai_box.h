@@ -94,6 +94,11 @@ struct FNST;
 /* Show @rows in the box and return the key that ended it: 13 for Enter, 27 for Esc, else the letter, upper case,
    or WPE_AI_BOX_NOT_SHOWN when the box could not be drawn. */
 int wpe_ai_box_ask(struct FNST *f, WpeBoxRows *rows, const char *title, const WpeBoxAsk *ask);
+/* Ask one yes or no question, in sentences, in the same box.  @what names it in the trace; @hint and @free_hint
+   are its key rows.  Keys y/n, Esc no, Enter nothing: 'Y' is the one yes.  WPE_AI_BOX_NOT_SHOWN: nobody was
+   asked, and the caller says what that means for the user. */
+int wpe_ai_box_yes_no(struct FNST *f, const char *what, const char *title, const char *question,
+                      const char *hint, const char *free_hint);
 /* The width, in columns, a box lays its rows out at on this screen (the widest it will be). */
 int wpe_ai_box_wrap_width(void);
 

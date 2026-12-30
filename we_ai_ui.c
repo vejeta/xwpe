@@ -1337,6 +1337,8 @@ static void ai_pane_attn_answers(FENSTER *f, const char *text, const char *lette
  ai_pane_show(wf);
 }
 
+static int ai_question_ignored_keys(const WpeAsk *ask);     /* with the questions' rule, below */
+
 /**
  * ai_pane_ask_settle - The question is on the screen: drop what was typed
  * before it and say so in the pane.
@@ -1344,15 +1346,16 @@ static void ai_pane_attn_answers(FENSTER *f, const char *text, const char *lette
  *
  * What the user gets: a key or pasted text typed before the question was
  * shown is not its answer, and one pane line says it was ignored; nothing is
- * said when nothing was typed.  It is said once per question, however often
- * a box paints again.
+ * said when nothing was typed, or when what he typed waits for his file under
+ * a box.  It is said once per question, however often a box paints again.
  */
+
 static void ai_pane_ask_settle(FENSTER *f, WpeAsk *ask)
 {
  if (wpe_paint_ask_shown(ask))
   return;
  wpe_paint_ask_settle(ask);
- if (wpe_paint_ask_dropped(ask) > 0)
+ if (ai_question_ignored_keys(ask))
   ai_pane(f, WPE_AI_IGNORED_KEYS_LINE, AI_ROLE_MACHINERY, 0);
  if (wpe_paint_ask_pasted(ask))
   ai_pane(f, WPE_AI_IGNORED_PASTE_LINE, AI_ROLE_MACHINERY, 0);
@@ -11116,6 +11119,31 @@ static WpeBoxRows *ai_box_rows_from_text(char **rt, int *ra, int nrows)
  return rows;
 }
 
+/**
+ * wpe_ai_box_yes_no - Ask one yes or no question, in sentences, in the assistant's box.
+ * @f: the window; @what: names it in the trace; @title: the caption; @question: the sentences;
+ * @hint: the key row; @free_hint: its part while y is not open yet.
+ * Return: the key that answered ('Y' is the one yes), or WPE_AI_BOX_NOT_SHOWN when nobody was asked.
+ *
+ * What the user gets: what he types on in his file is kept for it and answers nothing, Enter answers
+ * nothing, and a y counts only after the whole question was on the screen.
+ */
+int wpe_ai_box_yes_no(FENSTER *f, const char *what, const char *title, const char *question,
+                      const char *hint, const char *free_hint)
+{
+ WpeBoxAsk ask = { what, hint, free_hint, "YN", "N", 0, 0, WPE_BOX_ALL, 1 };
+ WpeBoxRows *rows = wpe_box_rows_new();
+ int sec, key = WPE_AI_BOX_NOT_SHOWN;
+
+ if (!rows) return key;
+ wpe_box_prose(rows);
+ sec = wpe_box_section(rows, NULL);
+ if (sec >= 0 && wpe_box_line(rows, sec, question, strlen(question), WPE_BOX_ATTR_DEFAULT) == 0)
+  key = wpe_ai_box_ask(f, rows, title, &ask);
+ wpe_box_rows_free(rows);
+ return key;
+}
+
 /* ai_diff_box_show_or_lost - Render rows[] (each with its own colour attr) in the one box
    and return the key the reviewer pressed.  The adapter of the review boxes to
    wpe_ai_box_ask: one section, the rows wrapped and never cut; a key in `accept`
@@ -14759,6 +14787,22 @@ static FENSTER *ai_question_file_below(void)
  return NULL;
 }
 
+static FENSTER *ai_question_text_window(void);
+
+/**
+ * ai_question_ignored_keys - May the pane say that the question ignored what was typed before it?
+ * @ask: the question, settled.
+ *
+ * What the user gets: the line is true.  Keys that are gone are said; keys that wait under a box for the
+ * file he writes in are not called ignored, since each of them arrives there.
+ */
+static int ai_question_ignored_keys(const WpeAsk *ask)
+{
+ if (wpe_paint_ask_lost(ask) > 0) return 1;
+ if (wpe_paint_ask_dropped(ask) == 0) return 0;
+ return g_ai_net_in_pane || ai_question_text_window() == NULL;
+}
+
 /**
  * ai_question_text_window - The window that what he types belongs to while the question waits for him, or NULL.
  *
@@ -16965,6 +17009,10 @@ static void ai_reply_confirm_question(char *out, size_t n,
           reply_lines, ai_line_word(reply_lines), file_lines);
 }
 
+#define AI_REPLY_ASK_TITLE " review this reply? "
+#define AI_REPLY_ASK_HINT  " y review  n no  Esc no "
+#define AI_REPLY_ASK_FREE  " n no  Esc no "
+
 /**
  * ai_edit_reply_trusted - Let a reply reach the review, asking first when it
  * would destroy the file.
@@ -16973,12 +17021,14 @@ static void ai_reply_confirm_question(char *out, size_t n,
  * @reply:    the cleaned reply, spliced into place already.
  *
  * A reply that is prose, blank or half a file used to be diffed like any other,
- * and a single Enter then replaced the file with it.  Such a reply now stops at
- * the editor's own question box, which names both line counts; answering No or
- * Esc leaves buffer and disk exactly as they were.  A reply of a normal size
- * reaches the review untouched, so ordinary edits are no slower.
+ * and a single Enter then replaced the file with it.  Such a reply stops at a
+ * question in the assistant's box, which names both line counts.  It opens when
+ * the model answers, so what the user is typing is kept for his file and answers
+ * nothing, and neither does Enter.  n or Esc leaves buffer and disk exactly as
+ * they were.  A reply of a normal size reaches the review untouched, so ordinary
+ * edits are no slower.
  *
- * Return: 1 to go on to the review, 0 when the user declined.
+ * Return: 1 to go on to the review, 0 when the user declined or could not be asked.
  */
 static int ai_edit_reply_trusted(FENSTER *f, const char *filetext, const char *reply)
 {
@@ -16990,16 +17040,11 @@ static int ai_edit_reply_trusted(FENSTER *f, const char *filetext, const char *r
  ai_reply_confirm_question(question, sizeof question,
                            ai_text_line_count(reply),
                            ai_text_line_count(filetext));
- if (!ai_question_may_open()) {
-  /* The message box starts on Yes and has no unarmed state: with the user typing
-     it is not asked, and nothing is destroyed. */
-  wpe_ai_trace("question not asked: keys were typed");
-  ai_pane(f, "[AI] not asked: you were typing - the file is left as it is", AI_ROLE_MACHINERY, 0);
-  return 0;
- }
- g_ai_question_asked = 1;
- answer = e_message(1, question, f);   /* the message box enters the screen owner itself */
+ answer = wpe_ai_box_yes_no(f, "edit-reply-short", AI_REPLY_ASK_TITLE, question,
+                            AI_REPLY_ASK_HINT, AI_REPLY_ASK_FREE);
  ai_question_acted();                  /* his answer is the act the next question follows */
+ if (answer == WPE_AI_BOX_NOT_SHOWN)
+  ai_pane(f, "[AI] not asked: the question could not be shown - the file is left as it is", AI_ROLE_MACHINERY, 0);
  return answer == 'Y';
 }
 

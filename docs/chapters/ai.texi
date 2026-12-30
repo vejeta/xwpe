@@ -936,8 +936,9 @@ sent, so every line outside that scope stays untouched.
 A reply that could not be the new file is questioned before any diff opens: when
 it is prose (``I cannot do that''), whitespace only, an empty pair of code fences
 or so much shorter than the file that it reads as a truncation, xwpe asks in a
-message box that names both line counts, @samp{reply has 1 line, file has 3:
-review anyway?}.  @kbd{Yes} goes on to the review as usual; @kbd{No} or
+box that names both line counts, @samp{reply has 1 line, file has 3:
+review anyway?}.  @kbd{y} goes on to the review as usual; @key{Enter} does
+nothing, so a line you were typing answers nothing.  @kbd{n} or
 @key{Esc} ends the edit there, the pane reports @samp{[AI edit] reply declined
 (nothing changed)}, and buffer and file are untouched.
 

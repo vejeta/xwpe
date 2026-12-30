@@ -335,15 +335,25 @@ HOOKS_QUESTION = "commit-hooks-on-your-files"
 SIGNING_QUESTION = "commit-signing-program"
 
 
+def says_what_waits(s, typed):
+    """The box's key row counts the letters that wait for his file, and nothing on the screen calls them ignored."""
+    screen = " ".join(shown(s).split())
+    assert "Letters kept for your file: %d " % len(typed) in screen + " ", shown(s)
+    assert "keys typed before this" not in screen, shown(s)
+
+
 def type_on_at_the_question(s, trace, question, ran):
     """c and the Enter of the message with abc on its heels; xyz at the question that opened over his typing,
     none of which answers it, its y among them; then the arming key and his y."""
     s.key("c", delay=1.2)
     s.burst("\r", *"abc", delay=0.2)
     wait_box_keys(s, trace, gui_owner.box_settled(question), 60)
+    s._drain(0.5)
+    says_what_waits(s, "abc")
     for letter in "xyz":
         s.key(letter, delay=0.4)
     assert not ran.exists(), "a letter he typed for his file said yes:\n" + shown(s)
+    says_what_waits(s, "abcxyz")
     arm_the_open_question(s)
     s.key("y", delay=0.8)
     _end_of_commit(s, trace)
@@ -411,6 +421,28 @@ def test_what_he_types_at_the_signing_question_is_in_his_file(tmp_path, monkeypa
 
     commit_typing(tmp_path, row.ws, his,lambda s, trace: type_on_at_the_question(s, trace, SIGNING_QUESTION, ran))
     assert ran.exists(), "his y after the arming key signed nothing"
+
+
+def test_the_question_about_a_reply_that_would_empty_his_file_takes_none_of_his_letters(tmp_path):
+    """The model's answer brings the question whether to review that reply, and he types on as it stands there:
+    the y among his letters says nothing, Esc leaves the reply unapplied and every letter is in his file."""
+    env, trace = environment(tmp_path, "I cannot do that\n", {gui_owner.KEEP_ANSWER_SILENCE: "1"})
+    said = str(tmp_path.parent / (tmp_path.name + ".ai"))
+    seed = SEED + "int b;\nint c;\n"             # three lines: a reply of one would empty it
+    with OwnWaySession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
+        s.key(ALT.AI, delay=0.5)
+        s.key("e", delay=0.6)
+        s.key("do it", delay=0.3)
+        s.key("\r", delay=0.8)
+        wait_box_keys(s, said, gui_owner.box_settled("edit-reply-short"), 60)
+        for letter in "xyz":
+            s.key(letter, delay=0.4)
+        assert "answer=" not in trace(), "a letter he typed for his file answered:\n" + shown(s)
+        says_what_waits(s, "xyz")
+        s.key("\033", delay=0.8)
+        assert wait_screen(s, "xyz" + SEED.strip(), 20), shown(s)
+        assert "edit reply declined" in trace(), trace()[-600:]
+        assert s.saved_text(SAVE) == "xyz" + seed, shown(s)
 
 
 def uncover_messages(s):

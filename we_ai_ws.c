@@ -14103,29 +14103,18 @@ static int ws_hookcmt_staged_other(const WsStage *stage, char *staged_name, size
 
 #define WS_COMMIT_ASK_HINT " y yes  n no  Esc no commit "
 #define WS_COMMIT_ASK_FREE " n no  Esc no commit "
-#define WS_HOOKS_ASK_TITLE " run your hooks on your files? "
-#define WS_SIGN_ASK_TITLE  " sign with this program? "
+#define WS_HOOKS_ASK_TITLE " hooks on your files? "   /* a longer caption is cut at 40 columns */
+#define WS_SIGN_ASK_TITLE  " use this signer? "
 
 /**
- * ws_commit_question - Ask one yes or no question of a commit in the assistant's box.
+ * ws_commit_question - Ask one yes or no question of a commit, and say so when it could not be asked.
  * @f: the window; @what: names it in the trace; @title: the caption; @question: the sentences.
- * Return: the key that answered ('Y' is the one yes), or WPE_AI_BOX_NOT_SHOWN when nobody was asked.
- *
- * What the user gets: what he types on in his file is kept for it and answers nothing, Enter answers
- * nothing, and a y counts only after the whole question was on the screen.
+ * Return: as wpe_ai_box_yes_no.
  */
 static int ws_commit_question(FENSTER *f, const char *what, const char *title, const char *question)
 {
- WpeBoxAsk ask = { what, WS_COMMIT_ASK_HINT, WS_COMMIT_ASK_FREE, "YN", "N", 0, 0, WPE_BOX_ALL, 1 };
- WpeBoxRows *rows = wpe_box_rows_new();
- int sec, key = WPE_AI_BOX_NOT_SHOWN;
+ int key = wpe_ai_box_yes_no(f, what, title, question, WS_COMMIT_ASK_HINT, WS_COMMIT_ASK_FREE);
 
- if (!rows) return key;
- wpe_box_prose(rows);
- sec = wpe_box_section(rows, NULL);
- if (sec >= 0 && wpe_box_line(rows, sec, question, strlen(question), WPE_BOX_ATTR_DEFAULT) == 0)
-  key = wpe_ai_box_ask(f, rows, title, &ask);
- wpe_box_rows_free(rows);
  if (key == WPE_AI_BOX_NOT_SHOWN)
   ws_say_failed(f, "commit", "the changeset", "the question could not be shown");
  return key;
