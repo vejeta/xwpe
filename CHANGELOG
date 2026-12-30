@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* NetBSD: a command of the assistant, a build or a debugged program that was
+  just starting another program when you ended it no longer runs on.  The
+  system loses the signal in that moment, so the editor sends it again.
+* The editor builds again on FreeBSD 16, whose C library gives wcwidth as a
+  macro.
+* NetBSD: a background job that has ended but that nobody has waited for yet
+  is no longer taken for one still at work.
 * Start the editor in your home folder and an engine installed in
   ~/.local/bin (or ~/bin, ~/.nvm and the like) now starts, with no setting.
   It was refused, because the folder lies inside the workspace, until you

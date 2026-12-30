@@ -27,7 +27,8 @@ we_edit.o wpe_paint_modal_depth 1 keep e_paint_after_close_box: the close button
 we_testseam.o poll 1 keep the one hold on a fifo (wpe_test_hold_on_fifo) for the test backend and the editor's questions: the test's fifo and the end-request pipe only
 we_wlsock.o poll 1 keep the Wayland reader thread's own wait (wlsock_poll): it waits on the socket and its nudge pipe only, never the editor's loop
 we_wlsock.o write 1 keep the one byte of the reader's own pipes (wlsock_nudge): the wake pipe the loop watches and the nudge pipe the reader polls, not a child
-we_procid.o kill 1 keep wpe_procid_signal_marked: where the system cannot hold a process, the one send to a process another named (not a child), after its start was compared
+we_procid.o kill 2 keep wpe_procid_kill: the one send of a signal whose SIGKILL is sent again where the system can lose it, for the children's owner and for a process another named (not a child), after its start was compared
+we_procid.o nanosleep 1 keep wpe_procid_exec_pause: the moment between two looks, or two signals, while a process replaces its program: the system tells nobody when that is over, and a signal handler cannot wait on the loop
 we_ai.o wpe_ai_wait_run 1 keep ai_run_capture, the one door of the commands the assistant waits for
 we_ai_ui.o wpe_ai_wait_run 1 keep host_farewell_wait, a new task's wait for the engine of the session that ended (its end is the children's owner's, there is no capture)
 we_ai_ws.o wpe_ai_wait_run 2 keep ws_hook_wait_run, the commit hooks' wait (their run is started with its room by the hooks' own function), and ws_lease_wait, the wait of a start for a command the user stopped (its end is the containment layer's flag, there is no capture)
