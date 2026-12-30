@@ -14,6 +14,8 @@ tests/test_ai_compose_paste.py
 tests/test_ai_place_held.py
 tests/wayland/test_ai_compose_paste.py
 tests/x11/test_ai_compose_paste.py
+tests/test_ai_commit_box.py
+tests/test_ai_reply_question.py
 tests/test_ai_question_row.py
 tests/wayland/test_ai_question_row.py
 tests/x11/test_ai_question_row.py
