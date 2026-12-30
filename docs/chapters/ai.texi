@@ -1801,6 +1801,14 @@ caches while they build, so the assistant's commands get those
 what you downloaded and can write, your own caches do not change, and what a
 command adds there is gone when it ends.  This needs bubblewrap 0.11 or later;
 elsewhere these caches are read-only, and the pane says so once.
+The layers of a command hold at most half of the machine's memory; a write past
+that fails with ``No space left on device''.  A cache or toolchain folder that is
+a link is found where the link leads, but not when it leads into your home's own
+folders or to a place with logins, and not when the link lies where a command can
+write (your home is the workspace): list the folder it leads to in
+@code{AIContainRead} then.  A cache you moved with a variable
+(@env{GRADLE_USER_HOME}, @env{npm_config_cache}, @env{COURSIER_CACHE}) is not
+found; a link in its usual place is.
 @code{AIContainRead} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_READ} for one session) adds more.  Your home itself may
 be listed: it is shown read-only, whatever the workspace, with these
@@ -1859,9 +1867,13 @@ the CLI logins under @file{~/.config} (@file{gh}, @file{hub}, @file{glab-cli},
 of databases, build tools and the display that hold a password
 (@file{~/.pgpass}, @file{~/.my.cnf}, @file{~/.mylogin.cnf},
 @file{~/.gem/credentials}, @file{~/.m2/settings.xml},
-@file{~/.m2/settings-security.xml}, @file{~/.gradle/gradle.properties},
-@file{~/.ivy2/.credentials}, @file{~/.sbt/.credentials},
-@file{~/.sbt/1.0/credentials.sbt}, coursier's @file{credentials.properties}
+@file{~/.m2/settings-security.xml}, @file{~/.gradle/gradle.properties}, Gradle's
+init scripts and the keys in its cache (@file{cc-keystore}),
+@file{~/.ivy2/.credentials}, @file{~/.ivy2/ivysettings.xml},
+@file{~/.sbt/.credentials}, @file{~/.sbt/credentials},
+@file{~/.sbt/sonatype_credentials}, @file{credentials.sbt} and
+@file{sonatype.sbt} of each sbt version, @file{~/.npm/_logs},
+@file{~/.local/share/scalacli/secrets}, coursier's @file{credentials.properties}
 under @file{~/.config/coursier},
 @file{~/.Xauthority}), password databases (@file{*.kdbx} and @file{*.kdb} at the
 top of the home, @file{keepassxc} and @file{Bitwarden} under @file{~/.config}),

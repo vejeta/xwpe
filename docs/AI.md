@@ -1660,7 +1660,15 @@ project that leads out counts as outside) and judges where a path really lands:
     each: a build finds what you downloaded and can write, your own caches do
     not change, and what a command adds there is gone when it ends.  This
     needs bubblewrap 0.11 or later; elsewhere these caches are read-only, and
-    the pane says so once.  `AIContainRead` (colon separated folders, your own config file
+    the pane says so once.  The layers of a command hold at most half of the
+    machine's memory; a write past that fails with "No space left on device".
+    A cache or toolchain folder that is a link is found where the link leads,
+    but not when it leads into your home's own folders or to a place with
+    logins, and not when the link lies where a command can write (your home is
+    the workspace): list the folder it leads to in `AIContainRead` then.  A
+    cache you moved with a variable (`GRADLE_USER_HOME`, `npm_config_cache`,
+    `COURSIER_CACHE`) is not found; a link in its usual place is.
+    `AIContainRead` (colon separated folders, your own config file
     only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
     may be listed: it is shown read-only, whatever the workspace, with these
     places hidden (the list below), and the pane says once what stays
@@ -1713,8 +1721,11 @@ project that leads out counts as outside) and judges where a path really lands:
     `glab-cli`, `gcloud`, `rclone`, `op`, `containers/auth.json`), the files of
     databases, build tools and the display that hold a password (`~/.pgpass`,
     `~/.my.cnf`, `~/.mylogin.cnf`, `~/.gem/credentials`, `~/.m2/settings.xml`,
-    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`,
-    `~/.ivy2/.credentials`, `~/.sbt/.credentials`, `~/.sbt/1.0/credentials.sbt`,
+    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, Gradle's init
+    scripts and the keys in its cache (`cc-keystore`), `~/.ivy2/.credentials`,
+    `~/.ivy2/ivysettings.xml`, `~/.sbt/.credentials`, `~/.sbt/credentials`,
+    `~/.sbt/sonatype_credentials`, `credentials.sbt` and `sonatype.sbt` of each
+    sbt version, `~/.npm/_logs`, `~/.local/share/scalacli/secrets`,
     coursier's `credentials.properties` under `~/.config/coursier`,
     `~/.Xauthority`), password databases (`*.kdbx` and `*.kdb` at the top of the
     home, `keepassxc` and `Bitwarden` under `~/.config`), mail
