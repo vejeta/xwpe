@@ -23,6 +23,7 @@
 #define WE_SEEN_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include <time.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -131,6 +132,12 @@ int  wpe_seen_is_mount_point(int dirfd, const char *leaf);
 /* Hand every mount point of the system's table to @each; no mount is asked anything.
    Where the system has no such table to read (WPE_PLATFORM_MOUNT_TABLE) nothing is handed. */
 void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data);
+/* 1 when the mount at the whole name @point is of a kind this machine's own kernel keeps on a disk
+   or in memory (ext4, tmpfs), so that a look at it needs no asking first; 0 for a network or FUSE
+   one, an automount point, an unknown kind, no mount, and where the system has no table to read. */
+int  wpe_seen_mount_is_local(const char *point);
+/* The same out of the lines of @table, which are written as in /proc/self/mounts. */
+int  wpe_seen_table_tells_local(FILE *table, const char *point);
 /* The number of the mount the whole name @path lies on, read from the table alone: a folder
    mounted anew at the same place has another as long as anybody sleeps in the old one.
    0 where the system does not tell. */

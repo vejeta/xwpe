@@ -10,6 +10,7 @@
  * Links we_far.c and the child owner; no editor.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -19,6 +20,8 @@
 
 #include "../we_child.h"
 #include "../we_far.h"
+#include "../we_read.h"
+#include "../we_seen.h"
 #include "test_watchdog.h"
 
 #define HANG_SECONDS 30
@@ -109,11 +112,36 @@ static void test_a_killed_child_is_not_an_answer(void)
  chk("a child killed before its byte is no answer", wpe_far_answers("/", WPE_FAR_ANSWER_MS), 0);
 }
 
+static int asked;
+
+static int count_an_ask(const char *folder, int ms)
+{
+ (void)folder; (void)ms;
+ asked++;
+ return 1;
+}
+
+/* Every F9 and Open sent a child to each mount on the way, a disk of this machine too. */
+static void test_a_mount_of_this_machine_is_not_asked(void)
+{
+ if (!wpe_seen_is_mount_point(AT_FDCWD, "/proc") || !wpe_seen_mount_is_local("/proc"))
+ {
+  printf("SKIP: this system does not tell the kind of a mount\n");
+  return;
+ }
+ wpe_read_set_far_hook(count_an_ask, count_an_ask);
+ chk("the way to a file of /proc is good", wpe_read_path_silent_asked("/proc/version"), 0);
+ chk("/proc itself is good", wpe_read_mount_silent("/proc"), 0);
+ chk("nobody was sent to ask", asked, 0);
+ wpe_read_set_far_hook(NULL, NULL);
+}
+
 int main(void)
 {
  test_watchdog_case("test_far: a wait for a child never ended", HANG_SECONDS);
  chk("a local folder is quick", wpe_far_is_quick("/", WPE_FAR_ANSWER_MS), 1);
  chk("no call takes less than no time", wpe_far_is_quick("/", -1), 0);
+ test_a_mount_of_this_machine_is_not_asked();
  chk("the handler is installed", wpe_child_sigchld_install(on_child), 0);
  wpe_far_kill_set(send_after_the_child_ended);
  test_the_number_is_still_ours_when_the_signal_goes();

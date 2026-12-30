@@ -983,7 +983,7 @@ typedef enum {
 int wpe_read_mount_silent(const char *path)
 {
  return(read_folder_answers != NULL && wpe_seen_is_mount_point(AT_FDCWD, path) &&
-        !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
+        !wpe_seen_mount_is_local(path) && !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
 }
 
 #define READ_MOUNTS_KEPT 32       /* mount points whose last answer is remembered */
@@ -1016,7 +1016,7 @@ static int read_mount_silent_lately(const char *path, read_asking_t asking)
   i = next;
   next = (next + 1) % READ_MOUNTS_KEPT;
  }
- kept[i].silent = !(*answers)(path, WPE_FAR_ANSWER_MS);
+ kept[i].silent = !wpe_seen_mount_is_local(path) && !(*answers)(path, WPE_FAR_ANSWER_MS);
  (void)clock_gettime(CLOCK_MONOTONIC, &now);         /* a silent mount took its time */
  kept[i].when = now.tv_sec;
  if (wpe_path_copy(kept[i].path, sizeof kept[i].path, path))
