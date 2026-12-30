@@ -14783,6 +14783,9 @@ static void e_d_bsp_deliver_held(void)
 #define E_D_BSP_WHAT   "build server"
 #define E_D_BSP_WHO    "This folder's .bsp file"
 #define E_D_BSP_SOURCE ".bsp/%s"
+/* What the status row says after "Use mine" at a connection file that came with
+   the folder: its server does start, only the folder's Arguments are left out. */
+#define E_D_BSP_MINE_SAID "Use mine: .bsp/%s's server starts without the folder's Arguments"
 #define E_D_BSP_SOURCE_MAX 512
 
 /**
@@ -14931,7 +14934,8 @@ static WpeStartPlan *e_d_bsp_plan_make(const char *rootdir, const char *file,
 
 /**
  * e_d_bsp_plan_set_own - Offer the user's own Arguments in place of a
- * folder's, for a build server that is the user's own.
+ * folder's, when the build server itself needs no question: it is the
+ * user's own, or was said yes to in this folder without these Arguments.
  * @p: the plan; the rest as e_d_bsp_plan_make.
  * Return: what the box names that start by, or NULL when there is none.
  */
@@ -14939,16 +14943,38 @@ static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, co
                                         char *const *argv, int from)
 {
  WpeStartPlan *own;
+ int verdict;
 
- if (from != WPE_FROM_USER || !e_d_args_are_folders())
+ if (!e_d_args_are_folders())
   return(NULL);
  e_d_args_own = 1;
  own = e_d_bsp_plan_make(rootdir, file, argv, from);
  e_d_args_own = 0;
  if (!own)
   return(NULL);
+ verdict = wpe_startplan_judge(own);
+ if (verdict != WPE_PLAN_RUN && verdict != WPE_PLAN_CLEAN)
+ {
+  wpe_startplan_free(own);
+  return(NULL);
+ }
  wpe_startplan_set_own(p, own);
  return(E_D_OWN_ARGS_TEXT);
+}
+
+/**
+ * e_d_bsp_say_mine - Say what "Use mine" started for a folder's connection
+ * file, so the status row does not read as if its server was left alone.
+ * @f: the window; @file: the connection file's name.
+ */
+static void e_d_bsp_say_mine(FENSTER *f, const char *file)
+{
+ char line[E_D_BSP_SOURCE_MAX];
+
+ snprintf(line, sizeof line, E_D_BSP_MINE_SAID, file);
+ e_status_hold(line);
+ e_status_paint(f->ed->fb, line);
+ e_refresh();
 }
 
 /**
@@ -14961,7 +14987,8 @@ static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, co
  * folder and command, as a folder's compiler is.  The very file and command
  * the editor's own setup-ide wrote at the user's key are his and start
  * without a question.  There is no build server of the user's own to start
- * instead, so "Use mine" is offered for a folder's Arguments only.
+ * instead, so "Use mine" is offered for a folder's Arguments only, and it
+ * starts the same server without them.
  * Return: the plan answered for (we_bsp.c frees it), or NULL to start nothing.
  */
 static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *const *argv)
@@ -14986,6 +15013,8 @@ static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *c
  show.own = e_d_bsp_plan_set_own(p, rootdir, file, argv, from);
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  FREE(text);
+ if (verdict == WPE_STARTCMD_USE_OWN && show.own && from == WPE_FROM_FOLDER)
+  e_d_bsp_say_mine(WpeEditor->f[WpeEditor->mxedt], file);
  if ((verdict == WPE_STARTCMD_RUN || (verdict == WPE_STARTCMD_USE_OWN && show.own)) &&
      e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1) == 0)
   return(p);

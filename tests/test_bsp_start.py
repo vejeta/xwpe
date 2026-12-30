@@ -29,6 +29,7 @@ from wpe_driver import WpeSession, WAIT_SCALE, wait_until, write_user_store
 CTRL_G = "\x07"
 ESC = "\033"
 RUN_IT = "\033r"                  # Alt-R: Run it
+USE_MINE = "\033u"                # Alt-U: Use mine
 ALT_1 = "\0331"                   # window 1, the source (Messages came up)
 POLL_S = 0.2
 ASKED_S = 20                      # the start's first request reaches the stub
@@ -455,6 +456,58 @@ def test_scala_debug_session_is_asked_for_with_the_arguments(tmp_path, whose):
     finally:
         _release_the_stub(tmp_path)
     assert "ARGS " + json.dumps(want) in _stub_log(tmp_path), _stub_log(tmp_path)
+
+
+def _folder_arguments(tmp_path, mine):
+    """A folder that sets Arguments, over the user's own @mine."""
+    if mine:
+        cfg = tmp_path / ".config" / "xwpe"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "xwperc").write_text("[Programming]\nArguments : %s\n" % mine)
+    (tmp_path / "xwperc").write_text("[Programming]\nArguments : theirs\n")
+
+
+@pytest.mark.parametrize("mine", ["mine", ""])
+def test_scala_use_mine_leaves_the_folders_arguments_out(tmp_path, mine):
+    """The question about a folder's Arguments offers Use mine at a Scala
+    start too: the same server is started, with the user's own Arguments."""
+    env = _project(tmp_path, answers=1)
+    _folder_arguments(tmp_path, mine)
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "Use mine" in _screen(w), SAID_S), _screen(w)
+            w.key(USE_MINE, delay=0.5)
+            asked = _wait_for(w, lambda: "ARGS" in _stub_log(tmp_path), ASKED_S)
+            w._drain(1.0)
+            screen = _screen(w)
+    finally:
+        _release_the_stub(tmp_path)
+    log = _stub_log(tmp_path)
+    assert "theirs" not in log, log
+    want = [mine] if mine else []
+    assert asked and "ARGS " + json.dumps(want) in log, "%s\n%s" % (log, screen)
+    assert "was not run" not in screen, screen
+
+
+def test_scala_use_mine_is_not_offered_for_a_server_never_agreed_to(tmp_path):
+    """Use mine starts the project's build server: it is offered only once
+    that server was said yes to."""
+    env = _project(tmp_path, answers=1)
+    (tmp_path / ".local" / "state" / "xwpe" / "start-commands").unlink()
+    _folder_arguments(tmp_path, "mine")
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "Arguments = theirs" in _screen(w),
+                             SAID_S), _screen(w)
+            assert "Use mine" not in _screen(w), _screen(w)
+            w.key(ESC, delay=0.8)
+    finally:
+        _release_the_stub(tmp_path)
+    assert not _stub_log(tmp_path), _stub_log(tmp_path)
 
 
 def test_scala_debug_runs_the_users_command_once_after_the_answer(tmp_path):
