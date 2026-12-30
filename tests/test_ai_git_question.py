@@ -272,13 +272,16 @@ def _run_line(name, folder, *args, git_dir=None):
 def _run_line_full(name, folder, *args, git_dir=None):
     """Run the product's line @name with its %s words filled by @args, in a clean shell; (exit number, output).
 
-    @git_dir, when given, is put first on the PATH so its `git` answers for the line.
+    @git_dir, when given, is put first on the PATH so its `git` answers for the line.  The line has a folder of
+    its own to write in, as the editor gives one to each question.
     """
+    room = folder / "room-out"
+    room.mkdir(exist_ok=True)
     line = _macro_text(name, _line_macros())
     shell_line = line % tuple("'%s'" % a for a in args)
     path = os.environ.get("PATH", "/usr/bin:/bin")
     env = {"PATH": "%s:%s" % (git_dir, path) if git_dir else path, "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CEILING_DIRECTORIES": str(folder)}
+           "GIT_CEILING_DIRECTORIES": str(folder), "WS_OUT": str(room)}
     done = gui_owner.run_tool(["sh", "-c", shell_line], 30, cwd=str(folder), home=str(folder), extra_env=env)
     return done.returncode, done.stdout.decode("utf-8", "replace")
 
