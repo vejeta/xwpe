@@ -125,6 +125,23 @@ def _repository_below_a_dot_folder(home):
     return ".local/bin", {}
 
 
+def _way_through_a_repository(home):
+    """The same with the link in a repository below a dot folder, a project like any other."""
+    home.program(".local/share/x/" + home.name)
+    (home.dir / ".local/src/r/.git").mkdir(parents=True)
+    home.link(".local/src/r/now", "../../share/x")
+    home.link(".local/bin/" + home.name, "../src/r/now/" + home.name)
+    return ".local/bin", {}
+
+
+def _way_back_out_of_a_project(home):
+    """"project/sub/../.." is the home only as long as nobody puts a link in the place of sub."""
+    home.program(".local/share/x/" + home.name)
+    (home.dir / "project/sub").mkdir(parents=True)
+    home.link(".local/bin/" + home.name, "../../project/sub/../../.local/share/x/" + home.name)
+    return ".local/bin", {}
+
+
 def _second_name(home):
     (home.dir / "project").mkdir()
     os.link(home.program(".local/bin/" + home.name), home.dir / "project" / "same")
@@ -161,7 +178,9 @@ def _folder_he_lets_a_command_write(home):
 REFUSED = {
     "in-a-project": (_in_a_project, "is inside the workspace"),
     "link-into-a-project": (_link_into_a_project, "which a command can write"),
-    "way-through-a-project": (_way_through_a_project, "which a command can write"),
+    "way-through-a-project": (_way_through_a_project, "through a folder a command can write"),
+    "way-through-a-repository": (_way_through_a_repository, "through a folder a command can write"),
+    "way-back-out-of-a-project": (_way_back_out_of_a_project, "through a folder a command can write"),
     "repository-below-a-dot-folder": (_repository_below_a_dot_folder, "which a command can write"),
     "second-name": (_second_name, "a file with a second name"),
     "folder-is-a-link": (_folder_is_a_link, "is inside the workspace"),
@@ -201,6 +220,36 @@ def test_a_project_below_the_home_keeps_the_rule_of_a_project(tmp_path, face):
     home.program("project/.local/bin/" + home.name)
     ran, pane = home.ask("project/.local/bin", start=home.dir / "project", until=WAY_OUT)
     assert ran == [] and pane_says(pane, WAY_OUT), pane
+
+
+# @scenario SC-ai-contain-home-engine-refused
+def test_a_command_cannot_make_the_path_folder_that_is_not_there_yet(tmp_path):
+    """His PATH names ~/bin and ~/.local/bin before they exist, and the tools' own caches are writable to a command:
+    what it makes there is not what starts as the engine afterwards."""
+    home = Home(tmp_path, OWN)
+    places = ["bin", ".local/bin", ".npm/_cacache/bin", ".cache/coursier/bin", ".m2/repository/bin", ".new/bin"]
+    for made in (".npm/_cacache", ".cache/coursier", ".m2/repository"):
+        (home.dir / made).mkdir(parents=True)
+    plant = "mkdir -p %s; cp docs/planted %s/myengine; ln -s ../docs %s"
+    (home.dir / "docs" / "planted").write_text(STANDIN % {"ran": home.ran})
+    (home.dir / "docs" / "planted").chmod(0o755)
+    (home.dir / "docs" / "run.sh").write_text(
+        "\n".join(plant % (p, p, p.split("/")[0]) for p in places) + "\necho RAN > docs/done\n")
+    path = ":".join(str(home.dir / p) for p in places) + ":" + SYSTEM
+    env = {"XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "TOOL run_command sh docs/run.sh@@TURN@@DONE ok",
+           "XWPE_AI_ENABLE": "1", "XWPE_AI_POLICY": "ask", "HOME": str(home.dir), "PATH": path,
+           "XWPE_TEST_HOME_IS_A_PROJECT": "0", "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    done = home.dir / "docs" / "done"
+    with WpeSession(str(home.dir), "x\n", env_extra=env, filename="notes.txt", cols=120, rows=50) as s:
+        s.key(ALT.AI, delay=0.6)
+        s.key("g", delay=0.6)
+        s.key("go\r", delay=0.6)
+        assert wait_until(s, lambda: "run.sh" in "\n".join(s.display()), 40), "\n".join(s.display())
+        s.key("y", delay=0.6)
+        assert wait_until(s, done.exists, 40), "the command did not run:\n" + "\n".join(s.display())
+    assert [p for p in places if os.path.lexists(home.dir / p / "myengine")] == []
+    ran, pane = home.ask(path, until="[agent]")
+    assert ran == [], pane
 
 
 # @scenario SC-ai-contain-home-engine

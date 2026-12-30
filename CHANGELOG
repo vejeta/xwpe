@@ -25,9 +25,14 @@ Bugs fixed in 1.6.x:
   It was refused, because the folder lies inside the workspace, until you
   named it in AIContainPathAllow.  A program that a command of the assistant
   could have put or changed is still refused: one in ~/project/bin, a link
-  that leads into a project, any of them with AIContain off or where no
-  sandbox works.  The pane says which, for a hosted command of your own too.
+  that leads into or through a project, any of them with AIContain off or where
+  no sandbox works.  The pane says which, for a hosted command of your own too.
   Rows: tests/test_ai_home_engine.py.
+* With your home folder as the workspace, a command of the assistant could
+  change which file your ~/.bashrc is, when that is a link that goes into a
+  folder and back out of it (docs/sub/../../dots/bashrc): it put a link in the
+  place of that folder.  The folder is now held like the file itself.
+  Row: tests/test_ai_home_workspace.py.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and

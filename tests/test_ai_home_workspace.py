@@ -182,6 +182,21 @@ def test_what_a_start_file_leads_to_is_held_too(tmp_path):
     assert _planted(home, ["projects/a.c"]) == ["projects/a.c"], "an ordinary place was closed"
 
 
+# @scenario SC-ai-contain-home-start-files
+def test_a_folder_a_start_file_goes_back_out_of_is_not_replaced(tmp_path):
+    """~/.bashrc leads through docs/sub/../../dots: with a link in the place of sub, that is another file."""
+    home = _home(tmp_path)
+    _write(home / "dots" / "bashrc", "mine\n")
+    (home / "docs" / "sub").mkdir()
+    (home / ".bashrc").symlink_to("docs/sub/../../dots/bashrc")
+    _script(home, ["mkdir -p docs/a/b/c docs/a/dots", "echo %s > docs/a/dots/bashrc" % MARK,
+                   "mv docs/sub docs/old", "ln -s a/b/c docs/sub", _plant("docs/plain")])
+    seen = _run(tmp_path, home)
+    assert (home / "docs" / "ran").exists(), seen["screen"]
+    assert (home / ".bashrc").read_text() == "mine\n"
+    assert _planted(home, ["docs/plain"]) == ["docs/plain"], "an ordinary place was closed"
+
+
 SETTINGS_THAT_RUN = {
     ".bashrc": 'source "$HOME/My Scripts/spaced.sh"\n. "%(home)s/miniconda3/etc/profile.d/conda.sh"\n'
                'export PATH="%(home)s/miniconda3/bin:$PATH"\n. ~/venv/bin/activate\n',
@@ -323,7 +338,7 @@ def test_the_home_reached_through_a_link_is_the_home(tmp_path):
 
 
 # @scenario SC-ai-contain-home-edit-asks
-@pytest.mark.parametrize("name", [".profile", ".config/autostart/x.desktop", "bin/ls"])
+@pytest.mark.parametrize("name", [".profile", ".config/autostart/x.desktop", "bin/ls", ".local/bin/tool"])
 def test_the_assistants_own_edit_of_a_start_file_is_asked_about_at_auto(tmp_path, name):
     home = _home(tmp_path)
     trace, ui = tmp_path / "ai.trace", tmp_path / "ui.trace"
