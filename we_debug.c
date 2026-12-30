@@ -27640,10 +27640,11 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | to the exit or to the
  *                      |             |                      | next stop
  *
- * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
- * instruction is in his file but has no line, and one step OVER goes on to the
- * line behind the call.
+ * One row is before all of these but Finish's, for the end of any step, F7's
+ * too: the instruction is in his file but has no line (under lldb-dap a step
+ * out is a run to the instruction where his nearest function goes on,
+ * e_dap_run_out_to), and a step OVER goes on to a line.  A stop that is shown
+ * at such a place all the same is marked on the caller's line.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -27849,13 +27850,14 @@ static int e_d_dap_after_step(void)
 {
  int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish && !e_d_dap_into_a_source_not_here()) ||
-     !e_d_dap_stop_ends_step())
+ if (!e_d_dap_stop_ends_step())
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
-  return(E_D_AFTER_STEP_OVER);
+  return(E_D_AFTER_STEP_OVER);                    /* any step, F7 too: a step out would skip the rest */
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish && !e_d_dap_into_a_source_not_here())
+  return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
   return(E_D_AFTER_STEP_SHOW);                    /* (b) */
  for (i = 1; i < e_d_nframes; i++)
@@ -28099,7 +28101,8 @@ static int e_d_dap_pause_pick(int by_pause)
 
  g_dap_pause_no_user = 0;
  g_dap_pause_other_thread = 0;
- if (e_d_dap_in_user_code() && g_dap_stop_file[0] && e_d_source_is_here(WpeEditor, g_dap_stop_file))
+ if (e_d_dap_in_user_code() && g_dap_stop_file[0] && !e_d_dap_stands_before_a_line() &&
+     e_d_source_is_here(WpeEditor, g_dap_stop_file))
   return(0);
  i = e_d_dap_first_his_frame();
  if (i >= 0)
@@ -28194,6 +28197,8 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
    e_d_no_source_note(g_dap_stop_file, g_dap_stop_line);
    st->pause_frame = e_d_dap_pause_pick(0);       /* before the watches: they read that frame */
   }
+  else if (e_d_dap_stands_before_a_line())
+   st->pause_frame = e_d_dap_pause_pick(0);       /* a breakpoint's stop at no line */
  }
  return(E_D_STEP_NEXT);
 }
