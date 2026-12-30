@@ -18570,6 +18570,8 @@ int e_start_debug(FENSTER *f)
     watch before pressing Run), so trusting the focused window would mis-route a
     .go session into the gdb path.  Find a .go window explicitly and debug it. */
  i = e_d_top_file_window(cn);
+ if ((i > 0 && e_build_window_silent(cn->f[i])) || e_build_source_silent(f))
+  return(-1);
  if (i > 0 && e_d_dap_lang_for(cn->f[i]))
   return(e_d_start_dap_session(cn->f[i]));
  if (!e_d_build_done)

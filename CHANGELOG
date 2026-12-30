@@ -319,6 +319,10 @@ Bugs fixed in 1.6.x:
   no key.  The editor now comes up after about two seconds, says that the
   folder is not answering, and works on.  Opening a file or a project there
   says the same.  Rows: tests/test_dead_mount_work.py.
+* Building, running or debugging a file on a network mount that stopped
+  answering hung the editor with all your text.  F9, Run and the debugger now
+  say that the folder is not answering and you go on typing; F9 builds the
+  file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:

@@ -71,6 +71,12 @@ typedef void (*e_build_cont)(FENSTER *f, int result, void *data);
    0 to build, -1 when the user said no and nothing is built. */
 typedef int (*e_build_ask)(FENSTER *f);
 int e_p_make_then(FENSTER *f, e_build_ask ask, e_build_cont done, void *data);
+/** e_build_window_silent - Is the file of @f on a mount that does not answer?
+ * Return: 1 when it is and the user has read so, else 0. */
+int e_build_window_silent(FENSTER *f);
+/** e_build_source_silent - The same for what a build of now is made of: the
+ * open project, else the topmost source; @f: the window the key was pressed in. */
+int e_build_source_silent(FENSTER *f);
 int e_build_busy(void);
 void e_build_cancel(void);
 /* Is the build's end already on its way (Esc asked for it, the child not

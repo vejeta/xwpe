@@ -515,7 +515,7 @@ static void main_start_folder_begins(ECNT *cn)
 {
  e_opt_note_launch_dir(cn->dirct);             /* where ./xwperc and the instructions are read */
  wpe_far_set_end(e_far_end_fd);                /* an end asked for gives up a wait for a folder */
- wpe_read_set_far_hook(wpe_far_answers);       /* a read asks the mounts on its way */
+ wpe_read_set_far_hook(wpe_far_answers, wpe_far_answers_asked);   /* a read asks the mounts on its way */
 }
 
 /** e_write_hooks_set - Tell the owner of the Save whom to tell and whom to ask. */
