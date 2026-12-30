@@ -126,15 +126,16 @@ def test_c_with_the_signing_answer_unread_makes_no_commit_and_says_so(tmp_path, 
     before = _head(ws, tmp_path)
 
     pane = []
+    said = "not committed: " + words
 
     def commit(s, trace):
         _press_c(s)
         _end_of_commit(s, trace)
-        pane.extend(pane_text_with_history(s, ["not committed: " + words]))
+        pane.extend(pane_text_with_history(s, [said]))
 
     _, trace = _session(tmp_path, ws, RUN_EDIT, commit, more=seam("signing"))
     assert _head(ws, tmp_path) == before, "a commit was made:\n" + trace[-800:]
-    assert "not committed: " + words in " ".join(pane), pane
+    assert said in " ".join(pane), pane
     assert any("reply=" in l and (QUESTION_LINE + "signing ") in l for l in trace.splitlines()), trace[-800:]
 
 
