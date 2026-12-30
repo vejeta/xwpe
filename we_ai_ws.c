@@ -17553,8 +17553,8 @@ static int ws_sign_program_agreed(FENSTER *f, const WsSignProgram *p)
  * a signed commit is shown an agent, and which one decides what it is shown: the ssh agent's socket for
  * ssh, gpg's folder and agent otherwise.
  *
- * A repository whose settings could not be read is taken as one that does not sign: the commit is made
- * unsigned.
+ * When git did not say how the repository signs (the sandbox would not start, no answer, he stopped the
+ * question) no commit is made: one without a signature would not be the commit his shell makes.
  */
 static int ws_commit_signing_settle(FENSTER *f, int *signing)
 {
@@ -17564,11 +17564,25 @@ static int ws_commit_signing_settle(FENSTER *f, int *signing)
  WsGitReply reply;
 
  *signing = WPE_CONTAIN_SIGN_NONE;
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0) return 1;
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0) {
+  ws_say_failed(f, "commit", "the changeset", WS_NAME_TOO_LONG);
+  return 0;
+ }
  wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
  reply = ws_commit_signing_read(q, &set);
- (void)wpe_ai_wait_scope_leave(&scope);
- if (reply != WS_GIT_YES) return 1;
+ if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE || (reply != WS_GIT_YES && ws_git_last_stopped)) {
+  ws_commit_stopped_say(f);
+  return 0;
+ }
+ if (reply == WS_GIT_REFUSED) {
+  WPE_FMT_SHOWN(q, "[AI] not committed: %s.", ws_git_reply_words(reply));
+  ws_say_notice(f, q);
+  return 0;
+ }
+ if (reply != WS_GIT_YES) {
+  ws_say_notice(f, "[AI] not committed: git did not say how this repository signs its commits.");
+  return 0;
+ }
  *signing = ws_sign_kind_of(set.sign, set.format);
  if (*signing == WPE_CONTAIN_SIGN_NONE) return 1;
  return ws_sign_program_agreed(f, &set.program) && ws_sign_program_agreed(f, &set.key_command);

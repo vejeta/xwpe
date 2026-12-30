@@ -12,7 +12,7 @@ import os
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, wait_trace
+from wpe_driver import WpeSession, wait_trace, pane_text_with_history
 import gui_owner
 from gui_owner import REVERT_ALL_DONE
 from build_config import requires
@@ -111,12 +111,13 @@ def test_a_restore_whose_filter_question_got_no_answer_writes_nothing(tmp_path):
 
 
 # @scenario SC-ai-git-question-write-13
-def test_c_with_the_signing_answer_unread_commits_unsigned_as_it_always_did(tmp_path):
-    """GUARD of today's behaviour, not a fix: git-unanswered:signing on `c` in a repository that signs.
+@pytest.mark.parametrize("seam,words", [
+    (unanswered, "git did not say how this repository signs its commits"),
+    (refused, SANDBOX_REFUSED)], ids=["unanswered", "refused"])
+def test_c_with_the_signing_answer_unread_makes_no_commit_and_says_so(tmp_path, seam, words):
+    """No answer to how the repository signs on `c`: no commit, rather than an unsigned one.
 
-    The commit is made, with no signature, and the trace names the unread question.  Whether `c` should
-    refuse instead is decided elsewhere; this row makes that change a one-line, row-guarded one, because a
-    commit that tries to sign here fails (the stand-in signer ends 1).  Green before and after this pass.
+    A repository that signs must not get a commit without a signature because git did not answer.
     """
     ws = tmp_path / "ws"
     _repo(ws)
@@ -124,16 +125,17 @@ def test_c_with_the_signing_answer_unread_commits_unsigned_as_it_always_did(tmp_
     _git(ws, "config", "gpg.program", "false")
     before = _head(ws, tmp_path)
 
+    pane = []
+
     def commit(s, trace):
         _press_c(s)
         _end_of_commit(s, trace)
+        pane.extend(pane_text_with_history(s, ["not committed: " + words]))
 
-    _, trace = _session(tmp_path, ws, RUN_EDIT, commit, more=unanswered("signing"))
-    after = _head(ws, tmp_path)
-    assert after != before, "no commit was made:\n" + trace[-800:]
-    commit_text = _host(ws, tmp_path / "hosthome", "cat-file", "-p", "HEAD")[1]
-    assert "gpgsig" not in commit_text, commit_text
-    assert any("reply=unanswered" in l and (QUESTION_LINE + "signing ") in l for l in trace.splitlines()), trace[-800:]
+    _, trace = _session(tmp_path, ws, RUN_EDIT, commit, more=seam("signing"))
+    assert _head(ws, tmp_path) == before, "a commit was made:\n" + trace[-800:]
+    assert "not committed: " + words in " ".join(pane), pane
+    assert any("reply=" in l and (QUESTION_LINE + "signing ") in l for l in trace.splitlines()), trace[-800:]
 
 
 # @scenario SC-ai-git-question-write-14

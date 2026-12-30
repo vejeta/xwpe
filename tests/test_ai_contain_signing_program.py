@@ -13,7 +13,7 @@ import socket
 import pytest
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, expect_trace, wait_question_readable, wait_trace,
-                        pane_text_with_history)
+                        pane_text_with_history, wait_screen)
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _repo
@@ -29,6 +29,7 @@ pytestmark = [
 ASKED = "changeset signing asked"
 QUESTION_HEAD = "names its own program to sign commits"
 REFUSED_SAID = "not committed: you did not let this repository's program sign"
+STOPPED_SAID = "commit stopped, nothing was committed"
 
 SSH_SIGNER = """#!/bin/sh
 for a; do last=$a; done
@@ -209,6 +210,36 @@ def test_a_yes_holds_for_the_next_commit(tmp_path):
         _end_of_commit(s, trace, count=2)
     assert first != before and _head(row.ws, tmp_path) != first, _trace_text(trace)[-800:]
     assert _trace_text(trace).count(ASKED) == 1, _trace_text(trace)[-800:]
+
+
+# git, slow over the one question that names gpg.format; the question asked at `c` about signing
+SLOW_GIT = """#!/bin/sh
+case " $* " in
+  *" gpg.format "*) sleep 30 ;;
+esac
+exec /usr/bin/git "$@"
+"""
+
+
+def test_esc_over_how_the_repository_signs_makes_no_commit_and_says_he_stopped(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    row.users_program("gpg.ssh.program", "ssh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    Signing._program(bin_dir / "git", SLOW_GIT)
+    env, trace = _env(row.tmp_path, RUN_EDIT, {"HOME": str(row.home), "SSH_AUTH_SOCK": row.agent_path,
+                                               "XWPE_AI_CONTAIN_READ": str(bin_dir),   # shown to the sandbox
+                                               "PATH": "%s:/usr/bin:/bin" % bin_dir})
+    before = _head(row.ws, tmp_path)
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        _press_c(s)
+        assert wait_screen(s, "Esc stops it", 30), "\n".join(s.display(drain=0))
+        s.key("\x1b", delay=0.8)
+        _end_of_commit(s, trace)
+        pane = " ".join(pane_text_with_history(s, [STOPPED_SAID]))
+    assert _head(row.ws, tmp_path) == before, _trace_text(trace)[-800:]
+    assert STOPPED_SAID in pane, pane
 
 
 def _second_review(s, trace):

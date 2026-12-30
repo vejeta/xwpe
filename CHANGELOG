@@ -23,6 +23,8 @@ Bugs fixed in 1.6.x:
 * `c` in the assistant's review asks before it signs with a program that the
   repository's own settings name, and shows the program: it could use your
   keys.  Esc makes no commit.  Your own signing program is not asked about.
+* `c` no longer makes an unsigned commit when git did not say how the
+  repository signs.  It makes none and says so.
 * A program the assistant left running could put a link in place of a folder
   between the editor's check of a file and its opening.  The assistant could
   then read a file outside the project, or make a new one there, unasked.

@@ -2068,8 +2068,9 @@ is no question then.  When the repository's own settings name a program
 in a file the config includes), @key{c} shows the program and asks first,
 because it could use your keys while it runs: @kbd{y} signs with it, and
 @key{Esc} makes no commit.  A yes holds for that program in that project while
-the editor runs.  The hooks in the private copy are shown no agent.  A command
-the assistant runs
+the editor runs.  The hooks in the private copy are shown no agent.  When git
+does not say how the repository signs, or you stop that question, no commit is
+made and the pane says so.  A command the assistant runs
 reads your repositories and cannot change them, unless the assistant marks it
 as git work with a leading @samp{[git] }.  Git work can add, commit, switch,
 branch and stash, and fetch while the web switch is on.  Even then the config,
