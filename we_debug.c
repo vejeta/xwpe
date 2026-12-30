@@ -15793,6 +15793,7 @@ static int e_d_dap_run(FENSTER *f)
   return(-1);
  if (g_dap_first)
   return(e_d_dap_take_first_run(f, E_D_DAP_ON_STOP_CONTINUE));
+ e_d_say_source_changed(f->ed);   /* his Run goes on in the old text */
  e_d_nstack = 0;
  e_d_delbreak(f);
  e_d_switch_out(1);
@@ -19584,13 +19585,11 @@ int e_deb_run(FENSTER *f)
   if (ret == -1) {  e_show_error(0, f);  return(ret);  }
   return(e_error(e_d_msg[ERR_CANTDEBUG], 0, f->fb));
  }
- if (e_d_swtch >= 3)
-  e_d_say_source_changed(cn);
- /* DAP backend: e_run_debug -> e_start_debug already opened the adapter and
-    stopped at the entry function.  Continue to the first user breakpoint (or
-    program end) through the bridge; the pipe/pty machinery below is gdb-only. */
+ /* DAP backend: the adapter is open and stopped at the entry function, so
+    this continues through the bridge; the pipe/pty code below is gdb-only. */
  if (e_deb_type == DEB_DAP)
   return(e_d_dap_run(f));
+ e_d_say_source_changed(cn);
  args = NULL;
  if (e_d_swtch < 3 && e_d_run_takes_arguments() && e_d_run_arguments(f, &args) < 0)
   return(0);
@@ -24062,6 +24061,8 @@ static void e_d_say_source_changed(ECNT *cn)
  int i, at, changed = 0;
  char key[E_D_STOP_PATH_MAX];
 
+ if (e_d_swtch < 3)
+  return;                   /* no session stands: nothing runs on */
  for (i = 1; i <= cn->mxedt; i++)
  {
   struct BFF *b = e_window_text(cn->f[i]);
