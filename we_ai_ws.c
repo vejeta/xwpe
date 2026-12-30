@@ -12409,7 +12409,7 @@ static struct {
 #define WS_OUTSIDE_NAMES_SAID 3        /* how many of the files left behind are named */
 #define WS_OUTSIDE_NAMES_ROOM 512
 /* Names as they are, but for one with a quote or a control character in it, which git writes quoted. */
-#define WS_OUTSIDE_DIFF "-c core.quotePath=false diff --no-ext-diff --no-renames --no-relative "
+#define WS_OUTSIDE_DIFF "-c core.quotePath=false diff --no-renames --no-relative "
 #define WS_OUTSIDE_REST " -- ':(top)' "
 #define WS_OUTSIDE_NAME_AT 2           /* a line of --name-status is "X<tab>name" */
 #define WS_OUTSIDE_GONE 'D'            /* ... with this for a file the new commit has no more */
@@ -12596,7 +12596,20 @@ static int ws_outside_listed(const char *lines, const char *name, size_t n)
  return 0;
 }
 
-/** ws_outside_stands - Is there still something at @name, @n bytes long, below the top @top? */
+/** ws_outside_top - The repository's top: the workspace's real path without @prefix, its folder below it.  Return: 0. */
+static int ws_outside_top(const char *prefix, char *top)
+{
+ size_t n = strlen(prefix), len;
+
+ while (n && prefix[n - 1] == '/') n--;
+ if (!n || !realpath(ck_dir, top)) return -1;
+ len = strlen(top);
+ if (len < n + 2 || top[len - n - 1] != '/' || strncmp(top + len - n, prefix, n) != 0) return -1;
+ top[len - n - 1] = '\0';
+ return 0;
+}
+
+/** ws_outside_stands -Is there still something at @name, @n bytes long, below the top @top? */
 static int ws_outside_stands(const char *top, const char *name, size_t n)
 {
  char path[WPE_PATH_SIZE];
@@ -12646,7 +12659,7 @@ static void ws_outside_judge(const char *prefix, const char *to)
  char *moved, *edited = NULL;
  int count = 0;
 
- if (!*prefix || !ws_run_git.from_head[0] || !*to || !wpe_contain_outer_repo_top(top, sizeof top))
+ if (!ws_run_git.from_head[0] || !*to || ws_outside_top(prefix, top) != 0)
   return;
  WPE_FMT_SHOWN(what, "--name-status %s %s", ws_run_git.from_head, to);
  moved = ws_outside_asked(prefix, what);
