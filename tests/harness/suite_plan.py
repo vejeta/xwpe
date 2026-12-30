@@ -121,10 +121,10 @@ DISPLAY_LAYERS = (X11, WAYLAND)
 # the block commands, each estimated until a run has timed it, nine come to 60.5
 # min.  A run then timed those rows, and with the rows of the questions, the
 # small screens and the debuggers' ends, ten come to 64.5 min.  With the rows
-# of the assistant's changes and of Pause, twelve come to 60.1 min.  The plan
-# takes as few jobs as fit, so the last ones are used only while the layer needs
-# them.
-MAX_JOBS = 16
+# of the assistant's changes and of Pause, twelve come to 60.1 min.  With
+# the rows of late December sixteen come to 63.8 min.  The plan takes as few
+# jobs as fit, so the last ones are used only while the layer needs them.
+MAX_JOBS = 20
 SHARD_TARGET_MIN = 60
 # Each job runs this many test workers (pytest -n).
 SHARD_WORKERS = 4
