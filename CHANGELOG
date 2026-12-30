@@ -60,6 +60,9 @@ Bugs fixed in 1.6.x:
 * `c` in the assistant's review asks before it signs with a program that the
   repository's own settings name, and shows the program: it could use your
   keys.  Esc makes no commit.  Your own signing program is not asked about.
+* A signed commit made with `c` no longer lets your clean filters reach your
+  ssh or gpg agent: they stage the files first, and only then is the commit
+  made and signed.
 * `c` no longer makes an unsigned commit when git did not say how the
   repository signs.  It makes none and says so.
 * A program the assistant left running could put a link in place of a folder

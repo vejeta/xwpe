@@ -87,6 +87,9 @@ PROBES = {
     "tic": PRESENCE_ONLY,
     "ldd": PRESENCE_ONLY,
     "lsof": PRESENCE_ONLY,              # -v prints to stderr and exits 1
+    "ssh-agent": PRESENCE_ONLY,          # no version flag
+    "ssh-add": PRESENCE_ONLY,
+    "ssh-keygen": PRESENCE_ONLY,
     "openssl": PRESENCE_ONLY,
     "sdb": PRESENCE_ONLY,
     "Xvfb": PRESENCE_ONLY,

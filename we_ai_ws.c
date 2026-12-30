@@ -17119,7 +17119,10 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
    commit: HEAD says so, and the index goes on.  The copy keeps the index's own time (cp -p): git judges
    which entries are racily clean (same size, same clock tick as the index) by that time, and a copy dated
    now would let a file the user edited in the same tick read as unchanged. */
-#define WS_COMMIT_FMT \
+/* The line in three parts.  A commit nobody signs is all three in one start.  A signed one is two starts, so that
+   no program of the staging (a clean filter) runs where the signing agent can be reached: HEAD and TREE with no
+   agent, which end by naming the tree; then HEAD again, the tree read into a new private index, and COMMIT. */
+#define WS_COMMIT_HEAD \
  "cd %s || exit 1; " \
  "SL=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_LIST_LEAF "\"; SG=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_GONE_LEAF "\"; " \
  "SM=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_MSG_LEAF "\"; " \
@@ -17130,7 +17133,8 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) || exit 1; " \
  "W=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; " \
  "O=%s; " \
- "export GIT_DIR=\"$G\" GIT_WORK_TREE=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\"; cd \"$GIT_WORK_TREE\" || exit 1; " \
+ "export GIT_DIR=\"$G\" GIT_WORK_TREE=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\"; cd \"$GIT_WORK_TREE\" || exit 1; "
+#define WS_COMMIT_TREE \
  "if [ -n \"$O\" ]; then RT=\"$O\"; else RT=--empty; fi; " \
  "GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " read-tree $RT || exit 11; " \
  WS_COMMIT_FILTERS \
@@ -17139,7 +17143,8 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "if [ $# -gt 0 ]; then printf 'the editor asked git to require your clean filters: '; fi; cat \"$AO\"; exit 12; fi; " \
  "TR=$(GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " write-tree) || exit 13; " \
  "if [ -n \"$O\" ]; then BT=$(" WS_GIT_WORD " rev-parse \"$O^{tree}\"); else BT=$(" WS_GIT_WORD " hash-object -t tree /dev/null); fi; " \
- "if [ \"$TR\" = \"$BT\" ]; then echo 'nothing to commit'; exit 91; fi; " \
+ "if [ \"$TR\" = \"$BT\" ]; then echo 'nothing to commit'; exit 91; fi; "
+#define WS_COMMIT_COMMIT \
  "C=$(" WS_GIT_WORD " config --get commit.cleanup); " \
  "case \"$C\" in verbatim) cat \"$SM\" > \"$M\";; " \
  "strip) " WS_GIT_WORD " stripspace -s < \"$SM\" > \"$M\";; " \
@@ -17163,6 +17168,12 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "%s" \
  "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
  "echo tree=$TR; echo commit=$N"
+#define WS_COMMIT_FMT          WS_COMMIT_HEAD WS_COMMIT_TREE WS_COMMIT_COMMIT
+/* The two starts of a signed commit.  The room of a start is gone at its end, so the second reads the tree into an
+   index of its own, which runs no filter. */
+#define WS_COMMIT_STAGE_FMT    WS_COMMIT_HEAD WS_COMMIT_TREE "echo tree=$TR"
+#define WS_COMMIT_SIGNED_FMT \
+ WS_COMMIT_HEAD "TR=%s; GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " read-tree $TR || exit 11; " WS_COMMIT_COMMIT
 
 /* What the test seam runs inside the commit line: one more malformed entry for the index, a second
    commit made by "another git" at the branch, and a second git's entry in the index. */
@@ -17206,33 +17217,88 @@ typedef struct {
 } WsCommitMade;
 
 /**
- * ws_commit_build - Make the commit from the stage in one start, and move the branch to it.
+ * ws_commit_start - One start of the review's commit: hand the identity, run @cmd over the stage, keep its words.
+ * @s: the stage; @cmd: the line; @signing: the agent the start may reach; @made: receives status and reason.
+ * Return: the start's output, to be freed.
+ */
+static char *ws_commit_start(WsStage *s, const char *cmd, int signing, WsCommitMade *made)
+{
+ WsGitRoom use;
+ char *out;
+
+ memset(&use, 0, sizeof use);
+ use.held = &s->room;
+ ws_identity_hand(ck_rdir, WS_IDENTITY_THIS_ONE);      /* after the last question to git: the next start takes it */
+ wpe_ai_trace("changeset commit start sign=%d", signing != WPE_CONTAIN_SIGN_NONE);
+ out = ws_git_run_with(WS_GITQ_COMMIT, cmd, &made->status, WS_GIT_KIND_COMMIT, signing, &use);
+ ws_output_reason(out, made->status, made->reason, sizeof made->reason);
+ if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
+  WPE_FMT_SHOWN(made->reason, "%s", ws_git_reply_words(WS_GIT_REFUSED));
+ if (ws_git_last_silent) WPE_FMT_SHOWN(made->reason, "%s", ws_git_silent_words());
+ return out;
+}
+
+#define WS_SHA1_HEX_LEN   40
+#define WS_SHA256_HEX_LEN 64
+
+/** ws_is_object_id - Is @id a whole object name of git: 40 or 64 hex digits and nothing else? */
+static int ws_is_object_id(const char *id)
+{
+ size_t len = strlen(id);
+
+ return (len == WS_SHA1_HEX_LEN || len == WS_SHA256_HEX_LEN) && strspn(id, "0123456789abcdef") == len;
+}
+
+/**
+ * ws_commit_stage_tree - The first start of a signed commit: stage the listed files and write their tree,
+ * where no signing agent can be reached.
+ * @s: the stage; @q/@qold: the folder and the old head, quoted; @tree/@sz: receive the tree's name;
+ * @made: receives status and reason.
+ * Return: 0 when the tree is written, -1 when there is none to commit.
+ */
+static int ws_commit_stage_tree(WsStage *s, const char *q, const char *qold, char *tree, size_t sz, WsCommitMade *made)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
+ int got;
+
+ if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_STAGE_FMT, q, qold) != WPE_FMT_OK) return -1;
+ out = ws_commit_start(s, cmd, WPE_CONTAIN_SIGN_NONE, made);
+ got = ws_git_reply_of_done(made->status) == WS_GIT_YES && ws_line_value(out, "tree=", tree, sz) == 0 &&
+       ws_is_object_id(tree);
+ free(out);
+ return got ? 0 : -1;
+}
+
+/**
+ * ws_commit_build - Make the commit from the stage and move the branch to it.
  * @s: the stage, published; @w: the head the review saw; @made: receives the answer.
  * Return: 0 when the branch moved to the new commit, -1 when no commit was made.
  *
  * What the user gets: the commit holds the reviewed bytes, and the branch and the index either
  * both move or both stay as they were; the one case where something stays staged is said.
+ * When the commit is signed, their clean filters run in a start of their own that cannot reach
+ * the signing agent.
  */
 static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *made)
 {
  char q[WS_QUOTED_PATH_SIZE], qold[WS_OBJECT_ID_ROOM + 8], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
- char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM], seam_moved[WS_SEAM_ROOM];
- WsGitRoom use;
+ char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM], seam_moved[WS_SEAM_ROOM], tree[WS_OBJECT_ID_ROOM];
+ const char *info, *ref, *moved;
+ int built;
 
  memset(made, 0, sizeof *made);
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0) return -1;
- if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, w->signing == WPE_CONTAIN_SIGN_NONE ? "" : "-S",
-                ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref),
-                ws_commit_seam("moved", seam_moved, sizeof seam_moved)) != WPE_FMT_OK)
+ info = ws_commit_seam("info", seam_info, sizeof seam_info);
+ ref = ws_commit_seam("ref", seam_ref, sizeof seam_ref);
+ moved = ws_commit_seam("moved", seam_moved, sizeof seam_moved);
+ if (w->signing == WPE_CONTAIN_SIGN_NONE)
+  built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, "", info, ref, moved);
+ else if (ws_commit_stage_tree(s, q, qold, tree, sizeof tree, made) == 0)
+  built = ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_SIGNED_FMT, q, qold, tree, "-S", info, ref, moved);
+ else
   return -1;
- memset(&use, 0, sizeof use);
- use.held = &s->room;
- ws_identity_hand(ck_rdir, WS_IDENTITY_THIS_ONE);      /* after the last question to git: the next start takes it */
- out = ws_git_run_with(WS_GITQ_COMMIT, cmd, &made->status, WS_GIT_KIND_COMMIT, w->signing, &use);
- ws_output_reason(out, made->status, made->reason, sizeof made->reason);
- if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
-  WPE_FMT_SHOWN(made->reason, "%s", ws_git_reply_words(WS_GIT_REFUSED));
- if (ws_git_last_silent) WPE_FMT_SHOWN(made->reason, "%s", ws_git_silent_words());
+ if (built != WPE_FMT_OK) return -1;
+ out = ws_commit_start(s, cmd, w->signing, made);
  made->index_lost = made->status == WS_COMMIT_EXIT_INDEX_LOST;
  if ((made->index_lost || ws_git_reply_of_done(made->status) == WS_GIT_YES) &&
      ws_line_value(out, "tree=", made->tree, sizeof made->tree) == 0 &&

@@ -8,12 +8,21 @@ Every signing program, agent socket and gpg folder here is a stand-in the row
 writes in its own folder.  A stand-in puts into the signature whether it saw
 the agent, so the commit object says it.
 """
+import errno
+import os
+import select
+import signal
 import socket
+import subprocess
+import time
 
 import pytest
+
+import gui_owner
+from gui_owner import REVIEW_SETTLED
 from host_tools import needs
-from wpe_driver import (WpeSession, ALT, expect_trace, wait_question_readable, wait_trace,
-                        pane_text_with_history, wait_screen)
+from wpe_driver import (WpeSession, ALT, expect_trace, wait_box_keys, wait_question_readable, wait_trace,
+                        pane_text_with_history, wait_screen, wait_until)
 from build_config import requires
 from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _repo
@@ -30,6 +39,8 @@ ASKED = "changeset signing asked"
 QUESTION_HEAD = "names its own program to sign commits"
 REFUSED_SAID = "not committed: you did not let this repository's program sign"
 STOPPED_SAID = "commit stopped, nothing was committed"
+STARTED = "changeset commit start "
+NOT_COMMITTED = "could not commit the changeset"
 
 SSH_SIGNER = """#!/bin/sh
 for a; do last=$a; done
@@ -82,15 +93,18 @@ class Signing:
         with open(self.home / ".gitconfig", "a") as fh:
             fh.write("[%s]\n\t%s = %s\n" % (_section(key), key.rsplit(".", 1)[1], mine))
 
-    def commit(self, answer=None, more=None):
-        """Run the edit, press c, give @answer to the question if it comes; what the row asserts on."""
+    def commit(self, answer=None, more=None, command=RUN_EDIT, at_review=None, said=None):
+        """Run @command, call @at_review() over the open review, press c, give @answer to the question if it
+        comes; what the row asserts on.  With @said the pane's text is read for those words."""
         env = {"HOME": str(self.home), "SSH_AUTH_SOCK": self.agent_path}
         env.update(more or {})
-        env, trace = _env(self.tmp_path, RUN_EDIT, env)
+        env, trace = _env(self.tmp_path, command, env)
         before = _head(self.ws, self.tmp_path)
         out = {}
         with WpeSession(str(self.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
             _open_review(s, trace)
+            if at_review:
+                at_review()
             _press_c(s)
             assert wait_trace(s, trace, ASKED, 30) or wait_trace(s, trace, COMMIT_ENDS, 30), _trace_text(trace)[-800:]
             if ASKED in _trace_text(trace):
@@ -100,6 +114,9 @@ class Signing:
                 s.key(answer, delay=0.8)
             _end_of_commit(s, trace)
             out["pane"] = " ".join(pane_text_with_history(s, [REFUSED_SAID])) if answer == "\x1b" else ""
+            if said:
+                out["pane"] = " ".join(pane_text_with_history(s, [said]))
+        out["starts"] = _trace_text(trace).count(STARTED)
         out["asked"] = _trace_text(trace).count(ASKED)
         out["made"] = _head(self.ws, self.tmp_path) != before
         out["commit"] = _out(self.ws, self.tmp_path, "cat-file", "commit", "HEAD")
@@ -177,6 +194,7 @@ def test_a_repository_that_does_not_sign_asks_nothing(tmp_path):
     _git(row.ws, "config", "gpg.ssh.program", str(row.signer))
     out = row.commit()
     assert out["asked"] == 0 and out["made"] and not out["ran"], out
+    assert out["starts"] == 1, out      # nothing to sign: the staging and the commit are one start
 
 
 def test_a_program_of_a_form_not_in_use_asks_nothing(tmp_path):
@@ -249,3 +267,153 @@ def _second_review(s, trace):
     s.key("run it")
     s.key("\r", delay=1.0)
     _review_again(s, trace, 2)
+
+
+class Agent(Signing):
+    """A repository that signs with ssh through an agent made for the row, holding a key made for the row."""
+
+    def __init__(self, tmp_path, monkeypatch, committed=()):
+        monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)     # never the agent of who runs the rows
+        super().__init__(tmp_path, "ssh")
+        key = tmp_path / "key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "row", "-f", str(key)], check=True)
+        (self.ws / "key.pub").write_text((tmp_path / "key.pub").read_text())
+        for name, text in committed:
+            (self.ws / name).write_text(text)
+            _git(self.ws, "add", name)
+        if committed:
+            _git(self.ws, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "more")
+        self.agent.close()
+        os.unlink(self.agent_path)
+        self.running = subprocess.Popen(["ssh-agent", "-D", "-a", self.agent_path], stdout=subprocess.DEVNULL)
+        until = time.monotonic() + 30
+        while not os.path.exists(self.agent_path):
+            assert self.running.poll() is None and time.monotonic() < until, "the row's agent did not start"
+            select.select([], [], [], 0.05)
+        self.ssh_add(str(key))
+
+    def commit(self, **how):
+        # git signs with the real ssh-keygen, and the filter of a row asks with the real ssh-add
+        return super().commit(more={"XWPE_TEST_TOOLS": "ssh-keygen ssh-add"}, **how)
+
+    def ssh_add(self, *args):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "SSH_AUTH_SOCK": self.agent_path}
+        subprocess.run(["ssh-add", "-q", *args], env=env, check=True)
+
+    def stop(self):
+        self.running.terminate()
+        self.running.wait(30)
+
+    def left(self):
+        """Where the branch stands and what the index holds, byte for byte."""
+        return _head(self.ws, self.tmp_path), (self.ws / ".git" / "index").read_bytes()
+
+
+@pytest.fixture
+def agent_row(tmp_path, monkeypatch):
+    made = []
+
+    def make(**more):
+        made.append(Agent(tmp_path, monkeypatch, **more))
+        return made[-1]
+
+    yield make
+    for row in made:
+        row.stop()
+
+
+# puts into the stored file what the agent lists to whoever runs the filter
+ASKS_THE_AGENT = "sh -c 'cat; ssh-add -l 2>&1; true'"
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_a_clean_filter_does_not_reach_the_agent_at_a_signed_commit(agent_row):
+    row = agent_row(committed=((".gitattributes", "t.c filter=asks\n"),))
+    _git(row.ws, "config", "filter.asks.clean", ASKS_THE_AGENT)
+    out = row.commit()
+    stored = _out(row.ws, row.tmp_path, "cat-file", "blob", "HEAD:t.c")
+    assert out["made"] and "BEGIN SSH SIGNATURE" in out["commit"], out
+    assert stored.startswith("int x;\n"), stored
+    assert "SHA256:" not in stored, "the filter listed the key of the agent: " + stored
+    assert out["starts"] == 2, out
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_an_agent_that_refuses_leaves_branch_and_index(agent_row):
+    row = agent_row()
+    was = []
+
+    def empty_it():
+        row.ssh_add("-D")
+        was.append(row.left())
+
+    out = row.commit(at_review=empty_it, said=NOT_COMMITTED)
+    assert NOT_COMMITTED in out["pane"], out["pane"]
+    assert not out["made"] and row.left() == was[0], out
+    assert out["starts"] == 2, out
+
+
+EDIT_AND_REMOVE = RUN_EDIT + " && rm gone.c"
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+def test_a_signed_commit_with_a_removed_file_has_it_removed(agent_row):
+    row = agent_row(committed=(("gone.c", "int gone;\n"),))
+    out = row.commit(command=EDIT_AND_REMOVE)
+    assert out["made"] and "BEGIN SSH SIGNATURE" in out["commit"] and out["starts"] == 2, out
+    names = _out(row.ws, row.tmp_path, "ls-tree", "--name-only", "HEAD").split()
+    assert "gone.c" not in names and "t.c" in names, names
+    assert _out(row.ws, row.tmp_path, "show", "HEAD:t.c") == "int x;\n"
+    assert _out(row.ws, row.tmp_path, "status", "--porcelain", "--", "t.c", "gone.c") == ""
+
+
+# the user's own signing program: it waits at a pipe of the row, after the files are staged and before anything
+# of the user's is written
+WAITS_TO_SIGN = """#!/bin/sh
+read x < "%s"
+exit 1
+"""
+
+
+def test_an_editor_killed_between_the_two_starts_leaves_the_review_as_it_was(tmp_path):
+    row = Signing(tmp_path, "ssh")
+    held = row.ws / ".git" / "xwpe-test-held"
+    os.mkfifo(held)
+    row.users_program("gpg.ssh.program", "ssh")
+    Signing._program(row.ws / "my-signer", WAITS_TO_SIGN % held)
+    env, trace = _env(row.tmp_path, RUN_EDIT, {"HOME": str(row.home), "SSH_AUTH_SOCK": row.agent_path})
+    pipe = []
+
+    def signer_reads():
+        """Take the writing end as soon as the signer reads.  It stays open: an end that closes lets it go on."""
+        try:
+            pipe.append(os.open(str(held), os.O_WRONLY | os.O_NONBLOCK))
+        except OSError as e:
+            assert e.errno == errno.ENXIO, e
+            return False
+        return True
+
+    def nobody_reads():
+        watched = select.poll()
+        watched.register(pipe[0], 0)
+        return any(event & select.POLLERR for _, event in watched.poll(0))
+
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        was = (_head(row.ws, tmp_path), (row.ws / ".git" / "index").read_bytes())
+        _press_c(s)
+        assert wait_until(s, signer_reads, 60, what="the signing"), _trace_text(trace)[-800:]
+        s.kill_editor(signal.SIGKILL)
+        assert s.ended_within(30) is not None
+    gui_owner.wait_for(nobody_reads, "the signing to end", 30)
+    os.close(pipe[0])
+    held.unlink()
+    assert (_head(row.ws, tmp_path), (row.ws / ".git" / "index").read_bytes()) == was
+    assert not (row.ws / ".git" / "index.lock").exists()
+    trace.unlink()
+    with WpeSession(str(row.ws), ORIG, filename="other.c", env_extra=env, cols=160, rows=40) as s:  # t.c as it is
+        assert wait_screen(s, "for your review", 30), "\n".join(s.display(drain=0))
+        s.open_question_by_key()
+        expect_trace(s, trace, "changeset n=1", 60)         # the next start offers the review again
+        wait_box_keys(s, trace, REVIEW_SETTLED)
+    assert (_head(row.ws, tmp_path), (row.ws / ".git" / "index").read_bytes()) == was
