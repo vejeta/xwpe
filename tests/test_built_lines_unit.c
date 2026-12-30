@@ -226,6 +226,73 @@ static void test_a_whole_file_replaced_with_three_lines_on_top(void)
   NOW(i, i + 3);
 }
 
+/* Beautify indents every line anew and puts a brace on a line of its own. */
+static void test_lines_indented_anew_with_one_put_in(void)
+{
+ Row in[7];
+ int i;
+
+ start("p");
+ in[0] = line("   {");
+ for (i = 0; i < 6; i++)
+ {
+  in[i + 1] = line("  ");
+  snprintf(in[i + 1].s + 2, sizeof in[i + 1].s - 2, "%.40s", rows[3 + i].s);
+ }
+ splice("p", 3, 6, in, 7);
+ BUILT(4, WPE_BUILT_NONE);
+ NOW(4, 5);
+ NOW(5, 6);
+ NOW(7, 8);
+ NOW(9, 10);
+ NOW(10, 11);
+}
+
+/* A second window's text of the same file, read from its own rows. */
+static Row other[NPROG + 1];
+
+static int o_rows(const void *t)
+{
+ (void)t;
+ return(NPROG + 1);
+}
+
+static int o_len(const void *t, int y)
+{
+ return((int)strlen(((const Row *)t)[y].s));
+}
+
+static int o_byte(const void *t, int y, int i)
+{
+ return((unsigned char)((const Row *)t)[y].s[i]);
+}
+
+static int o_ends(const void *t, int y)
+{
+ return(((const Row *)t)[y].ends);
+}
+
+/* Each window has a line put in at a place of its own, so they have the same
+   number of rows: each is asked about its own text. */
+static void test_two_windows_on_one_file(void)
+{
+ const WpeBuiltText second = { other, o_rows, o_len, o_byte, o_ends };
+ Row r = line("new();");
+ int i;
+
+ start("p");
+ for (i = 0; i < NPROG; i++)
+  other[i < 8 ? i : i + 1] = rows[i];
+ other[8] = r;
+ splice("p", 3, 0, &r, 1);
+ NOW(5, 6);
+ CHECK(wpe_built_to_now("p", &second, 5) == 5, "the second window's line 5");
+ CHECK(wpe_now_to_built("p", &second, 9) == WPE_BUILT_NONE, "its new line");
+ NOW(5, 6);
+ wpe_built_moved("p", &second, 8, 1, 1);
+ NOW(5, 6);
+}
+
 static void test_a_wrapped_line_is_one_line(void)
 {
  Row two[2];
@@ -576,6 +643,8 @@ int main(void)
  test_a_block_moved();
  test_a_lone_brace_is_not_taken_from_outside_its_gap();
  test_a_whole_file_replaced_with_three_lines_on_top();
+ test_lines_indented_anew_with_one_put_in();
+ test_two_windows_on_one_file();
  test_a_wrapped_line_is_one_line();
  test_rows_changed_without_a_notice_are_found_by_text();
  test_a_closed_window_keeps_its_places();

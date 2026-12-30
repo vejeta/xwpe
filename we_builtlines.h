@@ -15,7 +15,8 @@
 #define WPE_BUILT_NOT_KNOWN (-1)   /* the built text of the source is not known */
 
 /* A source's text as it stands, read a row at a time.  A file's line is one
-   row or more; @ends says whether row @y is the last of its line. */
+   row or more; @ends says whether row @y is the last of its line.  @text is
+   the window's buffer: two windows on one file are told apart by it. */
 typedef struct
 {
  const void *text;

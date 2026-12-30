@@ -23898,11 +23898,13 @@ static int e_d_first_key_is_step;
    (or, for a source opened later, when it was first shown at a stop): the
    text the program was built from.  The serial says at once that the text is
    the same; when it is not, the hash says whether the text really changed
-   (a letter typed and undone is not a change). */
+   (a letter typed and undone is not a change), and @said is the last text
+   the word was given for, so it comes once for each change. */
 typedef struct {
  char key[E_D_STOP_PATH_MAX];
  unsigned serial;
  unsigned long hash;
+ unsigned long said;
 } E_D_BUILT_REC;
 static E_D_BUILT_REC e_d_built[E_D_BUILT_MAX];
 static int e_d_nbuilt;
@@ -23982,6 +23984,7 @@ static void e_d_built_note(FENSTER *f)
  if (WPE_FMT_WHOLE(e_d_built[e_d_nbuilt].key, "%s", key) != WPE_FMT_OK)
   return;
  e_d_built[e_d_nbuilt].hash = e_d_text_hash(b);
+ e_d_built[e_d_nbuilt].said = e_d_built[e_d_nbuilt].hash;
  e_d_built[e_d_nbuilt++].serial = b->text_serial;
 }
 
@@ -24039,7 +24042,7 @@ void e_d_built_for_build(ECNT *cn)
    continue;
   if (!e_d_built_key(cn->f[i], r->key, sizeof r->key))
    continue;
-  r->hash = e_d_text_hash(b);
+  r->hash = r->said = e_d_text_hash(b);
   r->serial = b->text_serial;
   e_d_nsnap++;
  }
@@ -24059,6 +24062,7 @@ void e_d_built_for_build(ECNT *cn)
 static void e_d_say_source_changed(ECNT *cn)
 {
  int i, at, changed = 0;
+ unsigned long now;
  char key[E_D_STOP_PATH_MAX];
 
  if (e_d_swtch < 3)
@@ -24073,9 +24077,10 @@ static void e_d_say_source_changed(ECNT *cn)
   if (at < 0 || e_d_built[at].serial == b->text_serial)
    continue;
   e_d_built[at].serial = b->text_serial;
-  if (e_d_built[at].hash == e_d_text_hash(b))
-   continue;
-  e_d_built[at].hash = e_d_text_hash(b);
+  now = e_d_text_hash(b);
+  if (now == e_d_built[at].hash || now == e_d_built[at].said)
+   continue;                /* the built text again, or told already */
+  e_d_built[at].said = now;
   changed = 1;
  }
  if (changed)

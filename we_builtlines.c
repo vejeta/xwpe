@@ -15,6 +15,7 @@
  * when that text is there once in both; never by likeness, and a blank line
  * or a lone brace only between its neighbours. */
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,20 +24,27 @@
 /* The widest gap searched for a free built line before its text is read. */
 #define E_BL_GAP_LOOKED 64
 
+/* FNV-1a, 64 bits on every machine: with 32, two lines of a long source would
+   now and then have one fingerprint. */
+#define E_BL_HASH_START UINT64_C(14695981039346656037)
+#define E_BL_HASH_PRIME UINT64_C(1099511628211)
+
 /* A line's fingerprint beside where it stands (a row, an offset or a built
    line), sorted by both to be searched. */
 typedef struct
 {
- unsigned long hash;
+ uint64_t hash;
  int at;
 } E_BL_KEY;
 
 typedef struct
 {
  char *path;
+ const void *of;            /* the text (WpeBuiltText.text) built[] is of */
  int known;
  int nlines;                /* built lines */
- unsigned long *hash;       /* [1..nlines] */
+ uint64_t *hash;            /* [1..nlines] */
+ uint64_t *bare;            /* [1..nlines] the same without its blanks */
  unsigned char *plain;      /* [1..nlines] blank or a lone brace */
  int *use;                  /* [1..nlines] rows that hold the number */
  E_BL_KEY *by_hash;         /* the built lines, by fingerprint */
@@ -67,6 +75,7 @@ static void e_bl_free_src(E_BL_SRC *s)
 {
  free(s->path);
  free(s->hash);
+ free(s->bare);
  free(s->plain);
  free(s->use);
  free(s->by_hash);
@@ -113,11 +122,13 @@ static int e_bl_first(const WpeBuiltText *t, int y)
 }
 
 /* The fingerprint of the line that begins at row @y, whatever rows it is
-   wrapped into; @plain: set when it holds only blanks and punctuation that
-   closes or opens a block. */
-static unsigned long e_bl_line_hash(const WpeBuiltText *t, int y, int *plain)
+   wrapped into; @bare (or NULL): the same without its blanks, which a line
+   indented anew keeps; @plain (or NULL): set when it holds only blanks and
+   punctuation that closes or opens a block. */
+static uint64_t e_bl_line_hash(const WpeBuiltText *t, int y, uint64_t *bare,
+                               int *plain)
 {
- unsigned long h = 14695981039346656037UL;
+ uint64_t h = E_BL_HASH_START, b = E_BL_HASH_START;
  int rows = t->rows(t->text), i, len, c, only = 1;
 
  do
@@ -126,11 +137,15 @@ static unsigned long e_bl_line_hash(const WpeBuiltText *t, int y, int *plain)
   for (i = 0; i < len; i++)
   {
    c = t->byte(t->text, y, i);
-   h = (h ^ (unsigned long)c) * 1099511628211UL;
+   h = (h ^ (uint64_t)c) * E_BL_HASH_PRIME;
+   if (c != ' ' && c != '\t')
+    b = (b ^ (uint64_t)c) * E_BL_HASH_PRIME;
    if (c == 0 || !strchr(" \t\r{}()[];,", c))
     only = 0;
   }
  } while (!t->ends(t->text, y) && ++y < rows);
+ if (bare)
+  *bare = b;
  if (plain)
   *plain = only;
  return(h);
@@ -146,7 +161,7 @@ static int e_bl_key_cmp(const void *a, const void *b)
 }
 
 /* The first key of @k not before (@hash, @at). */
-static int e_bl_lower(const E_BL_KEY *k, int n, unsigned long hash, int at)
+static int e_bl_lower(const E_BL_KEY *k, int n, uint64_t hash, int at)
 {
  E_BL_KEY want;
  int lo = 0, hi = n, mid;
@@ -186,10 +201,11 @@ static int e_bl_alloc_lines(E_BL_SRC *s, int n)
  size_t size = (size_t)n + 1;
 
  s->hash = e_bl_alloc(NULL, size * sizeof *s->hash);
+ s->bare = e_bl_alloc(NULL, size * sizeof *s->bare);
  s->plain = e_bl_alloc(NULL, size);
  s->use = e_bl_alloc(NULL, size * sizeof *s->use);
  s->by_hash = e_bl_alloc(NULL, size * sizeof *s->by_hash);
- return(s->hash && s->plain && s->use && s->by_hash);
+ return(s->hash && s->bare && s->plain && s->use && s->by_hash);
 }
 
 /* Number the lines of @t and take their fingerprints. */
@@ -202,13 +218,14 @@ static int e_bl_take(E_BL_SRC *s, const WpeBuiltText *t)
  if (!e_bl_reserve(s, rows) || !e_bl_alloc_lines(s, n))
   return(0);
  s->nrows = rows;
+ s->of = t->text;
  for (y = 0; y < rows; y++)
  {
   s->built[y] = 0;
   if (!e_bl_first(t, y))
    continue;
   s->built[y] = ++s->nlines;
-  s->hash[s->nlines] = e_bl_line_hash(t, y, &plain);
+  s->hash[s->nlines] = e_bl_line_hash(t, y, &s->bare[s->nlines], &plain);
   s->plain[s->nlines] = (unsigned char)plain;
   s->use[s->nlines] = 1;
   s->by_hash[s->nlines - 1].hash = s->hash[s->nlines];
@@ -273,7 +290,7 @@ void wpe_built_add_late(const char *path, const WpeBuiltText *t,
 
 /* The highest built line with @hash, above @lo and below @hi, that no row
    holds; 0 for none. */
-static int e_bl_free_line(const E_BL_SRC *s, unsigned long hash, int lo, int hi)
+static int e_bl_free_line(const E_BL_SRC *s, uint64_t hash, int lo, int hi)
 {
  int i = e_bl_lower(s->by_hash, s->nlines, hash, hi);
 
@@ -310,7 +327,7 @@ static void e_bl_fill_run(E_BL_SRC *s, const WpeBuiltText *t, int from, int to,
  {
   if (!e_bl_first(t, y))
    continue;
-  b = e_bl_free_line(s, e_bl_line_hash(t, y, NULL), lo, hi);
+  b = e_bl_free_line(s, e_bl_line_hash(t, y, NULL, NULL), lo, hi);
   if (!b)
    continue;
   s->built[y] = b;
@@ -394,7 +411,7 @@ static void e_bl_place(E_BL_SRC *s, E_BL_BLOCK *k, int i, int j)
 }
 
 /* The highest new line not taken with @hash, below offset @bound; -1. */
-static int e_bl_new_line(const E_BL_BLOCK *k, unsigned long hash, int bound)
+static int e_bl_new_line(const E_BL_BLOCK *k, uint64_t hash, int bound)
 {
  int i = e_bl_lower(k->key, k->nkey, hash, bound);
 
@@ -404,21 +421,47 @@ static int e_bl_new_line(const E_BL_BLOCK *k, unsigned long hash, int bound)
  return(-1);
 }
 
-/* A new line with an old line's text is that line, wherever in the block it
-   went; taken from the end up, so of two copies the lower is the old one. */
-static void e_bl_match_texts(E_BL_SRC *s, E_BL_BLOCK *k)
+/* Take the fingerprints of the new lines, with their blanks or (@bare)
+   without. */
+static void e_bl_block_keys(E_BL_BLOCK *k, const WpeBuiltText *t, int bare)
+{
+ uint64_t whole, without;
+ int j;
+
+ k->nkey = 0;
+ for (j = 0; j < k->n_ins; j++)
+ {
+  if (!e_bl_first(t, k->y + j))
+   continue;
+  whole = e_bl_line_hash(t, k->y + j, &without, NULL);
+  k->key[k->nkey].hash = bare ? without : whole;
+  k->key[k->nkey++].at = j;
+ }
+ qsort(k->key, (size_t)k->nkey, sizeof *k->key, e_bl_key_cmp);
+}
+
+/* A new line with an old line's text (@hash: the built lines' fingerprints,
+   as those of the keys) is that line, wherever in the block it went; taken
+   from the end up, so of two copies the lower is the old one.  A line found
+   already stays. */
+static void e_bl_match_texts(E_BL_SRC *s, E_BL_BLOCK *k, const uint64_t *hash)
 {
  int i, j, bound = k->n_ins, next = k->n_del;
 
  for (i = k->n_del - 1; i >= 0; i--)
  {
   k->next[i] = next;
-  k->match[i] = -1;
+  if (k->match[i] >= 0)
+  {
+   bound = k->match[i];
+   next = i;
+   continue;
+  }
   if (!k->old[i] || s->plain[k->old[i]])
    continue;
-  j = e_bl_new_line(k, s->hash[k->old[i]], bound);
+  j = e_bl_new_line(k, hash[k->old[i]], bound);
   if (j < 0)
-   j = e_bl_new_line(k, s->hash[k->old[i]], k->n_ins);
+   j = e_bl_new_line(k, hash[k->old[i]], k->n_ins);
   if (j < 0)
    continue;
   k->match[i] = bound = j;
@@ -467,19 +510,15 @@ static void e_bl_match_places(E_BL_SRC *s, E_BL_BLOCK *k, const WpeBuiltText *t)
 
 static void e_bl_align(E_BL_SRC *s, E_BL_BLOCK *k, const WpeBuiltText *t)
 {
- int j;
+ int i;
 
- k->nkey = 0;
- for (j = 0; j < k->n_ins; j++)
- {
-  k->taken[j] = 0;
-  if (!e_bl_first(t, k->y + j))
-   continue;
-  k->key[k->nkey].hash = e_bl_line_hash(t, k->y + j, NULL);
-  k->key[k->nkey++].at = j;
- }
- qsort(k->key, (size_t)k->nkey, sizeof *k->key, e_bl_key_cmp);
- e_bl_match_texts(s, k);
+ memset(k->taken, 0, (size_t)k->n_ins);
+ for (i = 0; i < k->n_del; i++)
+  k->match[i] = -1;
+ e_bl_block_keys(k, t, 0);
+ e_bl_match_texts(s, k, s->hash);
+ e_bl_block_keys(k, t, 1);    /* Beautify: the same lines, indented anew */
+ e_bl_match_texts(s, k, s->bare);
  e_bl_match_places(s, k, t);
 }
 
@@ -531,10 +570,11 @@ void wpe_built_moved(const char *path, const WpeBuiltText *t, int y, int n_del,
  s->dirty = 1;
  free(s->closed);
  s->closed = NULL;
- if (y < 0 || n_del < 0 || n_ins < 0 || y + n_del > s->nrows ||
+ if (s->of != t->text || y < 0 || n_del < 0 || n_ins < 0 || y + n_del > s->nrows ||
      s->nrows - n_del + n_ins != t->rows(t->text))
  {
-  s->nrows = 0;             /* a change nobody told: found again by text */
+  s->nrows = 0;             /* a change nobody told, or another window's text:
+                               found again by text */
   return;
  }
  if (n_del == n_ins && n_del <= 1)
@@ -567,7 +607,7 @@ static int e_bl_fill_unique(E_BL_SRC *s, const WpeBuiltText *t)
  for (y = 0; y < s->nrows; y++)
   if (e_bl_first(t, y))
   {
-   now[n].hash = e_bl_line_hash(t, y, NULL);
+   now[n].hash = e_bl_line_hash(t, y, NULL, NULL);
    now[n++].at = y;
   }
  qsort(now, (size_t)n, sizeof *now, e_bl_key_cmp);
@@ -594,6 +634,8 @@ static int e_bl_resolve(E_BL_SRC *s, const WpeBuiltText *t)
 {
  int rows = t->rows(t->text), y;
 
+ if (s->of != t->text)
+  s->nrows = 0;             /* another window on the file: its own text */
  if (!s->dirty && rows == s->nrows)
   return(1);
  if (rows != s->nrows)
@@ -602,6 +644,8 @@ static int e_bl_resolve(E_BL_SRC *s, const WpeBuiltText *t)
    return(0);
   memset(s->built, 0, (size_t)rows * sizeof *s->built);
   s->nrows = rows;
+  s->of = t->text;
+  s->dirty = 1;             /* until every line is found: memory may run out */
  }
  memset(s->use, 0, ((size_t)s->nlines + 1) * sizeof *s->use);
  for (y = 0; y < rows; y++)

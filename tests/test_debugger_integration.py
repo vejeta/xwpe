@@ -503,6 +503,31 @@ def test_a_letter_typed_and_taken_back_is_no_change(tmp_path):
             "a change taken back is no change:\n%s" % _screen(w)
 
 
+# @scenario SC-debug-03
+def test_a_change_taken_back_after_the_word_is_no_new_change(tmp_path):
+    """The word was said for a line put in; Ctrl-U then gives the text back as
+    it was built, so the next step says nothing."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        w.key("\r", delay=0.3)
+        w.key(F8, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: _mark_line(w) == C_NEXT_LINE, STEP_TIMEOUT_S), \
+            _screen(w)
+        w.key("\x15", delay=0.5)               # Ctrl-U: the text as it was built
+        shown = w.display()
+        first = [y for y, row in enumerate(shown) if "int x = 3;" in row][0]
+        assert "{" in shown[first - 1], \
+            "Ctrl-U should take the empty line out:\n%s" % _screen(w)
+        w.key(F8, delay=0.3)
+        assert _wait_for(w, lambda: _mark_line(w) not in (None, C_NEXT_LINE),
+                         STEP_TIMEOUT_S), _screen(w)
+        w._drain(1.0)
+        assert CHANGED_SINCE_BUILT not in _bottom_bar(w), \
+            "the text is the built one again:\n%s" % _screen(w)
+
+
 SAYS_PROG = (
     "#include <stdio.h>\n"
     "int main(void)\n"
