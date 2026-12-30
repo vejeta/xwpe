@@ -560,7 +560,8 @@ jobs:
     # writes its junit and its status and says how many of its rows never ran.
     # The Intel runner waits at scale 5 and needs more shards for the same
     # rows: with four, run 52181143230 cut every one at 100 minutes and 2008 of
-    # 5546 rows never ran.  SHARDS_MAX below and the entries here go together.
+    # 5546 rows never ran; with six and nine, run 52754478325 cut six of them.
+    # SHARDS_MAX below and the entries here go together.
     name: macOS assistant and compile rows (${{ matrix.runner }}, shard ${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -568,14 +569,15 @@ jobs:
         runner:
           - macos-26         # Apple Silicon (arm64)
           - macos-26-intel   # Intel (x86_64)
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         exclude:
-          - {runner: macos-26, shard: 6}
-          - {runner: macos-26, shard: 7}
-          - {runner: macos-26, shard: 8}
+          - {runner: macos-26, shard: 9}
+          - {runner: macos-26, shard: 10}
+          - {runner: macos-26, shard: 11}
+          - {runner: macos-26, shard: 12}
     runs-on: ${{ matrix.runner }}
     env:
-      SHARDS_MAX: ${{ matrix.runner == 'macos-26-intel' && '9' || '6' }}
+      SHARDS_MAX: ${{ matrix.runner == 'macos-26-intel' && '13' || '9' }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_REQUIRE_TAP_TRUST: "1"
@@ -677,7 +679,7 @@ jobs:
           fi
           $PY tests/harness/suite_plan.py plan plan/plan.json \
             --record tests/harness/macos-timings.json --collected plan/ids.txt \
-            --jobs-max "$SHARDS_MAX" --target-min 85 --workers 3 --scale "$XWPE_TEST_WAIT_SCALE" \
+            --jobs-max "$SHARDS_MAX" --target-min 60--workers 3 --scale "$XWPE_TEST_WAIT_SCALE" \
             > plan/summary.txt || { cat plan/summary.txt; exit 1; }
           cat plan/summary.txt
           # A plan over its target may be cut before its last rows: said on the run's page, before it is.
