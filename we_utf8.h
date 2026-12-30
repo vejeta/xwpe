@@ -19,8 +19,11 @@
 
 /* The C test that links the owner of the text alone is built before the
    feature macros that declare wcwidth are set; the declaration is the
-   library's own, so repeating it is harmless where it is already there. */
+   library's own, so repeating it is harmless where it is already there.  A
+   library that gives it as a macro (FreeBSD) has declared it. */
+#ifndef wcwidth
 int wcwidth(wchar_t c);
+#endif
 
 /* True for a UTF-8 lead byte (start of a 2..4 byte sequence). */
 #define UTF8_IS_LEAD(c) ((c) >= 0xC0 && (c) < 0xFE)
