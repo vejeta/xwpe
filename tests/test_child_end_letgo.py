@@ -498,6 +498,202 @@ def test_a_closed_terminal_ends_the_detached_program_of_a_running_command(tmp_pa
         _end_members(pids)
 
 
+# ---------------------------------------------- the editor is killed ----
+
+def _kill_the_editor(s):
+    """SIGKILL to the row's own editor, which no handler of it sees."""
+    s.kill_editor()
+
+
+# @scenario SC-child-end-3
+@pytest.mark.parametrize("count", [1, 3, MANY])
+def test_a_killed_editor_ends_what_a_running_command_detached(tmp_path, count):
+    """The editor is killed while a command runs: what the command put in
+    sessions of their own ends, those deaf to SIGTERM included."""
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _many_detached_standin(tmp_path, count, pidf, wait=True))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, count)
+            pids = _pids(pidf)
+            _kill_the_editor(s)
+            assert _none_runs(s, pids), "detached programs outlived the killed editor"
+    finally:
+        _end_members(pids or _pids(pidf))
+
+
+# @scenario SC-child-end-3
+@pytest.mark.parametrize("count", [1, MANY])
+def test_a_killed_editor_ends_the_detached_job_it_kept(tmp_path, count):
+    """The command ended well and its detached job was kept, said once: no
+    command runs any more, and the job still ends with the killed editor."""
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _many_detached_standin(tmp_path, count, pidf, wait=False))
+    ui = tmp_path / "ui.trace"
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, count)
+            pids = _pids(pidf)
+            assert wait_until(s, lambda: _said_count(ui, KEPT_SAID) == 1, START_S,
+                              what="the status row to say that the job is kept"), _text(ui)[-800:]
+            s._drain(KEPT_WATCH_S)
+            assert all(gui_owner.process_running(p) for p in pids), "a kept job ended before its editor"
+            _kill_the_editor(s)
+            assert _none_runs(s, pids), "the kept job outlived the killed editor"
+    finally:
+        _end_members(pids or _pids(pidf))
+
+
+# A command that ignores SIGTERM and never stops detaching programs.
+STARTER_PROGRAM = """import os, signal, sys, time
+pidf = sys.argv[1]
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+signal.alarm(%d)
+for fd in (0, 1, 2):
+    os.close(fd)
+while True:
+    if os.fork() == 0:
+        os.setsid()
+        signal.alarm(%d)
+        fd = os.open(pidf, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.write(fd, b"%%d\\n" %% os.getpid())
+        while True:
+            signal.pause()
+    time.sleep(0.02)
+""" % (MANY_LIVE_S, MANY_LIVE_S)
+
+
+# @scenario SC-child-end-3
+def test_a_killed_editor_ends_what_a_deaf_command_starts_to_the_last(tmp_path):
+    """The command goes on detaching programs until its SIGKILL: the one it
+    started last ends as well."""
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    program = tmp_path / "starter.py"
+    program.write_text(STARTER_PROGRAM)
+    _write_executable(standin, "#!/bin/sh\nexec %s %s %s\n" % (sys.executable, program, pidf))
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, 3)
+            _kill_the_editor(s)
+            assert _none_runs_of(s, pidf), "a program the command started last outlived the killed editor"
+    finally:
+        _end_members(_pids(pidf))
+
+
+def _none_runs_of(s, pidf):
+    """Does nothing run of a file of PIDs that is still written to?"""
+    return wait_until(s, lambda: not any(gui_owner.process_running(p) for p in _pids(pidf)), GONE_S,
+                      what="every program the command started to end")
+
+
+# @scenario SC-child-end-3
+def test_a_killed_editor_asks_a_detached_program_before_it_ends_it(tmp_path):
+    """A program that listens to SIGTERM gets it once, and time to finish."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf, told = tmp_path / "members.pid", tmp_path / "told"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _detached_standin(tmp_path, gate, pidf, False, wait=True))
+    _write_executable(tmp_path / "apart", "#!/bin/sh\ntrap 'echo told >> %s' TERM\necho $$ >> %s\n%s\n%s\n"
+                      % (told, pidf, gate.stay_line("sh"), gate.stay_line("sh")))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, 1)
+            pids = _pids(pidf)
+            _kill_the_editor(s)
+            assert _none_runs(s, pids), "the detached program outlived the killed editor"
+            assert _text(told).split() == ["told"], "it was not asked exactly once: %r" % _text(told)
+    finally:
+        _end_members(pids)
+
+
+# @scenario SC-child-end-6
+def test_a_killed_editor_leaves_a_program_that_emptied_its_environment(tmp_path):
+    """Nothing says whose such a program is, so it is not touched; the manual
+    says that it runs on."""
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    bare, marked = tmp_path / "bare.py", tmp_path / "marked.pid"
+    bare.write_text(MANY_PROGRAM)
+    _write_executable(standin, "#!/bin/sh\nenv -i %s %s 1 go %s\nexec %s %s 1 wait %s\n"
+                      % (sys.executable, bare, pidf, sys.executable, bare, marked))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, 1) and _wait_pids(s, marked, 1)
+            pids = _pids(pidf)
+            _kill_the_editor(s)
+            assert _none_runs(s, _pids(marked)), "the program that kept its environment outlived the editor"
+            assert gui_owner.process_running(pids[0]), "a program nothing names as the command's was ended"
+    finally:
+        _end_members(pids + _pids(marked))
+
+
+# @scenario SC-child-end-6
+def test_a_killed_editor_leaves_the_job_of_another_editor(tmp_path):
+    """Two editors, each with a detached job it kept: the end of one is not
+    the end of the other's."""
+    homes = [tmp_path / "one", tmp_path / "two"]
+    for home in homes:
+        home.mkdir()
+        _write_executable(home / "standin", _many_detached_standin(home, 1, home / "members.pid", wait=False))
+    try:
+        with WpeSession(str(homes[0]), SEED, env_extra=_env(homes[0], _tool_reply(homes[0] / "standin"))) as first, \
+             WpeSession(str(homes[1]), SEED, env_extra=_env(homes[1], _tool_reply(homes[1] / "standin"))) as second:
+            _run_tool_step(first, homes[0], homes[0] / "members.pid", 1)
+            _run_tool_step(second, homes[1], homes[1] / "members.pid", 1)
+            _kill_the_editor(first)
+            assert _none_runs(second, _pids(homes[0] / "members.pid")), "the job outlived its killed editor"
+            second._drain(KEPT_WATCH_S)
+            assert all(gui_owner.process_running(p) for p in _pids(homes[1] / "members.pid")), \
+                "the job of an editor that lives was ended with another editor"
+            assert second.alive()
+    finally:
+        for home in homes:
+            _end_members(_pids(home / "members.pid"))
+
+
+# @scenario SC-child-end-6
+def test_a_killed_editor_leaves_the_detached_program_of_a_users_hook(tmp_path):
+    """What the user's own post-edit hook put in a session of its own (a key
+    agent) is the user's, and lives on."""
+    pidf = tmp_path / "members.pid"
+    hook = tmp_path / "hook.sh"
+    _write_executable(hook, _many_detached_standin(tmp_path, 1, pidf, wait=False))
+    _seed_xwperc(tmp_path, ["AIEditHook : sh %s" % hook])
+    turns = ("TOOL write_file t.c\nint main(void){return 1;}\n@@END"
+             "@@TURN@@DONE wrote it")
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra=_env(tmp_path, turns)) as s:
+            s.key(ALT.AI)
+            s.key("g")
+            s.key("rewrite t.c")
+            s.key("\r", delay=0.3)
+            assert _wait_pids(s, pidf, 1), "the hook never ran"
+            pids = _pids(pidf)
+            _kill_the_editor(s)
+            s._drain(KEPT_WATCH_S)
+            assert gui_owner.process_running(pids[0]), "the user's program was ended with the editor"
+    finally:
+        _end_members(pids)
+
+
 # ---------------------------------------- a helper leaves nothing behind ----
 
 # @scenario SC-child-end-5
@@ -600,3 +796,23 @@ def test_what_a_run_program_leaves_is_the_users_and_said_once(tmp_path):
                 "the user's job (pid %d) was ended with the editor" % job
     finally:
         _end_members([job] if job else [])
+
+
+# @scenario SC-child-end-6
+def test_a_killed_editor_leaves_what_a_run_program_started(tmp_path):
+    """What the user ran is the user's, also when the editor is killed."""
+    gate = program_gate.ProgramGate(tmp_path)
+    src = gate.fill_with(SRC_LEAVES_A_JOB.replace("if (job == 0) {", "if (job == 0) {\n        setsid();"),
+                         gate.stay_line("c"))
+    pidf = tmp_path / "job.pid"
+    try:
+        with WpeSession(str(tmp_path), src, filename="t.c", wait=1.5) as s:
+            s.key(CTRL_F9, delay=0.5)
+            assert wait_until(s, lambda: RETURN_LINE in "\n".join(s.display(drain=0)), 40,
+                              what="the program's end"), "\n".join(s.display(drain=0))
+            _kill_the_editor(s)
+            s._drain(KEPT_WATCH_S)
+            assert all(gui_owner.process_running(p) for p in _pids(pidf)) and _pids(pidf), \
+                "the user's program was ended with the killed editor"
+    finally:
+        _end_members(_pids(pidf))

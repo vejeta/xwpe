@@ -1,5 +1,5 @@
 /* xwpe-keep.c -- the small process that stays beside an assistant's command:
- * `xwpe-contain --keep <group>`.
+ * `xwpe-contain --keep <group> [<word>]`.
  *
  * A command the assistant starts leads a process group of its own.  The
  * keeper is a member of that group from before the command runs, so the
@@ -10,23 +10,32 @@
  * It talks to the editor over one socket (WPE_KEEP_FD) and does what the
  * bytes say (we_contain_proto.h).  When the editor's end closes, the editor
  * is gone, however it went: the group is asked to end and, after
- * WPE_KEEP_GRACE_MS, killed.  A keeper that is alone in its group ends, so
- * none stays behind a command that is over.
+ * WPE_KEEP_GRACE_MS, killed.  A keeper that is alone in its group ends, or is
+ * let go by the editor, so none stays behind a command that is over.
  *
  * Some programs of a command take a group of their own (`timeout`, a shell
  * with job control).  They are still in the command's session, and when the
  * editor is gone they end too, where the system can signal a process without
- * the risk of reaching another one that was given its number (Linux).  A
- * program that makes a session of its own is not reached.
+ * the risk of reaching another one that was given its number (Linux).
+ *
+ * A program that makes a session of its own is known by the <word> the command
+ * carries in its environment: one of the user's own programs that has it was
+ * started by the command.  Those end with the editor too, also when the
+ * command itself has ended and only such a job was kept: the keeper stays for
+ * it.  A program that emptied its environment is not reached.  A command with
+ * no word (its sandbox ends everything, or the system shows no program's
+ * environment) is kept by its group and session alone.
  *
  * Its starter has made it deaf to the signals a group is sent, has given it
  * /dev/null as its input and output and has closed every other descriptor
- * (we_child.c).
+ * (we_child.c).  It was started by exec and has one thread, so after its forks
+ * it may call anything: it is no copy of the editor.
  */
 #include <dirent.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,6 +46,18 @@
 #include "we_procid.h"
 
 #define KEEP_ORDERS_AT_ONCE 16     /* the most orders one read takes */
+#define KEEP_OUT_MAX        256    /* programs outside held at once; more are asked and not held */
+#define KEEP_OUT_SEEN       1024   /* what one walk may name */
+#define KEEP_OUT_ROUNDS     20     /* walks the last SIGKILL may take: nobody waits for the keeper */
+
+/* What carries the command's word outside its session, held since it was asked to end. */
+typedef struct {
+ WpeProcidMark mark;
+ int held;
+} KeepOut;
+
+static KeepOut keep_out[KEEP_OUT_MAX];
+static int keep_out_n;
 
 /**
  * keep_alone - Is the keeper the only member of its group?
@@ -142,25 +163,180 @@ static void keep_nap(void)
 }
 
 /**
+ * keep_out_running - How many of the held programs still run?  Those that have
+ * ended are let go of.
+ */
+static int keep_out_running(void)
+{
+ int i, n = 0;
+
+ for (i = 0; i < keep_out_n; i++)
+ {
+  if (wpe_procid_marked_runs(&keep_out[i].mark))
+   keep_out[n++] = keep_out[i];
+  else
+   close(keep_out[i].held);
+ }
+ keep_out_n = n;
+ return n;
+}
+
+/**
+ * keep_out_ask - Ask one program that carries the word to end, and hold it so
+ * that it is asked once.  One of the command's session is keep_strays' to ask.
+ * Return: 1 when it was the command's and was asked.
+ */
+static int keep_out_ask(pid_t group, const char *word, long pid)
+{
+ WpeProcidMark mark;
+ int held;
+
+ if (getsid((pid_t)pid) == group)
+  return 0;
+ held = wpe_procid_hold_tagged(pid, word, &mark);
+ if (held < 0)
+  return 0;
+ wpe_procid_signal_held(held, SIGTERM);
+ if (keep_out_n < KEEP_OUT_MAX)
+ {
+  keep_out[keep_out_n].mark = mark;
+  keep_out[keep_out_n++].held = held;
+ }
+ else
+  close(held);
+ return 1;
+}
+
+/**
+ * keep_out_left - Does anything the command put in another session still run?
+ * What is found is asked to end.  The table is walked only when nothing held
+ * runs, so the wait of the grace costs no walk at each step.
+ * @word: the command's, or NULL.
+ */
+static int keep_out_left(pid_t group, const char *word)
+{
+ long pids[KEEP_OUT_SEEN];
+ int i, n, left = 0;
+
+ if (!word)
+  return 0;
+ if (keep_out_running())
+  return 1;
+ n = wpe_procid_tagged(word, (long)group, pids, KEEP_OUT_SEEN);
+ for (i = 0; i < n; i++)
+  left += keep_out_ask(group, word, pids[i]);
+ return left > 0;
+}
+
+/**
+ * keep_out_kill - SIGKILL to everything that carries the word, wherever it is.
+ * Looks again after each, for what one of them started before it died, until a
+ * look finds nothing; bounded, for a program that starts others faster.
+ */
+static void keep_out_kill(const char *word)
+{
+ long pids[KEEP_OUT_SEEN];
+ WpeProcidMark mark;
+ int round, i, n, held;
+
+ for (round = 0; round < KEEP_OUT_ROUNDS; round++)
+ {
+  n = wpe_procid_tagged(word, 0L, pids, KEEP_OUT_SEEN);
+  if (n == 0)
+   return;
+  for (i = 0; i < n; i++)
+  {
+   held = wpe_procid_hold_tagged(pids[i], word, &mark);
+   if (held < 0)
+    continue;
+   wpe_procid_signal_held(held, SIGKILL);
+   close(held);
+  }
+ }
+}
+
+/** keep_wait_closed - Wait until every other holder of the pipe whose reading end is @fd has ended. */
+static void keep_wait_closed(int fd)
+{
+ char none;
+
+ while (read(fd, &none, 1) < 0 && errno == EINTR)
+  ;
+}
+
+/**
+ * keep_out_kill_after - Have what carries the word killed once the keeper has
+ * ended.
+ *
+ * The SIGKILL of the group ends the keeper with it, and before that signal a
+ * member may still start another program.  So the last look is made by a
+ * process outside the group, which waits for the keeper's end.  Where it cannot be
+ * made the keeper looks itself, before the group is killed.
+ */
+static void keep_out_kill_after(const char *word)
+{
+ int keeper_ends[2];
+ pid_t last;
+
+ if (!word)
+  return;
+ if (pipe(keeper_ends) != 0)
+ {
+  keep_out_kill(word);
+  return;
+ }
+ last = fork();
+ if (last == 0)
+ {
+  setpgid(0, 0);
+  close(keeper_ends[1]);
+  keep_wait_closed(keeper_ends[0]);
+  keep_out_kill(word);
+  _exit(0);
+ }
+ if (last < 0)
+ {
+  close(keeper_ends[1]);
+  keep_out_kill(word);
+ }
+ else
+  setpgid(last, last);      /* here too: it is out of the group before the group is killed */
+ close(keeper_ends[0]);
+}
+
+/**
+ * keep_ended - Is nothing of the command left, in its session or outside?
+ * What is found outside has been asked to end.
+ */
+static int keep_ended(pid_t group, const char *word)
+{
+ const int outside = keep_out_left(group, word);
+
+ return keep_done(group) && !outside;
+}
+
+/**
  * keep_editor_gone - The editor has gone and the command has not: ask it to
  * end, give it the grace, then kill it.  Returns as soon as nothing of the
  * command is left beside the keeper; the kill of the group ends the keeper.
+ * @word: what the command carries in its environment, or NULL.
  */
-static void keep_editor_gone(pid_t group)
+static void keep_editor_gone(pid_t group, const char *word)
 {
  int i;
 
- if (keep_done(group))
+ if (keep_ended(group, word))
   return;
  keep_strays(group, SIGTERM);
  keep_signal(group, SIGTERM);
  for (i = 0; i < WPE_KEEP_GRACE_MS / WPE_KEEP_GRACE_STEP_MS; i++)
  {
   keep_nap();
-  if (keep_done(group))
+  if (keep_ended(group, word))
    return;
  }
  keep_strays(group, SIGKILL);
+ keep_out_kill_after(word);
  keep_signal(group, SIGKILL);
 }
 
@@ -179,7 +355,7 @@ static void keep_answer(char answer)
  * keep_ask - Say whether anything of the command is left.  What took a group
  * of its own counts, and is looked for after the keeper has seen whether its
  * group is empty, so a job that leaves the group meanwhile is not missed.
- * Return: 0 when nothing is left and the keeper is to end.
+ * Return: 0 when nothing is left there.
  */
 static int keep_ask(pid_t group)
 {
@@ -191,14 +367,16 @@ static int keep_ask(pid_t group)
 
 /**
  * keep_order - Do what one byte of the editor's says.
+ * @word: what the command carries, or NULL; with one an empty group does not
+ * end the keeper, for a job of the command's may run outside it.
  * Return: 0 when the keeper is to end: the group was let go, or is empty.
  */
-static int keep_order(pid_t group, unsigned char byte)
+static int keep_order(pid_t group, const char *word, unsigned char byte)
 {
  if (byte == WPE_KEEP_LET_GO)
   return 0;
  if (byte == WPE_KEEP_ASK)
-  return keep_ask(group);
+  return keep_ask(group) || word;
  if (byte < NSIG)
  {
   keep_strays(group, byte);        /* first: a KILL of the group ends the keeper */
@@ -214,7 +392,7 @@ static int keep_order(pid_t group, unsigned char byte)
  * A closed end is told by the end of file, or, when the editor closed it with
  * an answer still unread, by a reset.
  */
-static void keep_serve(pid_t group)
+static void keep_serve(pid_t group, const char *word)
 {
  unsigned char orders[KEEP_ORDERS_AT_ONCE];
  ssize_t n, i;
@@ -229,10 +407,18 @@ static void keep_serve(pid_t group)
   if (n < 0)
    return;
   for (i = 0; i < n; i++)
-   if (!keep_order(group, orders[i]))
+   if (!keep_order(group, word, orders[i]))
     return;
  }
- keep_editor_gone(group);
+ keep_editor_gone(group, word);
+}
+
+/** keep_is_word - Is @text a command's word, with a value of its own? */
+static int keep_is_word(const char *text)
+{
+ const size_t name = strlen(WPE_KEEP_WORD_NAME);
+
+ return strncmp(text, WPE_KEEP_WORD_NAME, name) == 0 && text[name] != '\0';
 }
 
 /** wpe_keep_main - See we_contain_proto.h. */
@@ -240,9 +426,10 @@ int wpe_keep_main(int argc, char **argv)
 {
  long group;
  char *end = NULL;
+ const char *word = argc == 4 ? argv[3] : NULL;
  pid_t keeper;
 
- if (argc != 3)
+ if ((argc != 3 && argc != 4) || (word && !keep_is_word(word)))
   return 2;
  group = strtol(argv[2], &end, 10);
  if (group <= 1 || !end || *end || getpgrp() != (pid_t)group)
@@ -255,6 +442,6 @@ int wpe_keep_main(int argc, char **argv)
   return 2;
  if (keeper > 0)
   return write(WPE_KEEP_FD, &keeper, sizeof keeper) == (ssize_t)sizeof keeper ? 0 : 2;
- keep_serve((pid_t)group);
+ keep_serve((pid_t)group, word);
  return 0;
 }
