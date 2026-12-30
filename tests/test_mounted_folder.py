@@ -56,14 +56,18 @@ def _said(w):
     return "\n".join(pane_logical_lines(w.display(drain=0)))
 
 
-def _commit_after_the_run(w, tmp_path):
-    """The run is over and its review is on the screen; c, and the message as it is offered."""
+def _commit_after_the_run(w, tmp_path, answer=None):
+    """The run is over and its review is on the screen; c, the message as it is offered, @answer about his hooks."""
     _ask_the_assistant(w)
     assert wait_until(w, lambda: "[AI] +1 -1" in _screen(w), ASSISTANT_DEADLINE_S, what="the review"), \
         _screen(w) + _trace(tmp_path)[-3000:]
     w.goes_to_questions = False
     w.key("c", delay=1.0)
     w.key("\r")
+    if answer:
+        assert wait_until(w, lambda: "This repository's hooks run at a commit" in _screen(w), ASSISTANT_DEADLINE_S,
+                          what="the question about the hooks"), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key(answer)
     assert wait_until(w, lambda: "changeset commit end" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
                       what="the answer to c"), _screen(w) + _trace(tmp_path)[-3000:]
 
@@ -76,25 +80,46 @@ def _committed(tmp_path, name):
 @needs("unshare", "git")
 @pytest.mark.parametrize("name", ["keep.txt", "mnt/a.txt"], ids=["beside", "below"])
 @pytest.mark.parametrize("size", [SMALL, LARGE], ids=["small", "large"])
-def test_c_commits_in_a_project_with_a_mounted_folder(tmp_path, monkeypatch, size, name):
-    """c refused for ever: "a folder or a file could not be read".  The commands of these rows run without the
-    sandbox: with it, git work is refused in a project whose repositories were not all looked at."""
+@pytest.mark.parametrize("contain", ["none", ""], ids=["bare", "sandbox"])
+def test_c_commits_in_a_project_with_a_mounted_folder(tmp_path, monkeypatch, contain, size, name):
+    """c refused for ever: "a folder or a file could not be read", and in the sandbox "could not be started": no
+    layer can be laid over a folder that has a mount below it."""
     _project_with_a_mount(tmp_path, monkeypatch, "open('%s', 'w').write('by the run\\n')\n" % name)
-    env = dict(_assistant_in_the_project(tmp_path, "python3 job.py", "none"), **size)
+    env = dict(_assistant_in_the_project(tmp_path, "python3 job.py", contain), **size)
     with _session(tmp_path, "local.txt", env=env) as w:
         _commit_after_the_run(w, tmp_path)
         assert _committed(tmp_path, name) == "by the run\n", _screen(w) + _trace(tmp_path)[-3000:]
 
 
+# @scenario SC-ai-mounted-folder-3
+@needs("unshare", "git")
+@pytest.mark.parametrize("answer, runs, holds", [("y", "ran\n", "by the run\n"), ("n", "", "kept\n")], ids=["yes", "no"])
+def test_his_hook_is_asked_about_in_a_project_with_a_mounted_folder(tmp_path, monkeypatch, answer, runs, holds):
+    """No private copy can be made there, so the hook runs on his files, and only when he says so."""
+    _project_with_a_mount(tmp_path, monkeypatch, "open('keep.txt', 'w').write('by the run\\n')\n")
+    ran = tmp_path / "starter" / "ran"
+    ran.write_text("")
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho ran >> '%s'\n" % ran)
+    hook.chmod(0o755)
+    env = dict(_assistant_in_the_project(tmp_path, "python3 job.py", ""), **SMALL)
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _commit_after_the_run(w, tmp_path, answer)
+        assert _committed(tmp_path, "keep.txt") == holds, _screen(w) + _trace(tmp_path)[-3000:]
+    assert ran.read_text() == runs
+
+
 # @scenario SC-ai-mounted-folder-2
 @needs("unshare", "git")
 @pytest.mark.parametrize("size", [SMALL, LARGE], ids=["small", "large"])
-def test_attributes_planted_below_the_mount_reach_no_commit(tmp_path, monkeypatch, size):
+@pytest.mark.parametrize("contain", ["none", ""], ids=["bare", "sandbox"])
+def test_attributes_planted_below_the_mount_reach_no_commit(tmp_path, monkeypatch, contain, size):
     """The run plants a filter beside the file it changed there: nothing is committed, and the pane names it."""
     _project_with_a_mount(tmp_path, monkeypatch,
                           "open('mnt/a.txt', 'w').write('by the run\\n')\n"
                           "open('mnt/.gitattributes', 'w').write('* filter=shout\\n')\n")
-    env = dict(_assistant_in_the_project(tmp_path, "python3 job.py", "none"), **size)
+    env = dict(_assistant_in_the_project(tmp_path, "python3 job.py", contain), **size)
     with _session(tmp_path, "local.txt", env=env) as w:
         _commit_after_the_run(w, tmp_path)
         assert _committed(tmp_path, "mnt/a.txt") == "kept\n", _screen(w)

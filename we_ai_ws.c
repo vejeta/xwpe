@@ -17353,7 +17353,7 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
   ws_say_failed(f, "stage", "the commit message", "it could not be written");
   goto end;
  }
- if (!wpe_contain_hooks_copy_held()) {
+ if (!wpe_contain_hooks_copy_held(ck_rdir)) {
   /* No private copy to run them in: the hooks, the staging and the commit would be done on the user's own
      files and index.  A repository with no hook needs no copy; one with a hook is not committed to. */
   int hooks_way = ws_hooks_no_copy_say(f, c, n);

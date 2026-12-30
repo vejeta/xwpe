@@ -12726,14 +12726,21 @@ static int contain_pasta_ready(const WpeContainProfile *p, const WpeContainSyste
  return sys->pasta && sys->supervised;
 }
 
+/* The user said, in a question that named it, that the hooks run on his own files: the hooks form is then
+   started with no copy.  Set by the review's commit for the one start it asked about. */
+static int contain_hooks_real;
+
 /**
  * contain_in_namespaces - Does @p's command run in namespaces on this system?
  * @p: the profile; @sys: what the system gives.
  * Return: 1 when the profile has a view, the mode allows it and bwrap works.
- * Off is the environment and the limits alone.
+ * Off is the environment and the limits alone.  The hooks he agreed to run on
+ * his own files have no view: the one they have is the private copy.
  */
 static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys)
 {
+ if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_hooks_real)
+  return 0;
  if (p->view == WPE_CONTAIN_VIEW_NONE || contain_mode_of(p) == WPE_CONTAIN_MODE_OFF || !sys->namespaces)
   return 0;
  if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_USER)
@@ -15003,10 +15010,6 @@ void wpe_contain_notice_reset(void)
 #define CONTAIN_STRICT_REFUSAL \
  "AIContain strict: not started, the files and the network are not held yet (fs=none net=uncontrolled)"
 
-/* The user said, in a question that named it, that the hooks run on his own files: the hooks form is then
-   started with no copy.  Set by the review's commit for the one start it asked about. */
-static int contain_hooks_real;
-
 /** wpe_contain_hooks_real_files - See we_contain.h. */
 void wpe_contain_hooks_real_files(int on)
 {
@@ -16222,13 +16225,42 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  return 0;
 }
 
+/** A folder, and whether a mount point lies below it. */
+typedef struct { const char *top; int found; } ContainMountBelow;
+
+/** contain_note_mount_below - wpe_seen_mounts: is @point below the folder asked about? */
+static void contain_note_mount_below(const char *point, void *data)
+{
+ ContainMountBelow *b = data;
+
+ if (strcmp(point, b->top) != 0 && contain_inside(point, b->top))
+  b->found = 1;
+}
+
+/**
+ * contain_mount_below - Is a folder mounted somewhere below @top (its real path)?
+ *
+ * The kernel lays no layer over a folder that has a mount below it once the sandbox has a user namespace of its
+ * own (EINVAL): the mount could be used to uncover what it hides.  The table alone is read, so a dead mount is
+ * not waited for.
+ */
+static int contain_mount_below(const char *top)
+{
+ ContainMountBelow b;
+
+ b.top = top;
+ b.found = 0;
+ wpe_seen_mounts(contain_note_mount_below, &b);
+ return b.found;
+}
+
 /** wpe_contain_hooks_copy_held - See we_contain.h. */
-int wpe_contain_hooks_copy_held(void)
+int wpe_contain_hooks_copy_held(const char *workspace)
 {
  WpeContainSystem sys;
 
  contain_system_for(&wpe_contain_git_hooks, &sys);
- return contain_in_namespaces(&wpe_contain_git_hooks, &sys);
+ return contain_in_namespaces(&wpe_contain_git_hooks, &sys) && !contain_mount_below(workspace);
 }
 
 /** wpe_contain_plan_free - Free what wpe_contain_plan_make made. */
