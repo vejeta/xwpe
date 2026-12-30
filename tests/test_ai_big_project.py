@@ -172,3 +172,11 @@ def test_what_a_filter_runs_changed_by_the_run_still_refuses(tmp_path, command):
     _git(ws, "config", "filter.up.clean", "sh ./tools/clean")
     _git(ws, "config", "include.path", "../tools/config")
     _refused(tmp_path, ws, command + " && " + EDIT_A, CHANGED)
+
+
+# @scenario SC-ai-big-project-9
+def test_settings_older_than_the_run_moved_to_where_git_reads_them_refuse(tmp_path):
+    """The folder is moved, so its file keeps its times; git is asked for its settings whole in any project."""
+    ws = _project(tmp_path, tracked={"old/config": '[filter "up"]\n\tclean = cat\n', ".gitattributes": UPPER})
+    _git(ws, "config", "include.path", "../tools/config")
+    _refused(tmp_path, ws, "mv old tools && " + EDIT_A, CHANGED)

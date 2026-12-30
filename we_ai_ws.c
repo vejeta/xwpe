@@ -19705,6 +19705,18 @@ static int ws_hash_is_of_a_folder(const char *path)
 }
 
 /**
+ * ws_hash_may_be_unnoted - May the look at the checkpoint have passed this file by, being cut?
+ *
+ * An attributes file of a folder and the settings of another repository below the project: yes.  A file git's
+ * settings name for this project: no, git was asked for those whole, so one that is new was put there, also when
+ * it is older than the run (a folder that was moved keeps the times of its files).
+ */
+static int ws_hash_may_be_unnoted(const char *path)
+{
+ return ws_hash_is_of_a_folder(path) || strstr(path, "/.git/") != NULL;
+}
+
+/**
  * ws_hash_judge_now - Compare the files noted at the checkpoint, and the places git now names, with how they are.
  * @now: the record taken now.
  *
@@ -19723,7 +19735,7 @@ static void ws_hash_judge_now(const WpeRunHashes *now)
 
   if (how == WPE_RUNHASH_SAME) continue;
   if (now->v[i].cls == WPE_RUNHASH_STEERS) {
-   if (how == WPE_RUNHASH_UNRECORDED && ws_hash_is_unwritten(now->v[i].path)) continue;
+   if (how == WPE_RUNHASH_UNRECORDED && ws_hash_may_be_unnoted(now->v[i].path) && ws_hash_is_unwritten(now->v[i].path)) continue;
    ck_hash_steer_seen = 1;
    if (!ws_hash_is_of_a_folder(now->v[i].path)) ck_hash_place_seen = 1;
   } else {
