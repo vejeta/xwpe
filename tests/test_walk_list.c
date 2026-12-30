@@ -52,6 +52,7 @@ int openat(int dirfd, const char *path, int flags, ...)
   sleep_as_dead();
  return(WPE_REAL(openat)(dirfd, path, flags, mode));
 }
+WPE_HOOK_TWIN_OPENAT
 
 static void chk(const char *what, long got, long want)
 {
