@@ -4,14 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "we_ai_gone.h"
 #include "we_fmt.h"
 
 /** The first line: what the file is, and its version. */
 #define GONE_NAME "xwpe editor gone 1"
-#define GONE_LINE_MAX 96            /* a letter, three numbers, and the end */
 #define GONE_NS_PER_MS 1000000L
 #define GONE_MS_PER_S  1000LL
 #define GONE_NS_PER_S  1000000000L
@@ -34,19 +32,16 @@ char *wpe_gone_head(const char *run, const char *boot)
  return wpe_fmt_dup("%s\n%s\n%s\n", GONE_NAME, run, boot);
 }
 
-/** wpe_gone_say - Add a line (we_ai_gone.h). */
-void wpe_gone_say(int fd, WpeGoneSays says)
+/** wpe_gone_line - Make a line (we_ai_gone.h). */
+size_t wpe_gone_line(char line[WPE_GONE_LINE_MAX], WpeGoneSays says)
 {
- char line[GONE_LINE_MAX];
  struct timespec at;
- ssize_t put;
 
- if (fd < 0 || clock_gettime(CLOCK_REALTIME, &at) != 0 ||
-     WPE_FMT_WHOLE(line, "%c %lld %ld %lld\n", (char)says, (long long)at.tv_sec, (long)at.tv_nsec, wpe_gone_off_ms()) != WPE_FMT_OK)
-  return;
- do
-  put = write(fd, line, strlen(line));      /* in one piece: other keepers add to the same file */
- while (put < 0 && errno == EINTR);
+ if (clock_gettime(CLOCK_REALTIME, &at) != 0 ||
+     wpe_fmt_whole(line, WPE_GONE_LINE_MAX, "%c %lld %ld %lld\n", (char)says, (long long)at.tv_sec, (long)at.tv_nsec,
+                   wpe_gone_off_ms()) != WPE_FMT_OK)
+  return 0;
+ return strlen(line);
 }
 
 /** gone_number - The number at *@at, which @ends ends, and go behind it.  Return: 0, or -1 when it is none. */
@@ -69,8 +64,8 @@ static int gone_later(const WpeGoneMoment *a, const WpeGoneMoment *b)
  return a->at.tv_nsec > b->at.tv_nsec;
 }
 
-/** gone_line - Take the whole line at *@at and go behind it; @open counts the commands not yet over.  Return: 0, or -1. */
-static int gone_line(WpeGone *g, const char **at, int *open)
+/** gone_line - Take the whole line at *@at and go behind it; @running counts the commands not yet over.  Return: 0, or -1. */
+static int gone_line(WpeGone *g, const char **at, int *running)
 {
  const char says = **at;
  long long sec, nsec;
@@ -85,12 +80,12 @@ static int gone_line(WpeGone *g, const char **at, int *open)
  if (says == WPE_GONE_EDITOR) {
   if (!g->has_editor || gone_later(&g->editor, &m)) g->editor = m;
   g->has_editor = 1;
-  ++*open;
+  ++*running;
   return 0;
  }
  if (!g->has_command || gone_later(&m, &g->command)) g->command = m;
  g->has_command = 1;
- --*open;
+ --*running;
  return 0;
 }
 
@@ -99,12 +94,12 @@ void wpe_gone_read(WpeGone *g, const char *text, const char *run, const char *bo
 {
  char *head = wpe_gone_head(run, boot);
  const char *at = text;
- int open = 0, bad = !head || strncmp(text, head, strlen(head)) != 0;
+ int running = 0, bad =!head || strncmp(text, head, strlen(head)) != 0;
 
  memset(g, 0, sizeof *g);
  if (!bad) at += strlen(head);
- while (!bad && strchr(at, '\n')) bad = gone_line(g, &at, &open) != 0;
+ while (!bad && strchr(at, '\n')) bad = gone_line(g, &at, &running) != 0;
  if (bad) memset(g, 0, sizeof *g);
- if (open != 0) g->has_command = 0;
+ if (running != 0) g->has_command = 0;
  free(head);
 }

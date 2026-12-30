@@ -149,6 +149,7 @@ we_ai_ws.c|a:ws_hand_say|2|keep|writes the name of the file the revert is puttin
 we_ai_ws.c|a:ws_way_note|1|keep|writes what a folder the revert opens is owed into the same folder, through the journal; nothing of the user's is touched
 we_ai_ws.c|a:ws_made_folders_go|1|keep|takes away a folder the run made, once the last file the run made in it went: the write owner's removal of empty folders, which leaves one that holds anything
 we_ai_ws.c|a:ws_left_folder_goes|1|keep|takes away a folder the run made that no file took along: the write owner's removal of empty folders, which leaves one that holds anything
+we_ai_ws.c|a:ws_open_gone_begin|1|keep|writes the head of the keepers' file whole into the checkpoint's own folder; nothing of the user's is touched
 we_ai_ws.c|a:ws_open_folders_write|1|keep|writes the names of the checkpoint's folders whole into its own folder; nothing of the user's is touched
 we_ai_ws.c|a:ws_open_objects_write|1|keep|writes the numbers of the tracked objects whole into the checkpoint's own folder; nothing of the user's is touched
 we_ai_ws.c|a:ws_open_bits_write|1|keep|writes the permission bits of the tracked files whole into the same folder, the same way; nothing of the user's is touched

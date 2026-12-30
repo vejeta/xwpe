@@ -10,7 +10,9 @@
 #include <string.h>
 
 #include "../we_ai_ckrec.h"
+#include "../we_ai_gone.h"
 #include "../we_ai_openrun.h"
+#include "../we_fmt.h"
 #include "linebuf.h"
 #include "testdir.h"
 

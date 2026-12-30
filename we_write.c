@@ -6387,6 +6387,12 @@ static int write_record_add_bytes(int fd, const char *bytes, size_t len, off_t s
  return(err);
 }
 
+/** wpe_write_record_open - A record that is there, open for adding only (we_write.h). */
+int wpe_write_record_open(const char *path)
+{
+ return(open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+}
+
 /**
  * wpe_write_record_add - Add bytes behind a record that is there (we_write.h).
  *
@@ -6401,7 +6407,7 @@ int wpe_write_record_add(const char *path, const char *bytes, size_t len, int fl
 
  memset(o, 0, sizeof *o);
  write_set_path(o, path);
- fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+ fd = wpe_write_record_open(path);
  if (fd < 0)
   return(write_own_failed(o, errno, 0));
  err = write_record_may_grow(fd, &size);

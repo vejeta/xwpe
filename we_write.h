@@ -639,6 +639,9 @@ WPE_WRITE_RESULT int wpe_write_record(const char *path, const char *bytes, size_
    and that is written at every start, where a flush is felt. */
 WPE_WRITE_RESULT int wpe_write_record_unflushed(const char *path, const char *bytes, size_t len,
                                                 WpeWriteOutcome *o);
+/* Open a record that is there for adding only, closed on exec: for a process that outlives the editor and is handed it.
+   The descriptor, or -1. */
+int wpe_write_record_open(const char *path);
 /* Add @bytes behind a record that is there: all of them, or none (a disk that is full leaves the record
    as it was).  Never makes a record, and never writes into one that is a link, that has a second name or
    that is not the user's own.  @flush: on the disk before this returns.  0, or -1. */

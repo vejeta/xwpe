@@ -16,14 +16,13 @@ import pytest
 import host_git
 import procinfo
 from build_config import requires
-from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_open_run_dated import (A_HOOK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill, _let_it_act,
                                     _lines, _offered, _r_at_the_next_start, _stopped_at_work, _texts, _wait_said, _ws,
                                     _written)
 from wpe_driver import wait_answering_asks, wait_pane_words, wait_until
 
-pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300), needs("fact:plain-userns")]
+pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
 MANY = tuple("src/f%d.txt" % i for i in range(400))
 WRITES_MANY = "for i in $(seq 0 399); do echo run > src/f$i.txt; done"
@@ -42,8 +41,8 @@ def _said(ws, letter):
 
 
 def _keeper_spoke(s, ws):
-    """The command is over and its keeper has said so, or the bound is past: what that means is for the row to say."""
-    return wait_until(s, lambda: _said(ws, "e"), 10, what="the keeper's lines")
+    """The command is over and its keeper has said so."""
+    assert wait_until(s, lambda: _said(ws, "e"), 10, what="the keeper's lines"), "no keeper spoke"
 
 
 def _killed_right_after(ws, s, wrote):
@@ -85,7 +84,7 @@ def test_what_he_writes_right_after_the_kill_is_his(tmp_path, git):
     ws = _ws(tmp_path, git, _then(_written("a.txt", "b.txt")))
     with ws.start() as s:
         _killed_right_after(ws, s, ("a.txt", "b.txt"))
-        assert _keeper_spoke(s, ws), "no keeper spoke"
+        _keeper_spoke(s, ws)
         _a_tick_after(s, ws.dir / "wrote", TICKS_NS)
         for name in ("b.txt", "c.txt"):
             (ws.dir / name).write_text("mine\n")
@@ -119,7 +118,7 @@ def test_a_word_that_is_not_whole_or_not_of_this_run_counts_for_nothing(tmp_path
     ws = _ws(tmp_path, True, _then(_written("a.txt")))
     with ws.start() as s:
         _killed_right_after(ws, s, ("a.txt",))
-        assert _keeper_spoke(s, ws), "no keeper spoke"
+        _keeper_spoke(s, ws)
         at = _gone_file(ws)
         spoil(at, at.read_text())
     screen = _r_at_the_next_start(ws)
@@ -154,7 +153,7 @@ def test_what_changed_while_the_editor_hung_stays_a_doubt(tmp_path, git):
         _stopped_at_work(ws, s)
         (ws.dir / "b.txt").write_text("mine\n")
         _kill(s)
-        assert _keeper_spoke(s, ws), "no keeper spoke"
+        _keeper_spoke(s, ws)
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt", "b.txt") == {"a.txt": _his("a.txt"), "b.txt": "mine\n"}, screen
 
@@ -220,7 +219,7 @@ def test_a_git_folder_of_the_commands_last_moment_is_set_aside(tmp_path):
     ws = _ws(tmp_path, False, _then(plant))
     with ws.start() as s:
         _killed_right_after(ws, s, ())
-        assert _keeper_spoke(s, ws), "no keeper spoke"
+        _keeper_spoke(s, ws)
     with ws.start() as s:
         _offered(ws, s)
         s.open_question_by_key()

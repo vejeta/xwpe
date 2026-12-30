@@ -47,8 +47,11 @@ long long wpe_gone_off_ms(void);
 /** The head of the file of the run @run in the boot @boot.  Malloc'd, NULL out of memory. */
 char *wpe_gone_head(const char *run, const char *boot);
 
-/** Add the line that says @says now to the open file @fd.  One that cannot be written is a doubt for the reader. */
-void wpe_gone_say(int fd, WpeGoneSays says);
+/** The most bytes of a line, with its NUL: a letter and three numbers. */
+#define WPE_GONE_LINE_MAX 96
+
+/** Make in @line the line that says @says now.  Return: its length, 0 when the clock cannot be read. */
+size_t wpe_gone_line(char line[WPE_GONE_LINE_MAX], WpeGoneSays says);
 
 /**
  * wpe_gone_read - What does @text tell of the run @run in the boot @boot?

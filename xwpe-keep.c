@@ -312,6 +312,24 @@ static ssize_t keep_read(unsigned char *orders, size_t room)
 }
 
 /**
+ * keep_say - Add the line that says @says now to the file the editor sent.
+ * In one piece, for other keepers add to the same file; one that cannot be
+ * written is a doubt for the next start.
+ */
+static void keep_say(WpeGoneSays says)
+{
+ char line[WPE_GONE_LINE_MAX];
+ const size_t len = wpe_gone_line(line, says);
+ ssize_t put;
+
+ if (keep_note < 0 || len == 0)
+  return;
+ do
+  put = write(keep_note, line, len);
+ while (put < 0 && errno == EINTR);
+}
+
+/**
  * keep_editor_gone - The editor has gone and the command has not: ask it to
  * end, give it the grace, then kill it.  Returns as soon as nothing of the
  * command is left beside the keeper; the kill of the group ends the keeper,
@@ -407,9 +425,9 @@ static void keep_serve(pid_t group, const char *word)
    if (!keep_order(group, word, orders[i]))
     return;
  }
- wpe_gone_say(keep_note, WPE_GONE_EDITOR);      /* first: every step after it takes time */
+ keep_say(WPE_GONE_EDITOR);      /* first: every step after it takes time */
  keep_editor_gone(group, word);
- wpe_gone_say(keep_note, WPE_GONE_COMMAND);
+ keep_say(WPE_GONE_COMMAND);
 }
 
 /** keep_is_word - Is @text a command's word, with a value of its own? */

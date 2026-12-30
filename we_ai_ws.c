@@ -2890,7 +2890,7 @@ static void ws_open_gone_begin(void)
  wpe_journal_boot(boot, sizeof boot);
  head = wpe_gone_head(strrchr(ck_snapdir, '/') + 1, boot);
  if (head && ws_open_path(WPE_GONE_LEAF, path, sizeof path) == 0 && wpe_journal_write_whole(path, head, strlen(head)) == 0)
-  fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+  fd = wpe_write_record_open(path);
  free(head);
  if (fd < 0) wpe_ai_trace("open run: the keepers have no file");
  wpe_child_keepers_note(fd);
