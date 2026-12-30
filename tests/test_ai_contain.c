@@ -5821,6 +5821,8 @@ static void test_the_users_formatter_and_gits_filters_still_read_the_maven_repos
 	hv_restore(root);
 }
 
+static int the_host_mount_table_is_there(const char *row);
+
 /* @scenario SC-ai-contain-tool-caches-plan */
 static void test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only(void)
 {
@@ -5838,9 +5840,11 @@ static void test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only(void
 		hv_dirs(root, hv_caches[i]);
 
 	chk("a view with layers is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_LAYERS), 0);
-	chk_true("and is not refused", v.refused_why == NULL);
 	chk("the web stays off", v.net, WPE_CONTAIN_NET_OFF);
-	chk_true("a start with a layer is held", v.hold != NULL);
+	if (the_host_mount_table_is_there("a view with layers is not refused and its start is held")) {
+		chk_true("and is not refused", v.refused_why == NULL);
+		chk_true("a start with a layer is held", v.hold != NULL);
+	}
 	a = wpe_contain_ns_argv(&v, prog);
 	for (i = 0; a && i < HV_CACHES; i++) {
 		hv_path(p, sizeof p, root, hv_caches[i]);
