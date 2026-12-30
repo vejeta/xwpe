@@ -27,6 +27,13 @@ Bugs fixed in 1.6.x:
 * macOS and BSD: `r` could move away a file that a command had linked into
   the project after the name it was linked from was cleared, so it was the
   only copy.  It now stays.
+* macOS, FreeBSD and NetBSD: a file you changed in another program while none
+  of the assistant's commands or tools ran could be listed as the assistant's
+  work, and r took your change back.  It is listed as by it or by you now, as
+  on Linux.  This needs a local disk: APFS on macOS; UFS, ZFS or tmpfs on
+  FreeBSD; FFS or tmpfs on NetBSD.  On macOS and FreeBSD it also holds at the
+  next start after the editor was killed; on NetBSD only while the editor is
+  open.  OpenBSD stays as it was.
 * `c` in the assistant's review asks before it signs with a program that the
   repository's own settings name, and shows the program: it could use your
   keys.  Esc makes no commit.  Your own signing program is not asked about.

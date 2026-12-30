@@ -333,6 +333,7 @@ AS_CASE([$host_os],
   [freebsd*], [xwpe_proc_system=freebsd],
   [netbsd*], [xwpe_proc_system=netbsd],
   [openbsd*], [xwpe_proc_system=openbsd],
+  [darwin*], [xwpe_proc_system=darwin],
   [xwpe_proc_system=none])
 xwpe_proc_start=no
 xwpe_proc_boot=no
@@ -341,6 +342,8 @@ AS_CASE([$xwpe_proc_system],
   [freebsd],
     [AS_IF([test "x$ac_cv_member_struct_kinfo_proc_ki_start:$ac_cv_func_sysctl:$ac_cv_func_sysctlbyname" = xyes:yes:yes], [xwpe_proc_start=yes])
      AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])],
+  [darwin],
+    [AS_IF([test "x$ac_cv_func_sysctlbyname" = xyes], [xwpe_proc_boot=yes])],
   [netbsd],
     [AS_IF([test "x$ac_cv_member_struct_kinfo_proc2_p_ustart_sec:$ac_cv_func_sysctl" = xyes:yes], [xwpe_proc_start=yes])],
   [openbsd],
@@ -356,6 +359,7 @@ WPE_FACT([BOOT_ID], [test "x$xwpe_proc_boot" = xyes], [the system gives an id of
 AS_CASE([$xwpe_proc_system:$xwpe_proc_boot],
   [linux:yes],   [xwpe_say_boot_id="/proc/sys/kernel/random/boot_id (Linux)"],
   [freebsd:yes], [xwpe_say_boot_id="kern.boot_id (FreeBSD)"],
+  [darwin:yes],  [xwpe_say_boot_id="kern.bootsessionuuid (macOS)"],
   [netbsd:no],   [xwpe_say_boot_id="no (NetBSD has none: the start time, a wall clock, tells a process of another boot)"],
   [openbsd:no],  [xwpe_say_boot_id="no (OpenBSD has none: the start time, the uptime at fork, tells a process of another boot)"],
   [xwpe_say_boot_id="no (the start time alone tells a process of another boot)"])

@@ -23,6 +23,7 @@
 #include "we_journal.h"
 #include "we_child.h"
 #include "we_path.h"
+#include "we_platform.h"
 #include "we_read.h"
 #include "we_runhash.h"
 #include "we_write.h"
@@ -1547,7 +1548,7 @@ static int gw_made_by_him(const WpeGitWatch *w, const char *path)
 
  if (!gw_over_since(w, &over) || wpe_seen_look_name(path, 0, &look) != 0 || !S_ISDIR(wpe_seen_kind(&look)))
   return 0;
- if (!wpe_seen_birth_told(&look) || wpe_seen_made_before(&look, &over) || !wpe_seen_disk_stamps_here(path))
+ if (WPE_PLATFORM_BIRTH_SET_ANY || !wpe_seen_birth_told(&look) || wpe_seen_made_before(&look, &over) || !wpe_seen_disk_stamps_here(path))
   return 0;
  return gw_is_harmless(path);
 }

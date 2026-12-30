@@ -1307,8 +1307,10 @@ as a whole.  A file you save in another program while a command of the run is at
 work counts as the run's, and @kbd{r} takes it back.  @kbd{c} leaves a file
 listed as @samp{changed since} or @samp{by it or by you} out of the commit and
 names it.
-The times are read on ext4, btrfs, xfs and tmpfs on Linux; on other file
-systems nothing is dated.  A file whose old text could
+The times are read on local disks: ext4, btrfs, xfs and tmpfs on Linux, APFS
+on macOS, UFS, ZFS and tmpfs on FreeBSD, FFS and tmpfs on NetBSD.  On other
+file systems (network folders among them, HFS+ on macOS) and on OpenBSD nothing
+is dated.  A file whose old text could
 not be copied (a link, a file too large), or whose copy was damaged since, is
 listed as @samp{changed, no copy}, and @kbd{r} leaves it alone too.  The old
 texts of a run that changed hundreds of files are copied while you work on: a
@@ -1355,9 +1357,10 @@ moved, copied or unpacked with its old time, and a file that one command wrote a
 a later one only set the permissions of: it is left for you to judge.  What you save
 in another program while a command runs counts as the run's, as it does while
 the editor is open.  No time is compared after a restart of the computer, when
-the clock was set meanwhile, for a file on another disk than the project's, or
-on file systems other than ext4, btrfs, xfs and tmpfs on Linux (network folders
-among them): then every file a command changed is @samp{by it or by you}.  Two cases
+the clock was set meanwhile, for a file on another disk than the project's, on a
+file system whose times are not read (see above), or, after the editor was
+killed, on NetBSD and OpenBSD, which name no boot: then every file a command
+changed is @samp{by it or by you}.  Two cases
 the times cannot tell apart, so look at the review before you answer: a file you
 removed between two commands, in a folder where a later command changed
 something, is brought back; and a program that keeps a file of yours mapped in
