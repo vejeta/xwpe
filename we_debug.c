@@ -10777,9 +10777,13 @@ static e_args_words e_d_args_words;
 #define E_D_ARGS_WHY_MAX    160
 #define E_D_ARGS_UNREAD_FMT "Not started: the Arguments cannot be read (%s)"
 /* What Messages says of the redirections a debugger that is handed words
-   leaves out: its name, then the redirections, then what the program does
-   instead. */
-#define E_D_ARGS_LEFT_FMT   "Arguments: %s does not carry out %s; the program %s"
+   leaves out: its name and the redirections, and what the program does
+   instead.  One line while it fits inside the frame of 80 columns; else two,
+   the redirections last, where Messages keeps them in view. */
+#define E_D_ARGS_LEFT_FMT   "Arguments: %s skips %s; the program %s"
+#define E_D_ARGS_FIRST_FMT  "The program %s:"
+#define E_D_ARGS_SECOND_FMT "Arguments: %s skips %s"
+#define E_D_ARGS_LINE_MAX_SHOWN 78
 #define E_D_ARGS_WRITES     "writes to Messages"
 #define E_D_ARGS_READS      "reads what you type"
 #define E_D_ARGS_BOTH       E_D_ARGS_READS " and " E_D_ARGS_WRITES
@@ -10836,15 +10840,20 @@ static const char *e_d_dap_name(const char *program)
 static void e_d_args_say_left_out(FENSTER *f, const e_args_words *words)
 {
  char line[E_D_LINE_MAX];
- const char *instead = E_D_ARGS_WRITES;
+ const char *instead = E_D_ARGS_WRITES, *who;
 
  if (!words->redirected)
   return;
  if (words->reads)
   instead = words->writes ? E_D_ARGS_BOTH : E_D_ARGS_READS;
- (void)WPE_FMT_SHOWN(line, E_D_ARGS_LEFT_FMT,
-                     e_d_args_asker ? e_d_args_asker : e_d_start_label(),
-                     words->redirected, instead);
+ who = e_d_args_asker ? e_d_args_asker : e_d_start_label();
+ (void)WPE_FMT_SHOWN(line, E_D_ARGS_LEFT_FMT, who, words->redirected, instead);
+ if (strlen(line) > E_D_ARGS_LINE_MAX_SHOWN)
+ {
+  (void)WPE_FMT_SHOWN(line, E_D_ARGS_FIRST_FMT, instead);
+  e_d_p_message(line, f, E_MESSAGES_BEHIND);
+  (void)WPE_FMT_SHOWN(line, E_D_ARGS_SECOND_FMT, who, words->redirected);
+ }
  e_d_p_message(line, f, E_MESSAGES_BEHIND);
 }
 

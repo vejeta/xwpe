@@ -373,23 +373,24 @@ def test_the_users_redirection_reaches_the_program_under_gdb(tmp_path):
 
 HANDED_WORDS = [d for d in DEBUGGERS if not d.values[0].startswith("gdb")]
 # His text, the words that are left, what Messages says of the redirections.
-WRITES, READS = "the program writes to Messages", "the program reads what you type"
-REDIRECTED = "one > new.txt two", ["one", "two"], '"> new.txt"; ' + WRITES
+WRITES, READS = "writes to Messages", "reads what you type"
+REDIRECTED = "one > new.txt two", ["one", "two"], ('"> new.txt"', WRITES)
 REDIRECTIONS = {
-    "append": ("one >> old.txt two", ["one", "two"], '">> old.txt"; ' + WRITES),
-    "errors-unblanked": ("one 2>old.txt two", ["one", "two"], '"2>old.txt"; ' + WRITES),
-    "errors": ("2> old.txt one 2>&1", ["one"], '"2> old.txt" "2>&1"; ' + WRITES),
-    "read": ("one <gone.txt two", ["one", "two"], '"<gone.txt"; ' + READS),
+    "append": ("one >> old.txt two", ["one", "two"], ('">> old.txt"', WRITES)),
+    "errors-unblanked": ("one 2>old.txt two", ["one", "two"], ('"2>old.txt"', WRITES)),
+    "errors": ("2> old.txt one 2>&1", ["one"], ('"2> old.txt" "2>&1"', WRITES)),
+    "read": ("one <gone.txt two", ["one", "two"], ('"<gone.txt"', READS)),
     "both": ('one < old.txt > "new file.txt" two', ["one", "two"],
-             '"< old.txt" "> "new file.txt""; the program reads what you type '
-             'and writes to Messages'),
+             ('"< old.txt" "> "new file.txt""', READS + " and writes to Messages")),
     "command-as-name": ("one > $(echo x >> old.txt).txt two", ["one", "two"],
-                        '"> $(echo x >> old.txt).txt"; ' + WRITES),
-    "comment": ("one > new.txt # two > old.txt", ["one"], '"> new.txt"; ' + WRITES),
+                        ('"> $(echo x >> old.txt).txt"', WRITES)),
+    "comment": ("one > new.txt # two > old.txt", ["one"], ('"> new.txt"', WRITES)),
     "quoted": ("one \">\" 'a<b' \\> $((2>1))", ["one", ">", "a<b", ">", "1"], None),
 }
-SAID = "does not carry out"
+SAID = "skips"
+INSIDE_80 = 78                        # the cells of a Messages line at 80 columns
 WIDE = 160
+TALL = 60                             # Messages shows a start's every line
 
 
 def _messages_text(s):
@@ -405,7 +406,7 @@ def _two_starts(tmp_path, debugger, case):
     p.folder.own_config("[Programming]\nArguments : %s\n" % args)
     before = sorted(f.name for f in p.folder.ws.glob("*.txt"))
     want = "".join("[%s]" % w for w in words)
-    with p.session(cols=WIDE) as s:       # Messages' line is read whole
+    with p.session(cols=WIDE, rows=TALL) as s:     # Messages' lines are read whole
         for start in (1, 2):
             got = p.run_on(s)
             assert got == want, "start %d: %s\n%s" % (start, got, _screen(s))
@@ -422,14 +423,40 @@ def _said_once(s, p, said):
     if said is None:
         assert SAID.replace(" ", "") not in text, screen
         return
-    line = "Arguments: %s %s %s" % (p.label(), SAID, said)
-    assert text.count("".join(line.split())) == 1, "%s\n%s" % (line, screen)
+    lines = _said_lines(p, said)
+    assert text.count("".join(lines[-1].split())) == 1, "%s\n%s" % (lines, screen)
+    assert text.count("".join("".join(lines).split())) == 1, "%s\n%s" % (lines, screen)
+
+
+def _said_lines(p, said):
+    """One line while it fits at 80 columns, else two, the redirections last."""
+    redirections, instead = said
+    one = "Arguments: %s %s %s; the program %s" % (p.label(), SAID, redirections, instead)
+    if len(one) <= INSIDE_80:
+        return [one]
+    return ["The program %s:" % instead,
+            "Arguments: %s %s %s" % (p.label(), SAID, redirections)]
 
 
 @pytest.mark.parametrize("debugger", HANDED_WORDS)
 def test_the_users_redirection_is_not_carried_out_and_is_said(tmp_path, debugger):
     """No file is made or changed, at the first start or the second."""
     _two_starts(tmp_path, debugger, REDIRECTED)
+
+
+@pytest.mark.parametrize("case", ["append", "both"])
+@pytest.mark.parametrize("debugger", HANDED_WORDS)
+def test_the_redirections_are_read_whole_at_80_columns(tmp_path, debugger, case):
+    """The line that names them is on the screen to its end."""
+    args, _, said = REDIRECTIONS[case]
+    p = Program(tmp_path, debugger)
+    p.folder.own_config("[Programming]\nArguments : %s\n" % args)
+    (p.folder.ws / "old.txt").write_text("kept\n")
+    with p.session(cols=80) as s:
+        p.run_on(s)
+        s._drain(2.0)
+        line = _said_lines(p, said)[-1]
+        assert "".join(line.split()) in _messages_text(s), "%s\n%s" % (line, _screen(s))
 
 
 @pytest.mark.parametrize("case", list(REDIRECTIONS))
