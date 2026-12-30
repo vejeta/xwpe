@@ -1653,8 +1653,22 @@ project that leads out counts as outside) and judges where a path really lands:
     and the folders of your `PATH` and the toolchain folders under your home
     (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`,
     `~/.m2/repository`, ...) read-only, so `mvn test` finds what it downloaded
-    before (Gradle, npm, sbt and coursier write into their caches and do not
-    work from a read-only one yet); `AIContainRead` (colon separated folders, your own config file
+    before.  Gradle, npm, coursier, sbt and Ivy also write to their caches while
+    they build, so the assistant's commands get those (`~/.gradle/caches`,
+    `~/.gradle/wrapper`, `~/.npm/_cacache`, `~/.cache/coursier`, `~/.sbt/boot`,
+    `~/.ivy2/cache`, `~/.ivy2/local`) with a private layer in memory over
+    each: a build finds what you downloaded and can write, your own caches do
+    not change, and what a command adds there is gone when it ends.  This
+    needs bubblewrap 0.11 or later; elsewhere these caches are read-only, and
+    the pane says so once.  The layers of a command hold at most half of the
+    machine's memory; a write past that fails with "No space left on device".
+    A cache or toolchain folder that is a link is found where the link leads,
+    but not when it leads into your home's own folders or to a place with
+    logins, and not when the link lies where a command can write (your home is
+    the workspace): list the folder it leads to in `AIContainRead` then.  A
+    cache you moved with a variable (`GRADLE_USER_HOME`, `npm_config_cache`,
+    `COURSIER_CACHE`) is not found; a link in its usual place is.
+    `AIContainRead` (colon separated folders, your own config file
     only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
     may be listed: it is shown read-only, whatever the workspace, with these
     places hidden (the list below), and the pane says once what stays
@@ -1707,7 +1721,12 @@ project that leads out counts as outside) and judges where a path really lands:
     `glab-cli`, `gcloud`, `rclone`, `op`, `containers/auth.json`), the files of
     databases, build tools and the display that hold a password (`~/.pgpass`,
     `~/.my.cnf`, `~/.mylogin.cnf`, `~/.gem/credentials`, `~/.m2/settings.xml`,
-    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`,
+    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, Gradle's init
+    scripts and the keys in its cache (`cc-keystore`), `~/.ivy2/.credentials`,
+    `~/.ivy2/ivysettings.xml`, `~/.sbt/.credentials`, `~/.sbt/credentials`,
+    `~/.sbt/sonatype_credentials`, `credentials.sbt` and `sonatype.sbt` of each
+    sbt version, `~/.npm/_logs`, `~/.local/share/scalacli/secrets`,
+    coursier's `credentials.properties` under `~/.config/coursier`,
     `~/.Xauthority`), password databases (`*.kdbx` and `*.kdb` at the top of the
     home, `keepassxc` and `Bitwarden` under `~/.config`), mail
     (`~/.thunderbird`, `~/.claws-mail`, `~/.mail`, `~/Mail`, `~/Maildir`,
@@ -2290,7 +2309,8 @@ project that leads out counts as outside) and judges where a path really lands:
   `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
   `~/.pyenv`, `~/go`, `~/.local/lib`, `~/.asdf`, `~/.volta`, `~/.bun`,
   `~/.nodenv`, `~/.local/share/mise`, `~/.local/share/pnpm`, the file
-  `~/.tool-versions` and Maven's `~/.m2/repository`), are shown read-only, so its
+  `~/.tool-versions`, Maven's `~/.m2/repository` and the caches of Gradle, npm,
+  coursier, sbt and Ivy), are shown read-only, so its
   tools still run. When your workspace is the top folder of a linked worktree or
   a submodule whose repository lies elsewhere in your home, that repository is
   shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
@@ -2442,7 +2462,7 @@ project that leads out counts as outside) and judges where a path really lands:
   newer than version N: it masks what the kernel has, it is not an older
   kernel), `landlock=none` and `seccomp=none` (the helper loads no Landlock
   rules, or no filter), `start-abi=N` (the cap applies to the start only, not to
-  the helper's probe), `no-pasta`, `naive-pid1`, `helper-noexec` (the session's
+  the helper's probe), `no-pasta`, `no-layers`, `layers`, `naive-pid1`, `helper-noexec` (the session's
   copy of a helper that lies where a command can write it cannot be run, as in a
   run folder mounted noexec: every start is refused with a row that names the
   helper and the copy), `old-pasta` (the network wrapper is taken for one that

@@ -5726,6 +5726,121 @@ static void test_only_the_workspaces_own_repository_is_shown_and_read_only(void)
 	hv_restore(root);
 }
 
+/** hv_tool_view - The view of a command of the assistant in @root/@ws, with a helper and the seam's word @force. */
+static int hv_tool_view(WpeContainView *v, WpeContainSystem *sys, const char *root, const char *ws, const char *force)
+{
+	WpeChildSpec spec;
+	char cwd[PATH_MAX], *argv[] = { "/bin/true", NULL };
+	int rc;
+
+	memset(&spec, 0, sizeof spec);
+	memset(sys, 0, sizeof *sys);
+	sys->namespaces = sys->supervised = sys->lock = 1;
+	snprintf(sys->bwrap, sizeof sys->bwrap, "/usr/bin/bwrap");
+	snprintf(sys->helper, sizeof sys->helper, "/bin/true");
+	hv_path(cwd, sizeof cwd, root, ws);
+	spec.cwd = cwd;
+	spec.argv = argv;
+	setenv(WPE_CONTAIN_ENV_FORCE, force, 1);
+	rc = wpe_contain_test_view_make(v, &wpe_contain_tool, sys, &spec, NULL);
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	return rc;
+}
+
+static const char *const hv_caches[] = { "home/.gradle/caches", "home/.gradle/wrapper", "home/.npm/_cacache",
+	"home/.cache/coursier", "home/.sbt/boot", "home/.ivy2/cache", "home/.ivy2/local" };
+#define HV_CACHES (sizeof hv_caches / sizeof hv_caches[0])
+
+/* @scenario SC-ai-contain-tool-caches-plan */
+static void test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only(void)
+{
+	WpeContainSystem sys;
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], note[600], *prog[] = { "/bin/true", NULL }, **a;
+	size_t i;
+	int src;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	wpe_contain_notice_reset();
+	for (i = 0; i < HV_CACHES; i++)
+		hv_dirs(root, hv_caches[i]);
+
+	chk("a view with layers is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_LAYERS), 0);
+	chk_true("and is not refused", v.refused_why == NULL);
+	chk("the web stays off", v.net, WPE_CONTAIN_NET_OFF);
+	chk_true("a start with a layer is held", v.hold != NULL);
+	a = wpe_contain_ns_argv(&v, prog);
+	for (i = 0; a && i < HV_CACHES; i++) {
+		hv_path(p, sizeof p, root, hv_caches[i]);
+		src = at_pair(a, "--overlay-src", p);
+		chk_true(hv_caches[i], src > 0 && at_pair(a, "--tmp-overlay", p) == src + 2);
+		chk_true("... and is bound no other way", at_pair(a, "--bind", p) < 0 && at_pair(a, "--ro-bind", p) < 0);
+	}
+	chk_true("a vector is made", a != NULL);
+	wpe_contain_env_free(a);
+	for (i = 0; i < 3; i++) {
+		static const char *const beside[] = { "home/.gradle", "home/.npm", "home/.ivy2" };
+		hv_path(p, sizeof p, root, beside[i]);
+		chk_true("the folder with the logins is not shown", !list_has(&v.caches, p) && !list_has(&v.ro, p));
+	}
+	chk("nothing to say", wpe_contain_caches_note_once(note, sizeof note), 0);
+	wpe_contain_view_free(&v);
+
+	chk("a view without layers is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_NO_LAYERS), 0);
+	chk("no layer", (long)v.caches.n, 0);
+	chk_true("a start without one is not held", v.hold == NULL);
+	for (i = 0; i < HV_CACHES; i++) {
+		hv_path(p, sizeof p, root, hv_caches[i]);
+		chk_true("the cache is read-only", list_has(&v.ro, p));
+	}
+	wpe_contain_view_free(&v);
+	chk("the note is said", wpe_contain_caches_note_once(note, sizeof note), 1);
+	chk_true("each tool once", strstr(note, "here: Gradle, npm, coursier, sbt, Ivy.") != NULL);
+	chk("and once only", wpe_contain_caches_note_once(note, sizeof note), 0);
+	wpe_contain_notice_reset();
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-tool-caches-links */
+static void test_a_cache_behind_a_link_is_judged_by_where_it_leads(void)
+{
+	WpeContainSystem sys;
+	WpeContainView v;
+	char root[PATH_MAX], big[PATH_MAX], ssh[PATH_MAX], in_ws[PATH_MAX], home[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, "home/.npm");
+	hv_dirs(root, "home/.sbt");
+	hv_dirs(root, "home/.ivy2");
+	hv_dirs(root, "home/.gradle");
+	hv_dirs(root, "data/npm");
+	hv_dirs(root, "ws/ivy");
+	hv_link_in(root, "data/npm", "home/.npm/_cacache");
+	hv_link_in(root, "home/.ssh", "home/.sbt/boot");
+	hv_link_in(root, "home", "home/.gradle/caches");
+	hv_link_in(root, "ws/ivy", "home/.ivy2/cache");
+	hv_path(big, sizeof big, root, "data/npm");
+	hv_path(ssh, sizeof ssh, root, "home/.ssh");
+	hv_path(in_ws, sizeof in_ws, root, "ws/ivy");
+	hv_path(home, sizeof home, root, "home");
+
+	chk("a view is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_LAYERS), 0);
+	chk_true("a cache on another disk has its layer", list_has(&v.caches, big));
+	chk_true("a link to the keys shows nothing", !list_has(&v.caches, ssh) && !list_has(&v.ro, ssh));
+	chk_true("a link to the home shows nothing", !list_has(&v.caches, home) && !list_has(&v.ro, home));
+	chk_true("one into the workspace stays the workspace's", !list_has(&v.caches, in_ws) && !list_has(&v.ro, in_ws));
+	wpe_contain_view_free(&v);
+
+	chk("a view of the home is made", hv_tool_view(&v, &sys, root, "home", WPE_CONTAIN_FORCE_LAYERS), 0);
+	chk_true("where a command can make the link it is not followed", !list_has(&v.caches, big) && !list_has(&v.ro, big));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
 /* @scenario SC-ai-contain-toolchain-five */
 static void test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should(void)
 {
@@ -6181,10 +6296,11 @@ static void test_the_one_list_of_credential_places_holds_the_logins_and_the_hist
 		".azure", ".vault-token", ".terraform.d", ".bash_history", ".zsh_history", ".python_history",
 		".local/share/fish/fish_history", ".psql_history", ".mysql_history", ".node_repl_history",
 		"snap/firefox", ".pgpass", ".my.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml",
-		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir", NULL
+		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir",
+		".ivy2/.credentials", ".sbt/.credentials", ".sbt/1.0/credentials.sbt", NULL
 	};
 	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc",
-	                                   "git/credentials", NULL };
+	                                   "git/credentials", "coursier/credentials.properties", NULL };
 	int i, all = 1;
 
 	for (i = 0; home[i]; i++)
@@ -13025,6 +13141,8 @@ int main(int argc, char **argv)
 	run_folder_owner_rows();
 	test_the_editors_own_settings_are_known_and_the_rest_is_named();
 	test_only_the_workspaces_own_repository_is_shown_and_read_only();
+	test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only();
+	test_a_cache_behind_a_link_is_judged_by_where_it_leads();
 	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
 	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();
 	test_the_version_managers_settings_are_shown_only_when_they_name_versions();
