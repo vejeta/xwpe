@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `c` in the assistant's review commits in a large project too.  With more than
+  20,000 files and folders (node_modules counts) it refused every commit with
+  "a folder or a file could not be read", and the review showed your files
+  without your filters.  Now `c` looks at the .gitattributes files above the
+  files it commits: when the run made, changed or removed one of them it says
+  which, and one anywhere else, in node_modules for instance, no longer
+  matters.
+  Rows: tests/test_ai_big_project.py, tests/test_mounted_folder.py.
 * A project named by a short name ("Project : app.prj" in your options, or
   typed in Project Options > Save As) stays that project after you browse to
   another folder in the File Manager: F9 builds it in its own folder, and

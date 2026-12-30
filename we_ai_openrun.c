@@ -39,6 +39,8 @@
 #define OPENRUN_HASH_STEP  16777619u
 /** The list of what steers git: its first line, and how each entry's begins. */
 #define OPENRUN_STEER_NAME "xwpe open run steer 1"
+/** The line behind it when a part of the project was not looked at. */
+#define OPENRUN_STEER_CUT "cut"
 
 /** openrun_count_lines - How many line breaks a text has. */
 static long openrun_count_lines(const char *text)
@@ -635,6 +637,7 @@ char *wpe_openrun_steer_text(const WpeRunHashes *h)
 
  wpe_fmt_begin_heap(&t);
  wpe_fmt_add(&t, OPENRUN_STEER_NAME "\n");
+ if (h->cut) wpe_fmt_add(&t, OPENRUN_STEER_CUT "\n");
  for (i = 0; i < h->n; i++) {
   wpe_fmt_add(&t, "h");
   wpe_line_add_number(&t, h->v[i].cls);
@@ -680,6 +683,8 @@ int wpe_openrun_steer_read(WpeRunHashes *h, const char *text)
  line = openrun_next(&at);
  if (line && strcmp(line, OPENRUN_STEER_NAME) == 0) {
   line = openrun_next(&at);
+  h->cut = line && strcmp(line, OPENRUN_STEER_CUT) == 0;
+  if (h->cut) line = openrun_next(&at);
   while (line && strcmp(line, OPENRUN_HEAD_ENDS) != 0 && openrun_steer_line(h, line) == 0) line = openrun_next(&at);
   if (line && strcmp(line, OPENRUN_HEAD_ENDS) == 0) rc = 0;
  }

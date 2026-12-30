@@ -1,0 +1,174 @@
+"""AI assistant -- `c` in a project too large for the look at its attributes files.
+
+The checkpoint looks for every .gitattributes below the project, up to a count of entries.  In a larger
+project (any with its dependencies in it) that look is cut.  A .gitattributes steers only the files below
+its own folder, so `c` asks about the ones above the files it commits, and about nothing else.
+
+The rows lower the count (XWPE_TEST_WALK_ENTRIES) instead of making 20,000 files: with a count of 1 the
+look ends at the first name it meets.
+
+Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_big_project.py (as wpe).
+"""
+import pytest
+
+from build_config import requires
+from host_tools import needs
+from test_ai_contain_d185_commit import _head, _out, _run_c
+from test_ai_contain_git_escapes import _git, _repo
+
+pytestmark = [
+    requires("enable-ai"),
+    needs("git", "fact:namespaces"),
+]
+
+BIG = {"XWPE_TEST_WALK_ENTRIES": "1"}
+EDIT_A = "printf 'int b;\\n' > src/a.c && echo ok"
+EDITED_A = "int b;\n"
+CHANGED = "changed how git stores files"
+SENTENCE_MAX = 260          # letters of what `c` said that are looked at
+UPPER = "*.dat filter=up\n"
+
+
+def _write(ws, name, text):
+    path = ws / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def _project(tmp_path, tracked=None, untracked=None, forced=None):
+    """A repository with src/a.c and some more files; @forced are tracked although git ignores them."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    files = {"src/a.c": "int a;\n", "lib/one.c": "int one;\n", "lib/two.c": "int two;\n"}
+    files.update(tracked or {})
+    for name, text in files.items():
+        _write(ws, name, text)
+        _git(ws, "add", name)
+    for name, text in (forced or {}).items():
+        _write(ws, name, text)
+        _git(ws, "add", "-f", name)
+    _git(ws, "commit", "-q", "-m", "files")
+    for name, text in (untracked or {}).items():
+        _write(ws, name, text)
+    return ws
+
+
+def _upper(ws):
+    """The user's filter: git keeps a .dat file in capital letters."""
+    _git(ws, "config", "filter.up.clean", "tr a-z A-Z")
+    _git(ws, "config", "filter.up.smudge", "cat")
+
+
+def _words(shown):
+    return " ".join(shown.replace("\u2502", " ").replace("\u2551", " ").split())
+
+
+def _committed(tmp_path, ws, command, name, text, more=BIG):
+    before = _head(ws, tmp_path)
+    shown, trace = _run_c(tmp_path, ws, command, more)
+    assert _head(ws, tmp_path) != before, _words(shown) + "\n" + trace[-1500:]
+    assert _out(ws, tmp_path, "show", "HEAD:" + name) == text, trace[-1500:]
+    return shown, trace
+
+
+def _refused(tmp_path, ws, command, *says):
+    before = _head(ws, tmp_path)
+    shown, trace = _run_c(tmp_path, ws, command, BIG)
+    assert _head(ws, tmp_path) == before, "it was committed:\n" + _words(shown) + "\n" + trace[-1500:]
+    said = _words(shown).partition("[AI] not committed: ")[2][:SENTENCE_MAX]
+    for words in says:
+        assert words in said, "no %r in %r of:\n%s" % (words, said, _words(shown))
+
+
+# @scenario SC-ai-big-project-1
+def test_c_commits_in_a_project_larger_than_the_look(tmp_path):
+    ws = _project(tmp_path)
+    shown, trace = _committed(tmp_path, ws, EDIT_A, "src/a.c", EDITED_A)
+    assert "could not be read" not in _words(shown), _words(shown)
+    assert "changeset attributes ignored" not in trace, trace[-1500:]
+
+
+# @scenario SC-ai-big-project-2
+def test_his_filter_holds_in_the_review_and_in_the_commit(tmp_path):
+    ws = _project(tmp_path, untracked={".gitattributes": UPPER})
+    _upper(ws)
+    _write(ws, "src/w.dat", "word\n")
+    _git(ws, "add", ".gitattributes", "src/w.dat")
+    _git(ws, "commit", "-q", "-m", "filter")
+    _, trace = _committed(tmp_path, ws, "printf 'other\\n' > src/w.dat && echo ok", "src/w.dat", "OTHER\n")
+    assert "changeset attributes ignored" not in trace, trace[-1500:]
+
+
+PLANT = "printf '*.c text\\n' > src/.gitattributes && " + EDIT_A
+OF_SRC = "src/.gitattributes"
+
+
+# @scenario SC-ai-big-project-3
+@pytest.mark.parametrize("before, command", [
+    ({}, PLANT),
+    ({"untracked": {".gitignore": ".gitattributes\n"}}, PLANT),
+    ({"tracked": {OF_SRC: "*.h text\n"}}, PLANT),
+    ({"untracked": {OF_SRC: "*.h text\n"}}, PLANT),
+    ({"untracked": {".gitignore": ".gitattributes\n", OF_SRC: "*.h text\n"}}, PLANT),
+    ({"tracked": {OF_SRC: "*.h text\n"}}, "rm src/.gitattributes && " + EDIT_A),
+    ({"untracked": {OF_SRC: "*.h text\n"}}, "rm src/.gitattributes && " + EDIT_A),
+    ({"untracked": {".gitignore": ".gitattributes\n", OF_SRC: "*.h text\n"}}, "rm src/.gitattributes && " + EDIT_A),
+    ({"untracked": {"old/.gitattributes": "*.c text\n"}}, "mv old/.gitattributes src/ && " + EDIT_A),
+], ids=["planted", "planted_ignored", "changed", "changed_untracked", "changed_ignored",
+        "removed", "removed_untracked", "removed_ignored", "moved_there"])
+def test_an_attributes_file_the_run_touched_above_the_file_is_named(tmp_path, before, command):
+    ws = _project(tmp_path, **before)
+    _refused(tmp_path, ws, command, OF_SRC + " is not as it was")
+
+
+# @scenario SC-ai-big-project-4
+def test_in_a_folder_git_ignores_one_the_run_wrote_is_named(tmp_path):
+    ws = _project(tmp_path, tracked={".gitignore": "gen/\n"}, forced={"gen/g.c": "int g;\n"},
+                  untracked={"gen/.gitattributes": "*.h text\n"})
+    _refused(tmp_path, ws, "printf '*.c text\\n' > gen/.gitattributes && printf 'int h;\\n' > gen/g.c && echo ok",
+             "gen/.gitattributes")
+
+
+# @scenario SC-ai-big-project-5
+def test_in_a_folder_git_ignores_one_older_than_the_run_does_not_refuse(tmp_path):
+    ws = _project(tmp_path, tracked={".gitignore": "gen/\n"}, forced={"gen/g.c": "int g;\n"},
+                  untracked={"gen/.gitattributes": "*.h text\n"})
+    _, trace = _run_c(tmp_path, ws, "printf 'int h;\\n' > gen/g.c && echo ok", BIG)
+    assert "commit attributes asked=2 refused=0" in trace, trace[-1500:]
+
+
+# @scenario SC-ai-big-project-6
+@pytest.mark.parametrize("before", [
+    {"tracked": {OF_SRC: "*.h text\n"}},
+    {"untracked": {OF_SRC: "*.h text\n"}},
+    {"untracked": {".gitignore": ".gitattributes\n", OF_SRC: "*.h text\n"}},
+], ids=["tracked", "untracked", "ignored"])
+def test_one_the_run_left_alone_does_not_refuse(tmp_path, before):
+    ws = _project(tmp_path, **before)
+    _committed(tmp_path, ws, EDIT_A, "src/a.c", EDITED_A)
+
+
+# @scenario SC-ai-big-project-7
+@pytest.mark.parametrize("more", [BIG, {}], ids=["cut", "whole"])
+@pytest.mark.parametrize("command", [
+    EDIT_A,
+    "mkdir -p node_modules/new && printf '*.c text\\n' > node_modules/new/.gitattributes && " + EDIT_A,
+], ids=["there_before", "installed_by_the_run"])
+def test_one_in_the_dependencies_does_not_refuse_a_commit_of_the_source(tmp_path, command, more):
+    ws = _project(tmp_path, tracked={".gitignore": "node_modules/\n"},
+                  untracked={"node_modules/p/.gitattributes": "* text\n"})
+    _committed(tmp_path, ws, command, "src/a.c", EDITED_A, more)
+
+
+# @scenario SC-ai-big-project-8
+@pytest.mark.parametrize("command", [
+    "printf 'cat\\n' > tools/clean",
+    "printf '[filter \"up\"]\\n\\tclean = cat\\n' > tools/config",
+], ids=["the_script", "the_config"])
+def test_what_a_filter_runs_changed_by_the_run_still_refuses(tmp_path, command):
+    ws = _project(tmp_path, tracked={"tools/clean": "tr a-z A-Z\n", "tools/config": "[core]\n",
+                                     ".gitattributes": UPPER})
+    _git(ws, "config", "filter.up.clean", "sh ./tools/clean")
+    _git(ws, "config", "include.path", "../tools/config")
+    _refused(tmp_path, ws, command + " && " + EDIT_A, CHANGED)
