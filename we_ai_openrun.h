@@ -114,7 +114,7 @@ char *wpe_openrun_line(WpeOpenRunSays says, const char *path, const char *sha);
     leaves the file a doubt, whatever its date.  Malloc'd, NULL out of memory. */
 char *wpe_openrun_line_saving(const char *path);
 
-/** The line that says a hosted engine started(@pid and its @start), or with @pid 0 that it ended. */
+/** The line that says a hosted engine started (@pid and its @start), or with @pid 0 that it ended. */
 char *wpe_openrun_line_engine(long pid, const char *start);
 
 /** Nothing of the run is at work, and the kept list beside the file tells all of it. */

@@ -2948,6 +2948,7 @@ static void ws_open_end(void)
  if (!ck_leaf[0]) return;
  if (ws_open_stands) wpe_ai_trace("open run over");
  ws_open_stands = 0;
+ wpe_child_keepers_note(-1);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_OPENRUN_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_GONE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);

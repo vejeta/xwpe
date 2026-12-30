@@ -33,6 +33,7 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +53,8 @@
 #define KEEP_OUT_MAX        256    /* programs outside held at once; more are asked and not held */
 #define KEEP_OUT_SEEN       1024   /* what one walk may name */
 #define KEEP_OUT_ROUNDS     20     /* walks the last SIGKILL may take: nobody waits for the keeper */
+#define KEEP_LOOK_MS        200    /* how often the keeper notes that the editor is there */
+#define KEEP_LATE_MS        300    /* a last look older than this: the keeper came late to the editor's end */
 
 /* What carries the command's word outside its session, held since it was asked to end. */
 typedef struct {
@@ -275,11 +278,63 @@ static int keep_ended(pid_t group, const char *word)
  return keep_done(group) && !outside;
 }
 
-static int keep_note = -1;         /* the open file for the keeper's words, none before the editor sent one */
+static int keep_note = -1;         /* the open file for the keeper's words, none while no run is open */
+static WpeGoneMoment keep_alive;   /* the last moment the editor was seen to be there, while there is a file */
+static int keep_saw_alive;
 
 /**
- * keep_read - Read orders from the editor, and take the file that comes with
- * WPE_KEEP_NOTE: of two the last, which is that of the run open now.
+ * keep_wait - With a file for its words: wait for the editor's next order or
+ * its end, and note again and again that the editor is there.
+ *
+ * A keeper that got no processor, or was stopped, sees the end of the editor
+ * late, and what the user changed meanwhile would be dated as the command's.
+ * The last look before that shows how late it is.  With no file nothing is
+ * noted, and the keeper of an engine at rest sleeps.
+ */
+static void keep_wait(void)
+{
+ struct pollfd editor = { WPE_KEEP_FD, POLLIN, 0 };
+ WpeGoneMoment now;
+ int got, known;
+
+ while (keep_note >= 0)
+ {
+  known = wpe_gone_now(&now) == 0;      /* before the look: the editor was there at this moment */
+  got = poll(&editor, 1, 0);
+  if (got > 0)
+   return;
+  if (got == 0 && known)
+  {
+   keep_alive = now;
+   keep_saw_alive = 1;
+  }
+  if (poll(&editor, 1, KEEP_LOOK_MS) > 0)
+   return;
+ }
+}
+
+/**
+ * keep_note_take - What came with orders: the file of the run open now in the
+ * place of the one before, or with a WPE_KEEP_NOTE alone none.  The file ends
+ * what one read gives, so an order that came without one is the older.
+ */
+static void keep_note_take(struct msghdr *m, const unsigned char *orders, size_t n)
+{
+ const struct cmsghdr *c = CMSG_FIRSTHDR(m);
+ const int comes = c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int));
+
+ if (!comes && !memchr(orders, WPE_KEEP_NOTE, n))
+  return;
+ if (keep_note >= 0)
+  close(keep_note);
+ keep_note = -1;
+ if (comes)
+  memcpy(&keep_note, CMSG_DATA(c), sizeof keep_note);
+}
+
+/**
+ * keep_read - Wait for orders from the editor and read them, with the file
+ * that comes with WPE_KEEP_NOTE.
  * Return: as read(2).
  */
 static ssize_t keep_read(unsigned char *orders, size_t room)
@@ -290,9 +345,9 @@ static ssize_t keep_read(unsigned char *orders, size_t room)
  } control;
  struct iovec into;
  struct msghdr m;
- struct cmsghdr *c;
  ssize_t n;
 
+ keep_wait();
  memset(&m, 0, sizeof m);
  into.iov_base = orders;
  into.iov_len = room;
@@ -301,25 +356,20 @@ static ssize_t keep_read(unsigned char *orders, size_t room)
  m.msg_control = control.bytes;
  m.msg_controllen = sizeof control.bytes;
  n = recvmsg(WPE_KEEP_FD, &m, 0);
- c = n > 0 ? CMSG_FIRSTHDR(&m) : NULL;
- if (c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int)))
- {
-  if (keep_note >= 0)
-   close(keep_note);
-  memcpy(&keep_note, CMSG_DATA(c), sizeof keep_note);
- }
+ if (n > 0)
+  keep_note_take(&m, orders, (size_t)n);
  return n;
 }
 
 /**
- * keep_say - Add the line that says @says now to the file the editor sent.
- * In one piece, for other keepers add to the same file; one that cannot be
- * written is a doubt for the next start.
+ * keep_say - Add the line that says @says of the moment @m to the file the
+ * editor sent.  In one piece, for other keepers add to the same file; one that
+ * cannot be written is a doubt for the next start.
  */
-static void keep_say(WpeGoneSays says)
+static void keep_say(WpeGoneSays says, const WpeGoneMoment *m)
 {
  char line[WPE_GONE_LINE_MAX];
- const size_t len = wpe_gone_line(line, says);
+ const size_t len = wpe_gone_line(line, says, m);
  ssize_t put;
 
  if (keep_note < 0 || len == 0)
@@ -327,6 +377,34 @@ static void keep_say(WpeGoneSays says)
  do
   put = write(keep_note, line, len);
  while (put < 0 && errno == EINTR);
+}
+
+/**
+ * keep_say_gone - Say when the editor went: now, or, when the keeper may have
+ * come late, the last moment the editor was seen.  What the command wrote
+ * between the two is a doubt then, and nothing the user changed after the end
+ * is dated before it.
+ * Return: 1 when a moment is known.
+ */
+static int keep_say_gone(void)
+{
+ WpeGoneMoment now;
+ long long since;
+
+ if (!keep_saw_alive || wpe_gone_now(&now) != 0)
+  return 0;
+ since = wpe_gone_between_ms(&keep_alive, &now);
+ keep_say(WPE_GONE_EDITOR, since < 0 || since > KEEP_LATE_MS ? &keep_alive : &now);
+ return 1;
+}
+
+/** keep_say_over - Say that nothing of the command is left now. */
+static void keep_say_over(void)
+{
+ WpeGoneMoment now;
+
+ if (wpe_gone_now(&now) == 0)
+  keep_say(WPE_GONE_COMMAND, &now);
 }
 
 /**
@@ -411,6 +489,7 @@ static void keep_serve(pid_t group, const char *word)
 {
  unsigned char orders[KEEP_ORDERS_AT_ONCE];
  ssize_t n, i;
+ int said;
 
  for (;;)
  {
@@ -425,9 +504,10 @@ static void keep_serve(pid_t group, const char *word)
    if (!keep_order(group, word, orders[i]))
     return;
  }
- keep_say(WPE_GONE_EDITOR);      /* first: every step after it takes time */
+ said = keep_say_gone();         /* first: every step after it takes time */
  keep_editor_gone(group, word);
- keep_say(WPE_GONE_COMMAND);
+ if (said)
+  keep_say_over();
 }
 
 /** keep_is_word - Is @text a command's word, with a value of its own? */

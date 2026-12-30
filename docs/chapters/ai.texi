@@ -1337,7 +1337,8 @@ moved backup) or with the time of a file a command wrote (@code{touch -r}), and 
 does a file you saved in the editor.  When the editor is killed, the small process
 that stays beside a command on Linux notes that moment, so what the command wrote just
 before the kill is known too.  What changes after that moment, or while the editor
-hung for more than two seconds before it, is @samp{by it or by you}.  The same doubt covers what a command itself
+hung for more than two seconds before it, is @samp{by it or by you}; on a machine so
+busy that this process itself came late, so is what changed just before it.  The same doubt covers what a command itself
 moved, copied or unpacked with its old time, and a file that one command wrote and
 a later one only set the permissions of: it is left for you to judge.  What you save
 in another program while a command runs counts as the run's, as it does while

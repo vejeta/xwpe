@@ -602,8 +602,11 @@ static long gone_to(const char *run, const char *lines, int ends, long *over)
 /** row_the_keepers_words - What the processes beside the commands said when the editor had gone. */
 static void row_the_keepers_words(void)
 {
+ const WpeGoneMoment seen = { { 100, 900000000L }, 5000 }, now = { { 102, 100000000L }, 5000 }, set = { { 90, 100000000L }, -7000 };
  long over;
 
+ chk("gone: the time between two moments", wpe_gone_between_ms(&seen, &now) == 1200 && wpe_gone_between_ms(&now, &seen) == -1200);
+ chk("gone: also when the clock was set between them", wpe_gone_between_ms(&seen, &set) == 1200);
  chk("gone: the time of work goes on to the editor's end", gone_to("7-12", "g 102 0 5000\ne 103 0 5000\n", 0, &over) == 102 && over == 103);
  chk("gone: the first of two that saw it, the last of two ends",
      gone_to("7-12", "g 103 0 5000\ng 102 0 5000\ne 104 0 5000\ne 105 0 5000\n", 0, &over) == 102 && over == 105);

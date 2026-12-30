@@ -16,17 +16,18 @@ import pytest
 import host_git
 import procinfo
 from build_config import requires
-from test_ai_host_review_turn import shown
+from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run_dated import (A_HOOK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill, _let_it_act,
                                     _lines, _offered, _r_at_the_next_start, _stopped_at_work, _texts, _wait_said, _ws,
                                     _written)
-from wpe_driver import wait_answering_asks, wait_pane_words, wait_until
+from wpe_driver import ALT, wait_answering_asks, wait_pane_words, wait_trace, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
 MANY = tuple("src/f%d.txt" % i for i in range(400))
 WRITES_MANY = "for i in $(seq 0 399); do echo run > src/f$i.txt; done"
 A_SECOND_NS = 10 ** 9
+LATE_NS = 400 * 10 ** 6         # later than a keeper may be and still be believed (KEEP_LATE_MS in xwpe-keep.c)
 
 
 def _gone_file(ws):
@@ -103,7 +104,8 @@ def _cut_in_the_middle(at, text):
 
 def _of_another_run(at, text):
     lines = text.split("\n")
-    at.write_text("\n".join([lines[0], lines[1] + "0"] + lines[2:]))
+    other = lines[1][:-1] + ("1" if lines[1][-1] != "1" else "2")      # as long as this run's name
+    at.write_text("\n".join([lines[0], other] + lines[2:]))
 
 
 def _not_a_line(at, text):
@@ -176,6 +178,102 @@ def test_the_keeper_of_a_hosted_engine_speaks_for_the_run_that_is_open(tmp_path)
     screen = _r_at_the_next_start(ws)
     assert _said(ws, "g") == [] or min(_said(ws, "g")) > last, "the keeper wrote a moment before the last line"
     assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, screen
+
+
+# @scenario SC-ai-open-run-58
+@GIT
+def test_a_keeper_that_woke_late_does_not_take_his_change(tmp_path, git):
+    """The keeper stands still when the editor is killed (a machine that is too busy), he saves a file elsewhere, and
+    only then the keeper goes on, still within the time an editor may be silent: his file stays."""
+    ws = _ws(tmp_path, git, _written("a.txt") + "; " + HOLD)
+    with ws.start() as s:
+        ws.ask()
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
+        _wait_said(ws, ws.dir / "began")
+        keepers = [pid for pid in procinfo.holders_of(str(_gone_file(ws))) if pid != s.proc.pid]
+        assert len(keepers) == 1, keepers
+        said = len(_lines(ws, "a"))
+        assert wait_until(s, lambda: len(_lines(ws, "a")) > said, 30, what="a line about the work"), ws.trace()[-1500:]
+        os.kill(keepers[0], signal.SIGSTOP)
+        try:
+            _kill(s)
+            (ws.dir / "b.txt").write_text("mine\n")
+            _a_tick_after(s, ws.dir / "b.txt", LATE_NS)
+        finally:
+            os.kill(keepers[0], signal.SIGCONT)
+        _keeper_spoke(s, ws)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "b.txt") == {"a.txt": _his("a.txt"), "b.txt": "mine\n"}, screen
+
+
+TWO_TURNS = '''\
+import sys, json
+def emit(o):
+    sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+emit({"type": "system", "subtype": "init", "session_id": "k"})
+for name in ("c.txt", "a.txt"):
+    sys.stdin.readline()
+    call = "t-" + name
+    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call, "name": "Bash",
+                                                        "input": {"command": "change " + name}}]}})
+    open("act").read()
+    open(name, "w").write("run\\n")
+    open("wrote-" + name, "w").close()
+    if name == "a.txt":
+        open("act").read()
+    emit({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": call, "is_error": False, "content": "done"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
+sys.stdin.read()
+'''
+
+
+# @scenario SC-ai-open-run-59
+@requires("enable-ai-agent-host")
+def test_the_keeper_of_an_engine_speaks_for_its_second_run(tmp_path):
+    """The engine lives through two runs, the first one kept by him: its keeper writes into the file of the second."""
+    ws = _hosted(tmp_path, True, False)
+    (ws.dir / "engine.py").write_text(TWO_TURNS)
+    ws.commit("engine.py")
+    with ws.start() as s:
+        ws.ask()
+        _let_it_act(s, ws)
+        assert wait_trace(s, ws.ai, "host result", 60), ws.trace()[-1500:]
+        first = _gone_file(ws)
+        in_his_file(s)
+        s.key(ALT.AI, delay=0.4)
+        s.key("b", delay=1.0)                 # shows what the session changed, and the session goes on
+        ws.opens()
+        s.open_question_by_key()
+        ws.answer("a")
+        assert wait_trace(s, ws.ai, "changeset keep all", 20), ws.trace()[-800:]
+        ws.ask("and again")
+        assert wait_until(s, lambda: _gone_file(ws) not in (None, first) and _lines(ws, "a"), 90,
+                          what="a line about the second run's work"), ws.trace()[-1500:] + shown(s)
+        s.kill_editor(signal.SIGSTOP)
+        (ws.dir / "act").write_text("go on\n")
+        assert wait_until(s, (ws.dir / "wrote-a.txt").exists, 30, what="the engine's write"), shown(s)
+        _kill(s)
+        _keeper_spoke(s, ws)
+    screen = _r_at_the_next_start(ws)
+    assert _texts(ws, "a.txt", "c.txt") == {"a.txt": _his("a.txt"), "c.txt": "run\n"}, screen
+
+
+# @scenario SC-ai-open-run-60
+def test_a_command_has_no_way_to_the_keepers_file(tmp_path):
+    """Neither the file nor the keeper's socket is open in a command, and the folder of the file is not there for it."""
+    ws = _ws(tmp_path, True, "ls -l /dev/fd/ > open-here; ls -a %s > folder; %s"
+             % (tmp_path / "state" / "xwpe" / "checkpoints", HOLD))
+    with ws.start() as s:
+        ws.ask()
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
+        assert _gone_file(ws), "the run has no file for its keepers"
+        name = _gone_file(ws).parent.name
+        _kill(s)
+    held, listed = (ws.dir / "open-here").read_text(), (ws.dir / "folder").read_text()
+    assert " 1 -> " in held, held
+    assert "gone" not in held and "socket" not in held, held
+    assert name not in listed, listed
 
 
 # @scenario SC-ai-open-run-56

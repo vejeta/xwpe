@@ -32,14 +32,26 @@ char *wpe_gone_head(const char *run, const char *boot)
  return wpe_fmt_dup("%s\n%s\n%s\n", GONE_NAME, run, boot);
 }
 
-/** wpe_gone_line - Make a line (we_ai_gone.h). */
-size_t wpe_gone_line(char line[WPE_GONE_LINE_MAX], WpeGoneSays says)
+/** wpe_gone_now - The present moment (we_ai_gone.h). */
+int wpe_gone_now(WpeGoneMoment *m)
 {
- struct timespec at;
+ if (clock_gettime(CLOCK_REALTIME, &m->at) != 0) return -1;
+ m->off_ms = wpe_gone_off_ms();
+ return 0;
+}
 
- if (clock_gettime(CLOCK_REALTIME, &at) != 0 ||
-     wpe_fmt_whole(line, WPE_GONE_LINE_MAX, "%c %lld %ld %lld\n", (char)says, (long long)at.tv_sec, (long)at.tv_nsec,
-                   wpe_gone_off_ms()) != WPE_FMT_OK)
+/** wpe_gone_between_ms - The time between two moments (we_ai_gone.h). */
+long long wpe_gone_between_ms(const WpeGoneMoment *from, const WpeGoneMoment *to)
+{
+ return (long long)(to->at.tv_sec - from->at.tv_sec) * GONE_MS_PER_S +
+        (to->at.tv_nsec - from->at.tv_nsec) / GONE_NS_PER_MS - (to->off_ms - from->off_ms);
+}
+
+/** wpe_gone_line - Make a line (we_ai_gone.h). */
+size_t wpe_gone_line(char line[WPE_GONE_LINE_MAX], WpeGoneSays says, const WpeGoneMoment *m)
+{
+ if (wpe_fmt_whole(line, WPE_GONE_LINE_MAX, "%c %lld %ld %lld\n", (char)says, (long long)m->at.tv_sec,
+                   (long)m->at.tv_nsec, m->off_ms) != WPE_FMT_OK)
   return 0;
  return strlen(line);
 }
@@ -94,7 +106,7 @@ void wpe_gone_read(WpeGone *g, const char *text, const char *run, const char *bo
 {
  char *head = wpe_gone_head(run, boot);
  const char *at = text;
- int running = 0, bad =!head || strncmp(text, head, strlen(head)) != 0;
+ int running = 0, bad = !head || strncmp(text, head, strlen(head)) != 0;
 
  memset(g, 0, sizeof *g);
  if (!bad) at += strlen(head);

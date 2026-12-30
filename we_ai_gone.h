@@ -50,8 +50,14 @@ char *wpe_gone_head(const char *run, const char *boot);
 /** The most bytes of a line, with its NUL: a letter and three numbers. */
 #define WPE_GONE_LINE_MAX 96
 
-/** Make in @line the line that says @says now.  Return: its length, 0 when the clock cannot be read. */
-size_t wpe_gone_line(char line[WPE_GONE_LINE_MAX], WpeGoneSays says);
+/** Take the present moment.  Return: 0, or -1 when the clock cannot be read. */
+int wpe_gone_now(WpeGoneMoment *m);
+
+/** The milliseconds from @from to @to, also over a time in which the clock was set or the machine slept. */
+long long wpe_gone_between_ms(const WpeGoneMoment *from, const WpeGoneMoment *to);
+
+/** Make in @line the line that says @says of the moment @m.  Return: its length, 0 when it cannot be made. */
+size_t wpe_gone_line(char line[WPE_GONE_LINE_MAX], WpeGoneSays says, const WpeGoneMoment *m);
 
 /**
  * wpe_gone_read - What does @text tell of the run @run in the boot @boot?

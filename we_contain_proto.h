@@ -490,7 +490,8 @@ static inline const char *wpe_contain_ipc_word(int abi)
        WPE_KEEP_NOTE: with it comes an open file (SCM_RIGHTS), in the place of
                      one that came before: when the editor is gone the keeper
                      adds a line there, and one more when nothing of the
-                     command that it can see is left (we_ai_gone.h).
+                     command that it can see is left (we_ai_gone.h).  Alone it
+                     takes the last file back: no run is open.
      The editor's end closes with no let go: the editor is gone, and the keeper
      ends the group, and what carries the word outside it (SIGTERM, then
      SIGKILL after the grace). */

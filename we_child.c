@@ -1657,7 +1657,8 @@ static int wpe_child_leader_is_ours(int id)
  * A keeper stopped together with its group does nothing: for an order or a
  * let go it is told to go on, so that an editor that ends in order reaches a
  * job that was stopped.  Its socket took the byte, so it lives and the number
- * is still its own.  A question only looks, and wakes nobody.
+ * is still its own.  A question only looks, and wakes nobody; nor does the
+ * file taken back.
  * Return: 1 when it was sent, 0 when the record has no keeper to tell.
  */
 static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
@@ -1669,7 +1670,7 @@ static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
   return(0);
  if (send(fd, &order, 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
   return(0);
- if (byte != WPE_KEEP_ASK && r->keep_pid > 0)
+ if (byte != WPE_KEEP_ASK && byte != WPE_KEEP_NOTE && r->keep_pid > 0)
   kill((pid_t)r->keep_pid, SIGCONT);
  return(1);
 }
@@ -1678,8 +1679,8 @@ static int wpe_child_note_fd = WPE_CHILD_NO_FD;    /* the file the keepers say t
 
 /**
  * wpe_child_keeper_note - Hand the record's keeper the file it says the
- * editor's end in.  One that cannot be given it says nothing, which the next
- * start takes for a doubt.
+ * editor's end in, or with none open take the last one from it.  One that
+ * cannot be given it says nothing, which the next start takes for a doubt.
  */
 static void wpe_child_keeper_note(const WpeChildRest *r)
 {
@@ -1692,8 +1693,13 @@ static void wpe_child_keeper_note(const WpeChildRest *r)
  struct msghdr m;
  struct cmsghdr *c;
 
- if (!r->kept || r->keep_fd < 0 || wpe_child_note_fd < 0)
+ if (!r->kept || r->keep_fd < 0)
   return;
+ if (wpe_child_note_fd < 0)
+ {
+  (void)wpe_child_keeper_tell(r, order);
+  return;
+ }
  memset(&m, 0, sizeof m);
  memset(&control, 0, sizeof control);
  from.iov_base = &order;
@@ -1717,6 +1723,8 @@ void wpe_child_keepers_note(int fd)
  sigset_t saved;
  int i;
 
+ if (fd < 0 && wpe_child_note_fd < 0)
+  return;
  WpeChildSignalBlock(&saved);
  if (wpe_child_note_fd >= 0)
   close(wpe_child_note_fd);
@@ -5203,7 +5211,8 @@ static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid,
   r->keep_fd = *keeper;
   r->kept = 1;
   *keeper = WPE_CHILD_NO_FD;
-  wpe_child_keeper_note(r);
+  if (wpe_child_note_fd >= 0)
+   wpe_child_keeper_note(r);
  }
  return(r != NULL);
 }
