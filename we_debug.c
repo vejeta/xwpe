@@ -1863,7 +1863,7 @@ static int  e_d_frame_show(FENSTER *f, BUFFER *b);
 static int  e_d_frames_backend(void);
 static int  e_d_dap_start_watch(FENSTER *f);   /* the adapter's start (below) */
 static int  e_d_dap_start_finish(FENSTER *f);
-static void e_d_dap_start_close_messages(ECNT *cn);
+static void e_d_dap_start_give_back_front(ECNT *cn);
 static void e_scala_pin_jdk(FENSTER *f, const char *who);  /* pin Scala JVM (below) */
 static void e_d_brk_forget_start_entries(void);   /* breakpoints (below) */
 static int  e_d_lists_held(void);                 /* a chain reads them (below) */
@@ -8747,6 +8747,25 @@ static void e_d_gdb_unnote_last(void)
 {
  if (e_d_gdb_names.n > 0)
   FREE(e_d_gdb_names.file[--e_d_gdb_names.n]);
+}
+
+/**
+ * e_d_gdb_unnote - gdb took @file's shorter name to another file: it is
+ * asked by its whole path again.
+ */
+static void e_d_gdb_unnote(const char *file)
+{
+ int i;
+
+ for (i = 0; i < e_d_gdb_names.n; i++)
+  if (!strcmp(e_d_gdb_names.file[i], file))
+  {
+   FREE(e_d_gdb_names.file[i]);
+   e_d_gdb_names.n--;
+   memmove(e_d_gdb_names.file + i, e_d_gdb_names.file + i + 1,
+           sizeof(char *) * (e_d_gdb_names.n - i));
+   return;
+  }
 }
 
 /**
@@ -16148,6 +16167,7 @@ static struct {
  int prompt_len;    /* the bytes held when the heartbeat last saw one       */
  int prompt_ticks;  /* heartbeats those bytes stood unchanged               */
  time_t last_word;  /* when a Scala adapter last said anything              */
+ int raised_messages; /* Messages was not in front before an adapter's start */
 } e_d_start = { 0, E_D_START_WAITING, 0, E_D_START_TIMEOUT, 0,
                 WPE_TIMER_NONE, E_D_START_NO_FD, 0, E_D_START_NO_FD, 0, NULL };
 
@@ -17098,7 +17118,7 @@ static int e_d_start_after_answer(FENSTER *f)
 {
  ECNT *cn = f->ed;
 
- e_d_dap_start_close_messages(cn);
+ e_d_dap_start_give_back_front(cn);
  return(e_d_dap_start_finish(cn->f[cn->mxedt]));
 }
 
@@ -17903,17 +17923,22 @@ static void e_d_dap_start_on_program_output(int fd, void *data)
 }
 
 /**
- * e_d_dap_start_messages - Make sure Messages is open for the waiting line.
+ * e_d_dap_start_messages - Put Messages in front for the waiting line, and
+ * open it first when there is none.
  * @f: the source window.
  *
- * Go and Scala build nothing in the editor first, so Messages may not be
- * open yet; the waiting line, and Esc's promise, must be seen.
+ * What the user gets: the waiting line, and Esc's promise, are seen, and the
+ * letters he types while the adapter starts are kept for the program, never
+ * written into his file.
  * Return: 1 when Messages was opened here.
  */
 static int e_d_dap_start_messages(FENSTER *f)
 {
  if (e_build_messages(f->ed))
+ {
+  e_build_raise_messages(f->ed);
   return(0);
+ }
  e_window_pane_open(f->ed, WPE_PANE_MESSAGES);
  return(e_build_messages(f->ed) != NULL);
 }
@@ -17928,24 +17953,47 @@ static int e_d_messages_empty(BUFFER *b)
 }
 
 /**
- * e_d_dap_start_close_messages - Close the Messages window the start opened
- * only for its waiting line.
+ * e_d_dap_start_show_again - Put a window back in front, when it is still
+ * open and not in front already.
+ * @cn: the desktop; @f: the window.
+ */
+static void e_d_dap_start_show_again(ECNT *cn, const FENSTER *f)
+{
+ int i = e_window_slot(cn, f);
+
+ if (i > 0 && i != cn->mxedt)
+  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+}
+
+/**
+ * e_d_dap_start_give_back_front - Once the adapter has answered, leave the
+ * user in the window he was in when he started.
  * @cn: the desktop.
  *
- * Messages and Watches share the bottom strip: an empty Messages left open
- * would hide the Watches a user added before Run, which the first stop
- * fills.  A Messages that received any output stays open, and so does one the
- * assistant's task was started from: the editor's tidying ends no task.  With
- * letters kept for the program he is typing in it: closed under his fingers,
- * his next letter would land in his source.
+ * Messages was in front for the start.  A window the user picked meanwhile
+ * stays his.  With letters kept for the program he is typing in Messages:
+ * taken from under his fingers, his next letter would land in his source.
+ *
+ * A Messages opened only for the waiting line is closed: it shares the bottom
+ * strip with Watches, and left open and empty it would hide the ones added
+ * before Run, which the first stop fills.  One that received output stays
+ * open and in front, and so does one the assistant's task was started from:
+ * the editor's tidying ends no task.
  */
-static void e_d_dap_start_close_messages(ECNT *cn)
+static void e_d_dap_start_give_back_front(ECNT *cn)
 {
  FENSTER *mf = e_build_messages(cn);
  FENSTER *top = cn->f[cn->mxedt];
- int i;
 
- if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)) || e_d_typed.n > 0)
+ if (!mf || e_d_typed.n > 0)
+  return;
+ if (!e_d_start.opened_messages)
+ {                        /* raised: the window he was in lies right below */
+  if (top == mf && e_d_start.raised_messages && cn->mxedt > 1)
+   e_d_dap_start_show_again(cn, cn->f[cn->mxedt - 1]);
+  return;
+ }
+ if (!e_d_messages_empty(e_window_text(mf)))
   return;
  e_d_start.opened_messages = 0;
  if (e_window_put_away(mf) == WPE_CLOSE_KEPT)
@@ -17954,11 +18002,8 @@ static void e_d_dap_start_close_messages(ECNT *cn)
   return;
  }
  wpe_ui_trace("debug start closed its empty Messages window");
- if (top == mf)
-  return;
- i = e_window_slot(cn, top);
- if (i > 0 && i != cn->mxedt)
-  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+ if (top != mf)
+  e_d_dap_start_show_again(cn, top);
 }
 
 /**
@@ -17974,10 +18019,12 @@ static void e_d_dap_start_close_messages(ECNT *cn)
 static int e_d_dap_start_watch(FENSTER *f)
 {
  ECNT *cn = f->ed;
+ int behind = e_window_slot(cn, e_build_messages(cn)) != cn->mxedt;
  int opened = e_d_dap_start_messages(f);
 
  e_d_start_begin(cn->f[cn->mxedt], 1);
  e_d_start.opened_messages = opened;
+ e_d_start.raised_messages = behind;
  e_d_start_show();                    /* the heartbeat first: a refused fd ends the start */
  if (e_d_dap_start_follow_fd() < 0)
   return(E_D_STARTING);
@@ -30284,6 +30331,8 @@ static struct
  char file[WPE_PATH_SIZE];
  int line;
  int asked;                  /* "b file:line" went out and is not answered */
+ int look;                   /* gdb's number of the one whose file is asked */
+ int drop;                   /* gdb's number of the one to take out again */
 } e_d_gb_late;
 
 /**
@@ -30535,11 +30584,47 @@ static void e_d_gb_note_asked(int i)
  e_d_gb_late.asked = 1;
 }
 
+/* What gdb is asked about a breakpoint it took by a shorter name: its
+   machine interface names the file of every place by its whole path, and the
+   line interface can ask it too. */
+#define E_D_GDBMI_BRK_INFO  "-break-info %d"
+#define E_D_GDB_BRK_INFO    "interpreter-exec mi \"-break-info %d\""
+
+/**
+ * e_d_gb_look_cmd - The command that follows a breakpoint taken by a shorter
+ * name: the question which file it went to, or its removal.
+ * @cmd, @n: the command.
+ * Return: 1 when there is one.
+ */
+static int e_d_gb_look_cmd(char *cmd, size_t n)
+{
+ E_D_BRK_GONE gone;
+
+ if (e_d_gb_late.drop)
+ {
+  memset(&gone, 0, sizeof gone);
+  gone.file = e_d_gb_late.file;
+  gone.line = e_d_gb_late.line;
+  gone.id = e_d_gb_late.drop;
+  return(e_d_ga.be->brk_remove_cmd(&gone, cmd, n));
+ }
+ if (!e_d_gb_late.look)
+  return(0);
+ if (e_d_gdbmi_on())
+  return(wpe_fmt_whole(cmd, n, E_D_GDBMI_BRK_INFO, e_d_gb_late.look) ==
+         WPE_FMT_OK);
+ return(wpe_fmt_whole(cmd, n, E_D_GDB_BRK_INFO, e_d_gb_late.look) ==
+        WPE_FMT_OK);
+}
+
 static int e_d_gb_add_cmd(char *cmd, size_t n, void *ctx)
 {
- int i = e_d_gb_next_unsent();
+ int i;
 
  (void)ctx;
+ if (e_d_gb_look_cmd(cmd, n))
+  return(1);
+ i = e_d_gb_next_unsent();
  while (i >= 0)
  {
   if (e_d_ga.be->brk_add_cmd(i, cmd, n))
@@ -30576,6 +30661,23 @@ static int e_d_gdb_brk_add_cmd(int i, char *cmd, size_t n)
  */
 static void e_d_gb_add_given_up(void)
 {
+ int id = e_d_gb_late.look ? e_d_gb_late.look : e_d_gb_late.drop;
+ int i;
+
+ if (id)
+ {
+  /* Not known to be in the marked file: out it goes, and a mark that was
+     still looked at is set again at the next chance. */
+  i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
+  if (e_d_ga.live)
+   e_d_gb_gone_keep(e_d_gb_late.file, e_d_gb_late.line, id);
+  if (e_d_gb_late.look && i >= 0 && e_d_nrbrpts[i] == id)
+  {
+   e_d_nrbrpts[i] = 0;
+   e_d_brk_set_state(i, E_D_BRK_PENDING, NULL);
+  }
+  e_d_gb_late.look = e_d_gb_late.drop = 0;
+ }
  if (!e_d_gb_late.asked)
   return;
  e_d_gb_late.asked = 0;
@@ -30705,10 +30807,104 @@ static int e_d_gdb_again_by_name(const char *file, const E_D_ANSWER *ans)
  return(e_d_gdb_note_by_name(file));
 }
 
+static int e_d_gdb_told_short(const char *file, int line);   /* (below) */
+static int e_d_gm_read_line(const char *line, E_GDBMI_RECORD *r); /* (below) */
+
+/* How gdb's machine interface names a file, and a record that holds one
+   such string alone, for the reader to take its escapes off. */
+#define E_D_GDBMI_FULLNAME  "fullname=\""
+#define E_D_GDBMI_QUOTE     '"'      /* the quote that ends the file name */
+#define E_D_GDBMI_STRING_REC  "^done,f=\"%.*s\""
+#define E_D_GDBMI_STRING_MAX  (4 * WPE_PATH_SIZE + 16)
+
+/**
+ * e_d_gdb_next_fullname - The next file @*p names as fullname="...".
+ * @p: where to go on in gdb's answer; @file, @n: receives the name.
+ * Return: 1 when there is one more.
+ */
+static int e_d_gdb_next_fullname(const char **p, char *file, size_t n)
+{
+ char rec[E_D_GDBMI_STRING_MAX];
+ E_GDBMI_RECORD r;
+ const char *at, *end;
+ int found = 0;
+
+ e_gdbmi_record_init(&r);
+ while (!found && (at = strstr(*p, E_D_GDBMI_FULLNAME)) != NULL)
+ {
+  at += strlen(E_D_GDBMI_FULLNAME);
+  for (end = at; *end && *end != E_D_GDBMI_QUOTE; end++)
+   if (*end == '\\' && end[1])
+    end++;
+  *p = end;
+  found = *end &&
+          WPE_FMT_WHOLE(rec, E_D_GDBMI_STRING_REC,
+                        (int)(end - at), at) == WPE_FMT_OK &&
+          e_d_gm_read_line(rec, &r) &&
+          e_gdbmi_get(&r, "f") != NULL &&
+          wpe_path_copy(file, n, e_gdbmi_get(&r, "f")) == 0;
+ }
+ e_gdbmi_record_free(&r);
+ return(found);
+}
+
+/**
+ * e_d_gdb_in_another_file - Did gdb set a breakpoint in a file that is on
+ * this disk and is not @file?  @text: its answer to E_D_GDBMI_BRK_INFO.
+ *
+ * A name that is not on this disk is where the program was built, and says
+ * nothing against @file.  Links are followed.
+ * Return: 1 when one of the breakpoint's places is in another file.
+ */
+static int e_d_gdb_in_another_file(const char *text, const char *file)
+{
+ struct stat named;
+ char name[WPE_PATH_SIZE];
+ const char *p = text ? text : "";
+
+ while (e_d_gdb_next_fullname(&p, name, sizeof name))
+  if (!stat(name, &named) && !wpe_seen_names_same_now(file, name))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_gb_look_answered - gdb said which file a breakpoint taken by a shorter
+ * name went to, or took one out again.  One in another file than the marked
+ * one is refused, as gdb refused the file's whole path, and goes.
+ * @ans: the answer.
+ * Return: 1 when the answer was one of these two.
+ */
+static int e_d_gb_look_answered(const E_D_ANSWER *ans)
+{
+ char words[E_D_BRK_ANSWER_MAX];
+ int i, id = e_d_gb_late.look;
+
+ if (e_d_gb_late.drop)
+ {
+  e_d_gb_late.drop = 0;
+  return(1);
+ }
+ if (!id)
+  return(0);
+ e_d_gb_late.look = 0;
+ i = e_d_brk_index_of_told(e_d_gb_late.file, e_d_gb_late.line);
+ if (i >= 0 && e_d_nrbrpts[i] == id &&
+     e_d_gdb_in_another_file(ans->text, e_d_gb_late.file))
+ {
+  e_d_gb_late.drop = id;
+  e_d_gdb_unnote(e_d_gb_late.file);
+  WPE_FMT_SHOWN(words, E_D_GDB_NO_FILE " %s.", e_d_gb_late.file);
+  e_d_gb_refuse_entry(i, words);
+ }
+ return(1);
+}
+
 /**
  * e_d_gb_add_take - Keep what the debugger answered to the breakpoint just
  * set: the number it gave, or its words when it refused, and listen for a
- * refusal gdb writes just after its prompt.
+ * refusal gdb writes just after its prompt.  One gdb took by a shorter name
+ * is looked at next (e_d_gb_look_cmd).
  * @ans: the answer.
  * Return: the list entry it was for, or -1 when the user took it off
  * meanwhile (the debugger is then told to remove it at the next chance) or
@@ -30725,6 +30921,9 @@ static int e_d_gb_add_take(const E_D_ANSWER *ans)
  if (i < 0 || id == 0 && e_d_gdb_again_by_name(e_d_gb_late.file, ans))
   return(-1);
  e_d_ga.be->brk_verdict(i, id, ans);
+ if (id > 0 && e_deb_type == DEB_GDB && e_d_gb_late.file[0] == DIRC &&
+     e_d_gdb_told_short(e_d_gb_late.file, e_d_gb_late.line))
+  e_d_gb_late.look = id;
  if (e_d_ga.be->reads_errors)
   e_d_req_set_late_error(&e_d_ga.rq, e_d_gb_on_late_error, NULL);
  return(i);
@@ -30737,10 +30936,13 @@ static int e_d_gb_add_take(const E_D_ANSWER *ans)
  */
 static int e_d_gb_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
- int i = e_d_gb_add_take(ans);
+ int i;
 
  (void)how;
  (void)ctx;
+ if (e_d_gb_look_answered(ans))
+  return(E_D_STEP_AGAIN);
+ i = e_d_gb_add_take(ans);
  if (i >= 0)
   e_d_brk_say_refusal(e_d_ga_window(), i);
  return(E_D_STEP_AGAIN);
@@ -30752,10 +30954,13 @@ static int e_d_gb_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  */
 static int e_d_gu_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
- int i = e_d_gb_add_take(ans);
+ int i;
 
  (void)how;
  (void)ctx;
+ if (e_d_gb_look_answered(ans))
+  return(E_D_STEP_AGAIN);
+ i = e_d_gb_add_take(ans);
  if (i >= 0)
   e_d_brk_say_if_refused(e_d_ga_window(), i);
  return(E_D_STEP_AGAIN);
@@ -32350,8 +32555,6 @@ static int e_d_gg_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 
 /* How a frame of gdb's names its source: a record of the machine interface
    has fullname="...", a row of the line interface ends "at FILE:LINE". */
-#define E_D_GDBMI_FULLNAME  "fullname=\""
-#define E_D_GDBMI_QUOTE     '"'      /* the quote that ends the file name */
 #define E_D_GDBMI_NEXT_FRAME "frame={"   /* where the next frame's record starts */
 #define E_D_GDB_ROW_AT      " at "
 #define E_D_GDB_FRAME_REC_MAX 2048

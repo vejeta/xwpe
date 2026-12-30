@@ -72,6 +72,7 @@ typedef struct {
  char from[WPE_PATH_SIZE], into[WPE_PATH_SIZE];   /* with @project: the first such link, and where it leads */
  const char *link;       /* the link that is followed now */
  int settings;           /* 1 while a file is read that is any file of a settings folder, not a start file by name */
+ int every;              /* 1 to list the places of a way that lie in a dot folder too, which the top holds already */
  int memory;             /* 1 when memory was refused */
 } HoldLook;
 
@@ -235,10 +236,24 @@ static void hold_add(HoldLook *k, const char *path)
    k->from[0] = '\0';
   return;
  }
- if (!rel || rel[0] == '.')
+ if (!rel || (rel[0] == '.' && !k->every))
   return;                                    /* outside the home, or held by the top already */
  if (wpe_contain_list_add(&k->h->held, path) != 0)
   k->memory = 1;
+}
+
+/**
+ * hold_add_left - Keep @path, a folder a way goes back out of with "..".
+ *
+ * An entry of the home's top cannot be replaced (the top is held), so ~/project/../x leaves ~/project open.  And no
+ * link leads into a project because its way only passes through one of its folders.
+ */
+static void hold_add_left(HoldLook *k, const char *path)
+{
+ const char *rel = hold_below_root(k, path);
+
+ if (!k->project && rel && strchr(rel, '/'))
+  hold_add(k, path);
 }
 
 /**
@@ -273,11 +288,12 @@ static int hold_way_link(const char *done, const char *link, const char *rest, c
 #define HOLD_STEP_END  0     /* there is no next name */
 #define HOLD_STEP_NAME 1
 #define HOLD_STEP_LONG 2     /* it does not fit */
+#define HOLD_STEP_BACK 3     /* it is "..": the way went back out of a folder */
 
 /**
  * hold_way_step - Take the next name of a way.
  * @done: the way so far, "" at the root, shortened by a ".."; @p: the rest, moved past the name;
- * @here: receives the way with the name on it.
+ * @here: receives the way with the name on it, for a ".." the folder that was left.
  */
 static int hold_way_step(char *done, char **p, char *here, size_t n)
 {
@@ -292,8 +308,12 @@ static int hold_way_step(char *done, char **p, char *here, size_t n)
   memcpy(name, *p, len);                     /* a piece of a way that fits the same room */
   name[len] = '\0';
   *p += len;
-  if (strcmp(name, "..") == 0 && (slash = strrchr(done, '/')) != NULL)
+  if (strcmp(name, "..") == 0 && (slash = strrchr(done, '/')) != NULL) {
+   if (wpe_path_copy(here, n, done) != 0)
+    return HOLD_STEP_LONG;
    *slash = '\0';
+   return HOLD_STEP_BACK;
+  }
   if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0)
    break;
  }
@@ -307,7 +327,8 @@ static int hold_way_step(char *done, char **p, char *here, size_t n)
  * @k: the look; @path: an absolute path.
  *
  * A link inside an open folder could be replaced, so the folder it lies in is held.  A place that does not exist
- * yet could be made, so the folder it would be made in is held.
+ * yet could be made, so the folder it would be made in is held.  A folder the way goes back out of (a/b/../c) could
+ * be replaced by a link, and ".." would be somewhere else, so it is held.
  */
 static void hold_way(HoldLook *k, const char *path)
 {
@@ -321,6 +342,8 @@ static void hold_way(HoldLook *k, const char *path)
  while (!k->h->whole && (step = hold_way_step(done, &p, here, sizeof here)) != HOLD_STEP_END) {
   if (step == HOLD_STEP_LONG) {
    hold_close(k, HOLD_WHY_WAY, path);
+  } else if (step == HOLD_STEP_BACK) {
+   hold_add_left(k, here);
   } else if (lstat(here, &st) != 0) {
    break;                                    /* not there: it would be made in the folder reached so far */
   } else if (!S_ISLNK(st.st_mode)) {
@@ -972,4 +995,73 @@ int wpe_home_hold_names(const char *root, const char *path)
  }
  wpe_home_hold_free(&h);
  return names;
+}
+
+/**
+ * hold_in_repository - Does @path lie in a repository of its own below a dot folder of the home (~/.local/src/x)?
+ * @home: the home; @path: a place below it, both at real paths.
+ *
+ * Such a folder is a project a command works in when the editor is started there.  A repository that is the dot
+ * folder itself (~/.nvm, ~/.pyenv) is none: as a workspace it is held whole.
+ */
+static int hold_in_repository(const char *home, const char *path)
+{
+ char up[WPE_PATH_SIZE], git[WPE_PATH_SIZE], *slash;
+ struct stat st;
+ size_t top = strlen(home) + 1;
+
+ top += strcspn(path + top, "/");            /* the end of the entry of the top */
+ if (wpe_path_copy(up, sizeof up, path) != 0)
+  return 1;
+ while ((slash = strrchr(up, '/')) != NULL && (size_t)(slash - up) >= top) {
+  if (wpe_path_join(git, sizeof git, up, ".git") != 0 || lstat(git, &st) == 0)
+   return 1;
+  *slash = '\0';
+ }
+ return 0;
+}
+
+/**
+ * wpe_home_hold_keeps - Is @path, in the workspace @root, a program or a PATH folder only the user can have put there?
+ * @root: the workspace; @path: the program or the folder, as it is spelled.
+ * Return: 1 when it is; 0 when a command can have, and for a workspace that is not the home itself.
+ *
+ * What the user gets: a program he installed in ~/.local/bin, ~/bin or ~/.nvm is his own when he opens his home.  The
+ * rule is by place, so it holds for what a command did before too: every place on the way, links followed, lies in
+ * an entry of the top no command can write (a dot folder, ~/bin), or outside the home, where the caller judges.  A
+ * folder with an ordinary name is held from a command in the home while it is in the PATH, but it is a project's to
+ * write when the editor is started there, and so is a repository below a dot folder.  A file with a second name could
+ * be written by that name.
+ */
+int wpe_home_hold_keeps(const char *root, const char *path)
+{
+ char real[WPE_PATH_SIZE], home[WPE_PATH_SIZE], end[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ WpeHomeHold h;
+ HoldLook k;
+ struct stat st;
+ const char *rel;
+ size_t i;
+ int keeps;
+
+ if (wpe_home_hold_kind(root) != WPE_HOME_HOLD_ITSELF || !realpath(root, real))
+  return 0;
+ hold_home_below(real, home, sizeof home);
+ if (strcmp(home, real) != 0 || !realpath(path, end) || stat(end, &st) != 0 || strcmp(end, real) == 0)
+  return 0;
+ if (S_ISREG(st.st_mode) && st.st_nlink > 1)
+  return 0;
+ memset(&h, 0, sizeof h);
+ memset(&k, 0, sizeof k);
+ k.h = &h;
+ k.root = real;
+ k.every = 1;
+ hold_way(&k, path);                         /* lists the places of the way that lie in the home, its end included */
+ keeps = !h.whole && !k.memory;
+ for (i = 0; keeps && i < h.held.n; i++) {
+  rel = h.held.v[i] + strlen(real) + 1;
+  WPE_FMT_SHOWN(name, "%.*s", (int)strcspn(rel, "/"), rel);
+  keeps = (name[0] == '.' || hold_plain_name(name)) && !hold_in_repository(real, h.held.v[i]);
+ }
+ wpe_home_hold_free(&h);
+ return keeps;
 }

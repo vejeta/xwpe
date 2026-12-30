@@ -910,6 +910,7 @@ void wpe_ai_changeset_look_again(time_t since);
 typedef struct {
  int  files;      /* how many files it names */
  int  cut_off;    /* the editor ended while the assistant worked: how many files is not known before he opens it */
+ int  unread;     /* with cut_off: he quit after the run, and git had not told what it changed */
  long engine;
  long age_s;      /* how many seconds ago it was left */
 } WpeAiLeftReview;

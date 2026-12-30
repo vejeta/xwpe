@@ -26,7 +26,7 @@ from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import says_to_each
 from test_ai_open_run_after import _another
 from test_ai_revert_full_disk import start_editors_inside
-from test_ai_review_kept import WAITS, Ws
+from test_ai_review_kept import ALT_X, WAITS, Ws
 from wpe_driver import wait_answering_asks, wait_pane_words, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
@@ -640,6 +640,32 @@ def test_a_sandbox_that_refuses_git_costs_no_review(tmp_path):
     ws.env = normal
     screen = _r_at_the_next_start(ws)
     assert _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, screen
+
+
+# @scenario SC-ai-open-run-61
+def test_after_a_quit_with_a_review_git_could_not_read_no_editor_is_said_to_have_ended(tmp_path):
+    """He quit: the next start says that a review was left, there and when he opens it."""
+    ws = _ws(tmp_path, True, _written("a.txt") + "; " + HOLD)
+    git = GitOff(tmp_path, ws)
+    with ws.start() as s:
+        ws.ask()
+        wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
+        git.off("broken config")
+        (ws.dir / "go").write_text("on\n")
+        ws.owed()
+        if gui_owner.REVIEW_SETTLED not in ws.trace():
+            s.open_question_by_key()
+        assert wait_until(s, lambda: STAYS in ws.trace(), 60, what="the review to stay"), ws.trace()[-1500:] + shown(s)
+        s.key(ALT_X, delay=0.8)
+        assert s.ended_within(60) == 0, shown(s)
+    git.on()
+    with ws.start() as s:
+        assert wait_screen(s, "A review was left for later", 30), shown(s)
+        assert CUT_OFF not in shown(s), shown(s)
+        ws.open_it()
+        assert CUT_OFF not in shown(s) and "you left for later" in shown(s), shown(s)
+        ws.answer("r")
+        assert wait_until(s, lambda: _texts(ws, "a.txt") == {"a.txt": _his("a.txt")}, 60, what="the revert"), shown(s)
 
 
 # @scenario SC-ai-open-run-39

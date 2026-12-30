@@ -29,6 +29,7 @@
 #include "we_ai_ways.h"
 #include "we_ai_kept.h"
 #include "we_ai_lines.h"
+#include "we_ai_gone.h"
 #include "we_ai_openrun.h"
 #include "we_ai_rest.h"
 #include "we_ai_pace.h"
@@ -1727,27 +1728,69 @@ static int ws_git_last_never_ran;
 static int ws_git_last_silent;
 /** The mounted folder that kept git from the last question about the whole workspace; "" when none did. */
 static char ws_git_silent_folder[WPE_PATH_SIZE];
+/** The last folder that kept git from any question: a later question need not have looked at it. */
+static char ws_git_silent_once[WPE_PATH_SIZE];
+
+/** How far git looks at the files for a question. */
+typedef enum {
+ WS_WALKS_NOWHERE,      /* git's own folder, or the files the line names */
+ WS_WALKS_WORKSPACE,    /* below the opened folder */
+ WS_WALKS_REPOSITORY    /* the whole index is compared with the files, those beside the opened folder too */
+} WsGitWalk;
 
 /**
- * ws_gitq_walks - Does git look at every file or folder of the workspace for this question?
- * @q: the question.  The others read git's own folder, or the files the line names.
+ * ws_gitq_walks - How far does git look at the files for this question?
+ * @q: the question.
  * Git answers the list of the tracked files from its index, but the editor then looks at each of them.
  */
-static int ws_gitq_walks(WsGitQ q)
+static WsGitWalk ws_gitq_walks(WsGitQ q)
 {
  switch (q) {
   case WS_GITQ_TRACKED:
   case WS_GITQ_UNTRACKED:
   case WS_GITQ_IGNORED_LIST:
-  case WS_GITQ_CHECKPOINT:
   case WS_GITQ_EDIT_LIST:
-  case WS_GITQ_COMMIT:
   case WS_GITQ_TOOL_IGNORED:
   case WS_GITQ_REST:
-   return 1;
+   return WS_WALKS_WORKSPACE;
+  case WS_GITQ_CHECKPOINT:
+  case WS_GITQ_TAKE_UP:
+  case WS_GITQ_CLEAN:
+  case WS_GITQ_COMMIT:
+  case WS_GITQ_MARKS:
+   return WS_WALKS_REPOSITORY;
   default:
-   return 0;
+   return WS_WALKS_NOWHERE;
  }
+}
+
+/** ws_is_repository_top - Does @folder hold a git folder, or the file that stands for one?  One that does not answer counts. */
+static int ws_is_repository_top(const char *folder)
+{
+ char path[WPE_PATH_SIZE];
+ WpeSeen s;
+
+ if (wpe_git_entry_path(folder, path, sizeof path) != 0) return 0;
+ if (wpe_read_path_silent(path)) return 1;
+ if (wpe_seen_look_name(path, 1, &s) != 0) return 0;
+ return S_ISREG(wpe_seen_kind(&s)) || wpe_git_has_shape(path);
+}
+
+/**
+ * ws_repository_top - The top folder of the repository the workspace lies in, found without git.
+ * @top: receives it.  Return: 0, or -1 when no folder from the workspace up holds a git folder.
+ */
+static int ws_repository_top(char top[WPE_PATH_SIZE])
+{
+ char *cut;
+
+ if (!ck_rdir[0] || wpe_path_copy(top, WPE_PATH_SIZE, ck_rdir) != 0) return -1;
+ while (!ws_is_repository_top(top)) {
+  cut = strrchr(top, '/');
+  if (!cut || !top[1]) return -1;
+  cut[cut == top] = '\0';                /* the last step up is "/" itself */
+ }
+ return 0;
 }
 
 /** ws_git_silent_note - wpe_read_mounts_below_silent: keep the first folder for the sentence. */
@@ -1755,20 +1798,27 @@ static void ws_git_silent_note(const char *point, void *data)
 {
  (void)data;
  if (!ws_git_silent_folder[0]) WPE_FMT_SHOWN(ws_git_silent_folder, "%s", point);
+ WPE_FMT_SHOWN(ws_git_silent_once, "%s", ws_git_silent_folder);
 }
 
 /**
- * ws_git_would_sleep - Would git sleep in a dead mount of the workspace over this question?
+ * ws_git_would_sleep - Would git sleep in a dead mount of the repository over this question?
  * @q: the question.
  *
  * What the user gets: a network folder of the project that has died costs the checkpoint or the review about
- * two seconds and a sentence with its name, not a git that waits for it until the tool limit.
+ * two seconds and a sentence with its name, not a git that waits for it until the tool limit.  One beside the
+ * folder he opened costs only the questions that compare the whole repository: his review is read all the same.
  */
 static int ws_git_would_sleep(WsGitQ q)
 {
- if (!ws_gitq_walks(q) || !ck_dir[0]) return 0;
+ WsGitWalk walks = ws_gitq_walks(q);
+ char top[WPE_PATH_SIZE];
+
+ if (walks == WS_WALKS_NOWHERE || !ck_dir[0]) return 0;
  ws_git_silent_folder[0] = '\0';
- return wpe_read_mounts_below_silent(ck_dir, ws_git_silent_note, NULL) > 0;
+ if (wpe_read_mounts_below_silent(ck_dir, ws_git_silent_note, NULL) > 0) return 1;
+ if (walks != WS_WALKS_REPOSITORY || ws_repository_top(top) != 0) return 0;
+ return wpe_read_mounts_below_silent(top, ws_git_silent_note, NULL) > 0;
 }
 
 /** ws_git_ask_silent_again - He asks for a review or a run: the folder that kept git from the last question is asked anew.
@@ -1778,7 +1828,7 @@ static int ws_git_would_sleep(WsGitQ q)
  */
 static void ws_git_ask_silent_again(void)
 {
- if (ws_git_silent_folder[0]) (void)wpe_read_path_silent_asked(ws_git_silent_folder);
+ if (ws_git_silent_once[0]) (void)wpe_read_path_silent_asked(ws_git_silent_once);
 }
 
 /**
@@ -2478,7 +2528,8 @@ static void ws_say_checkpoint_copies_only(FENSTER *f, WsGitReply r)
 /**
  * ws_say_checkpoint_fell_back - Say that the checkpoint holds copies of the open files only.
  * @f: any window of the editor; @q: the shell-quoted workspace; @stash: what ws_git_stash_ref returned
- * (REFUSED when the sandbox that holds git would not start, anything else when git could not save).
+ * (REFUSED when the sandbox that holds git would not start, anything else when git could not save or was
+ * not asked because a folder does not answer).
  *
  * In a repository with nothing committed yet the words say so and say that the review's `c` comes
  * after the first commit, so the missing key is not read as a failure.
@@ -2494,7 +2545,7 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply st
 {
  WsGitReply unborn;
 
- if (stash == WS_GIT_REFUSED) {    /* first: a refused sandbox must not be started again to look for a commit */
+ if (stash == WS_GIT_REFUSED || ws_git_last_silent) {    /* first: a refused sandbox must not be started again to look for a commit */
   ws_say_checkpoint_copies_only(f, stash);
   return;
  }
@@ -2747,6 +2798,8 @@ static int ws_image_store_ready(FENSTER *f)
 #define WS_OPEN_BASE_MAX  (64u * 1024u * 1024u)
 /** The digests of the files that steered git at the checkpoint. */
 #define WS_OPEN_STEER_LEAF "steer"
+/** There when he quit after the run was over and git had not told of it: a review left for later, no editor cut off. */
+#define WS_OPEN_LEFT_LEAF "left"
 /** The permission bits of the files git tracked then (we_ai_bits.h). */
 #define WS_OPEN_BITS_LEAF "bits"
 /** Which objects those files were. */
@@ -2759,6 +2812,7 @@ static int ws_image_store_ready(FENSTER *f)
 enum { WS_OPEN_LATER, WS_OPEN_NOW };
 
 static int ws_open_stands;           /* the file is there and says all that is known: lines are added to it */
+static int ws_open_whole;            /* what the next start needs beside it was written too: it alone keeps the review */
 static int ws_open_run_over;         /* the run writes no more: the file goes once the review is kept whole */
 static int ws_open_rests;            /* nothing of the run is at work: a session waits for his next words */
 static int ws_open_rest_said;        /* and the file says so, beside a list that tells all */
@@ -2783,6 +2837,7 @@ static struct {
  long       pid;                     /* the editor that ended, by the name of its folder */
  WpeKeptList seen;                   /* the list of the last look the other editor made, if it made one: how the run
                                         had left each file then */
+ int        left;                    /* he quit that editor after the run: nothing was cut off */
  int        waits;                   /* what it changed was not looked at yet: its list is still to be made */
  int        dated;                   /* a change may be dated against its times of work (we_ai_openrun.h) */
  int        shown;                   /* the review that is held is of such a run */
@@ -2797,6 +2852,7 @@ static void ws_cut_forget(void)
 {
  wpe_openrun_free(&ws_cut.run);
  wpe_kept_free(&ws_cut.seen);
+ ws_cut.left = 0;
  ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = ws_cut.lost = ws_cut.no_room = 0;
  ws_cut.unread = NULL;
  ws_cut.pid = 0;
@@ -2815,8 +2871,8 @@ static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
  if (!pid || pid != ws_cut.pid || !o->root || strcmp(root, o->root) != 0) return 0;
  ws_work_clock(&now, WPE_OPENRUN_WORKS);
  if (!wpe_openrun_dates_count(o, root, &now)) return 0;
- *last = o->span[o->spans - 1].to;
- return 1;
+ *last = o->has_over ? o->over : o->span[o->spans - 1].to;
+ return o->has_over ? WPE_GIT_SIGN_OVER : WPE_GIT_SIGN_LAST;
 }
 
 /** ws_cut_unread - Is a run held that was cut off, and that neither git nor the walk has told the changes of yet? */
@@ -2963,6 +3019,38 @@ static int ws_open_bits_write(void)
 }
 
 /**
+ * ws_open_gone_begin - Make the file in which the keepers of the run's commands say when the editor went (we_ai_gone.h).
+ *
+ * What the user gets: also what a command writes in the last second before a kill is known to be the run's.  Without
+ * the file that second is a doubt.
+ */
+static void ws_open_gone_begin(void)
+{
+ char path[WPE_PATH_SIZE], boot[WPE_JOURNAL_BOOT_MAX], *head;
+ int fd = -1;
+
+ wpe_journal_boot(boot, sizeof boot);
+ head = wpe_gone_head(strrchr(ck_snapdir, '/') + 1, boot);
+ if (head && ws_open_path(WPE_GONE_LEAF, path, sizeof path) == 0 && wpe_journal_write_whole(path, head, strlen(head)) == 0)
+  fd = wpe_write_record_open(path);
+ free(head);
+ if (fd < 0) wpe_ai_trace("open run: the keepers have no file");
+ wpe_child_keepers_note(fd);
+}
+
+/** ws_open_gone_take - Add to @o, read from @folder, what the keepers said there. */
+static void ws_open_gone_take(WpeOpenRun *o, const char *folder)
+{
+ char path[WPE_PATH_SIZE], *text = NULL;
+ const char *why, *leaf = strrchr(folder, '/');
+ size_t len;
+
+ if (!leaf || wpe_path_join(path, sizeof path, folder, WPE_GONE_LEAF) != 0 || wpe_journal_read(path, &text, &len, &why) != 0) return;
+ if (strlen(text) == len) wpe_openrun_gone_take(o, text, leaf + 1);
+ free(text);
+}
+
+/**
  * ws_open_begin - The checkpoint is taken: write the file of the run it covers.
  * @f: any window of the editor.
  *
@@ -2974,7 +3062,7 @@ static void ws_open_begin(FENSTER *f)
  char path[WPE_PATH_SIZE], *text;
  int base = 0;
 
- ws_open_stands = ws_open_run_over = ws_open_rest_said = 0;
+ ws_open_stands = ws_open_whole = ws_open_run_over = ws_open_rest_said = 0;
  ws_live_begin();
  if (ws_image_store_ready(f) != 0 || ws_open_path(WPE_OPENRUN_LEAF, path, sizeof path) != 0) return;
  if (ck_mode == WS_CK_GIT) base = ws_open_base_write();
@@ -2985,9 +3073,11 @@ static void ws_open_begin(FENSTER *f)
  text = ws_open_text();
  ws_open_stands = text && wpe_journal_write_whole(path, text, strlen(text)) == 0;
  free(text);
+ if (ws_open_stands) ws_open_gone_begin();
  wpe_ai_capture_watch_runs(wpe_ai_checkpoint_work);
  if (ws_work_n > 0) ws_work_say(WPE_OPENRUN_BEGINS);        /* a session's next checkpoint, with a tool at work */
- if (!ws_open_stands || base != 0) wpe_ai_pane_note(f, WS_OPEN_NOT_WHOLE);
+ ws_open_whole = ws_open_stands && base == 0;
+ if (!ws_open_whole) wpe_ai_pane_note(f, WS_OPEN_NOT_WHOLE);
  wpe_ai_trace("open run stands=%d base=%d", ws_open_stands, base == 0);
 }
 
@@ -3001,12 +3091,34 @@ static void ws_open_end(void)
  if (!ck_leaf[0]) return;
  if (ws_open_stands) wpe_ai_trace("open run over");
  ws_open_stands = 0;
+ wpe_child_keepers_note(-1);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_OPENRUN_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WPE_GONE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BASE_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_STEER_LEAF);
+ wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_LEFT_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_BITS_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_OBJECTS_LEAF);
  wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_FOLDERS_LEAF);
+}
+
+/** ws_open_left_say - He quits and nothing of the run is at work: the next start says that a review was left. */
+static void ws_open_left_say(void)
+{
+ char path[WPE_PATH_SIZE];
+
+ if ((ws_open_run_over || ws_open_rests) && ws_open_path(WS_OPEN_LEFT_LEAF, path, sizeof path) == 0 &&
+     wpe_journal_write_whole(path, "\n", 1) != 0)
+  wpe_ai_trace("open run: that it was left could not be written");
+}
+
+/** ws_open_was_left - Did the editor that had this run end by a Quit, with nothing of the run at work? */
+static int ws_open_was_left(void)
+{
+ char path[WPE_PATH_SIZE];
+ WpeSeen s;
+
+ return ws_open_path(WS_OPEN_LEFT_LEAF, path, sizeof path) == 0 && wpe_seen_look_name(path, 0, &s) == 0;
 }
 
 /** wpe_ai_checkpoint_run_over - See we_ai.h. */
@@ -3039,6 +3151,7 @@ static void ws_open_rest_over(void)
  if (ws_open_rest_said) ws_open_add(wpe_openrun_line_quiet(0), WS_OPEN_NOW);
  if (ws_open_rest_said && !ws_open_stands && ck_kept.n == 0) ws_open_end();      /* it would say that nothing was changed; /runs names the folder */
  ws_open_rests = ws_open_rest_said = 0;
+ if (ck_leaf[0]) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_OPEN_LEFT_LEAF);      /* the Quit was called off */
 }
 
 /** wpe_ai_checkpoint_engine - See we_ai.h. */
@@ -4208,12 +4321,15 @@ static int ws_save_is_over_a_change;
  */
 void wpe_ai_user_saving(const char *path)
 {
+ char real[WPE_PATH_SIZE];
  WpeSeen now, then;
  WpeCkWhy why;
  WpeCkThen held;
 
  ws_save_is_over_a_change = 0;
  if (!ck_rec || !ck_mode || !path) return;
+ if (ws_open_stands && ws_live.at_work && ws_open_real_name(path, real, sizeof real) == 0)
+  ws_open_add(wpe_openrun_line_saving(real), WS_OPEN_LATER);
  if (wpe_seen_look_name(path, 0, &now) == 0 && wpe_seen_known(&now)) {
   ws_save_is_over_a_change = !ws_is_user_save(path) && wpe_ckrec_written_in_run(ck_rec, &now);
   return;
@@ -8423,6 +8539,68 @@ static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
  return ws_put_link(f, path, text);
 }
 
+/* The link that is being made, in the checkpoint's folder: who makes it (a journal head), then the name it is for. */
+#define WS_LINK_ASIDE_LEAF "aside"
+#define WS_LINK_ASIDE_HEAD WPE_JOURNAL_MAGIC " aside 1\n"
+
+/** ws_link_aside_say - Write down that this editor makes a link for @path: a kill can leave it half made. */
+static void ws_link_aside_say(const char *path)
+{
+ char at[WPE_PATH_SIZE], owner[WPE_JOURNAL_OWNER_MAX], text[sizeof WS_LINK_ASIDE_HEAD + WPE_JOURNAL_OWNER_MAX + WPE_PATH_SIZE + 1];
+
+ wpe_journal_owner_put(owner, sizeof owner);
+ if (ws_open_path(WS_LINK_ASIDE_LEAF, at, sizeof at) != 0 ||
+     WPE_FMT_WHOLE(text, "%s%s\n%s", WS_LINK_ASIDE_HEAD, owner, path) != WPE_FMT_OK ||
+     wpe_journal_write_unflushed(at, text, strlen(text)) != 0)
+  wpe_ai_trace("link in the making: not written down %s", path);
+}
+
+static void ws_link_aside_done(void)
+{
+ if (ck_leaf[0]) wpe_write_own_remove(WPE_OWN_STATE, ck_leaf, WS_LINK_ASIDE_LEAF);
+}
+
+/** ws_link_aside_take - Take away the link process @pid made beside @path and never gave its name; nothing but a link. */
+static void ws_link_aside_take(const char *path, long pid)
+{
+ char folder[WPE_PATH_SIZE], name[WPE_PATH_SIZE], *slash, *real;
+ struct stat st;
+
+ if (wpe_path_copy(folder, sizeof folder, path) != 0 || !(slash = strrchr(folder, '/')) || slash == folder) return;
+ *slash = '\0';
+ real = realpath(folder, NULL);
+ if (real && strcmp(real, folder) == 0 &&          /* a folder that is a link now leads somewhere else */
+     WPE_FMT_WHOLE(name, "%s/" WPE_WRITE_LINK_ASIDE, folder, pid) == WPE_FMT_OK &&
+     lstat(name, &st) == 0 && S_ISLNK(st.st_mode) && unlink(name) == 0)
+  wpe_ai_trace("link left half made: taken away %s", name);
+ free(real);
+}
+
+/**
+ * ws_link_aside_settle - At the next start: an editor that is gone left a link half made beside one of the user's.
+ *
+ * What the user gets: no stray xwpe-link file stays in the project after a kill.
+ */
+static void ws_link_aside_settle(void)
+{
+ char at[WPE_PATH_SIZE], kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *text, *path;
+ unsigned long version;
+ unsigned long long pid;
+ WpeProcidStart start;
+ const char *why;
+ size_t len;
+
+ if (ws_open_path(WS_LINK_ASIDE_LEAF, at, sizeof at) != 0 || wpe_journal_read(at, &text, &len, &why) != 0) return;
+ path = strchr(text, '\n');
+ path = path ? strchr(path + 1, '\n') : NULL;
+ if (path && wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
+     !wpe_journal_owner_alive(pid, &start, boot)) {
+  ws_link_aside_take(path + 1, (long)pid);
+  ws_link_aside_done();
+ }
+ free(text);
+}
+
 /**
  * ws_put_link - Make a link at a name again, in one step.
  * @f: any window of the editor; @path: the name; @text: where it leads.
@@ -8436,8 +8614,10 @@ static int ws_put_link(FENSTER *f, const char *path, const char *text)
  opened = ws_revert_folder_open(f, "restore", path, &dirfd, leaf, sizeof leaf, 1);
  if (opened < 0) return -1;
  if (!opened && ws_revert_outside_open(f, "restore", path, &dirfd, leaf, sizeof leaf) != 0) return -1;
+ ws_link_aside_say(path);
  rc = wpe_write_link_at(dirfd, leaf, text);
  close(dirfd);
+ ws_link_aside_done();
  if (rc != 0) return ws_revert_failed(f, "restore", path, strerror(errno));
  return 0;
 }
@@ -16774,6 +16954,7 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  ws_output_reason(out, made->status, made->reason, sizeof made->reason);
  if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
   WPE_FMT_SHOWN(made->reason, "%s", ws_git_reply_words(WS_GIT_REFUSED));
+ if (ws_git_last_silent) WPE_FMT_SHOWN(made->reason, "%s", ws_git_silent_words());
  made->index_lost = made->status == WS_COMMIT_EXIT_INDEX_LOST;
  if ((made->index_lost || ws_git_reply_of_done(made->status) == WS_GIT_YES) &&
      ws_line_value(out, "tree=", made->tree, sizeof made->tree) == 0 &&
@@ -17353,6 +17534,7 @@ end:
  * the hooks printed or "[AI] committed"; when a step was refused the pane
  * has said why and Messages says no commit was made.
  */
+static int ws_commit_folder_silent(FENSTER *f);
 static int ws_git_new_enough(FENSTER *f);
 static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len);
 static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
@@ -17362,7 +17544,7 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
  int made = 0;
 
  wpe_ai_trace("changeset hooks run=1");
- if (ws_git_new_enough(f) && ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
+ if (!ws_commit_folder_silent(f) && ws_git_new_enough(f) && ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
   made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
   ws_stage_drop(&stage);
  }
@@ -17372,6 +17554,22 @@ static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
  }
  wpe_ai_trace("changeset commit end");
  return made ? WS_COMMIT_MADE : WS_COMMIT_NOT_MADE;
+}
+
+/**
+ * ws_commit_folder_silent - Would git sleep in a dead mount of the repository over the commit?  Then it is said.
+ * @f: any window of the editor.
+ *
+ * What the user gets: c with a network folder that has died names the folder before a hook or a git starts.
+ */
+static int ws_commit_folder_silent(FENSTER *f)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX + WPE_PATH_SIZE];
+
+ if (!ws_git_would_sleep(WS_GITQ_COMMIT)) return 0;
+ WPE_FMT_SHOWN(line, "[AI] not committed: %s.", ws_git_silent_words());
+ ws_say_notice(f, line);
+ return 1;
 }
 
 /* The git the commit needs: the commit line and the hooks' copy ask absolute paths of rev-parse (--path-format,
@@ -19132,6 +19330,7 @@ static WpeRunHashes ck_hash_then;        /* the record of the checkpoint */
 static int          ck_hash_then_ok;     /* it is there, and its walks were whole */
 static int          ck_hash_taken;       /* a record was taken for this checkpoint */
 static WsGitReply   ck_hash_unread = WS_GIT_YES;  /* why git could not be asked for the record (its settings, the ignored files), when it could not */
+static char         ck_hash_unread_words[WPE_PATH_SIZE + 64];      /* that cause for the sentence, as it was then */
 static int          ck_hash_steer_seen;  /* the review saw a file that steers git change (not only a list unread) */
 static WsHashRow   *ck_hash_rows;        /* what the review found changed among ignored files */
 static int          ck_hash_rows_n, ck_hash_rows_cap;
@@ -19432,7 +19631,9 @@ static void ws_hash_note_ignored(WsHashCtx *x, int *whole)
 static void ws_hash_keep_unread(WsGitReply reply)
 {
  if (!ws_git_reply_is_none(reply)) return;
- if (ck_hash_unread == WS_GIT_YES) ck_hash_unread = reply;
+ if (ck_hash_unread != WS_GIT_YES) return;
+ ck_hash_unread = reply;
+ WPE_FMT_SHOWN(ck_hash_unread_words, "%s", ws_git_reply_words(reply));      /* now: a later question has words of its own */
 }
 
 /** ws_hash_count_class - How many notes of a record are of one class. */
@@ -19482,7 +19683,7 @@ static void ws_hash_record_then(void)
  ck_hash_unread = WS_GIT_YES;
  ws_facts_collect(&facts);
  if (ws_homes_round_how(WPE_AI_WAIT_WHOLE) != WPE_AI_WAIT_WHOLE)
-  ck_hash_unread = WS_GIT_UNANSWERED;         /* a name's home was not had: no file was unreadable */
+  ws_hash_keep_unread(WS_GIT_UNANSWERED);     /* a name's home was not had: no file was unreadable */
  x.h = &ck_hash_then;
  x.facts = &facts;
  ws_record_root_bits();                      /* the folders' bits come with the walk that looks for steering files */
@@ -19533,7 +19734,9 @@ static void ws_hash_steer_read(void)
   ck_hash_then_ok = strlen(text) == len && wpe_openrun_steer_read(&ck_hash_then, text) == 0;
  free(text);
  ck_hash_taken = 1;
- if (!ck_hash_then_ok) ck_hash_unread = WS_GIT_UNANSWERED;
+ if (ck_hash_then_ok) return;
+ ck_hash_unread = WS_GIT_UNANSWERED;
+ WPE_FMT_SHOWN(ck_hash_unread_words, "%s", "the editor that ended left no whole list of the files that say it");      /* git was not asked */
 }
 
 /**
@@ -19603,7 +19806,7 @@ static void ws_hash_review_guard(void)
 }
 
 /** The room for the sentence of `c` when the editor's git ignores the attributes. */
-#define WS_ATTRS_WORDS_MAX 400
+#define WS_ATTRS_WORDS_MAX (400 + WPE_PATH_SIZE)     /* the words may name a folder */
 
 /**
  * ws_attrs_unread_words - Why the editor's git ignores the attributes although no change of them was seen.
@@ -19616,7 +19819,7 @@ static void ws_hash_review_guard(void)
 static const char *ws_attrs_unread_words(void)
 {
  if (ck_hash_steer_seen) return NULL;
- return ck_hash_unread != WS_GIT_YES ? ws_git_reply_words(ck_hash_unread) : "a folder or a file could not be read";
+ return ck_hash_unread != WS_GIT_YES ? ck_hash_unread_words : "a folder or a file could not be read";
 }
 
 /**
@@ -21088,6 +21291,10 @@ int wpe_ai_changeset_unkept(char *first, size_t sz)
 
  (void)wpe_fmt_shown(first, sz, "%s", "");
  if (!wpe_ai_changeset_unseen() || ck_mode == WS_CK_KEPT) return 0;
+ if (ck_kept.n == 0 && ws_open_stands && ws_open_whole) {      /* no list yet: the next start makes it from the open run's file */
+  ws_open_left_say();
+  return 0;
+ }
  if (ck_kept.n == 0)                     /* no list at all: no memory for it, or git said nothing since the run */
   return ck_look_files > 0 ? ck_look_files : ws_round_git_silent();
  for (i = 0; i < ck_kept.n; i++) {
@@ -21259,6 +21466,7 @@ static WsLeft ws_cut_read(FENSTER *f, const char *folder, WpeAiLeftReview *left)
  if (rec && strlen(text) == len) got = wpe_openrun_read(&o, text, ck_rdir, rec);
  free(text);
  if (got == WPE_OPENRUN_READ) {
+  ws_open_gone_take(&o, folder);
   if (o.spans > 0) wpe_ckrec_began_by(rec, &o.span[0].from);
   if (o.quiet) what = ws_left_at_rest(folder);
   if (what == WS_LEFT_NOTHING) what = ws_cut_judge(f, &o, rec, folder, left);
@@ -21924,6 +22132,7 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
  ck_settled = 0;
  ck_claimed = 1;                         /* it is this editor's now: another start leaves it alone */
  wpe_ai_checkpoint_folders_sweep();      /* and it is not told again among the runs nobody answered */
+ ws_link_aside_settle();
  wpe_ai_trace("changeset loaded files=%d cut_off=%d", ck_kept.n, ws_cut.waits);
  ws_added_settle(f);                     /* before the look reads the index, and without waiting for him to open it */
  if (ws_commit_begun_is_made()) {        /* he answered c, and it was done: there is nothing left to ask */
@@ -21937,6 +22146,8 @@ int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
   ws_cut_begin();
   left->cut_off = !ws_cut.run.quiet;
   left->files = ws_cut_files();
+  ws_cut.left = ws_open_was_left();
+  left->unread = left->cut_off && ws_cut.left;
   if (left->cut_off || left->files > 0) return 1;
   ws_cut.waits = 0;                      /* the run was at rest, and the last look of the other editor told it all */
  } else if (ws_look(f, WS_LOOK_ONLY)) {
@@ -21984,7 +22195,10 @@ static void ws_say_cut_off(FENSTER *f, int files)
 {
  char line[WPE_CK_SENTENCE_MAX];
 
- wpe_ckrec_cut_off_line(line, sizeof line, files);
+ if (ws_cut.left)
+  WPE_FMT_SHOWN(line, "[AI] the review you left for later: %d file%s changed", files, files == 1 ? "" : "s");
+ else
+  wpe_ckrec_cut_off_line(line, sizeof line, files);
  wpe_ai_message(line, f);
 }
 

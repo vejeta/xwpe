@@ -149,6 +149,7 @@ we_ai_ws.c|a:ws_hand_say|2|keep|writes the name of the file the revert is puttin
 we_ai_ws.c|a:ws_way_note|1|keep|writes what a folder the revert opens is owed into the same folder, through the journal; nothing of the user's is touched
 we_ai_ws.c|a:ws_made_folders_go|1|keep|takes away a folder the run made, once the last file the run made in it went: the write owner's removal of empty folders, which leaves one that holds anything
 we_ai_ws.c|a:ws_left_folder_goes|1|keep|takes away a folder the run made that no file took along: the write owner's removal of empty folders, which leaves one that holds anything
+we_ai_ws.c|a:ws_open_gone_begin|1|keep|writes the head of the keepers' file whole into the checkpoint's own folder; nothing of the user's is touched
 we_ai_ws.c|a:ws_open_folders_write|1|keep|writes the names of the checkpoint's folders whole into its own folder; nothing of the user's is touched
 we_ai_ws.c|a:ws_open_objects_write|1|keep|writes the numbers of the tracked objects whole into the checkpoint's own folder; nothing of the user's is touched
 we_ai_ws.c|a:ws_open_bits_write|1|keep|writes the permission bits of the tracked files whole into the same folder, the same way; nothing of the user's is touched
@@ -157,6 +158,9 @@ we_ai_ws.c|a:ws_left_take|1|keep|takes the folder of an editor that is gone by w
 we_ai_ws.c|a:ws_cut_open|2|keep|enters and leaves the level of the wait; the rows are read by the record's owner, and the list made of them is written into the checkpoint's folder
 we_ai_ws.c|b:ws_cut_open|2|keep|enters and leaves the level of the wait; the rows are read by the record's owner
 we_ai_ws.c|e:ws_cut_open|2|keep|enters and leaves the level of the wait; the rows are read by the record's owner
+we_ai_ws.c|a:ws_open_left_say|1|keep|writes the note that he quit with a review left into the editor's own folder for this run; nothing of the user's is touched
+we_ai_ws.c|a:ws_link_aside_say|1|keep|writes the note of the link in the making into the editor's own folder for this run; nothing of the user's is touched
+we_ai_ws.c|a:ws_link_aside_take|1|keep|takes away the link an ended editor left half made: only the name with that editor's own number, only when it is a link, and only in the folder the note gives when no link leads to it
 we_ai_ws.c|a:ws_open_begin|1|keep|writes the file of the open run whole into the same folder, the same way; nothing of the user's is touched
 we_ai_ws.c|a:ws_apply_plan_done|1|keep|takes away the apply's own record when the apply is over
 we_ai_ws.c|a:ws_apply_plan_state|1|keep|rewrites the apply's own record whole in its new state (a refusing hook's fixes applied, nothing committed), through the journal primitive

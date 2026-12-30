@@ -234,6 +234,26 @@ def test_the_way_back_killed_at_any_step_leaves_his_side_to_have(tmp_path, shim,
     assert d.reverted["link"] == "-> old.txt" and d.runs["link"] == "-> made.txt"
     assert waits or stood in (d.reverted, d.runs), said      # nothing was begun, or all of it was done
     assert d.names() == (d.reverted if waits else stood), "%s\n%s\n%s" % (steps[-1], stood, said)
+    assert not list(d.ws.dir.glob("xwpe-link-*~")), "%s\n%s" % (steps[-1], said)
+
+
+# @scenario SC-ai-revert-killed-11
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_the_link_left_half_made_by_a_kill_is_taken_away(tmp_path, shim, git):
+    """Killed between making a link and giving it its name: the next start takes that one away, and no other link."""
+    make = lambda top: DiesInTheWayBack(top, shim, git)
+    whole = make(tmp_path / "whole").answer("r")
+    at = 1 + next(i for i, step in enumerate(whole) if step.split()[1] == "renameat" and step.endswith("/link"))
+    d = make(tmp_path / "dies")
+    steps = d.answer("r", at)
+    left = list(d.ws.dir.glob("xwpe-link-*~"))
+    assert len(left) == 1, "%s %s" % (steps[-1], left)
+    other = d.ws.dir / "xwpe-link-999999999~"
+    os.symlink("old.txt", other)
+    with d.ws.start() as s:
+        assert wait_screen(s, WAITS, 15), shown(s)
+        assert wait_until(s, lambda: not os.path.lexists(left[0]), 20, what="the leftover to go"), shown(s)
+    assert other.is_symlink()
 
 
 # @scenario SC-ai-revert-killed-04
