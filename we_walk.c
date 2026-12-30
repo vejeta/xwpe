@@ -209,6 +209,7 @@ static int walk_trust_more(WalkTrust *t, unsigned long long dev)
  return(1);
 }
 
+#if WALK_TELLS_MOUNTS
 /** walk_hand_back - In the child: @path leads into the mount @dev, which is another child's.
  *
  * Mounts may lie in each other deeper than a child can remember them: the child of
@@ -231,7 +232,6 @@ static void walk_hand_back(WalkRoom *r, char says, const char *path, unsigned lo
  walk_say(r, says, path, &t);
 }
 
-#if WALK_TELLS_MOUNTS
 /** walk_next_part - Take the first part of @rest off into @part.  Return: 0 when there is none. */
 static int walk_next_part(char *rest, char *part)
 {
