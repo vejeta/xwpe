@@ -755,6 +755,81 @@ def test_what_git_needs_is_gone_and_no_file_is_known_is_ended_by_his_a(tmp_path,
         assert CUT_OFF not in shown(s) and WAITS not in ws.trace(), shown(s)
 
 
+SURELY_OVER_NS = 5 * 10 ** 9    # the last line about the work, and the margin the next editor adds to it
+PLANT = "mkdir -p .git/objects .git/refs/heads .git/hooks; echo ref: refs/heads/main > .git/HEAD; "
+A_HOOK = "echo : > .git/hooks/pre-commit; chmod 755 .git/hooks/pre-commit; "
+
+
+def _stopped_at_work(ws, s):
+    """The editor stands still from now on, so it writes no more lines, while its command goes on; returns when the last
+    line is older than the margin."""
+    ws.ask()
+    wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
+    _wait_said(ws, ws.dir / "began")
+    s.kill_editor(signal.SIGSTOP)
+    _a_tick_after(s, ws.dir / "began", SURELY_OVER_NS)
+
+
+# @scenario SC-ai-open-run-42
+@GIT
+def test_a_git_folder_he_made_after_the_kill_is_his(tmp_path, git):
+    """The editor is killed while a command works, and he begins a repository of his own there: it stays where it is and
+    the start after his answer offers nothing.  Without git before, the review names the file and gives his text back;
+    where he took the old history away, the review says that what it needs is gone, and his a ends it."""
+    ws = _ws(tmp_path, git, _written("a.txt") + "; " + HOLD)
+    with ws.start() as s:
+        _stopped_at_work(ws, s)
+        _kill(s)
+    if git:
+        (ws.dir / ".git").rename(tmp_path / "old-history")
+    host_git.run(["init", "-q", "."], cwd=ws.dir, check=True)
+    his = (ws.dir / ".git").stat().st_ino
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        ws.opens()
+        assert (ws.dir / ".git").exists() and (ws.dir / ".git").stat().st_ino == his, shown(s)
+        assert "did not answer" not in shown(s), shown(s)
+        assert wait_pane_words(s, "this review is lost", 20) if git else "a.txt" in shown(s), shown(s)
+        ws.answer("a" if git else "r")
+        assert wait_until(s, lambda: not list(ws.top.glob("state/xwpe/checkpoints/*/open")), 90, what="the run's end"), \
+            ws.trace()[-1500:] + shown(s)
+        assert _texts(ws, "a.txt") == {"a.txt": "run\n" if git else _his("a.txt")}, shown(s)
+        assert (ws.dir / ".git").stat().st_ino == his
+        _kill(s)
+    with ws.start() as s:
+        in_his_file(s)
+        s.key("x", delay=1.0)
+        assert CUT_OFF not in shown(s) and WAITS not in ws.trace(), shown(s)
+
+
+# @scenario SC-ai-open-run-43
+@pytest.mark.parametrize("hangs", [False, True], ids=["editor answers", "editor hangs"])
+def test_a_git_folder_the_command_made_before_the_kill_is_set_aside(tmp_path, hangs):
+    """The command made the .git: it does not stay, also when the editor hung for so long before the kill that the .git
+    is much younger than its last line.  What tells that one is the hook in it.  The pane says how the .git comes back."""
+    plant = "read y < now; " + PLANT + A_HOOK + ": > made; read x < go"
+    ws = _ws(tmp_path, False, _written("a.txt") + "; " +
+             (": > began; " + plant if hangs else PLANT + ": > made; " + HOLD))
+    os.mkfifo(ws.dir / "now")
+    with ws.start() as s:
+        if hangs:
+            _stopped_at_work(ws, s)
+            (ws.dir / "now").write_text("now\n")
+        else:
+            ws.ask()
+            wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the run at work")
+        assert wait_until(s, (ws.dir / "made").exists, 60, what="the command's .git"), shown(s)
+        _kill(s)
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        ws.opens()
+        assert not (ws.dir / ".git").exists(), shown(s)
+        assert len(list(ws.top.glob("state/xwpe/ai-held/*/*-.git"))) == 1, shown(s)
+        assert wait_pane_words(s, "a in it ends it", 20), shown(s)
+
+
 # @scenario SC-ai-open-run-35
 @GIT
 def test_no_later_line_counts_once_one_could_not_be_written(tmp_path, git):

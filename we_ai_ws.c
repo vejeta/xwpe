@@ -2693,6 +2693,7 @@ static void ws_work_clock(WpeOpenRunClock *c, WpeOpenRunWork work);
 /** A run of an editor that ended in the middle, taken up by this one. */
 static struct {
  WpeOpenRun run;                     /* what its file says */
+ long       pid;                     /* the editor that ended, by the name of its folder */
  WpeKeptList seen;                   /* the list of the last look the other editor made, if it made one: how the run
                                         had left each file then */
  int        waits;                   /* what it changed was not looked at yet: its list is still to be made */
@@ -2711,6 +2712,24 @@ static void ws_cut_forget(void)
  wpe_kept_free(&ws_cut.seen);
  ws_cut.waits = ws_cut.dated = ws_cut.shown = ws_cut.by_name = ws_cut.lost = ws_cut.no_room = 0;
  ws_cut.unread = NULL;
+ ws_cut.pid = 0;
+}
+
+/**
+ * ws_cut_last_sign - When the editor @pid last said that its command was at work in @root (WpeGitLastSignFn).
+ *
+ * What the user gets: a .git he made after a kill is told from one the command made, by the lines of the open run.
+ */
+static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
+{
+ const WpeOpenRun *o = &ws_cut.run;
+ WpeOpenRunClock now;
+
+ if (!pid || pid != ws_cut.pid || !o->root || strcmp(root, o->root) != 0) return 0;
+ ws_work_clock(&now, WPE_OPENRUN_WORKS);
+ if (!wpe_openrun_dates_count(o, root, &now)) return 0;
+ *last = o->span[o->spans - 1].to;
+ return 1;
 }
 
 /** ws_cut_unread - Is a run held that was cut off, and that neither git nor the walk has told the changes of yet? */
@@ -7222,6 +7241,7 @@ void wpe_ai_contain_places_register(void)
  (void)wpe_journal_kind(WS_APPLY_KIND, wpe_ai_apply_replay);
  wpe_contain_grants_set(wpe_ai_scope_read_dirs);
  wpe_gitwatch_index_runner_set(ws_marks_run);    /* the watch asks the editor's git about an index it cannot read */
+ wpe_gitwatch_last_sign_set(ws_cut_last_sign);   /* ... and the open run's file when an editor that ended was last at work */
  wpe_contain_look_waiter_set(&ws_look_waiter);   /* ... and the layer says when a look begins and ends */
  /* made when missing: what a command leaves in git's places is held aside in it */
  if (wpe_own_dir(WPE_OWN_STATE, NULL, WPE_OWN_MAKE, &own, &o) == 0)
@@ -21071,6 +21091,15 @@ static WsLeft ws_left_at_rest(const char *folder)
  return lstat(path, &st) != 0 && errno == ENOENT ? WS_LEFT_AT_REST : WS_LEFT_NOTHING;
 }
 
+/** ws_folder_pid - The editor that made the checkpoint's folder @folder, named "<time>-<pid>"; 0 for another name. */
+static long ws_folder_pid(const char *folder)
+{
+ const char *leaf = strrchr(folder, '/');
+ const char *dash = strchr(leaf ? leaf : folder, '-');
+
+ return dash ? strtol(dash + 1, NULL, 10) : 0;
+}
+
 /** ws_cut_hold - The run that was read is of this workspace: hold it with its record, and with the list of its last look. */
 static void ws_cut_hold(WpeOpenRun *o, WpeCkRecord *rec, const char *folder)
 {
@@ -21080,6 +21109,7 @@ static void ws_cut_hold(WpeOpenRun *o, WpeCkRecord *rec, const char *folder)
  wpe_contain_root_set(ck_dir);
  ws_cut_forget();
  ws_cut.run = *o;
+ ws_cut.pid = ws_folder_pid(folder);
  ws_cut.waits = 1;
  if (ws_kept_list_read(folder, &ws_cut.seen) == 0 && strcmp(ws_cut.seen.root, ck_rdir) != 0) wpe_kept_free(&ws_cut.seen);
 }

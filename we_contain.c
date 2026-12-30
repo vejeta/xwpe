@@ -17958,6 +17958,8 @@ static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, 
  contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
  run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
  run->hosted = contain_is_hosted_session(p);
+ if (run->watch && contain_sys.namespaces)
+  wpe_gitwatch_dies_with_editor(run->watch);       /* CONTAIN_BW_DIE, and a process space that ends whole */
  if (run->watch && run->hosted && contain_watch_host(run->watch) != 0) {
   wpe_gitwatch_free(run->watch);
   run->watch = NULL;
