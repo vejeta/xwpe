@@ -1182,7 +1182,17 @@ def test_a_commit_hook_runs_once_on_the_users_files_only_when_he_says_so(tmp_pat
         assert "M  t.c" not in status, "the real index was staged:\n" + status
 
 
-HOOKS_QUESTION_START = 4      # the commit's fourth git: its version, the stage, the attributes it holds, then the hooks
+# The commit's gits after the review: its version, the stage, the attributes the last commit holds, then the hooks.
+ATTRS_QUESTION_START = 3
+HOOKS_QUESTION_START = 4
+
+
+# @scenario SC-ai-agent-63
+def test_an_esc_in_the_question_about_attributes_is_told_as_his_stop(tmp_path):
+    """An Esc while git is asked which attributes the last commit holds stops the commit, and the pane says it
+    was stopped; it does not say that git gave no answer."""
+    text = _esc_in_a_question_of_the_commit(tmp_path, ATTRS_QUESTION_START)
+    assert "git did not say" not in text, text
 
 
 # @scenario SC-ai-agent-63
@@ -1190,6 +1200,12 @@ def test_an_esc_in_the_question_about_hooks_stops_the_commit_and_names_no_hook(t
     """Where no private copy can be made, the editor asks git whether the repository has a commit hook.  An Esc
     in that question stops the commit and the pane says it was stopped; it does not say that the repository
     has a commit hook when it has none."""
+    text = _esc_in_a_question_of_the_commit(tmp_path, HOOKS_QUESTION_START)
+    assert "commit hook" not in text and "private copy" not in text, text
+
+
+def _esc_in_a_question_of_the_commit(tmp_path, start):
+    """Esc while the git number @start of a commit is held: the pane's text, which says the commit was stopped."""
     from git_standin import KthGit
     t = tmp_path / "t.c"
     _git_repo(tmp_path)
@@ -1207,22 +1223,23 @@ def test_an_esc_in_the_question_about_hooks_stops_the_commit_and_names_no_hook(t
         s.key("rewrite it")
         s.key(ENTER_KEY, delay=1.0)
         wait_box_keys(s, trace, REVIEW_SETTLED)
-        git.arm(git.starts_so_far() + HOOKS_QUESTION_START)
+        git.arm(git.starts_so_far() + start)
         s.key("c", delay=0.3)
         assert wait_until(s, lambda: git.held_pids() or "Commit message" in "\n".join(s.display(drain=0)), 40,
                           what="the hold or the message")
         if not git.held_pids():
             s.key(ENTER_KEY, delay=0.1)
-        assert wait_until(s, lambda: git.held_pids(), 60, what="the question about hooks held"), _trace_text(trace)
+        assert wait_until(s, lambda: git.held_pids(), 60, what="the question held"), _trace_text(trace)
         s._drain(1.6)                                   # past the quiet second: the box is up
         s.key("\033", delay=2.0)
         git.release()
         assert wait_trace(s, trace, "changeset not committed", 60), _trace_text(trace)
-        pane = pane_text_with_history(s, ["commit stopped, nothing was committed", "commit hook", "private copy"])
+        pane = pane_text_with_history(s, ["commit stopped, nothing was committed", "commit hook", "private copy",
+                                          "git did not say"])
     text = "\n".join(pane)
     assert "commit stopped, nothing was committed" in text, text
-    assert "commit hook" not in text and "private copy" not in text, text
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, "a commit was made"
+    return text
 
 
 # @scenario SC-ai-agent-63

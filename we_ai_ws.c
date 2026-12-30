@@ -4029,7 +4029,7 @@ static int ws_file_bom(FENSTER *w, const char *real, const WpeWriteExpect *x)
   return b->bom;
  if (w || !x || !x->exists)
   return E_BOM_NONE;
- head = wpe_path_read_place(real,E_EOL_SIGNATURE_BYTES, WPE_READ_CUT, NULL, &o);
+ head = wpe_path_read_place(real, E_EOL_SIGNATURE_BYTES, WPE_READ_CUT, NULL, &o);
  if (head && e_eol_signature_len(head) > 0)
   bom = E_BOM_HAD;
  free(head);
@@ -17441,6 +17441,13 @@ static int ws_hooks_no_copy_say(FENSTER *f, ws_change *c, int n);
 #define WS_HOOKS_UNTOLD_REASON \
  "git did not say whether your repository has a commit hook, and this system cannot run one in a private copy.  Commit in your shell"
 
+/** ws_commit_stopped_say - Say that he stopped the commit in one of its questions to git: the stop is his, no fault of git's. */
+static void ws_commit_stopped_say(FENSTER *f)
+{
+ wpe_ai_message("[AI] commit stopped, nothing was committed", f);
+ wpe_ai_pane_note(f, "commit stopped, nothing was committed");
+}
+
 /**
  * ws_hooks_no_copy_say - Where no private copy can be made, look for a hook and say why the commit is not made.
  * @f: any window of the editor.
@@ -17456,10 +17463,7 @@ static int ws_hooks_no_copy_say(FENSTER *f, ws_change *c, int n)
 
  switch (found) {
  case WS_HOOKS_NONE: return 0;
- case WS_HOOKS_ASK_STOPPED:
-  wpe_ai_message("[AI] commit stopped, nothing was committed", f);
-  wpe_ai_pane_note(f, "commit stopped, nothing was committed");
-  return 1;
+ case WS_HOOKS_ASK_STOPPED: ws_commit_stopped_say(f); return 1;
  case WS_HOOKS_UNTOLD: ws_say_failed(f, "commit", "the changeset", WS_HOOKS_UNTOLD_REASON); return 1;
  default: break;
  }
@@ -20175,7 +20179,9 @@ static int ws_attrs_held_refused(FENSTER *f, const WsStage *stage)
  free(out);
  answered = ws_git_reply_of_done(status) == WS_GIT_YES && ans.text;
  attrs = answered ? ws_attrs_first_steering(ans.text, ans.len, stage, &of) : NULL;
- if (!answered)
+ if (!answered && wpe_ai_wait_scope_stopped_by_key())
+  ws_commit_stopped_say(f);
+ else if (!answered)
   ws_say_notice(f, "[AI] not committed: git did not say which settings it holds for how it stores files.");
  else if (attrs) {
   WPE_FMT_SHOWN(line, "[AI] not committed: git holds another %s than before the run, in the last commit or the "
