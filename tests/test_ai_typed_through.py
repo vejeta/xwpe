@@ -14,6 +14,7 @@ Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_typed_through.py
 """
 import os
 import textwrap
+import time
 
 import pytest
 
@@ -39,6 +40,7 @@ CLOSE_WINDOW = "\x17"        # Ctrl-W
 MOCK_DELAY_MS = 6000         # each reply comes this late: he is typing by then
 LINES_AFTER = 3              # lines he types once the thing has happened
 TYPING_S = 60                # and how long he types on, waiting for it
+NEWS_HOLDS_S = 4.5           # inside the editor's five seconds: no key takes news off the row before this
 FINISHED = "The assistant has finished: Alt-A A to go to it"
 ANSWERED = "The assistant has answered: Alt-A A to go to it"
 QUESTION = "The assistant asks: Alt-A O to answer"
@@ -82,18 +84,42 @@ open("answer.txt", "w").write("allow" if '"behavior":"allow"' in told else "deny
 
 
 class Typist:
-    """A user who types numbered lines, one byte at a time, in the window he is in."""
+    """A user who types numbered lines, one byte at a time, in the window he is in, and watches the status row
+    for @sentence as he types."""
 
-    def __init__(self, session):
+    def __init__(self, session, sentence=None):
         self.s = session
         self.lines = []
+        self.sentence = sentence
+        self.not_up_at = time.monotonic()     # before the newest key after which the sentence had not come
+        self.read_it = False
+        self.gone_early = None                # the screen that lost it while it still had to be there
 
     def line(self):
         text = "call_%02d();" % len(self.lines)
         for ch in text + "\r":
+            pressed = time.monotonic()
             os.write(self.s.input_fd, ch.encode())
             self.s._read_for(0.05, 0.4)
+            self._look(pressed)
         self.lines.append(text)
+
+    def _look(self, pressed):
+        if self.sentence is None:
+            return
+        if self.sentence in status_row(self.s):
+            self.read_it = True
+        elif not self.read_it:
+            self.not_up_at = pressed
+        elif self.gone_early is None and time.monotonic() - self.not_up_at < NEWS_HOLDS_S:
+            self.gone_early = shown(self.s)
+
+    def assert_told(self):
+        """The row said the sentence, and his keys did not take it while it was news.  News stays through his
+        keys for five seconds and goes with a later one, so how much of his typing it outlives depends on the
+        machine; the time does not."""
+        assert self.read_it, "the status row never said %r:\n%s" % (self.sentence, shown(self.s))
+        assert self.gone_early is None, "%r went before he could read it:\n%s" % (self.sentence, self.gone_early)
 
     def until(self, happened, what):
         """Type on until @happened and LINES_AFTER lines more."""
@@ -176,11 +202,13 @@ def test_what_he_types_in_his_file_through_the_end_of_a_run_is_in_his_file(tmp_p
         goto(s, "t.c")
         if queued:
             _start_agent(s, "TASKTWO")
-        he = Typist(s)
+        he = Typist(s, None if queued else says)
         he.until(lambda: over in trace(), over)
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
         if not queued:
-            assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
+            he.assert_told()
+            if says == QUESTION:                # a question stands for as long as it waits
+                assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
         s.saved_text(SAVE)
     assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))
     in_his_file(tmp_path, he)
@@ -196,13 +224,13 @@ def test_what_he_types_through_the_end_of_a_hosted_turn_is_in_his_file(tmp_path)
         start(s, "g")
         assert wait_until(s, lambda: "host send" in trace(), 60, what="the turn to be sent"), shown(s)
         assert "t.c" in front(s), "the start of the session took him out of his file:\n" + shown(s)
-        he = Typist(s)
+        he = Typist(s, FINISHED)
         he.line()
         with open(tmp_path / "engine.go", "w"):
             pass
         he.until(lambda: "host result is_error=0" in trace(), "the turn's end")
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
-        assert FINISHED in status_row(s), shown(s)
+        he.assert_told()
         s.saved_text(SAVE)
     in_his_file(tmp_path, he)
 
@@ -304,15 +332,18 @@ def test_what_he_types_while_his_hooks_run_is_in_his_file(tmp_path):
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": SLOW_HOOK})
     seen = {}
+    ui = tmp_path / "ui.trace"
 
     def steps(s, trace):
         _commit_with(s, trace, "abc", "xyz")
-        s._read_for(1.0, 2.0)
+        wait_screen(s, "abcxyz", 20)          # the kept keys are read one by one, after the box
         seen["front"], seen["screen"] = front(s), shown(s)
 
-    _, trace = _session(tmp_path, ws, RUN_EDIT, steps)
+    _, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_UI_TRACE": str(ui)})
+    where = [l for l in ui.read_text(errors="replace").splitlines() if l.startswith(("keys ", "ask ", "work end "))]
     assert "t.c" in seen["front"], "he was taken out of his file:\n" + seen["screen"]
-    assert "abcxyz" in seen["screen"], "not every letter is in his file, in order:\n" + seen["screen"]
+    assert "abcxyz" in seen["screen"], "not every letter is in his file, in order:\n%s\nWhere the keys went:\n%s" % (
+        seen["screen"], "\n".join(where[-30:]))
     assert "chat prompt=" not in trace, trace[-600:]
 
 
