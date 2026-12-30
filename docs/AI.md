@@ -1406,8 +1406,11 @@ the model applies to the next tool, so a run started under *ask* and raised to
 files is not taken; the pane says what failed, then `[AI] no checkpoint: r in the
 review will not bring anything back this time`, and the run goes on: Esc stops it.
 
-Taking the checkpoint is a wait you can stop. When git is slow, a box says
-`taking the checkpoint` with the seconds after one second, and Esc stops it. The
+Taking the checkpoint is a wait you can stop. When git is slow, or your folder
+is slow to answer while the files are copied (a network folder), a box says
+`taking the checkpoint` with the seconds after one second, and Esc stops it. In
+such a folder each look at the disk has to end first, so the box and Esc can take
+a few seconds. The
 run does not go on without its checkpoint: the command is not run or the file is
 not written, and the run is cancelled; a hosted session, which takes its
 checkpoint first, is not started. The pane says `[agent] stopped while the checkpoint

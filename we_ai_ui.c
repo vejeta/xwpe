@@ -25821,11 +25821,8 @@ static void ai_say_checkpoint_state(FENSTER *f)
  */
 static int ai_checkpoint_take(ECNT *cn, FENSTER *f)
 {
- char **scope;
- int nsc = wpe_ai_scope_files(f, e_project_is_open(), 1, &scope);
- int how = wpe_ai_checkpoint_create(f, scope, nsc);
+ int how = wpe_ai_checkpoint_create(f, e_project_is_open());
 
- wpe_ai_free_list(scope, nsc);
  if (!e_window_is_open(cn, f)) return AI_CK_WINDOW_GONE;
  return how;
 }

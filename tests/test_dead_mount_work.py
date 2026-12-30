@@ -187,6 +187,38 @@ def test_c_and_r_in_a_worktree_review_after_the_repository_died(tmp_path, monkey
         _hang_up(w, END_DEADLINE_S)
 
 
+SLOW_ANSWERS_S = "slow 1.0"       # each call on the folder takes a second
+SEEN_WITHIN_S = 8                 # the box, and his Esc: a few calls of the slow folder
+BEFORE_THE_COPY_S = 120           # the task's other looks at the slow folder, before the checkpoint begins
+
+
+@dead_mount
+def test_the_copy_before_a_command_in_a_slow_folder_is_seen_and_stopped(tmp_path, monkeypatch):
+    """The copy of the files is made by the editor itself: it showed nothing for long, then a box whose seconds
+    stood still, and Esc was not read.  Now the box comes, Esc stops it, and the command does not run."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    made = tmp_path / "made"
+    env = _assistant_in_the_project(tmp_path, "touch %s" % made, "none")
+    with _session(tmp_path, "local.txt", env=env) as w:
+        flag.write_text(SLOW_ANSWERS_S)
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: "checkpoint before the first step" in _trace(tmp_path), BEFORE_THE_COPY_S,
+                          what="the checkpoint"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert wait_screen(w, "taking the checkpoint", SEEN_WITHIN_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key(ESC, delay=0.2)
+        assert wait_until(w, lambda: "checkpoint stopped by=key" in _trace(tmp_path), SEEN_WITHIN_S,
+                          what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
+        flag.unlink()
+        assert wait_screen(w, "stopped while the checkpoint was taken", END_DEADLINE_S), _screen(w)
+        assert "left out of the checkpoint" not in _screen(w), _screen(w)
+        w.key(ESC, delay=1.0)
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        assert not made.exists()
+        _hang_up(w, END_DEADLINE_S)
+
+
 WORKS = {"make": F9, "run": "\x1b[20;5~", "debugger": "\x07r"}
 WORKED = {"make": "Success", "run": "Return-Code: 0", "debugger": "Starting program"}
 C_TEXT = "int main(void) { return 0; }"

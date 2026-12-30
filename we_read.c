@@ -71,6 +71,36 @@ static void read_note_system(WpeReadOutcome *o, int err)
  o->err = err;
 }
 
+static int (*read_between_looks)(void);
+
+/** wpe_read_between_looks_set - See we_read.h. */
+void wpe_read_between_looks_set(int (*stop)(void))
+{
+ read_between_looks = stop;
+}
+
+/**
+ * read_given_up - Look up between two calls on the disk: does the user's work that reads give up?
+ * @o: receives the refusal when it does, or NULL.
+ *
+ * What the user gets: on a folder that answers slowly each call may take a second, and between two of them
+ * his Esc is seen.  A read that the looking up makes itself (a title painted beside the box) does not look up.
+ */
+static int read_given_up(WpeReadOutcome *o)
+{
+ static int looking;
+ int stop;
+
+ if (read_between_looks == NULL || looking)
+  return(0);
+ looking = 1;
+ stop = read_between_looks();
+ looking = 0;
+ if (stop && o != NULL)
+  read_note_system(o, ECANCELED);
+ return(stop);
+}
+
 /**
  * read_note_not_a_file - Record that something other than what was asked is there.
  * @o: the outcome; @kind: S_IFMT of what was found; @tty: a descriptor was
@@ -309,6 +339,8 @@ static int read_look_before(const char *path, const WpeReadAsk *ask, int folder,
  struct stat st;
  int flags = ask->how == WPE_READ_NAMED_NOFOLLOW ? AT_SYMLINK_NOFOLLOW : 0;
 
+ if (read_given_up(o))
+  return -1;
  if (fstatat(ask->dirfd, path, &st, flags) != 0)
  {
   read_note_system(o, errno);
@@ -435,7 +467,7 @@ static int read_begin(const char *path, const WpeReadAsk *ask, int folder, WpeRe
 
  memset(o, 0, sizeof *o);
  o->why = WPE_READ_DONE;
- if (read_name_refused_silent(path, ask, o) || read_look_before(path, ask, folder, o) != 0)
+ if (read_given_up(o) || read_name_refused_silent(path, ask, o) || read_look_before(path, ask, folder, o) != 0)
   return -1;
  fd = read_target_open_fd(path, ask, folder);
  if (fd < 0)
@@ -1146,6 +1178,7 @@ static int read_path_silent(const char *path, read_asking_t asking)
   memmove(rest, rest + skip + len, strlen(rest + skip + len) + 1);
   if (strcmp(name, ".") == 0)
    continue;                                /* the folder it stands in was asked already */
+  (void)read_given_up(NULL);                 /* each part of a long name is a call of its own */
   above = strlen(way);
   if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
       wpe_path_cat(way, sizeof way, name))
@@ -1314,6 +1347,11 @@ DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
  */
 int wpe_read_entry_look(DIR *d, const char *name, WpeSeen *s)
 {
+ if (read_given_up(NULL))
+ {
+  errno = ECANCELED;
+  return -1;
+ }
  return wpe_seen_look_listed(dirfd(d), name, 0, s);
 }
 

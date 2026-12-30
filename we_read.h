@@ -169,6 +169,11 @@ typedef struct {
  int      stream;      /* with a load: the text has no name to write back to (a pipe, or a descriptor the editor was started with) */
 } WpeReadOutcome;
 
+/** wpe_read_between_looks_set - While @stop is set, it is called between the calls of the reads; once it
+    answers 1 every further read is refused (ECANCELED).  NULL takes it away.  For a long work of many reads
+    that the user can stop. */
+void wpe_read_between_looks_set(int (*stop)(void));
+
 /** How many descriptor numbers wpe_read_note_start looks at: 0 to this minus 1.
     A descriptor name above it is refused. */
 #define WPE_READ_STARTED_MAX 256

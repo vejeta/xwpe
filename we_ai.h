@@ -1135,7 +1135,7 @@ int   wpe_ai_hosted_write_allowed(struct FNST *f, const char *real, char *words,
 #define WPE_AI_CK_NOT_TAKEN (-1)
 #define WPE_AI_CK_STOPPED   (-2)
 #define WPE_AI_CK_LATE      (-3)
-int   wpe_ai_checkpoint_create(struct FNST *f, char **scope, int nscope);
+int   wpe_ai_checkpoint_create(struct FNST *f, int with_project);
 int   wpe_ai_checkpoint_active(void);
 /* Finish the checkpoint's folder below the state folder: removed when its review was answered or found
  * nothing, kept when changes wait in it (the next start names it).  The editor's end calls it. */

@@ -97,6 +97,11 @@ Bugs fixed in 1.6.x:
   stays hollow and gdb's "No source file named ..." is shown.  A program that
   was built in another place, or moved since, stops as before.
   Rows: tests/test_debugger_integration.py, tests/test_brk_closed_window.py.
+* A project in a network folder that is slow to answer: the copy made before
+  the assistant's command or write showed nothing for long, and then a box whose
+  seconds stood still while Esc did nothing.  Now the box "taking the
+  checkpoint" comes, counts, and Esc stops it; the command is then not run.
+  Rows: tests/test_dead_mount_work.py.
 * A network folder that answered at once and died in the middle of a Save or an
   autosave left the editor waiting, and no copy of your unsaved text existed.
   Before any write to a network or FUSE folder, all unsaved text is now copied
