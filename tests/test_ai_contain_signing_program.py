@@ -13,8 +13,6 @@ import os
 import select
 import signal
 import socket
-import subprocess
-import time
 
 import pytest
 
@@ -41,6 +39,8 @@ REFUSED_SAID = "not committed: you did not let this repository's program sign"
 STOPPED_SAID = "commit stopped, nothing was committed"
 STARTED = "changeset commit start "
 NOT_COMMITTED = "could not commit the changeset"
+TOOL_S = 60     # a key made, a key added or dropped, the agent up or gone
+SSH_TOOLS = {"XWPE_TEST_TOOLS": "ssh-agent ssh-add ssh-keygen"}   # the real ones, on the row's PATH
 
 SSH_SIGNER = """#!/bin/sh
 for a; do last=$a; done
@@ -93,9 +93,9 @@ class Signing:
         with open(self.home / ".gitconfig", "a") as fh:
             fh.write("[%s]\n\t%s = %s\n" % (_section(key), key.rsplit(".", 1)[1], mine))
 
-    def commit(self, answer=None, more=None, command=RUN_EDIT, at_review=None, said=None):
+    def commit(self, answer=None, more=None, command=RUN_EDIT, at_review=None, failing=False):
         """Run @command, call @at_review() over the open review, press c, give @answer to the question if it
-        comes; what the row asserts on.  With @said the pane's text is read for those words."""
+        comes; what the row asserts on.  With @failing the pane is read for why nothing was committed."""
         env = {"HOME": str(self.home), "SSH_AUTH_SOCK": self.agent_path}
         env.update(more or {})
         env, trace = _env(self.tmp_path, command, env)
@@ -114,8 +114,8 @@ class Signing:
                 s.key(answer, delay=0.8)
             _end_of_commit(s, trace)
             out["pane"] = " ".join(pane_text_with_history(s, [REFUSED_SAID])) if answer == "\x1b" else ""
-            if said:
-                out["pane"] = " ".join(pane_text_with_history(s, [said]))
+            if failing:
+                out["pane"] = " ".join(pane_text_with_history(s, [NOT_COMMITTED]))
         out["starts"] = _trace_text(trace).count(STARTED)
         out["asked"] = _trace_text(trace).count(ASKED)
         out["made"] = _head(self.ws, self.tmp_path) != before
@@ -276,7 +276,8 @@ class Agent(Signing):
         monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)     # never the agent of who runs the rows
         super().__init__(tmp_path, "ssh")
         key = tmp_path / "key"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "row", "-f", str(key)], check=True)
+        gui_owner.run_tool(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "row", "-f", str(key)],
+                           TOOL_S, check=True, extra_env=SSH_TOOLS)
         (self.ws / "key.pub").write_text((tmp_path / "key.pub").read_text())
         for name, text in committed:
             (self.ws / name).write_text(text)
@@ -285,24 +286,25 @@ class Agent(Signing):
             _git(self.ws, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "more")
         self.agent.close()
         os.unlink(self.agent_path)
-        self.running = subprocess.Popen(["ssh-agent", "-D", "-a", self.agent_path], stdout=subprocess.DEVNULL)
-        until = time.monotonic() + 30
-        while not os.path.exists(self.agent_path):
-            assert self.running.poll() is None and time.monotonic() < until, "the row's agent did not start"
-            select.select([], [], [], 0.05)
+        owner = gui_owner.current()
+        self.running = owner.launch(["ssh-agent", "-D", "-a", self.agent_path],
+                                    gui_owner.tool_env(home=str(self.home), extra_env=SSH_TOOLS),
+                                    str(tmp_path), owner.tool_home(),
+                                    "tool", "the agent made for the row").proc
+        gui_owner.wait_for(lambda: os.path.exists(self.agent_path), "the row's agent", TOOL_S)
         self.ssh_add(str(key))
 
     def commit(self, **how):
         # git signs with the real ssh-keygen, and the filter of a row asks with the real ssh-add
-        return super().commit(more={"XWPE_TEST_TOOLS": "ssh-keygen ssh-add"}, **how)
+        return super().commit(more=dict(SSH_TOOLS), **how)
 
     def ssh_add(self, *args):
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "SSH_AUTH_SOCK": self.agent_path}
-        subprocess.run(["ssh-add", "-q", *args], env=env, check=True)
+        gui_owner.run_tool(["ssh-add", "-q", *args], TOOL_S, check=True, home=str(self.home),
+                           extra_env=dict(SSH_TOOLS, SSH_AUTH_SOCK=self.agent_path))
 
     def stop(self):
         self.running.terminate()
-        self.running.wait(30)
+        self.running.wait(TOOL_S)
 
     def left(self):
         """Where the branch stands and what the index holds, byte for byte."""
@@ -347,7 +349,7 @@ def test_an_agent_that_refuses_leaves_branch_and_index(agent_row):
         row.ssh_add("-D")
         was.append(row.left())
 
-    out = row.commit(at_review=empty_it, said=NOT_COMMITTED)
+    out = row.commit(at_review=empty_it, failing=True)
     assert NOT_COMMITTED in out["pane"], out["pane"]
     assert not out["made"] and row.left() == was[0], out
     assert out["starts"] == 2, out
