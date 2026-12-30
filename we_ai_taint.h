@@ -38,6 +38,13 @@ void wpe_ai_taint_use(WpeAiTaint *t);
 void wpe_ai_taint_begin(const char *user_text);
 /* The user typed @text in this conversation: it joins what he typed before. */
 void wpe_ai_taint_typed_add(const char *text);
+/* The same in two steps, for a start he can still stop while the files his words name are read: _read looks at those
+   files and changes no conversation (NULL for no words, or out of memory), _take lets the words join the one in use and
+   frees them, _free forgets them.  What he took back before it was sent is then nothing he typed here. */
+typedef struct WpeAiTyped WpeAiTyped;
+WpeAiTyped *wpe_ai_taint_typed_read(const char *text);
+void wpe_ai_taint_typed_take(WpeAiTyped *typed);
+void wpe_ai_taint_typed_free(WpeAiTyped *typed);
 /* Something was read: @source says what, as the user reads it ("file notes.txt", "web example.org").
    Only the first source is kept; it is the one the question names, and the only thing a saved chat keeps. */
 void wpe_ai_taint_read(const char *source);

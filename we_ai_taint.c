@@ -421,15 +421,18 @@ static int taint_named_files(const char *text, TaintFile *out, int max, int *mor
  return n;
 }
 
-/** taint_snapshot_candidate - Keep the files @len bytes of the user's words name, read as a command: what he typed is judged by them. */
-static void taint_snapshot_candidate(const char *words, size_t len)
-{
- char one[TAINT_PATH_MAX * 4];
- TaintFile found[TAINT_FILES_MAX];
- int n, i, j, more;
+/* Words of the user that no conversation has yet, with the files they name as those are now. */
+struct WpeAiTyped {
+ char *text;
+ TaintFile files[TAINT_FILES_MAX];
+ int nfiles;
+};
 
- if (len == 0 || WPE_FMT_WHOLE(one, "%.*s", (int)len, words) != WPE_FMT_OK) return;
- n = taint_named_files(one, found, TAINT_FILES_MAX, &more);
+/** taint_keep_typed_files - Keep the files the user's words name: what he typed is judged by them. */
+static void taint_keep_typed_files(const TaintFile *found, int n)
+{
+ int i, j;
+
  for (i = 0; i < n; i++) {
   for (j = 0; j < taint_cur->ntyped_files; j++)
    if (strcmp(taint_cur->typed_files[j].abs, found[i].abs) == 0) break;
@@ -460,31 +463,65 @@ static void taint_keep_message(const char *text)
   taint_cur->nmessages--;
  }
  taint_cur->messages[taint_cur->nmessages++] = kept;
- taint_snapshot_candidate(text, strlen(text));      /* what the command names is judged as it is now */
+}
+
+/** taint_join_text - Put @text behind what the user typed before in this conversation. */
+static void taint_join_text(const char *text)
+{
+ char **mine = &taint_cur->user_text;
+ size_t have = *mine ? strlen(*mine) : 0;
+ size_t add = strlen(text);
+ char *more = realloc(*mine, have + add + 2);
+
+ if (!more) return;
+ *mine = more;
+ if (have) more[have++] = '\n';
+ memcpy(more + have, text, add + 1);
+}
+
+WpeAiTyped *wpe_ai_taint_typed_read(const char *text)
+{
+ char one[TAINT_PATH_MAX * 4];
+ WpeAiTyped *typed = text && *text ? calloc(1, sizeof *typed) : NULL;
+ int more;
+
+ if (!typed) return NULL;
+ typed->text = strdup(text);
+ if (!typed->text) {
+  free(typed);
+  return NULL;
+ }
+ if (WPE_FMT_WHOLE(one, "%s", text) == WPE_FMT_OK)        /* what the command names is judged as it is now */
+  typed->nfiles = taint_named_files(one, typed->files, TAINT_FILES_MAX, &more);
+ return typed;
+}
+
+void wpe_ai_taint_typed_free(WpeAiTyped *typed)
+{
+ if (!typed) return;
+ free(typed->text);
+ free(typed);
+}
+
+void wpe_ai_taint_typed_take(WpeAiTyped *typed)
+{
+ if (!typed) return;
+ taint_forget_refusals();
+ taint_keep_message(typed->text);
+ taint_keep_typed_files(typed->files, typed->nfiles);
+ taint_join_text(typed->text);
+ wpe_ai_taint_typed_free(typed);
 }
 
 void wpe_ai_taint_begin(const char *user_text)
 {
  taint_clear(taint_cur);
- taint_cur->user_text = user_text ? strdup(user_text) : NULL;
- taint_keep_message(user_text);
+ wpe_ai_taint_typed_add(user_text);
 }
 
 void wpe_ai_taint_typed_add(const char *text)
 {
- char **mine = &taint_cur->user_text;
- size_t have = *mine ? strlen(*mine) : 0;
- size_t add = text ? strlen(text) : 0;
- char *more;
-
- if (add == 0) return;
- taint_forget_refusals();
- taint_keep_message(text);
- more = realloc(*mine, have + add + 2);
- if (!more) return;
- *mine = more;
- if (have) more[have++] = '\n';
- memcpy(more + have, text, add + 1);
+ wpe_ai_taint_typed_take(wpe_ai_taint_typed_read(text));
 }
 
 void wpe_ai_taint_read(const char *source)

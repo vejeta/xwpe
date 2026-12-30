@@ -775,7 +775,7 @@ int wpe_ai_wait_reading_leave(WpeAiWaitScope *s)
 }
 
 /**
- * ai_wait_turn -One turn of the wait.
+ * ai_wait_turn - One turn of the wait.
  * @r: the run.
  * Return: WPE_AI_WAIT_WHOLE to go on waiting, or the outcome that ends it (WPE_AI_WAIT_STOPPED).
  *

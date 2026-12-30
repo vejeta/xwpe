@@ -663,18 +663,17 @@ static void ai_taint_new_task(const char *goal)
 
 /**
  * ai_taint_agent_begins - An agent run begins: it goes on with the session's conversation.
- * @goal: what the user typed for it.
+ * @c: that conversation.  What the user typed for the run joins it when the run starts (wpe_ai_taint_typed_take).
  *
  * The mark follows the text, and the run is sent the session's last turns, so it is the same conversation as the chat:
  * the same state, with what was read, the a and every y, which last for the conversation and not for a task.
  */
-static void ai_taint_agent_begins(WpeConv *c, const char *goal)
+static void ai_taint_agent_begins(WpeConv *c)
 {
  ai_taint_drop_task();
  ai_taint_follow_session(c);
  g_taint_task = wpe_conv_taint(c);             /* an alias: the tools of the run speak for the conversation */
  wpe_ai_taint_use(g_taint_task);
- wpe_ai_taint_typed_add(goal);
 }
 
 /**
@@ -5853,6 +5852,47 @@ static void ai_project_say_nul(FENSTER *f, const char *name, size_t at)
  ai_pane(f, line, AI_ROLE_ERROR, 0);
 }
 
+#define AI_READING_STOPPED_LINE "[agent] stopped while the project was read; nothing was sent"
+static const WpeAiWaitWords ai_words_reading = {
+ "the reading of the project", " Project ", "reading the project", " Esc stops it ", "reading", "reading-wait"
+};
+
+/** ai_reading_begin - From here to ai_reading_over the reads of the project are a wait he sees and can stop. */
+static void ai_reading_begin(WpeAiWaitScope *s)
+{
+ wpe_ai_wait_reading_enter(s, &ai_words_reading, WPE_AI_WAIT_LEAVE_AFTER);
+}
+
+/** ai_reading_over - End the reading ai_reading_begin opened.  Return: how it ended, WPE_AI_WAIT_*. */
+static int ai_reading_over(WpeAiWaitScope *s)
+{
+ int how;
+
+ (void)wpe_ai_wait_scope_work();              /* an Esc typed during the last read is this start's */
+ how = wpe_ai_wait_reading_leave(s);
+ if (how != WPE_AI_WAIT_WHOLE)
+  wpe_ai_trace("project reading stopped");
+ return how;
+}
+
+/**
+ * ai_reading_stopped - End the reading of the project before a start, and say so when he stopped it.
+ * @f: the pane's window; @s: the level ai_reading_begin opened.
+ *
+ * What the user gets: after Esc one line that says nothing was sent.
+ * Return: 1 when the start has to be given up, 0 when the project was read whole.
+ */
+static int ai_reading_stopped(FENSTER *f, WpeAiWaitScope *s)
+{
+ int how = ai_reading_over(s);
+
+ if (how == WPE_AI_WAIT_STOPPED)
+  ai_pane(f, AI_READING_STOPPED_LINE, AI_ROLE_MACHINERY, 1);
+ return how != WPE_AI_WAIT_WHOLE;
+}
+
+static void ai_project_instructions_changed_say(FENSTER *f);
+
 /**
  * ai_project_memory - Read the project's AI instructions file, bounded by the key.
  * @info: filled with the file's name and sizes, so the caller can tell the
@@ -5867,33 +5907,6 @@ static void ai_project_say_nul(FENSTER *f, const char *name, size_t at)
  * assistant follows where it acts on the repository, without the user
  * restating them each turn.
  */
-#define AI_READING_STOPPED_LINE "[agent] stopped while the project was read; nothing was sent"
-static const WpeAiWaitWords ai_words_reading = {
- "the reading of the project", " Project ", "reading the project", " Esc stops it ", "reading", "reading-wait"
-};
-
-/**
- * ai_reading_stopped - End the reading of the project before a start, and say so when he stopped it.
- * @f: the pane's window; @s: the level wpe_ai_wait_reading_enter opened.
- *
- * What the user gets: after Esc one line that says nothing was sent.
- * Return: 1 when the start has to be given up, 0 when the project was read whole.
- */
-static int ai_reading_stopped(FENSTER *f, WpeAiWaitScope *s)
-{
- int how;
-
- (void)wpe_ai_wait_scope_work();              /* an Esc typed during the last read is this start's */
- how = wpe_ai_wait_reading_leave(s);
- if (how == WPE_AI_WAIT_WHOLE)
-  return 0;
- wpe_ai_trace("project reading stopped");
- if (how == WPE_AI_WAIT_STOPPED)
-  ai_pane(f, AI_READING_STOPPED_LINE, AI_ROLE_MACHINERY, 1);
- return 1;
-}
-
-static void ai_project_instructions_changed_say(FENSTER *f);
 static char *ai_project_memory_of(FENSTER *f, struct ai_project_memory_info *info, size_t bound,
                                    const char *const *names, size_t nnames)
 {
@@ -6473,7 +6486,7 @@ static char *ai_build_system(FENSTER *f, FENSTER *ctx)
  wpe_ai_free_list(scope, nsc);
  ai_append_diagnostics(&t);
  ai_append_selection(&t, ctx);
- if (ctx_text)
+ if (ctx_text && !wpe_ai_wait_scope_over())   /* a reading he stopped sends nothing: no line says how much of the file went */
   ai_append_current_file(&t, f, ctx, ctx_text);
  free(ctx_text);
  return sys;
@@ -7210,10 +7223,29 @@ static void ai_chat_turn_send(ai_chat_session *s, char *sys)
  wpe_ai_trace("chat stream fd=%d turn=%d", s->fd, s->turns);
 }
 
-/** ai_chat_next_turn - A later turn of a chat that runs: build its system prompt and send it. */
+static void ai_chat_give_up(ai_chat_session *s);
+
+/**
+ * ai_chat_next_turn - A later turn of a chat that runs: build its system prompt and send it.
+ * @s: the chat; it may be over and freed on return.
+ *
+ * What the user gets: the project is read again for each turn, so in a slow folder the same box as at the
+ * start shows it, and Esc there ends the chat as Esc during its answer does: what was said stays in the
+ * talk and nothing more is sent.
+ */
 static void ai_chat_next_turn(ai_chat_session *s)
 {
- ai_chat_turn_send(s, ai_build_system(s->ref, ai_chat_home_window(s->ref->ed)));
+ WpeAiWaitScope reading;
+ char *sys;
+
+ ai_reading_begin(&reading);
+ sys = ai_build_system(s->ref, ai_chat_home_window(s->ref->ed));
+ if (ai_reading_over(&reading) == WPE_AI_WAIT_WHOLE) {
+  ai_chat_turn_send(s, sys);
+  return;
+ }
+ free(sys);
+ ai_chat_give_up(s);
 }
 
 /**
@@ -7730,6 +7762,29 @@ static void ai_say_old_session_file(FENSTER *f)
   ai_pane(f, AI_OLD_SESSION_NOTICE, AI_ROLE_MACHINERY, 1);
 }
 
+static int ai_in_insert(const char *bytes, int n);
+static void ai_chat_offer_input(FENSTER *f);
+
+/**
+ * ai_question_give_back - A question that was not sent stands in the input row again.
+ * @f: the window the question belongs to; @text: the question as typed.
+ *
+ * A question that waited in the queue may start when he has left the chat: its row is opened for the
+ * words then, as after any stopped task, and no window changes its place.  Words he has typed since stay.
+ */
+static void ai_question_give_back(FENSTER *f, const char *text)
+{
+ FENSTER *wf = ai_pane_win(f);
+
+ if (!wf)
+  return;
+ ai_chat_offer_input(f);
+ if (g_ai_input_len > 0)
+  return;
+ (void)ai_in_insert(text, (int)strlen(text));
+ ai_input_render(wf);
+}
+
 /**
  * ai_chat_launch - Start one chat turn now: echo, record, stream.
  * @f: the window the pane belongs to; @text: the question as typed.
@@ -7737,25 +7792,10 @@ static void ai_say_old_session_file(FENSTER *f)
  * The one launch for a question sent while nothing runs and for a question
  * that waited in the queue behind a running task: either way the user sees
  * "You: ..." and the waiting line at the moment the turn actually starts.
- * The turn is registered as the running task first, so from here Esc
- * cancels it and a further question queues behind it.
+ * The project is read first, in a wait he can stop; the turn is registered as
+ * the running task then, so from there Esc cancels it and a further question
+ * queues behind it.
  */
-static void ai_chat_launch(FENSTER *f, const char *text);
-static int ai_in_insert(const char *bytes, int n);
-static char *ai_build_system(FENSTER *f, FENSTER *ctx);
-static void ai_chat_turn_send(ai_chat_session *s, char *sys);
-
-/** ai_question_give_back - A question that was not sent stands in the input row again, unless he has typed a new one. */
-static void ai_question_give_back(FENSTER *f, const char *text)
-{
- FENSTER *wf = ai_pane_win(f);
-
- if (g_ai_input_len > 0 || !wf)
-  return;
- (void)ai_in_insert(text, (int)strlen(text));
- ai_input_render(wf);
-}
-
 static void ai_chat_launch(FENSTER *f, const char *text)
 {
  ai_chat_session *s;
@@ -7763,6 +7803,7 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  char *expanded = malloc(room);
  const char *tosend = text;
  WpeAiWaitScope reading;
+ WpeAiTyped *typed;
  char *sys;
 
  if (expanded && ai_slash_expand(text, expanded, room))
@@ -7771,16 +7812,18 @@ static void ai_chat_launch(FENSTER *f, const char *text)
  ai_chat_refresh_header(f);
  ai_chat_echo_question(f, text);
  ai_say_old_session_file(f);
- wpe_ai_wait_reading_enter(&reading, &ai_words_reading, WPE_AI_WAIT_LEAVE_AFTER);
+ ai_reading_begin(&reading);
  ai_taint_use_chat();
- wpe_ai_taint_typed_add(text);      /* the chat is one conversation: what it read stays read until it is cleared */
+ typed = wpe_ai_taint_typed_read(text);
  sys = ai_build_system(f, ai_chat_home_window(f->ed));
  if (ai_reading_stopped(f, &reading)) {
+  wpe_ai_taint_typed_free(typed);
   ai_question_give_back(f, text);
   free(sys);
   free(expanded);
   return;
  }
+ wpe_ai_taint_typed_take(typed);    /* the chat is one conversation: what it read stays read until it is cleared */
  wpe_conv_append(g_chat_conv, WPE_AI_TURN_USER, tosend);
  free(expanded);
  s = calloc(1, sizeof *s);
@@ -18470,6 +18513,17 @@ static int ai_conv_end_if_stop_asked(ai_async_op *op)
  if (!op->stop_asked) return 0;
  ai_give_up_task();
  return 1;
+}
+
+/** ai_chat_give_up - End a chat between two of its turns, as Esc during its answer does.  @s: the chat, freed here. */
+static void ai_chat_give_up(ai_chat_session *s)
+{
+ if (!s->op) {                                /* memory ran out for its task record: nothing holds the chat but itself */
+  ai_chat_turn_over(s);
+  return;
+ }
+ s->op->stop_asked = 1;
+ (void)ai_conv_end_if_stop_asked(s->op);
 }
 
 /**
@@ -30113,7 +30167,8 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
  ai_async_op *op;
  WpeConv *conv;
  WpeAiWaitScope reading;
- if (wpe_ai_host_turn_active()) {      /* two writers and one checkpoint: nobody could say who changed what */
+ WpeAiTyped *typed;
+ if (wpe_ai_host_turn_active()) {     /* two writers and one checkpoint: nobody could say who changed what */
   ai_pane(f, AI_HOST_TURN_FIRST_LINE, AI_ROLE_MACHINERY, 1);
   return 0;
  }
@@ -30131,15 +30186,18 @@ static int ai_agent_launch(FENSTER *f, const char *goal, const char *extra,
   return 0;
  }
  op->conv = conv;
- wpe_ai_wait_reading_enter(&reading, &ai_words_reading, WPE_AI_WAIT_LEAVE_AFTER);
- ai_taint_agent_begins(conv, goal);     /* the run is sent the session's turns: it goes on with the conversation's state */
+ ai_reading_begin(&reading);
+ ai_taint_agent_begins(conv);           /* the run is sent the session's turns: it goes on with the conversation's state */
+ typed = wpe_ai_taint_typed_read(goal);
  ai_agent_compose(op, goal, extra);
  if (ai_reading_stopped(f, &reading)) {
+  wpe_ai_taint_typed_free(typed);
   ai_op_drop_unstarted(op);
   if (resume == ai_launch_agent)
    ai_task_wait(goal);                  /* his words stand in the next task box */
   return 0;
  }
+ wpe_ai_taint_typed_take(typed);
  wpe_conv_append(conv, WPE_AI_TURN_USER, goal);
  ai_conv_start(op, "[agent] working");
  return 0;
@@ -31086,6 +31144,9 @@ static void ai_plan_compose(ai_async_op *op, const char *task, const ai_plan_dat
  free(u);
 }
 
+/* The words of a multi-file edit whose start he stopped: its next box opens with them (e_ai_plan). */
+static char g_ai_plan_kept[AI_PROMPT_BUF];
+
 /**
  * ai_plan_launch - Start a multi-file study-and-propose run on `task`.
  * @f: the window it was asked from; @task: what the user wants changed.
@@ -31125,18 +31186,18 @@ static void ai_plan_launch(FENSTER *f, const char *task)
     nothing it could ask about reaches the web or a command.  Whoever gives a plan the session's turns, a web tool
     or a command must start it from the conversation's state as the agent does, and end it into the session
     (ai_taint_task_ends_into_session), which ai_plan_finish already does for its answer. */
- wpe_ai_wait_reading_enter(&reading, &ai_words_reading, WPE_AI_WAIT_LEAVE_AFTER);
- ai_taint_new_task(task);
  pd = calloc(1, sizeof *pd);
- if (!pd) { (void)wpe_ai_wait_reading_leave(&reading); return; }
+ op = ai_op_new();
+ if (!pd || !op) { free(pd); free(op); wpe_conv_close(conv); return; }
+ ai_reading_begin(&reading);
+ ai_taint_new_task(task);
  pd->nsc = wpe_ai_scope_files(f, e_project_is_open(), 1, &pd->scope);
  (void) WPE_FMT_SHOWN(line, AI_MULTIFILE_PREFIX " task: %s  (scope: %d files)",
                       task, pd->nsc);
- ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ if (!wpe_ai_wait_scope_over())       /* a list he stopped is not the scope */
+  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  wpe_ai_trace("plan task=%s scope=%d", task, pd->nsc);
 
- op = ai_op_new();
- if (!op) { (void)wpe_ai_wait_reading_leave(&reading); ai_plan_free_data(pd); wpe_conv_close(conv); return; }
  op->f = f; op->cn = f->ed;
  op->conv = conv;
  op->kind = AI_KIND_PLAN;
@@ -31149,6 +31210,7 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  ai_plan_compose(op, task, pd, sys);
  if (ai_reading_stopped(f, &reading)) {
   ai_op_drop_unstarted(op);
+  (void) WPE_FMT_SHOWN(g_ai_plan_kept, "%s", task);
   return;
  }
  wpe_conv_append(op->conv, WPE_AI_TURN_USER, task);
@@ -31162,7 +31224,9 @@ static void ai_plan_launch(FENSTER *f, const char *task)
  * Asks for the task first and only then looks at what is running, so the task
  * can be typed while another one finishes; it is then queued and starts by
  * itself, like every other assistant action.  A window that is not a file is
- * refused before the prompt opens (ai_refuse_non_file_window).
+ * refused before the prompt opens (ai_refuse_non_file_window).  The box opens
+ * with the words of a start he stopped, once: what he sends or cancels there
+ * does not come back.
  */
 static int e_ai_plan(FENSTER *f)
 {
@@ -31170,7 +31234,8 @@ static int e_ai_plan(FENSTER *f)
 
  if (ai_refuse_non_file_window(f))
   return 0;
- task[0] = '\0';
+ (void) WPE_FMT_SHOWN(task, "%s", g_ai_plan_kept);
+ g_ai_plan_kept[0] = '\0';
  if (!e_ai_prompt1(task, AI_MULTIFILE_NAME ": task", f) || !task[0])
   return 0;
  if (wpe_ai_busy()) {
@@ -34108,6 +34173,7 @@ static int host_instructions_file(FENSTER *f, char *path, size_t n)
 /**
  * host_start_session - Start the hosted engine, told which folders it may already read.
  * @resume: the engine's own session word to go on with (the user typed /resume), "" for a new session.
+ * @instructions: the file host_instructions_file wrote, "" when there is none.
  * @err/@errsz: receive the reason when it cannot start.
  *
  * The folders the user allowed (the include directories of his own options,
@@ -34120,26 +34186,17 @@ static int host_instructions_file(FENSTER *f, char *path, size_t n)
  * @f: the pane's window, whose workspace the session works in.
  * Return: the session, or NULL.
  */
-static wpe_host *host_start_session(FENSTER *f, const char *resume, int *stopped, char *err, size_t errsz)
+static wpe_host *host_start_session(FENSTER *f, const char *resume, const char *instructions, char *err, size_t errsz)
 {
- WpeAiWaitScope reading;
  const char *dirs[WPE_HOST_ADD_DIR_MAX + 1];
  char **list;
  int n = wpe_ai_scope_read_dirs(&list), i;
  wpe_host *h;
- char instructions[WPE_PATH_SIZE] = "";
  for (i = 0; i < n && i < WPE_HOST_ADD_DIR_MAX; i++) dirs[i] = list[i];
  dirs[i] = NULL;
  free(g_host_root);
  g_host_root = wpe_ai_workspace_dir(f);
- wpe_ai_wait_reading_enter(&reading, &ai_words_reading, WPE_AI_WAIT_LEAVE_AFTER);
- (void)host_instructions_file(f, instructions, sizeof instructions);   /* leaves the path empty when there is none */
- *stopped = ai_reading_stopped(f, &reading);
- if (*stopped) {
-  wpe_ai_free_list(list, n);
-  return NULL;
- }
- h = wpe_host_start(e_ai_model, resume, e_ai_policy, g_host_root, dirs, instructions, err, errsz);
+ h =wpe_host_start(e_ai_model, resume, e_ai_policy, g_host_root, dirs, instructions, err, errsz);
  wpe_ai_free_list(list, n);
  return h;
 }
@@ -34753,8 +34810,10 @@ static void host_end_by_the_box(void)
 }
 
 /**
- * host_session_opens - Take the checkpoint, then start the hosted engine.
+ * host_session_opens - Read the project's instructions, take the checkpoint, then start the hosted engine.
  * @f: the window the session is anchored to; @resume: the kept session's word to go on with, "" for a new session.
+ * @reading_stopped: set to 1 when he stopped the reading.  It comes first, so a start given up there has no
+ * checkpoint, no git service and no review to give back.
  * Return: 1 when the session is live, 0 when it is not (the pane says why).
  *
  * What the user gets: whatever the engine writes is in the review, also what
@@ -34764,12 +34823,18 @@ static void host_end_by_the_box(void)
  */
 static int host_session_opens(FENSTER *f, const char *resume, int *reading_stopped)
 {
- char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX], line[160];
+ char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX], line[160], instructions[WPE_PATH_SIZE] = "";
+ WpeAiWaitScope reading;
 
  err[0] = '\0';
  ai_contain_notice_once(f);
  ai_messages_start_run(f);        /* the session is the hosted engine's run */
  wpe_ai_task_begins();
+ ai_reading_begin(&reading);
+ (void)host_instructions_file(f, instructions, sizeof instructions);   /* leaves the path empty when there is none */
+ *reading_stopped = ai_reading_stopped(f, &reading);
+ if (*reading_stopped)
+  return 0;
  if (!host_checkpoint_lets_start(f, AI_CK_TAIL_HOST, stopped, sizeof stopped)) {
   wpe_ai_trace("host start stopped");
   if (stopped[0])
@@ -34782,10 +34847,9 @@ static int host_session_opens(FENSTER *f, const char *resume, int *reading_stopp
  wpe_contain_told_set(host_say_what_was_set_aside);
  wpe_gitserve_asker_set(git_question_asked);
  wpe_gitserve_begin();
- g_host = host_start_session(f, resume, reading_stopped, err, sizeof err);
+ g_host = host_start_session(f, resume, instructions, err, sizeof err);
  if (!g_host) {
-  if (!*reading_stopped)
-   host_say_start_failed(f, err);
+  host_say_start_failed(f, err);
   g_ai_review_of_no_run = 1;      /* no process of the engine ever was */
   ai_review_owe();
   return 0;
@@ -34888,9 +34952,28 @@ static int host_begin_session(FENSTER *f, char *task)
  return 0;
 }
 
+/**
+ * host_task_read - Look at the files the words of his task name, before anything starts or is sent.
+ * @f: the pane's window; @task: what he typed; @typed: receives the words for the session's state, NULL for none.
+ * Return: 1 to go on, 0 when he stopped it: his words stand in the next task box.
+ */
+static int host_task_read(FENSTER *f, const char *task, WpeAiTyped **typed)
+{
+ WpeAiWaitScope reading;
+
+ ai_reading_begin(&reading);
+ *typed = wpe_ai_taint_typed_read(task);
+ if (!ai_reading_stopped(f, &reading))
+  return 1;
+ wpe_ai_taint_typed_free(*typed);
+ ai_task_wait(task);
+ return 0;
+}
+
 int e_ai_host(FENSTER *f)
 {
  static char task[AI_PROMPT_BUF];
+ WpeAiTyped *typed;
 
  if (!wpe_ai_enabled()) {
   ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
@@ -34917,16 +35000,17 @@ int e_ai_host(FENSTER *f)
  }
  if (!host_checkpoint_is_its_own() && ai_first_the_review(f, NULL, task))        /* after the box: he asked for it, and he gets it */
   return 0;
- if (!g_host) {
-  if (!host_begin_session(f, task))
-   return 0;
- } else if (!host_next_turn_covered(f))
+ if (!host_task_read(f, task, &typed))
   return 0;
+ if (!(g_host ? host_next_turn_covered(f) : host_begin_session(f, task))) {
+  wpe_ai_taint_typed_free(typed);
+  return 0;
+ }
  host_echo_task(f, task);
  free(g_host_goal);
  g_host_goal = strdup(task);        /* his goal, as the engine is sent it: kept with its answer when the turn ends */
  ai_taint_use_host();
- wpe_ai_taint_typed_add(task);      /* the engine's session is one conversation: what it read stays read until it ends */
+ wpe_ai_taint_typed_take(typed);    /* the engine's session is one conversation: what it read stays read until it ends */
  if (wpe_host_send(g_host, task) != 0) {
   host_end_after_exit("[agent] send failed - session ended");
   return 0;
