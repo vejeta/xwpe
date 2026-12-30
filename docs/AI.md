@@ -2084,18 +2084,26 @@ project that leads out counts as outside) and judges where a path really lands:
   sandbox. Git work needs the editor's state folder, which the record and
   what is set aside live in, so without one it is refused with a line, and a
   workspace that would show the state folder, or a part of it, makes the start
-  refused. Git work is not
-  available yet in a folder inside a
-  bigger repository (it would record the files outside as deleted), and the
-  assistant is told. When you open a subfolder of your repository and git
-  finds nothing there, the assistant can ask you to show it the whole
-  repository, read only. After your yes to that folder, `git status`, `diff`,
-  `log` and `show` work. The assistant can then read the other files of the
-  repository too, also those git does not hold (a `.env`, build output). To
-  commit, press `c` in the review, or open the repository's top folder. The editor does not
-  yet show what git work did to your
-  branches or undo it, and a command that deletes commits by hand is not
-  reported. Setting `safe.bareRepository` to `explicit`
+  refused. When you open a subfolder of your repository and git finds nothing
+  there, the assistant can ask you to show it the whole repository, read only.
+  After your yes to that folder (or with it in `AIContainRead`), `git status`,
+  `diff`, `log` and `show` work, and so does git work: `add`, `commit` and the
+  rest, with hooks, config and info read-only. Before that yes git work is
+  refused, and the refusal says how to allow it. The assistant can then read
+  the other files of the repository too, also those git does not hold (a
+  `.env`, build output). The files outside the folder stay read-only to
+  commands: a `git checkout` or `git switch` to a commit that differs there
+  starts nothing and says to open the top. `merge`, `rebase`, `stash` and
+  `reset --hard` that reach such a file end with git's own error and the same
+  reason; they can leave files of the folder changed, so look with `git status`
+  at the top. Nothing of yours outside the folder is lost. When `HEAD` moved
+  another way (an alias, `git pull`) and files outside now differ from it, the
+  assistant and you are told which. Changes you had staged outside the folder
+  go into a commit, as in your own shell. Below the top of a linked worktree or
+  a submodule, or of a home kept as a repository, git work is not available.
+  The review names the commits git work made; it does not take them back, and a
+  command that deletes commits by hand is not reported. Setting
+  `safe.bareRepository` to `explicit`
   in your own git config is recommended. A program on your `PATH` that is a
   link is followed only inside the folder tree its own `bin` folder belongs
   to (npm's `bin/x -> ../lib/node_modules/...`, ghcup, pipx, uv, Homebrew).

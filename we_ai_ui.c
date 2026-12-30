@@ -27527,7 +27527,12 @@ static int ai_text_has_any(const char *text, const char *const *words)
 #define AI_GIT_NO_REPO_WORDS "not a git repository"
 #define AI_GIT_OUTER_FMT \
  "[AI] this folder is part of the repository at %s, whose other files are not shown to commands. List %s with " \
- "list_dir: the user is asked, and after Yes for this folder git status, diff, log and show work here."
+ "list_dir: the user is asked, and after Yes for this folder git status, diff, log, show and [git] work run here."
+/* Git work below the top: what stopped at a file outside the folder. */
+#define AI_GIT_READ_ONLY_WORDS "Read-only file system"
+#define AI_GIT_BELOW_GUARDED_FMT "[AI] " CONTAIN_GIT_OUTSIDE_WORDS "; open %s to change to it"
+#define AI_GIT_BELOW_LOCKED_FMT \
+ "[AI] files outside the opened folder are read-only to commands; open %s to run this"
 /* Room for that line: the folder is named twice. */
 #define AI_GIT_HINT_MAX (sizeof AI_GIT_OUTER_FMT + 2 * WPE_PATH_SIZE)
 
@@ -27551,6 +27556,28 @@ static const char *ai_git_outer_line(ai_async_op *op, char *line)
 }
 
 /**
+ * ai_git_below_line - Why git work below the top of a repository stopped at the files outside.
+ * @line: AI_GIT_HINT_MAX bytes; @output: what the command printed.
+ * Return: @line when the guard of a branch change spoke, or git could not write a file outside, else NULL.
+ *
+ * What the user and the model get: merge, rebase, stash and reset --hard end with git's own words,
+ * and this line says what is in the way and where the same command works.
+ */
+static const char *ai_git_below_line(char *line, const char *output)
+{
+ char top[WPE_PATH_SIZE];
+ int guarded = strstr(output, CONTAIN_GIT_OUTSIDE_WORDS) != NULL;
+
+ if (!guarded && (!strstr(output, AI_GIT_READ_ONLY_WORDS) || ai_text_has_any(output, ai_git_protected_names)))
+  return NULL;
+ if (!wpe_contain_outer_repo_top(top, sizeof top) ||
+     wpe_fmt_whole(line, AI_GIT_HINT_MAX, guarded ? AI_GIT_BELOW_GUARDED_FMT : AI_GIT_BELOW_LOCKED_FMT, top)
+     != WPE_FMT_OK)
+  return NULL;
+ return line;
+}
+
+/**
  * ai_git_hint_line - Which line, if any, a command's output earns.
  * @op: the run; @line: room for a line made here, AI_GIT_HINT_MAX bytes; @output: what the command printed;
  * @status: its exit status; @with_git: it was marked.
@@ -27567,6 +27594,8 @@ static const char *ai_git_outer_line(ai_async_op *op, char *line)
 static const char *ai_git_hint_line(ai_async_op *op, char *line, const char *output, int status, int with_git)
 {
  if (output && strstr(output, AI_GIT_NO_REPO_WORDS) && ai_git_outer_line(op, line))
+  return line;
+ if (with_git && output && ai_git_below_line(line, output))
   return line;
  if (status == 0 || !output || !strstr(output, ".git") || !ai_text_has_any(output, ai_git_blocked_words))
   return NULL;
@@ -27591,6 +27620,17 @@ static char *ai_result_with_git_hint(ai_async_op *op, char *result, int status, 
   ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  wpe_ai_trace("agent git refusal: %s", line);
  return ai_result_end_with(result, strdup(line));
+}
+
+/** ai_result_with_left_behind - Say in the result and the pane that HEAD moved past files outside; @note: or NULL. */
+static char *ai_result_with_left_behind(ai_async_op *op, char *result, const char *note)
+{
+ if (!note)
+  return result;
+ if (op && e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, note, AI_ROLE_ERROR, 0);
+ wpe_ai_trace("agent git left behind: %s", note);
+ return ai_result_end_with(result, strdup(note));
 }
 
 /* What the model reads after a command that failed for want of a network it was not given. */
@@ -27704,6 +27744,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  int web_ended = g_ai_page.web_ended;
  int closed = g_ai_page.net_closed, home_state = g_ai_page.home_state;
  char first[AI_TOOL_FAILED_LINE_MAX], home_note[AI_HOME_HINT_MAX];
+ const char *moved;
 
  (void)ud;
  WPE_FMT_SHOWN(home_note, "%s", g_ai_page.home_note);
@@ -27714,8 +27755,9 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_end_with(result, note);
  if (web_ended)
   status = AI_TOOL_STATUS_OK;            /* the pane has said why it ended: no failure, and no hint, is added to it */
- if (with_git) wpe_ai_git_work_ends(result);
+ moved = with_git ? wpe_ai_git_work_ends(result) : NULL;       /* asked of the command's own words */
  result = ai_result_with_git_hint(op, result, status, with_git);
+ result = ai_result_with_left_behind(op, result, moved);
  result = ai_result_with_net_hint(result, status, closed);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
  result = ai_result_with_watch_notes(op, result);

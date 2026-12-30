@@ -343,8 +343,14 @@ int wpe_contain_in_outer_repo(const char *workspace);
    when there is none above the workspace or its name does not fit or cannot be shown on one line. */
 int wpe_contain_outer_repo_top(char *buf, size_t n);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \
- "[AI] git work is not available yet in a folder inside a bigger repository; commit with the review's c, " \
+ "[AI] git work needs the repository above this folder to be readable: list its top folder with list_dir " \
+ "and choose \"Yes for this folder\" (or add it to AIContainRead), then run the command again"
+/* The same place, where reading the top cannot be allowed: a linked worktree or a submodule, the home. */
+#define WPE_CONTAIN_OUTER_SHUT_REFUSAL \
+ "[AI] git work is not available in a folder of this bigger repository; commit with the review's c, " \
  "or open the repository's top folder"
+/* How the refusal of a branch change below the top starts, before "; open <top> to change to it". */
+#define CONTAIN_GIT_OUTSIDE_WORDS "this branch changes files outside the opened folder"
 #define WPE_CONTAIN_PARTIAL_REFUSAL \
  "[AI] git work is not available here: the workspace is larger than the editor can check for repositories, or has a folder of another disk or of the network in it."
 #define WPE_CONTAIN_REFTABLE_REFUSAL \
@@ -352,8 +358,7 @@ int wpe_contain_outer_repo_top(char *buf, size_t n);
 #define WPE_CONTAIN_NO_STATE_REFUSAL \
  "[AI] git work is not available: the editor has no state folder to keep a record of the command in."
 /* Why git work (a command flagged with_git) cannot start in the workspace
-   (NULL: the editor's): one of the four lines above, or NULL when it can.
-   Reading git still works in every case. */
+   (NULL: the editor's): one of the lines above, or NULL when it can. */
 const char *wpe_contain_git_work_refusal(const char *workspace);
 /* Is the git scan of the workspace partial (a bound stopped it: repositories
    beyond it are neither protected nor reported)? */

@@ -31,6 +31,11 @@ Bugs fixed in 1.6.x:
   found no repository and nothing said why.  The assistant is now told how to
   ask you to show the whole repository, read only; after your yes, git status,
   diff, log and show work.
+* With a subfolder of your repository open, the assistant's git work was
+  refused, and the refusal said that reading git still worked when it did not.
+  After your yes to reading the whole repository it now adds, commits and the
+  rest from the subfolder.  The files outside stay read-only: a checkout or a
+  switch to a branch that differs there does not start and says so.
 * A commit the assistant made stayed after r, while the review said that all
   changes were reverted, or only that no files had changed.  The review names
   the commits now, and r says that they stay and how to take them back.
