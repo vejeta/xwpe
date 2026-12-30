@@ -10646,18 +10646,18 @@ static void test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothi
 	WpeContainView v;
 	WpeContainRoom room;
 	JFix fx;
-	char base[PATH_MAX], mid[PATH_MAX + 8], sub[PATH_MAX + 16], ignore[PATH_MAX + 32], link[PATH_MAX + 32];
+	char repo[PATH_MAX], mid[PATH_MAX + 8], sub[PATH_MAX + 16], ignore[PATH_MAX + 32], link[PATH_MAX + 32];
 	char attr[PATH_MAX + 32], other[PATH_MAX + 32];
 
 	if (!the_host_mount_table_is_there("the rules files above a workspace"))
 		return;
-	if (jfix_make(&fx) != 0 || !realpath(fx.ws, base)) {
+	if (jfix_make(&fx) != 0 || !realpath(fx.ws, repo)) {
 		chk("the repository is made", -1, 0);
 		return;
 	}
-	snprintf(mid, sizeof mid, "%s/mid", base);               mk_dir(mid);
+	snprintf(mid, sizeof mid, "%s/mid", repo);               mk_dir(mid);
 	snprintf(sub, sizeof sub, "%s/sub", mid);                mk_dir(sub);
-	snprintf(ignore, sizeof ignore, "%s/.gitignore", base);  mk_file(ignore, "*.o\n");
+	snprintf(ignore, sizeof ignore, "%s/.gitignore", repo);  mk_file(ignore, "*.o\n");
 	snprintf(attr, sizeof attr, "%s/.gitattributes", mid);   mk_file(attr, "*.txt text\n");
 	snprintf(other, sizeof other, "%s/notes", mid);          mk_file(other, "n\n");
 	snprintf(link, sizeof link, "%s/.gitignore", mid);
@@ -10668,11 +10668,11 @@ static void test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothi
 	chk_true("the top's .gitignore is shown read-only", list_has(&v.ro, ignore) && !list_has(&v.rw, ignore));
 	chk_true("the .gitattributes on the way is shown read-only", list_has(&v.ro, attr) && !list_has(&v.rw, attr));
 	chk_true("a link is not followed", !list_has(&v.ro, other) && !list_has(&v.ro, link));
-	chk_true("no folder above the workspace is shown", !list_has(&v.ro, base) && !list_has(&v.ro, mid));
+	chk_true("no folder above the workspace is shown", !list_has(&v.ro, repo) && !list_has(&v.ro, mid));
 	wpe_contain_view_free(&v);
 	wpe_contain_room_drop(&room);
 
-	snprintf(fx.ws, sizeof fx.ws, "%s", base);
+	snprintf(fx.ws, sizeof fx.ws, "%s", repo);
 	chk("the view of the top is made", layer_view(&v, &wpe_contain_git, &fx, &room), 0);
 	chk_true("the top adds no place for a rules file", !list_has(&v.ro, ignore) && !list_has(&v.ro, attr));
 	wpe_contain_view_free(&v);
