@@ -764,7 +764,7 @@ scan_scratch() {
 # (the checkpoint's, the one that makes it again for the next editor, and the hooks', in a private
 # copy and on the user's own files), nowhere else.
 scan_object_index_names() {
-  scan_outside_unit '(GIT_OBJECT_DIRECTORY|GIT_INDEX_FILE)=' 'ws_git_store_exports[(]|WS_CHECKPOINT_LINE|WS_TAKE_UP_LINE|WS_HOOKRUN_FMT|WS_HOOKCMT_FMT|WS_COMMIT_FMT|WS_BEGUN_INDEX_FMT'
+  scan_outside_unit '(GIT_OBJECT_DIRECTORY|GIT_INDEX_FILE)=' 'ws_git_store_exports[(]|WS_CHECKPOINT_LINE|WS_TAKE_UP_LINE|WS_HOOKRUN_FMT|WS_HOOKCMT_FMT|WS_COMMIT_(TREE|COMMIT|SIGNED_FMT|FMT)|WS_BEGUN_INDEX_FMT'
 }
 # Rule 34 (over the text with its literals kept): no line of the editor's git makes a folder; the
 # editor makes them in the room before the start.
@@ -781,7 +781,7 @@ scan_room_make() {
   scan_outside '(^|[^A-Za-z0-9_])wpe_contain_room_make[[:space:]]*[(]' 'ws_git_run_with[(]|ws_stage_make[(]|ws_hook_wait_begin[(]'
 }
 # Rule 39 (over the text with its literals kept): the commit form, the one line that makes the
-# review's commit from the stage (WS_COMMIT_FMT).  It never spells ` commit -q` (the commit is made
+# review's commit from the stage (WS_COMMIT_FMT and the parts it is built of).  It never spells ` commit -q` (the commit is made
 # by commit-tree, from the stage's tree), never `--force-remove`, takes every path-reading git verb
 # (add, ls-files, rm) only after --literal-pathspecs, adds the listed paths once, writes the real
 # index once (update-index) and moves the branch once (update-ref).
@@ -793,7 +793,7 @@ scan_commit_form() {
       nidx += gsub(/WS_GIT_WORD " update-index/, "&", l)
       nref += gsub(/WS_GIT_WORD " update-ref/, "&", l)
     }
-    function take(l, whole) { if (unit ~ /WS_COMMIT_FMT/) { seen = 1; count(l); if (bad(l)) print whole } }
+    function take(l, whole) { if (unit ~ /WS_COMMIT_(HEAD|TREE|COMMIT|STAGE_FMT|SIGNED_FMT|FMT)([^A-Z_]|$)/) { seen = 1; count(l); if (bad(l)) print whole } }
     { line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
     indef { indef = (line ~ /\\[[:space:]]*$/); take(line, $0); next }
     line ~ /^#define[[:space:]]/ { unit = line; indef = (line ~ /\\[[:space:]]*$/); take(line, $0); next }
