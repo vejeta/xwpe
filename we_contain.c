@@ -3767,8 +3767,8 @@ static int contain_helper_copy_path(char *out, size_t n)
  * receives the helper's own name, a part of @real.
  * Return: a close-on-exec descriptor of the folder, or -1 with errno.
  *
- * What the user gets: the place is resolved once and its folder is opened with no link followed, so what
- * is copied is the file that was looked at.  The owner of that walk serves every system; the pin has
+ * What the user gets: the place is resolved once and its folder is opened with no link followed, so a
+ * link put on the way since then leads to no other folder.  The owner of that walk serves every system; the pin has
  * O_PATH to stand on and is Linux's alone, and with it no helper was ever copied on macOS, NetBSD and
  * OpenBSD: nothing ended an assistant's command there when the editor was killed.
  */
@@ -3823,6 +3823,7 @@ static int contain_helper_copy_take(const char *found, char *out, size_t n)
  size_t len = 0;
  int dirfd, rc;
 
+ contain_helper_stop[0] = '\0';
  rc = contain_helper_copy_path(out, n);
  if (rc != CONTAIN_HELPER_COPIED)
   return rc;
@@ -4156,12 +4157,30 @@ static void contain_probe_word(const char *out, const char *key, char *buf, size
 }
 
 /**
+ * contain_system_has_lock_calls - Has this system the calls the helper restricts a command with?
+ *
+ * They are Linux's.  A Linux whose kernel has them switched off still has them: there the helper is
+ * asked, and a command it cannot hold is refused.
+ */
+static int contain_system_has_lock_calls(void)
+{
+#if WPE_HAS_LOCK_SYSCALLS
+ return wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_NO_LOCK_CALLS) == 0;
+#else
+ return 0;
+#endif
+}
+
+/**
  * contain_lock_probe - Ask the helper itself what it restricts on this system.
  * @s: the system, whose helper is set; receives lock, lock_abi and lock_seccomp.
  *
  * Asked of the real helper, run as the editor runs it, so the Landlock version
  * and the filter the report names are what the helper will do for a command,
  * not what a header or a version number promises.
+ *
+ * macOS and the BSDs have no such calls: the helper there is only what ends a command with the editor.
+ * It restricts nothing, so `lock` stays 0 and the user's command runs as it does with no helper.
  */
 static void contain_lock_probe(WpeContainSystem *s)
 {
@@ -4176,6 +4195,8 @@ static void contain_lock_probe(WpeContainSystem *s)
  s->lock = 0;
  s->lock_held = 0;
  s->lock_seccomp[0] = s->lock_landlock[0] = s->lock_net[0] = s->lock_ipc[0] = '\0';
+ if (!contain_system_has_lock_calls())
+  return;
  if (cap > 0 && WPE_FMT_WHOLE(capword, "%d", cap) == WPE_FMT_OK) {
   argv[n++] = (char *)WPE_LOCK_OPT_ABI_MAX;
   argv[n++] = capword;

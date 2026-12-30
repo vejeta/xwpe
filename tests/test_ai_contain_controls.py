@@ -18,7 +18,7 @@ import os
 
 import pytest
 import test_ai_options_persist as persist
-from contain_support import agent_env, read_text, wait_until_done, SEED
+from contain_support import agent_env, read_text, run_commands, wait_until_done, SEED
 from host_tools import needs
 from build_config import requires
 from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_sandbox_line
@@ -196,6 +196,25 @@ def test_the_menu_row_prints_the_report_into_the_pane(tmp_path):
     assert "[AI] commands: fs=none net=uncontrolled" in text, text
     assert "[AI] test seam: XWPE_AI_CONTAIN_FORCE=none" in text, text
     assert "agent containment info lines=" in read_text(tmp_path / "ai.trace")
+
+
+NO_LOCK_CALLS = {"XWPE_AI_CONTAIN_FORCE": "no-bwrap", "XWPE_TEST_FAULT": "contain-no-lock-calls:1"}
+
+
+def test_a_helper_that_can_restrict_nothing_keeps_no_command_from_running(tmp_path):
+    """macOS and the BSDs: the helper is there to end a command with the editor and has no calls to hold it with.
+    The command runs, as it does there with no helper, and is not refused as one the helper failed to hold."""
+    outs, trace, finished = run_commands(tmp_path, ["echo it-$((40 + 2))-ran"], env_extra=NO_LOCK_CALLS)
+    assert finished and "it-42-ran" in outs[0], (outs, trace[-1500:])
+    assert "contain keeper: no helper" not in read_text(tmp_path / "ui.trace")
+
+
+def test_a_helper_that_can_restrict_nothing_is_not_called_a_sandbox(tmp_path):
+    with WpeSession(str(tmp_path), SEED, env_extra=agent_env(tmp_path, "DONE ok", **NO_LOCK_CALLS)) as s:
+        _open_info(s)
+        none = "[AI] this system: none (%s): environment and limits only" % SYSTEM_NAME
+        text = "\n".join(pane_text_with_history(s, [none, "[AI] commands: fs=none net=uncontrolled"]))
+    assert none in text and "[AI] commands: fs=none net=uncontrolled" in text, text
 
 
 # @scenario SC-ai-contain-p9-info-mode
