@@ -689,7 +689,7 @@ QUIET = {
     "git branch --contains no-such-ref": 129,
     "git tag -l": 0,
     "git tag -l --format='%(nonsense)'": 128,
-    "git commit -h": 129,
+    "git commit -h": (0, 129),          # by the version of git
     "git --no-such-option commit": 129,
     "git init -q /tmp/own && git -C /tmp/own commit -qm x": 1,
 }

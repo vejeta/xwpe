@@ -76,7 +76,7 @@ xwdtopnm|netpbm|layer|2:11.10.02-1build1, universe. Needed by magick; missing on
 wl-clipboard|wl-clipboard|apt|
 wl-copy|wl-clipboard|apt|
 wl-paste|wl-clipboard|apt|
-xclip|-|absent:not installed here|four X11 clipboard rows stay BLOCKED
+xclip|xclip|apt|
 xterm|xterm|apt|
 #
 # Tools every row may assume.
