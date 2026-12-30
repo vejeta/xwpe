@@ -3534,12 +3534,20 @@ static void buffer_markers_rewrapped(BUFFER *b, int y, int n_del, const STRING *
    says the rows are not changed in place (@no_changed: a line moved) and when
    fewer rows come back than went (a block over many rows deleted).  At a
    replay, text that comes back at a marker stands behind it. */
+#ifdef DEBUGGER
+static void buffer_stop_mark_move(BUFFER *b, int y, int n_del,
+                                  const STRING *lines, int n_ins, int changed);
+#endif
+
 static void buffer_splice_markers(BUFFER *b, int y, int n_del, const STRING *lines, int n_ins,
                                   WpeBufferStep step, int no_changed, const BufferSpliceMem *m,
                                   BufferMarkerMap *map)
 {
  int i, kept = n_del < n_ins ? n_del : n_ins;
 
+#ifdef DEBUGGER
+ buffer_stop_mark_move(b, y, n_del, lines, n_ins, no_changed ? 0 : kept);
+#endif
  if (m->rewrap)
  {
   buffer_markers_rewrapped(b, y, n_del, lines, n_ins, map);
@@ -3673,9 +3681,6 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
                   nbrk_out, step == E_BUFFER_STEP_REPLAY);
  ends_taken_out = buffer_line_ends_in(b, y, n_del);
  buffer_splice_markers(b, y, n_del, lines, n_ins, step, no_changed, m, &marker_map);
-#ifdef DEBUGGER
- buffer_stop_mark_move(b, y, n_del, lines, n_ins, changed);
-#endif
  if (m->rec != NULL && m->rec->change == 0)    /* a change record's replay notes its own */
   buffer_rec_markers_snapshot(b, m->rec, y, n_del);
  for (i = 0; i < n_del; i++)

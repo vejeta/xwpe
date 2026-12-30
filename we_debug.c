@@ -7404,7 +7404,7 @@ static char *e_d_text_take_row(const char **p)
 
 #define E_D_LINE_DIGITS 11          /* a line number in decimal */
 
-static void e_d_stack_row_line_now(const char *row, char *shown, size_t n);
+static char *e_d_stack_row_line_now(const char *row, char *shown, size_t n);
 
 /**
  * e_d_stack_shown_row - A row of the debugger's listing as the Stack window
@@ -7422,40 +7422,42 @@ static char *e_d_stack_shown_row(const char *row)
  size_t n = strlen(row) + 1 + E_D_LINE_DIGITS;
  char *shown = MALLOC(n);
 
- if (shown)
- {
-  e_ds_stack_row_shown(e_deb_type, row, shown, n);
-  e_d_stack_row_line_now(row, shown, n);
- }
- return(shown);
+ if (!shown)
+  return(NULL);
+ e_ds_stack_row_shown(e_deb_type, row, shown, n);
+ return(e_d_stack_row_line_now(row, shown, n));
 }
 
 /**
- * e_d_stack_row_line_now - Write into the shown row @shown (@n bytes) the
- * line the frame's source line stands on now.
+ * e_d_stack_row_line_now - The shown row @shown with the line the frame's
+ * source line stands on now.
  * @row: the row as the debugger printed it, which keeps the built number for
- * following the frame.
+ * following the frame; @n: the room of a shown row.
  *
  * What the user gets: after lines were put in or taken out, a frame's
  * "file:line" names the line he sees.
+ * Return: @shown, or the row that replaces it (@shown is then freed).
  */
-static void e_d_stack_row_line_now(const char *row, char *shown, size_t n)
+static char *e_d_stack_row_line_now(const char *row, char *shown, size_t n)
 {
- char file[E_D_LINE_MAX], old[E_D_LINE_DIGITS + 2], tail[E_D_LINE_MAX];
- char *at, *last = NULL;
+ char file[E_D_LINE_MAX], old[E_D_LINE_DIGITS + 2];
+ char *at, *last = NULL, *said;
  int line, now, len;
 
  if ((line = e_ds_line_num(e_deb_type, row, file, sizeof file)) < 1 ||
      (now = e_d_line_said(file, line)) == line)
-  return;
- len = snprintf(old, sizeof old, ":%d", line);
+  return(shown);
+ (void)WPE_FMT_SHOWN(old, ":%d", line);
+ len = (int)strlen(old);
  for (at = shown; (at = strstr(at, old)) != NULL; at += len)
   if (!isdigit((unsigned char)at[len]))
    last = at;
- if (last == NULL)
-  return;
- wpe_fmt_shown(tail, sizeof tail, "%s", last + len);
- snprintf(last, n - (size_t)(last - shown), ":%d%s", now, tail);
+ if (last == NULL || (said = MALLOC(n)) == NULL)
+  return(shown);
+ (void)wpe_fmt_shown(said, n, "%.*s:%d%s", (int)(last - shown), shown, now,
+                     last + len);
+ FREE(shown);
+ return(said);
 }
 
 /**
