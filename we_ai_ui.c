@@ -1349,7 +1349,6 @@ static int ai_question_ignored_keys(const WpeAsk *ask);     /* with the question
  * said when nothing was typed, or when what he typed waits for his file under
  * a box.  It is said once per question, however often a box paints again.
  */
-
 static void ai_pane_ask_settle(FENSTER *f, WpeAsk *ask)
 {
  if (wpe_paint_ask_shown(ask))
