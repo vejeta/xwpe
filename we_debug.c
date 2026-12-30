@@ -9682,8 +9682,7 @@ static int e_d_brk_toggle_on(FENSTER *f, int line)
  {
   char say[sizeof E_D_BRK_NEW_FMT + 16];
 
-  wpe_fmt_shown(say, sizeof say, E_D_BRK_NEW_FMT,
-                e_d_brk_file_line(path, line));
+  (void)WPE_FMT_SHOWN(say, E_D_BRK_NEW_FMT, e_d_brk_file_line(path, line));
   e_status_say_until_key(f->ed->f[f->ed->mxedt], say);
   return(0);
  }
@@ -25761,7 +25760,7 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
   {
    char say[sizeof E_D_GOTO_NEW_FMT + 16];
 
-   wpe_fmt_shown(say, sizeof say, E_D_GOTO_NEW_FMT, line);
+   (void)WPE_FMT_SHOWN(say, E_D_GOTO_NEW_FMT, line);
    e_status_say_until_key(cn->f[cn->mxedt], say);
    return(0);
   }

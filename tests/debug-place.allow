@@ -9,12 +9,12 @@ R1|we_debug.c|if(text[0])strcat(text,);|1|joins words of a dialog's text, no fil
 R1|we_debug.c|snprintf(buf,sizeof(buf),"%s:%d:%d:%s:%s",e_d_dap_basename(g_lsp_file),line+1,ch+1,kind,msg?msg:"");|1|a compiler message row shown to the user, not a command
 R1|we_debug.c|snprintf(line,sizeof(line),"%s:%d:%d",a->rows[i].path?e_d_dap_basename(a->rows[i].path):"?",a->rows[i].line+1,a->rows[i].character+1);|1|a row of the language server's list shown to the user
 R1|we_debug.c|snprintf(line,sizeof(line),"%s%s:%d:%d",a->rows[i].name?a->rows[i].name:"?",a->rows[i].path?e_d_dap_basename(a->rows[i].path):"?",a->rows[i].line+1,a->rows[i].character+1);|1|a row of the language server's list shown to the user
-R1|we_debug.c|snprintf(row,n,"%c%d%sat%s:%d",E_D_FRAME_ROW_MARK,index,fr->func,base,fr->line);|1|a row of the Stack window, shown to the user
+R1|we_debug.c|snprintf(row,n,"%c%d%sat%s:%d",E_D_FRAME_ROW_MARK,index,fr->func,base,e_d_line_said(fr->file,fr->line));|1|a row of the Stack window, shown to the user
 R1|we_debug.c|snprintf(tail,sizeoftail,"-%s:%d",base,r->line+1);|1|the end of a row of the symbol list, shown to the user
 R1|we_debug.c|strcat(row,wpe_row_text(b,i,0));|1|a row of text drawn for the user, no file
 R1|we_debug.c|strcat(text,p->word[i].text);|1|joins words of a dialog's text, no file
 R1|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",file,line);|1|the place shown in a stack row, shown to the user
-R1|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,fr->line);|1|the place shown in a stack row, shown to the user
+R1|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,e_d_line_said(fr->file,fr->line));|1|the place shown in a stack row, shown to the user
 R1|we_debug.c|#defineE_D_BRK_NOT_SET_FMT"Breakpointnotset:%s:%d,%s"|1|a message to the user naming the file and line of a breakpoint that was not set, not a command
 R1|we_debug.c|#defineE_D_STOPPED_NOT_HERE_FMT"Stoppedin%s:%d,whichisnotonthisdisk"|1|a message to the user naming the place of a stop, not a command
 R4|we_debug.c|for(i=0;i<e_d_brk_ngone;i++)(void)e_d_jdb_send_live(cn,0,e_d_brk_gone[i].file,e_d_brk_gone[i].line);|1|a clear jdb cannot be told is of a breakpoint it never held: nothing to remove, nothing to report
@@ -22,4 +22,5 @@ R2|we_debug.c|snprintf(cmd,n,E_D_GJ_CLEAR_IN_FMT,cls,e_get_start_symbol());|1|jd
 R2|we_debug.c|snprintf(cmd,n,E_D_GJ_STOP_IN_FMT,cls,e_get_start_symbol());|1|jdb's stop in the start method: a class and the user's own start symbol, not a file and line
 R2|we_debug.c|if(wpe_fmt_whole(cmd,n,fmt,place)==WPE_FMT_OK)return(1);|1|the verb builder itself (e_d_place_verb): its place comes from the owner
 R2|we_debug.c|snprintf(line,sizeofline,E_D_JDB_NO_SOURCE_FMT,cls);|1|a message to the user naming a class, not a command
-R2|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,fr->line);|1|the place shown in a stack row, shown to the user
+R2|we_debug.c|snprintf(row,n,"%c%d%sat%s:%d",E_D_FRAME_ROW_MARK,index,fr->func,base,e_d_line_said(fr->file,fr->line));|1|a row of the Stack window, shown to the user
+R2|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,e_d_line_said(fr->file,fr->line));|1|the place shown in a stack row, shown to the user
