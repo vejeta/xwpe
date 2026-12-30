@@ -104,6 +104,12 @@ def _screen(w):
     return "\n".join(w.display(drain=0))
 
 
+def _waits_for_a_wrapped_name(w, name):
+    """Is @name in a box?  A long path wraps wherever the box ends, also inside the name."""
+    return wait_until(w, lambda: name in "".join(row.strip(" x\u2502") for row in w.display(drain=0)),
+                      END_DEADLINE_S, what="the folder's name in the box")
+
+
 def _type_into(w, *marks):
     """Window 1 gets the first mark typed, window 2 the second, and so on."""
     for number, mark in enumerate(marks, 1):
@@ -1051,7 +1057,7 @@ def test_an_editor_of_a_number_used_before_keeps_both_lists(tmp_path):
     assert "r.txt.ESV: from %s/\n" % folder in _read(new[0] / RESCUE_LIST)
     with _session(tmp_path, "local.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
-        assert wait_screen(w, new[0].name, END_DEADLINE_S), _screen(w)     # the path wraps, also before the name
+        assert _waits_for_a_wrapped_name(w, new[0].name), _screen(w)
 
 
 # @scenario SC-compile-51
@@ -1113,7 +1119,7 @@ def test_a_text_is_kept_however_many_rescue_folders_there_are(tmp_path, taken):
     assert "%s/r.txt.ESV saved!" % new in said.replace("\r\n", ""), said[-600:]
     with _session(tmp_path, "local.txt") as w:
         assert wait_screen(w, NAMED_AT_START, END_DEADLINE_S), _screen(w)
-        assert wait_screen(w, new.name, END_DEADLINE_S), _screen(w)        # the path wraps, also before the name
+        assert _waits_for_a_wrapped_name(w, new.name), _screen(w)
 
 
 # @scenario SC-editor-end-174
