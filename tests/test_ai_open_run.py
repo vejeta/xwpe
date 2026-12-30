@@ -19,6 +19,7 @@ import textwrap
 import pytest
 
 import gui_owner
+import premise
 import procinfo
 from build_config import requires
 from test_ai_host_review_turn import shown
@@ -85,9 +86,9 @@ def wait_command_at_work(ws, s, path=None):
         trace = ws.trace()
         return path.exists() or (LOCK_ALONE in trace and NO_NEW_NAME.search(trace) is not None)
     wait_answering_asks(s, ws.ai, at_work, OWED_S, what="the run at work")
-    if not path.exists():
-        pytest.skip("the editor holds this command by Landlock alone, which lets it make no new name at the top of "
-                    "the workspace, and the row's command has to make one there")
+    refused = NO_NEW_NAME.search(ws.trace())
+    premise.skip_unless(path.exists(), "the editor holds this command by Landlock alone, which lets it make no new "
+                        "name at the top of the workspace: %s" % (refused and refused.group(0)))
 
 
 class Cut(Ws):
