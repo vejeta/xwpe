@@ -19,7 +19,8 @@ pwrite|SYSCALL|one system call: writes the file at a place, takes no lock and al
 ftruncate|SAFE|in the list
 fsync|SAFE|in the list
 unlink|SAFE|in the list
-memcmp|SAFE|in the list
+memcmp|SAFE|in the list|optional
+bcmp|SAFE|memcmp as a compiler spells it where only equality is asked: bytes compared, no lock and no allocation|optional
 strlen|SAFE|in the list
 errno_location|RUNTIME|the address of the thread's errno (spelt __errno_location on glibc and musl, __error on FreeBSD and macOS, __errno on OpenBSD and NetBSD): reads thread-local storage, takes no lock
 __stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP__) + defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0
