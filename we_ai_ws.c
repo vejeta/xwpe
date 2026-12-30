@@ -1721,6 +1721,57 @@ static int ws_git_last_stopped;
 /** Did the question that got the last reply end before any git ran?  It can be asked again when git is there. */
 static int ws_git_last_never_ran;
 
+/* The status of a start that was not made because a folder mounted in the workspace does not answer. */
+#define WS_GIT_EXIT_SILENT (-2)
+/** Was the question that got the last reply not put to git for that reason? */
+static int ws_git_last_silent;
+/** The mounted folder that kept git from the last question about the whole workspace; "" when none did. */
+static char ws_git_silent_folder[WPE_PATH_SIZE];
+
+/**
+ * ws_gitq_walks - Does git look at every file or folder of the workspace for this question?
+ * @q: the question.  The others read git's own folder, or the files the line names.
+ * Git answers the list of the tracked files from its index, but the editor then looks at each of them.
+ */
+static int ws_gitq_walks(WsGitQ q)
+{
+ switch (q) {
+  case WS_GITQ_TRACKED:
+  case WS_GITQ_UNTRACKED:
+  case WS_GITQ_IGNORED_LIST:
+  case WS_GITQ_CHECKPOINT:
+  case WS_GITQ_EDIT_LIST:
+  case WS_GITQ_COMMIT:
+  case WS_GITQ_TOOL_IGNORED:
+  case WS_GITQ_REST:
+   return 1;
+  default:
+   return 0;
+ }
+}
+
+/** ws_git_silent_note - wpe_read_mounts_below_silent: keep the first folder for the sentence. */
+static void ws_git_silent_note(const char *point, void *data)
+{
+ (void)data;
+ if (ws_git_silent_folder[0]) return;
+ if (wpe_path_copy(ws_git_silent_folder, sizeof ws_git_silent_folder, point)) ws_git_silent_folder[0] = '\0';
+}
+
+/**
+ * ws_git_would_sleep -Would git sleep in a dead mount of the workspace over this question?
+ * @q: the question.
+ *
+ * What the user gets: a network folder of the project that has died costs the checkpoint or the review about
+ * two seconds and a sentence with its name, not a git that waits for it until the tool limit.
+ */
+static int ws_git_would_sleep(WsGitQ q)
+{
+ if (!ws_gitq_walks(q) || !ck_dir[0]) return 0;
+ ws_git_silent_folder[0] = '\0';
+ return wpe_read_mounts_below_silent(ck_dir, ws_git_silent_note, NULL) > 0;
+}
+
 /**
  * ws_git_reply_of - The one place the status of a start of the editor's git becomes a reply.
  * @status: what the capture owner gave for the start.
@@ -1731,6 +1782,7 @@ static int ws_git_last_never_ran;
 static WsGitReply ws_git_reply_of(int status)
 {
  ws_git_last_stopped = 0;
+ ws_git_last_silent = status == WS_GIT_EXIT_SILENT;
  ws_git_last_never_ran = status == WS_GIT_ROOM_REFUSED || status == WS_GIT_EXIT_NOT_RUN;
  if (status == 0) return WS_GIT_YES;
  if (status == 1) return WS_GIT_NO;
@@ -1763,6 +1815,15 @@ static WsGitReply ws_git_reply_of_done(int status)
 #define WS_GIT_SILENT_WORDS "git did not answer"
 #define WS_GIT_ABSENT_WORDS "git did not start"
 
+/** ws_git_silent_words - The words for a git that was not asked since a folder of the workspace does not answer. */
+static const char *ws_git_silent_words(void)
+{
+ static char words[WPE_PATH_SIZE + 64];
+
+ WPE_FMT_SHOWN(words, "the folder %s is not answering, and git would wait for it", ws_git_silent_folder);
+ return words;
+}
+
 /**
  * ws_git_reply_words - The words of a reply that is not an answer, for a sentence.
  * @r: the reply.
@@ -1771,6 +1832,7 @@ static const char *ws_git_reply_words(WsGitReply r)
 {
  if (r == WS_GIT_REFUSED) return "the sandbox that holds git could not be started on this system";
  if (r == WS_GIT_UNANSWERED && ws_git_last_stopped) return "you stopped it";
+ if (r == WS_GIT_UNANSWERED && ws_git_last_silent) return ws_git_silent_words();
  if (r == WS_GIT_UNANSWERED) return WS_GIT_SILENT_WORDS;
  return "";
 }
@@ -1939,6 +2001,11 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   return ws_strdup("");
  }
  if (wpe_ai_wait_start_refused()) {        /* the family this start belongs to was stopped or ran out of time: no room, no start */
+  ws_git_trace_reply(q, *status, NULL);
+  return ws_strdup("");
+ }
+ if (ws_git_would_sleep(q)) {
+  *status = WS_GIT_EXIT_SILENT;
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
@@ -2303,6 +2370,13 @@ static WsGitReply ws_git_record_untracked(WpeCkSide side)
 
 static void ws_note_git_unread(WsGitReply r);
 
+/** ws_record_silent - wpe_read_mounts_below_silent: the review names @point, and no later look of it goes in there. */
+static void ws_record_silent(const char *point, void *data)
+{
+ (void)data;
+ wpe_ckrec_silent_folder(ck_rec, WPE_CK_NOW, point);
+}
+
 /**
  * ws_record_side_git - Fill the review's side of the record from git's list.
  *
@@ -2319,7 +2393,9 @@ static void ws_record_side_git(void)
   return;
  }
  reply = ws_git_record_untracked(WPE_CK_NOW);
- if (reply != WS_GIT_YES) ws_note_git_unread(reply);
+ if (reply == WS_GIT_YES) return;
+ ws_note_git_unread(reply);
+ if (ws_git_last_silent) (void)wpe_read_mounts_below_silent(ck_dir, ws_record_silent, NULL);
 }
 
 /**
@@ -21897,7 +21973,7 @@ const char *wpe_ai_changeset_unread_words(void)
  if (ck_unread_why == WPE_CK_WHY_STOPPED) return "you stopped the reading";
  if (ws_cut.unread) return ws_cut.unread;
  if (ck_unread_why == WPE_CK_WHY_SANDBOX) return ws_git_reply_words(WS_GIT_REFUSED);
- if (ck_unread_why == WPE_CK_WHY_TOOL) return WS_GIT_SILENT_WORDS;
+ if (ck_unread_why == WPE_CK_WHY_TOOL) return ws_git_silent_folder[0] ? ws_git_silent_words() : WS_GIT_SILENT_WORDS;
  return "a place in it could not be opened";
 }
 

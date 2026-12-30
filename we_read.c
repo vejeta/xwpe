@@ -1178,6 +1178,46 @@ char *wpe_read_real_name(const char *path, char out[WPE_PATH_SIZE])
  return(realpath(path, out));
 }
 
+/** The folder whose mounts are looked at, and who is told of those that did not answer. */
+typedef struct {
+ const char *spelled;               /* as the caller names it */
+ char top[WPE_PATH_SIZE];           /* its real name, as the table has it; "" for the root */
+ void (*each)(const char *point, void *data);
+ void *data;
+ int silent;
+} read_below_t;
+
+/** read_below_ask - wpe_seen_mounts: ask @point when it lies in the folder. */
+static void read_below_ask(const char *point, void *data)
+{
+ read_below_t *b = data;
+ char named[WPE_PATH_SIZE];
+ size_t len = strlen(b->top);
+
+ if (strncmp(point, b->top, len) != 0 || point[len] != '/' || point[len + 1] == '\0' ||
+     !read_mount_silent_lately(point, READ_LATELY))
+  return;
+ b->silent++;
+ if (!wpe_path_join(named, sizeof named, b->spelled, point + len + 1))
+  (*b->each)(named, b->data);
+}
+
+int wpe_read_mounts_below_silent(const char *top, void (*each)(const char *point, void *data), void *data)
+{
+ read_below_t b;
+
+ if (wpe_read_real_name(top, b.top) == NULL)
+  return(0);
+ if (strcmp(b.top, "/") == 0)
+  b.top[0] = '\0';
+ b.spelled = top;
+ b.each = each;
+ b.data = data;
+ b.silent = 0;
+ wpe_seen_mounts(read_below_ask, &b);
+ return(b.silent);
+}
+
 /** read_link_silent - Does the entry @name of the folder @dirfd lead through a
  * folder that does not answer?  An entry that is no link costs one call. */
 static int read_link_silent(int dirfd, const char *name)

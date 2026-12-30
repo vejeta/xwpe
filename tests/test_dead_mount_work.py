@@ -5,15 +5,21 @@ The folder is the FUSE folder of tests/deadfs.py, as in tests/test_dead_mount.py
 
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_dead_mount_work.py
 """
+import os
+import subprocess
+
 import pytest
 
 pytest.importorskip("pyte")
 
 from host_tools import needs  # noqa: E402
-from test_dead_mount import (ALT_WINDOW, ALT_X, CHILDREN_A_FOLDER, END_DEADLINE_S, ESC, F3, F9,  # noqa: E402
-                             PAST_ASKED_AGAIN_S, _editor_over_dead_mount, _editor_over_python_files, _ended_with,
-                             _mount_anew, _screen, _session, _type_into, dead_mount)
-from wpe_driver import WpeSession, wait_screen  # noqa: E402
+from procinfo import command_line, descendants  # noqa: E402
+from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A_FOLDER, END_DEADLINE_S,  # noqa: E402
+                             ESC, F3, F9, LONG_LIFE_S, PAST_ASKED_AGAIN_S, _ask_the_assistant,
+                             _assistant_in_the_project, _editor_over_dead_mount, _editor_over_python_files,
+                             _ended_with, _hang_up, _mount_anew, _running, _screen, _session, _trace, _type_into,
+                             dead_mount)
+from wpe_driver import WpeSession, wait_screen, wait_until  # noqa: E402
 
 SILENT = "not answering"
 
@@ -128,6 +134,57 @@ def test_build_again_after_the_mount_was_made_anew(tmp_path, monkeypatch):
         w.key(F9)
         assert wait_screen(w, "Success", END_DEADLINE_S), _screen(w)
         _leave(w)
+
+
+def _git_project_over(tmp_path, tracked):
+    """A repository in the working folder; with @tracked its index names a file of the folder that is mounted."""
+    def git(*words):
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=T", "-c", "user.email=t@example.org"] + list(words),
+                       check=True, stdout=subprocess.DEVNULL)
+
+    names = ["keep.txt"] + (["mnt/a.txt"] if tracked else [])
+    for name in names:
+        (tmp_path / name).write_text("kept\n")
+    (tmp_path / "job.py").write_text("open('go').read()\nopen('made', 'w').close()\n")
+    os.mkfifo(str(tmp_path / "go"))
+    git("init", "-q")
+    git("add", *names)
+    git("commit", "-qm", "one")
+
+
+@dead_mount
+@needs("git")
+@pytest.mark.parametrize("contain", ["none", ""], ids=["bare", "sandbox"])
+@pytest.mark.parametrize("tracked", [False, True], ids=["untracked", "tracked"])
+@pytest.mark.parametrize("dies", ["before", "during"])
+def test_the_assistant_in_a_git_project_with_a_dead_mount(tmp_path, monkeypatch, dies, tracked, contain):
+    """git slept in the mount until the tool limit of ten minutes.  Now the command runs, the folder is named, the
+    question of the review comes and he types on.  With the folder dead before the run the review lists the new file;
+    with one that died under the command git's checkpoint cannot be compared, and the review is kept."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    _git_project_over(tmp_path, tracked)
+    env = _assistant_in_the_project(tmp_path, "python3 job.py", contain)
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _type_into(w, "ONE")
+        if dies == "before":
+            flag.touch()
+        _ask_the_assistant(w)
+        assert wait_until(w, lambda: _running(w, "job.py"), ASSISTANT_DEADLINE_S, what="the command"), _screen(w)
+        if dies == "during":
+            flag.touch()
+        (tmp_path / "go").write_text("")
+        assert wait_until(w, lambda: "agent question waits for the user" in _trace(tmp_path), ASSISTANT_DEADLINE_S,
+                          what="the review's question"), _screen(w) + _trace(tmp_path)[-3000:]
+        said = "checkpoint through git not run" if dies == "before" else "changeset git not read"
+        assert any(line.startswith(said) and "mnt is not answering" in line
+                   for line in _trace(tmp_path).splitlines()), _trace(tmp_path)[-3000:]
+        assert not [pid for pid in descendants(w.proc.pid) if (command_line(pid) or "").startswith("git ")]
+        w.goes_to_questions = False                   # he works on in his file
+        w.key(ESC, delay=1.0)                         # "later"
+        w.key(ALT_WINDOW % 1, delay=1.0)
+        w.key("TWO")
+        assert wait_screen(w, "TWO", END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+        _hang_up(w, END_DEADLINE_S)
 
 
 @dead_mount
