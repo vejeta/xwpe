@@ -8831,9 +8831,6 @@ static int buffer_change_rows_keep(BUFFER *b, Undo *rec, int y, int n)
  return(E_BUFFER_OK);
 }
 
-_Static_assert(sizeof ((BUFFER *) 0)->change_marks == BUFFER_MARKS_MAX * sizeof(POINT),
-               "a change bracket keeps every mark");
-
 /* Remember every mark and the modified count, for a change refused half way
    (buffer_change_places_back). */
 static void buffer_change_places_note(BUFFER *b)
@@ -8841,6 +8838,7 @@ static void buffer_change_places_note(BUFFER *b)
  POINT *m[BUFFER_MARKS_MAX];
  int i, n = buffer_marks(b, m);
 
+ _Static_assert(sizeof b->change_marks == BUFFER_MARKS_MAX * sizeof(POINT), "a change keeps every mark");
  for (i = 0; i < n; i++)
   b->change_marks[i] = *m[i];
  b->change_save = b->f != NULL ? b->f->save : 0;
