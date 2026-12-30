@@ -307,7 +307,7 @@ def test_the_reading_of_a_later_turn_of_a_chat_is_seen_and_stopped(tmp_path, mon
     flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
     env = _assistant_in_the_project(tmp_path, "true", "none")
     env["XWPE_AI_MOCK_REPLY"] = "TOOL read_file nothere.txt\n@@END@@TURN@@never asked for"
-    env["XWPE_AI_MOCK_DELAY_MS"] = str(int(gui_owner.scaled(2) * 1000))    # the folder turns slow meanwhile
+    env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 2000))    # the folder turns slow meanwhile
     with _session(tmp_path, "local.txt", env=env) as w:
         _question(w, "whatisit")
         w.key("\r", delay=0.1)
@@ -333,7 +333,7 @@ def test_a_queued_question_stopped_in_the_reading_is_back_in_the_row(tmp_path, m
     flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
     env = _assistant_in_the_project(tmp_path, "true", "none")
     env["XWPE_AI_MOCK_REPLY"] = "DONE answered"
-    env["XWPE_AI_MOCK_DELAY_MS"] = str(int(gui_owner.scaled(8) * 1000))    # the task lasts while he types
+    env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 8000))    # the task lasts while he types
     with _session(tmp_path, "local.txt", env=env) as w:
         _task(w, "work")
         w.key("\r", delay=0.3)
