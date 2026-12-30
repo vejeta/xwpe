@@ -599,11 +599,12 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
 #define WPE_PLATFORM_BOOTID_NAME   "kern.bootsessionuuid"
 #define WPE_PLATFORM_BOOTID_CHARS  36   /* a uuid as text, without its NUL */
 
-/** wpe_platform_boot_id - macOS's uuid of this boot, the 36 characters it gives, into @out: 0, or the errno that says why not. */
+/** wpe_platform_boot_id - macOS's uuid of this boot, in lower case as Linux writes one, into @out: 0, or the errno that
+    says why not. */
 static inline int wpe_platform_boot_id(char *out, size_t n)
 {
  char uuid[WPE_PLATFORM_BOOTID_CHARS + 1];
- size_t len = sizeof uuid;
+ size_t len = sizeof uuid, i;
 
  if (n > 0)
   out[0] = '\0';
@@ -614,7 +615,8 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
   return errno;
  if (strnlen(uuid, sizeof uuid) != WPE_PLATFORM_BOOTID_CHARS)
   return EINVAL;
- memcpy(out, uuid, sizeof uuid);
+ for (i = 0; i < sizeof uuid; i++)
+  out[i] = uuid[i] >= 'A' && uuid[i] <= 'F' ? (char)(uuid[i] - 'A' + 'a') : uuid[i];
  return 0;
 }
 
