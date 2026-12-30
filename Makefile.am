@@ -2967,6 +2967,7 @@ EXTRA_DIST = \
   tests/test_ai_scan_swap.c \
   tests/test_ai_read_owner.py \
   tests/test_ai_read_tools.py \
+  tests/test_ai_place_held.py \
   tests/test_ai_reply_end.py \
   tests/test_ai_tool_line_shown.py \
   tests/test_ai_record_forged.py \

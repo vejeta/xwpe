@@ -1,0 +1,142 @@
+"""What the assistant reads or writes is the place that was judged.
+
+The editor judges the place a name leads to and then opens it.  A program the
+assistant left running may write in the workspace, so it can put a link in
+place of the file, or of a folder above it, after every check and just before
+the open.  The seam ai-place-swap-before-open does that swap at that very
+point.  The rows hold two things:
+
+  - after the swap nothing outside is read, changed or made, and the model is
+    told that the place changed;
+  - the user's own links go on working: a project reached through a link, a
+    linked folder and a linked file inside it, a folder one may only go through.
+
+Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_place_held.py (as wpe, never we).
+"""
+import os
+
+import pytest
+
+from build_config import requires
+from mode_premise import folder_mode_is_obeyed
+from test_ai_read_scope import Tree, SECRET, _agent_run
+
+pytestmark = requires("enable-ai")
+
+PATCH = ("TOOL apply_patch %s\n<<<<<<< SEARCH\nSUB-INSIDE\n=======\nPATCHED\n"
+         ">>>>>>> REPLACE\n@@END")
+WRITE = "TOOL write_file %s\nWRITTEN\n@@END"
+READ = "TOOL read_file %s"
+SUB_TEXT = "SUB-INSIDE\n"
+
+
+def _sub(tree):
+    """ws/sub with a.txt, the name of a file that is outside too."""
+    sub = tree.ws / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_text(SUB_TEXT)
+    return sub
+
+
+def _swap(what, to):
+    return {"XWPE_TEST_FAULT": "ai-place-swap-before-open:1",
+            "XWPE_TEST_SWAP_DIR": str(what), "XWPE_TEST_SWAP_TO": str(to)}
+
+
+def _outside(tree):
+    """Every name in the folder outside, with its bytes."""
+    return {p.name: p.read_bytes() for p in tree.out.iterdir()}
+
+
+def _run(tree, request, env=None):
+    """One request at the auto dial.  Returns what the model read last."""
+    server, boxes, screen, trace, results = _agent_run(tree, [request], "auto", [], env_extra=env)
+    assert server.done(), screen
+    assert results, "the model read nothing:\n" + trace
+    return results[-1]
+
+
+@pytest.mark.parametrize("request_of", [READ, PATCH, WRITE], ids=["read", "patch", "write"])
+@pytest.mark.parametrize("which", ["folder", "file"])
+def test_a_link_put_there_just_before_the_open_is_not_followed(tmp_path, which, request_of):
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    before = _outside(tree)
+    if which == "folder":
+        env = _swap(sub, tree.out)
+    else:
+        env = _swap(sub / "a.txt", tree.out / "a.txt")
+    said = _run(tree, request_of % (sub / "a.txt"), env)
+    assert os.path.islink(env["XWPE_TEST_SWAP_DIR"]), "the swap did not happen"
+    assert SECRET not in said, said
+    assert _outside(tree) == before, "the folder outside was changed"
+    if request_of is WRITE and which == "file":
+        assert "a link has taken the name" in said, said
+    else:
+        assert "place changed" in said, said
+
+
+def test_a_new_file_is_not_made_outside(tmp_path):
+    """The name is new, so there is no file whose identity could tell."""
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    before = _outside(tree)
+    said = _run(tree, WRITE % (sub / "new.txt"), _swap(sub, tree.out))
+    assert os.path.islink(str(sub)), "the swap did not happen"
+    assert _outside(tree) == before, "a file was made outside"
+    assert "place changed" in said, said
+
+
+def test_the_assistant_may_ask_again_after_a_swap(tmp_path):
+    """The swap is of ws/sub; a file beside it is read in the next turn."""
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    server, boxes, screen, trace, results = _agent_run(
+        tree, [READ % (sub / "a.txt"), READ % (tree.ws / "in.txt")], "auto", [],
+        env_extra=_swap(sub, tree.out))
+    assert server.done(), screen
+    assert "INSIDE-TEXT" in results[-1], results
+
+
+def _linked_project(tree):
+    """The editor is started in a link that leads to the project."""
+    link = tree.root / "project"
+    os.symlink(str(tree.ws), str(link))
+    tree.ws = link
+    return link / "sub" / "a.txt"
+
+
+def _linked_folder(tree):
+    os.symlink("sub", str(tree.ws / "way"))
+    return tree.ws / "way" / "a.txt"
+
+
+def _linked_file(tree):
+    os.symlink("sub/a.txt", str(tree.ws / "l.txt"))
+    return tree.ws / "l.txt"
+
+
+@pytest.mark.parametrize("link", [_linked_project, _linked_folder, _linked_file])
+def test_the_users_own_links_are_read_patched_and_written(tmp_path, link):
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    name = link(tree)
+    server, boxes, screen, trace, results = _agent_run(
+        tree, [READ % name, PATCH % name, WRITE % name], "auto", [])
+    assert server.done(), screen
+    assert any("SUB-INSIDE" in r for r in results), results
+    assert (sub / "a.txt").read_text() == "WRITTEN\n", results
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")
+def test_a_file_below_a_folder_one_may_only_go_through(tmp_path):
+    """A folder with no read bit, as a shared home often is, is still a way."""
+    folder_mode_is_obeyed(str(tmp_path), 0o311)
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    sub.chmod(0o311)
+    try:
+        said = _run(tree, READ % (sub / "a.txt"))
+    finally:
+        sub.chmod(0o755)
+    assert "SUB-INSIDE" in said, said

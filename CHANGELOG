@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A program the assistant left running could put a link in place of a folder
+  between the editor's check of a file and its opening.  The assistant could
+  then read a file outside the project, or make a new one there, unasked.
+  Now nothing is read or written and the assistant is told that the place
+  changed.  Your own links go on working.
 * NetBSD: a command of the assistant, a build or a debugged program that was
   just starting another program when you ended it no longer runs on.  The
   system loses the signal in that moment, so the editor sends it again.

@@ -1525,7 +1525,10 @@ the place the file really goes has a row of its own in the box
 (@samp{lands at @var{place}}) and is added to the pane line; a link that stays
 inside the project asks nothing extra.  The file is opened at that place, so a
 link made after the question was asked makes the write fail instead of landing
-somewhere you were not shown.  A name so long that the whole path does not fit
+somewhere you were not shown.  The same holds for a folder above the file, and
+for a file the assistant reads: when a program puts a link there after the
+check, nothing is read or written, and the assistant is told that the place
+changed and may ask again.  Your own links go on working.  A name so long that the whole path does not fit
 in a path the editor holds is asked about in the same way, but the write box
 says @samp{name too long, nothing will be written} and not @samp{outside the
 workspace}: the write refuses such a name, so nothing is written whatever you

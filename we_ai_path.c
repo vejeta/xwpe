@@ -679,6 +679,28 @@ int wpe_path_resolve_for_read(const char *path, char *real, size_t sz)
 }
 
 /**
+ * path_read_in - wpe_path_read_judged for a name in a folder held open.
+ * @dirfd: the folder, or AT_FDCWD when @name is a path; the rest as there.
+ */
+static char *path_read_in(int dirfd, const char *name, size_t maxlen, WpeReadOver over,
+                          size_t *len, WpeReadOutcome *o)
+{
+ WpeSeen named;
+ WpeReadAsk ask;
+ size_t got = 0;
+ char *text;
+ if (len) *len = 0;
+ if (wpe_seen_look_at(dirfd, name, 0, &named) != 0) {
+  wpe_read_outcome_errno(o, errno);
+  return NULL;
+ }
+ ask = WPE_READ_ASK_AT(WPE_READ_ASK_JUDGED(PATH_READ_WHAT, maxlen, over, &named), dirfd);
+ text = wpe_read_text(name, &ask, &got, o);
+ if (text && len) *len = got;
+ return text;
+}
+
+/**
  * wpe_path_read_judged - Read a file whole, judged against a look taken just before.
  * @path: the file, already resolved; @maxlen: the most bytes taken; @over:
  * what a longer file gets (WPE_READ_CUT keeps the first @maxlen bytes,
@@ -697,18 +719,34 @@ int wpe_path_resolve_for_read(const char *path, char *real, size_t sz)
 char *wpe_path_read_judged(const char *path, size_t maxlen, WpeReadOver over,
                            size_t *len, WpeReadOutcome *o)
 {
- WpeSeen named;
- WpeReadAsk ask;
- size_t got = 0;
+ return path_read_in(AT_FDCWD, path, maxlen, over, len, o);
+}
+
+/**
+ * wpe_path_read_place - Read a file whole at the place that was resolved and judged.
+ * @real: the place, absolute, as wpe_path_resolve_for_read gave it; the rest
+ * as for wpe_path_read_judged.
+ *
+ * What the user gains: the assistant reads the file the scope check was about.
+ * The folder is reached without following a link and the file is opened in it,
+ * so a program that puts a link in place of the file or of a folder above it
+ * after the check gets nothing read: @o then says WPE_READ_IS_A_LINK.
+ * Return: the malloc'd bytes, or NULL with @o saying why.
+ */
+char *wpe_path_read_place(const char *real, size_t maxlen, WpeReadOver over,
+                          size_t *len, WpeReadOutcome *o)
+{
+ const char *leaf;
  char *text;
- if (len) *len = 0;
- if (wpe_seen_look_name(path, 0, &named) != 0) {
+ int dirfd = wpe_read_place_folder(real, &leaf);
+ if (dirfd < 0) {
+  if (len) *len = 0;
   wpe_read_outcome_errno(o, errno);
+  if (errno == ELOOP) o->why = WPE_READ_IS_A_LINK;
   return NULL;
  }
- ask = WPE_READ_ASK_JUDGED(PATH_READ_WHAT, maxlen, over, &named);
- text = wpe_read_text(path, &ask, &got, o);
- if (text && len) *len = got;
+ text = path_read_in(dirfd, leaf, maxlen, over, len, o);
+ close(dirfd);
  return text;
 }
 
@@ -727,8 +765,6 @@ char *wpe_path_read_judged(const char *path, size_t maxlen, WpeReadOver over,
  * device.  A name that is not a link is read as it is.  A link is followed
  * once, the whole chain, and the place it leads to must be inside @root and
  * is then opened without following another link, as a regular file only.
- * (A folder on the way swapped after the resolve is the walk's concern, not
- * this function's.)
  * Return: the malloc'd text, NULL with @o saying why.
  */
 char *wpe_path_read_inside(const char *root, const char *name, size_t maxlen,
@@ -754,7 +790,7 @@ char *wpe_path_read_inside(const char *root, const char *name, size_t maxlen,
   o->why = WPE_READ_IS_A_LINK;
   return NULL;
  }
- text = wpe_path_read_judged(real, maxlen, WPE_READ_CUT, len, o);
+ text = wpe_path_read_place(real, maxlen, WPE_READ_CUT, len, o);
  if (!text && wpe_read_outcome_missing(o))
   *how = WPE_PATH_INSIDE_DANGLING;
  return text;

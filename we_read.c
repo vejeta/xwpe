@@ -23,6 +23,7 @@
 #include <fcntl.h>
 
 #include "we_far.h"
+#define WPE_PLATFORM_WANTS_FOLDER_WAY   /* a folder that is only gone through (wpe_read_place_folder) */
 #include "we_platform.h"
 #include "we_testseam.h"
 
@@ -464,6 +465,98 @@ static int read_begin(const char *path, const WpeReadAsk *ask, int folder, WpeRe
 int wpe_read_open(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
 {
  return read_begin(path, ask, 0, o);
+}
+
+/**
+ * read_folder_enter - Open the folder named @comp below an open folder, never through a link.
+ * @fd: the open folder; @comp: one part of a path; @as: how it is opened.
+ *
+ * Each system has its own word for a link met by an open, so the name is
+ * looked at and the errno of the open is not read.
+ * Return: the descriptor, or -1 with errno set, ELOOP for a link.
+ */
+static int read_folder_enter(int fd, const char *comp, int as)
+{
+ int next = openat(fd, comp, as | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), err = errno;
+ struct stat st;
+
+ if (next >= 0)
+  return next;
+ if (fstatat(fd, comp, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode))
+  err = ELOOP;
+ errno = err;
+ return -1;
+}
+
+/**
+ * wpe_read_folder_below - Go down from an open folder, one part at a time, never through a link.
+ * @rootfd: the folder to begin in; @rel_dir/@len: the folders below it, none
+ * for @rootfd itself; @as: how each is opened: O_RDONLY, or
+ * WPE_PLATFORM_FOLDER_WAY for one that is only a way.
+ * Return: the descriptor of the last one, or -1 with errno set: ELOOP for a
+ * link, ENOTDIR for what is no folder, ENOENT for one that is not there.
+ */
+int wpe_read_folder_below(int rootfd, const char *rel_dir, size_t len, int as)
+{
+ char comp[WPE_PATH_SIZE];
+ const char *p = rel_dir, *stop = rel_dir + len, *end;
+ int fd = fcntl(rootfd, F_DUPFD_CLOEXEC, 0), next, err;
+
+ while (fd >= 0 && p < stop)
+ {
+  end = memchr(p, '/', (size_t)(stop - p));
+  if (end == NULL)
+   end = stop;
+  if (end == p || (size_t)(end - p) >= sizeof comp)
+  {
+   close(fd);
+   errno = EINVAL;
+   return -1;
+  }
+  memcpy(comp, p, (size_t)(end - p));
+  comp[end - p] = '\0';
+  next = read_folder_enter(fd, comp, as);
+  err = errno;
+  close(fd);
+  errno = err;
+  fd = next;
+  p = end < stop ? end + 1 : end;
+ }
+ return fd;
+}
+
+/**
+ * wpe_read_place_folder - Open the folder of a place that was resolved and judged, following no link.
+ * @real: the place, absolute, with no link left in it; @leaf: receives its
+ * name in the folder, a part of @real.
+ *
+ * A program that puts a link in place of a folder after the editor judged a
+ * file cannot lead the editor to another one: a resolved place has no link in
+ * it, so a link met here was put there since.  The user's own links were
+ * followed when the place was resolved and go on working.  Where the system
+ * opens a folder as a way only, one that cannot be read is still gone through.
+ * Return: the descriptor, for names in the folder only, or -1 with errno set:
+ * ELOOP when a folder on the way is a link now.
+ */
+int wpe_read_place_folder(const char *real, const char **leaf)
+{
+ const char *slash = strrchr(real, '/');
+ int root, fd, err;
+
+ if (real[0] != '/' || slash[1] == '\0')
+ {
+  errno = EINVAL;
+  return -1;
+ }
+ *leaf = slash + 1;
+ root = open("/", WPE_PLATFORM_FOLDER_WAY | O_DIRECTORY | O_CLOEXEC);
+ if (root < 0 || slash == real)
+  return root;
+ fd = wpe_read_folder_below(root, real + 1, (size_t)(slash - real) - 1, WPE_PLATFORM_FOLDER_WAY);
+ err = errno;
+ close(root);
+ errno = err;
+ return fd;
 }
 
 /**

@@ -156,6 +156,7 @@
  X(BSP_WRITE_AFTER_LAUNCHER_ENDS, "bsp-write-after-launcher-ends", 0, WPE_SEAM_ALWAYS, "the first message to the build server's launcher is written only after the launcher has ended, as when it is gone before the editor writes (we_bsp.c)") \
  X(REVERT_SWAP_AFTER_CHECK, "revert-swap-after-check", 0, WPE_SEAM_ALWAYS, "a link replaces the folder of a reverted file after the revert judged the way to it and before it writes or removes there (we_ai_ws.c)") \
  X(AI_READ_SWAP_AFTER_GATE, "ai-read-swap-after-gate", 0, WPE_SEAM_ALWAYS, "a link replaces the file after a read was judged and before it is made (we_ai_ui.c)") \
+ X(AI_PLACE_SWAP_BEFORE_OPEN, "ai-place-swap-before-open", 0, WPE_SEAM_ALWAYS, "a link replaces the file or its folder after every check of a read or a write and just before the place is opened (we_ai_ui.c, we_ai_ws.c)") \
  X(AI_WALK_SWAP_BEFORE_ENTER, "ai-walk-swap-before-enter", 0, WPE_SEAM_ALWAYS, "a link replaces a folder between the walk reading its entries and entering them (we_ai_ws.c)") \
  X(AI_HOOK_BOX_NO_ROWS, "ai-hook-box-no-rows", 0, WPE_SEAM_ALWAYS, "the rows of the hooks' question cannot be made, as when memory runs out (we_ai_ws.c)") \
  X(AI_HOOK_EACH_NOT_SHOWN, "ai-hook-each-not-shown", 0, WPE_SEAM_ALWAYS, "the second file's box of the file by file question cannot be drawn (we_ai_ws.c)") \

@@ -193,6 +193,8 @@ typedef struct {
  int replaced_by_link;           /* the open of a name that is never followed (WPE_WRITE_NOFOLLOW)
                                     failed and the name is a link: err is ELOOP, whatever
                                     the system called the refusal; nothing was created */
+ int way_is_a_link;              /* a folder on the way to a judged place is a link now
+                                    (WPE_WRITE_PLACE_JUDGED): err is ELOOP, nothing was written */
  int restore_err;                /* the write failed after the open and the old content
                                     is not back: the restore's errno, or ENOENT when
                                     no .bak was made (bak_path is then "") */
@@ -708,6 +710,13 @@ int wpe_write_link_at(int dirfd, const char *leaf, const char *text);
     over a text no checkpoint holds: it never replaces your text with a text
     that leaves yours in no file. */
 #define WPE_WRITE_BACKUP_REQUIRED 8
+
+/** wpe_write_save_text and wpe_write_keep_old_text flag: @path is a place the caller
+    resolved and judged, absolute.  What the user gets: its folder is reached without
+    following a link and the file and its copy are opened there by name, so a program that
+    puts a link in place of a folder after the check leads the write nowhere
+    (o->way_is_a_link, nothing was written). */
+#define WPE_WRITE_PLACE_JUDGED 16
 
 /* A whole text written into a file of the user's, in every respect as a Save
    writes it: the old file is copied to its .bak first, the write never

@@ -982,6 +982,8 @@ static inline int wpe_platform_pin_signal(int held, int sig)
 # endif
 # ifdef O_PATH
 #  define WPE_PLATFORM_FOLDER_WAY O_PATH
+# elif defined(O_SEARCH)
+#  define WPE_PLATFORM_FOLDER_WAY O_SEARCH
 # else
 #  define WPE_PLATFORM_FOLDER_WAY O_RDONLY
 # endif

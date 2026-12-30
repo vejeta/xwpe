@@ -104,6 +104,8 @@ char *wpe_path_read_inside(const char *root, const char *name, size_t maxlen,
                            size_t *len, WpeReadOutcome *o, WpePathInside *how);
 char *wpe_path_read_judged(const char *path, size_t maxlen, WpeReadOver over,
                            size_t *len, WpeReadOutcome *o);
+char *wpe_path_read_place(const char *real, size_t maxlen, WpeReadOver over,
+                          size_t *len, WpeReadOutcome *o);
 int wpe_path_look_name(const char *path, char *real, size_t sz, WpeWriteExpect *x);
 int wpe_path_count_outward_links(const char *start, int max_depth, int *truncated);
 

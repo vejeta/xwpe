@@ -494,6 +494,20 @@ static int write_name_look(const char *path, WpeSeen *now)
 }
 
 /**
+ * write_name_in - The name a system call is given for a file of a write.
+ * @dirfd: the folder held open, or AT_FDCWD; @path: the file's path, or its name in @dirfd.
+ * Return: @path with AT_FDCWD, else its last part, looked up in @dirfd and nowhere else.
+ *
+ * What the user gets: the sentences name the whole path while the calls stay in the folder that was judged.
+ */
+static const char *write_name_in(int dirfd, const char *path)
+{
+ const char *slash = (dirfd == AT_FDCWD ? NULL : strrchr(path, '/'));
+
+ return(slash ? slash + 1 : path);
+}
+
+/**
  * write_name_kind_at - What kind of thing holds a name of an open folder right now.
  * @dirfd: the folder, open (or AT_FDCWD, when @leaf is a path); @leaf: the name in it.
  * Return: S_IFMT of what write_name_look sees (S_IFLNK for a link), or 0
@@ -1715,13 +1729,13 @@ static int write_backup_clear_old(const char *bak, WpeWriteOutcome *o)
  * save is refused: nothing has been cut yet.  The open does not wait on a
  * pipe somebody put there, and never makes it the terminal.
  */
-static int write_backup_source(const char *path, const struct stat *target, int *src,
+static int write_backup_source(int dirfd, const char *path, const struct stat *target, int *src,
                                WpeWriteOutcome *o)
 {
  struct stat st;
  int result = 0;
 
- *src = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+ *src = openat(dirfd, write_name_in(dirfd, path), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
  if (*src < 0)
  {
   if (errno == ENOENT || errno == ENOTDIR)
@@ -1752,10 +1766,12 @@ typedef enum {
 /** The most numbered names tried for one copy before it is refused. */
 #define WRITE_NUMBERED_MAX 1000
 
-/** write_backup_create_new - Make the copy file at @name, private, and fail if anything is there. */
-static int write_backup_create_new(const char *name)
+/** write_backup_create_new - Make the copy file at @name (in @dirfd, see write_name_in), private, and fail if
+    anything is there. */
+static int write_backup_create_new(int dirfd, const char *name)
 {
- return(open(name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, WPE_WRITE_COPY_MODE));
+ return(openat(dirfd, write_name_in(dirfd, name), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+               WPE_WRITE_COPY_MODE));
 }
 
 /**
@@ -1768,7 +1784,7 @@ static int write_backup_create_new(const char *name)
  * the next free number, and the pane names the one made.  Anything at a name (a file, a folder, a
  * link, even one that leads nowhere) is "held": O_EXCL tells them all apart from a free name.
  */
-static int write_backup_create_numbered(char *bak, size_t n, WpeWriteOutcome *o)
+static int write_backup_create_numbered(int dirfd, char *bak, size_t n, WpeWriteOutcome *o)
 {
  char base[WPE_PATH_SIZE];
  size_t len;
@@ -1791,7 +1807,7 @@ static int write_backup_create_numbered(char *bak, size_t n, WpeWriteOutcome *o)
    o->backup_err = ENAMETOOLONG;
    return(-1);
   }
-  fd = write_backup_create_new(bak);
+  fd = write_backup_create_new(dirfd, bak);
   if (fd >= 0)
    return(fd);
   if (errno != EEXIST)
@@ -1806,18 +1822,19 @@ static int write_backup_create_numbered(char *bak, size_t n, WpeWriteOutcome *o)
 
 /**
  * write_backup_create - Make the file the copy goes into, by the way its name is taken.
- * @bak/@n: the name (changed for a numbered copy); @naming: see CopyNaming; @o: receives backup_err.
+ * @dirfd: the folder held open, or AT_FDCWD; @bak/@n: the name (changed for a numbered copy); @naming:
+ * see CopyNaming; @o: receives backup_err.
  * Return: the descriptor, or -1.
  */
-static int write_backup_create(char *bak, size_t n, CopyNaming naming, WpeWriteOutcome *o)
+static int write_backup_create(int dirfd, char *bak, size_t n, CopyNaming naming, WpeWriteOutcome *o)
 {
  int fd;
 
  if (naming == COPY_NAMING_NUMBERED)
-  return(write_backup_create_numbered(bak, n, o));
+  return(write_backup_create_numbered(dirfd, bak, n, o));
  if (naming == COPY_NAMING_SAVE && write_backup_clear_old(bak, o) != 0)
   return(-1);
- fd = write_backup_create_new(bak);
+ fd = write_backup_create_new(dirfd, bak);
  if (fd < 0)
   o->backup_err = errno;
  return(fd);
@@ -1825,6 +1842,7 @@ static int write_backup_create(char *bak, size_t n, CopyNaming naming, WpeWriteO
 
 /**
  * write_backup_open - Open the source and create the .bak, private.
+ * @dirfd: the folder held open, or AT_FDCWD (write_name_in);
  * @path: the file; @bak/@bak_size: the .bak's name (changed to the name made
  * for a numbered copy); @naming: how the name is taken; @target: fstat of the
  * descriptor the write opened; @src, @dst: receive the descriptors; @o:
@@ -1841,16 +1859,16 @@ static int write_backup_create(char *bak, size_t n, CopyNaming naming, WpeWriteO
  * program with the old text must not be a program that runs with another
  * user's rights.
  */
-static BackupResult write_backup_open(const char *path, char *bak, size_t bak_size, CopyNaming naming,
-                                      const struct stat *target, int *src, int *dst,
+static BackupResult write_backup_open(int dirfd, const char *path, char *bak, size_t bak_size,
+                                      CopyNaming naming, const struct stat *target, int *src, int *dst,
                                       WpeWriteOutcome *o)
 {
  WpeModeKept kept;
- int refused = write_backup_source(path, target, src, o);
+ int refused = write_backup_source(dirfd, path, target, src, o);
 
  if (refused != 0)
   return((BackupResult)refused);
- *dst = write_backup_create(bak, bak_size, naming, o);
+ *dst = write_backup_create(dirfd, bak, bak_size, naming, o);
  if (*dst < 0)
  {
   close(*src);
@@ -1871,6 +1889,7 @@ static BackupResult write_backup_open(const char *path, char *bak, size_t bak_si
 typedef struct {
  int                   flags;
  const WpeWriteDigest *expected;
+ int                   dirfd;    /* the folder the file and its copy are in, held open, or AT_FDCWD */
 } WriteCopyPlan;
 
 /** write_copy_is_held - Does this write hold its old text elsewhere? */
@@ -1984,7 +2003,7 @@ static BackupResult write_backup_held_unchecked(const char *path, const struct s
 {
  WpeRunHashStream sum;
  int src, err;
- int refused = write_backup_source(path, target, &src, o);
+ int refused = write_backup_source(plan->dirfd, path, target, &src, o);
 
  if (refused != 0)
   return(write_backup_unmade(plan, (BackupResult)refused, o));
@@ -2048,7 +2067,7 @@ static BackupResult write_backup(const char *path, const struct stat *target,
  }
  if (strcmp(bak, path) == 0)
   return(BACKUP_NONE);
- r = write_backup_open(path, bak, sizeof bak, write_copy_naming(plan), target, &src, &dst, o);
+ r = write_backup_open(plan->dirfd, path, bak, sizeof bak, write_copy_naming(plan), target, &src, &dst, o);
  if (r == BACKUP_SKIPPED && write_copy_is_held(plan))
   return(write_backup_held_unchecked(path, target, plan, o));
  if (r != BACKUP_MADE)
@@ -2068,7 +2087,7 @@ static BackupResult write_backup(const char *path, const struct stat *target,
  {
   if (kept >= 0)
    close(kept);
-  unlink(bak);
+  unlinkat(plan->dirfd, write_name_in(plan->dirfd, bak), 0);
   o->err = err;
   o->backup_stopped = 1;
   o->copy_required_unmade = write_copy_is_required(plan);
@@ -3160,7 +3179,7 @@ static int write_target_open(const char *path, const WriteSource *s, const Write
  if (write_how_makes_new(aim->open))
   t->fd = write_target_make_new(path, &t->created, o, aim->open == WRITE_OPEN_NEW);
  else
-  t->fd = write_target_open_fd(aim->dirfd, path, aim->open, !(aim->expect != NULL && aim->expect->judged &&
+  t->fd = write_target_open_fd(aim->dirfd, write_name_in(aim->dirfd, path), aim->open,!(aim->expect != NULL && aim->expect->judged &&
                                                      aim->expect->exists), &t->created);
  if (t->fd < 0)
   return(errno);
@@ -3206,7 +3225,7 @@ static int write_open_failure(const char *path, const WriteAim *aim, int err, Wp
 
  if (o->not_regular || o->swapped || o->gained_name || o->planted)
   return(err);
- kind = write_name_kind_at(aim->dirfd, path);
+ kind = write_name_kind_at(aim->dirfd, write_name_in(aim->dirfd, path));
  if (kind == 0 && aim->expect != NULL && aim->expect->judged && aim->expect->exists)
  {
   o->vanished = 1;
@@ -3618,6 +3637,7 @@ static void write_copy_plan_of(const WriteAim *aim, WriteCopyPlan *plan)
 {
  plan->flags = aim->copy_flags;
  plan->expected = (aim->expect != NULL ? &aim->expect->old_text : NULL);
+ plan->dirfd = aim->dirfd;
 }
 
 /**
@@ -4837,6 +4857,34 @@ static WriteAimKind write_text_kind(const WpeFileIdentity *own)
 }
 
 /**
+ * write_place_hold - Hold the folder of a judged place for a write, when the caller asks for it.
+ * @path: the file; @flags: with WPE_WRITE_PLACE_JUDGED its folder is opened, else nothing is;
+ * @dirfd: receives the folder, or AT_FDCWD; @o: receives the refusal.
+ * Return: 0, or -1 when the folder cannot be reached without following a link (@o says why).
+ */
+static int write_place_hold(const char *path, int flags, int *dirfd, WpeWriteOutcome *o)
+{
+ const char *leaf;
+
+ *dirfd = AT_FDCWD;
+ if (!(flags & WPE_WRITE_PLACE_JUDGED))
+  return(0);
+ *dirfd = wpe_read_place_folder(path, &leaf);
+ if (*dirfd >= 0)
+  return(0);
+ o->err = write_error_number(errno);
+ o->way_is_a_link = (o->err == ELOOP);
+ return(-1);
+}
+
+/** write_place_release - Close what write_place_hold opened. */
+static void write_place_release(int dirfd)
+{
+ if (dirfd != AT_FDCWD)
+  close(dirfd);
+}
+
+/**
  * write_text_run - Write a whole text into a user's file under a policy for
  * a name that leads to another file than the window read.
  * @path, @text, @own, @flags, @expect, @o: as for wpe_write_save_text;
@@ -4855,7 +4903,13 @@ static int write_text_run(const char *path, const char *text, const WpeFileIdent
  write_aim_make(&aim, write_text_kind(own), own, policy, write_open_how_of(flags));
  aim.expect = expect;
  aim.copy_flags = (flags & WRITE_COPY_FLAGS);
+ memset(o, 0, sizeof *o);
+ o->status = WPE_WRITE_FAILED;
+ write_set_path(o, path);
+ if (write_place_hold(path, flags, &aim.dirfd, o) != 0)
+  return(-1);
  write_run(&s, path, 1, &aim, o);
+ write_place_release(aim.dirfd);
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
 }
 
@@ -4921,6 +4975,7 @@ int wpe_write_save_text_ask(const char *path, const char *text, const WpeFileIde
 
 /**
  * write_keep_open - Open the file whose text is to be kept, for reading only.
+ * @dirfd: the folder held open, or AT_FDCWD;
  * @path: the file; @flags: WPE_WRITE_NOFOLLOW or 0; @expect: what the caller
  * saw at the name, or NULL; @t: receives the descriptor, fstat and look;
  * @o: receives the refusal.
@@ -4932,14 +4987,14 @@ int wpe_write_save_text_ask(const char *path, const char *text, const WpeFileIde
  * reading without waiting, and the caller's look at the name is held to the
  * file opened, as a write holds it.
  */
-static int write_keep_open(const char *path, int flags, const WpeWriteExpect *expect,
+static int write_keep_open(int dirfd, const char *path, int flags, const WpeWriteExpect *expect,
                            WriteTarget *t, WpeWriteOutcome *o)
 {
  int follow = ((flags & WPE_WRITE_NOFOLLOW) ? O_NOFOLLOW : 0);
  int err;
 
  memset(t, 0, sizeof *t);
- t->fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | follow);
+ t->fd = openat(dirfd, write_name_in(dirfd, path), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | follow);
  if (t->fd < 0 && errno == ENOENT)
  {
   if (expect == NULL || !expect->judged || !expect->exists)
@@ -4984,13 +5039,15 @@ int wpe_write_keep_old_text(const char *path, int flags, const WpeWriteExpect *e
  memset(o, 0, sizeof *o);
  o->status = WPE_WRITE_FAILED;
  write_set_path(o, path);
- found = write_keep_open(path, flags, expect, &t, o);
- if (found < 0)
+ if (write_place_hold(path, flags, &plan.dirfd, o) != 0)
   return(-1);
- if (found == 0)
+ found = write_keep_open(plan.dirfd, path, flags, expect, &t, o);
+ if (found <= 0)
  {
-  o->status = WPE_WRITE_WRITTEN;
-  return(0);
+  write_place_release(plan.dirfd);
+  if (found == 0)
+   o->status = WPE_WRITE_WRITTEN;
+  return(found);
  }
  plan.flags = (flags & (WPE_WRITE_BACKUP_WHOLE_NAME | WPE_WRITE_BACKUP_REQUIRED));
  plan.expected = NULL;
@@ -4999,6 +5056,7 @@ int wpe_write_keep_old_text(const char *path, int flags, const WpeWriteExpect *e
  wpe_write_guard_enter();
  bk.result = write_backup(path, &t.st, &plan, &bk.fd, o);
  wpe_write_guard_leave();
+ write_place_release(plan.dirfd);
  close(t.fd);
  if (write_backup_refuses_save(&bk, o))
   return(-1);
@@ -6615,33 +6673,7 @@ int wpe_write_folders_make_private(int rootfd, const char *rel_dir, char made[][
  */
 int wpe_write_folder_open(int rootfd, const char *rel_dir)
 {
- char comp[WPE_PATH_SIZE];
- const char *p = rel_dir, *end;
- int fd = dup(rootfd), next;
-
- if (fd < 0)
-  return(-1);
- while (*p)
- {
-  end = strchr(p, '/');
-  if (!end)
-   end = p + strlen(p);
-  if (end == p || (size_t)(end - p) >= sizeof comp)
-  {
-   close(fd);
-   errno = EINVAL;
-   return(-1);
-  }
-  memcpy(comp, p, (size_t)(end - p));
-  comp[end - p] = '\0';
-  next = write_folder_enter(fd, comp);
-  close(fd);
-  if (next < 0)
-   return(-1);
-  fd = next;
-  p = *end ? end + 1 : end;
- }
- return(fd);
+ return(wpe_read_folder_below(rootfd, rel_dir, strlen(rel_dir), O_RDONLY));
 }
 
 /**
@@ -7981,6 +8013,9 @@ static void write_failed_head(char *out, size_t n, const WpeWriteOutcome *o)
  else if (o->vanished)
   snprintf(out, n, "Cannot write %s: the file was removed after the check.  Nothing was "
            "written.", path);
+ else if (o->way_is_a_link)
+  snprintf(out, n, "Cannot write %s: its place changed after the check, a folder on the way to it is "
+           "a link now.  Nothing was written.", path);
  else if (o->replaced_by_link)
   snprintf(out, n, "Cannot write %s: a link has taken the name.  Nothing was written.", path);
  else if (o->swapped && o->unsure)

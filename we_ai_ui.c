@@ -11175,7 +11175,7 @@ static char *ai_slurp_file_whole(const char *path, size_t *len, WpeReadOutcome *
   wpe_read_outcome_errno(o, errno);
   return NULL;
  }
- return wpe_path_read_judged(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, len, o);
+ return wpe_path_read_place(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, len, o);
 }
 
 /**
@@ -22864,6 +22864,7 @@ int e_ai_ui_key(FENSTER *f)
    before it is made (ai-read-swap-after-gate). */
 #define AI_TEST_SWAP_AFTER_LOOK WPE_TEST_FAULT_AI_SWAP_AFTER_LOOK
 #define AI_TEST_SWAP_AFTER_READ_GATE WPE_TEST_FAULT_AI_READ_SWAP_AFTER_GATE
+#define AI_TEST_SWAP_BEFORE_OPEN WPE_TEST_FAULT_AI_PLACE_SWAP_BEFORE_OPEN
 #define AI_TEST_SWAP_DIR_ENV    "XWPE_TEST_SWAP_DIR"
 #define AI_TEST_SWAP_TO_ENV     "XWPE_TEST_SWAP_TO"
 #define AI_TEST_SWAP_ASIDE      ".orig"
@@ -22901,6 +22902,7 @@ static char *ai_read_refusal_result(const char *path, const WpeReadOutcome *o, c
 {
  char sentence[WPE_AI_REFUSAL_LINE_MAX];
  if (wpe_read_outcome_missing(o)) return strdup(missing);
+ if (o->why == WPE_READ_IS_A_LINK) return strdup(AI_TOOL_READ_MOVED_RESULT);   /* a resolved place holds none: put there since */
  (void)wpe_read_say(sentence, sizeof sentence, WPE_AI_READ_WHAT, path, o);
  return ai_tool_error_alloc(sentence);
 }
@@ -22914,30 +22916,13 @@ static char *ai_read_refusal_result(const char *path, const WpeReadOutcome *o, c
  * What the user gets: the scope check and the read are about the same place.
  * A name resolved twice can answer twice differently, a link retargeted
  * between the two would read a place nobody judged; a place resolved once
- * and judged as it is cannot.  (A folder on the way swapped after the
- * resolve is accepted until the walk owner lands: see ai_read_place_unmoved.)
+ * and judged as it is cannot.  A folder on the way swapped afterwards is met
+ * by the read, which follows no link (wpe_path_read_place).
  */
 static const char *ai_read_place(const char *path, char *real, size_t sz)
 {
  if (wpe_path_resolve_for_read(path, real, sz) != 0) return path;
  return real;
-}
-
-/**
- * ai_read_place_unmoved - Does the judge still rule on exactly this place?
- * @f: the window the pane belongs to; @real: the resolved place.
- * Return: 1 when the judge's own resolve of @real led nowhere else (no link
- * was put on its way since), 0 otherwise.
- *
- * The window between this check and the read that follows it is accepted
- * until the walk owner lands (the read then goes below the folder it holds);
- * the check closes the window the gate leaves, not that one.
- */
-static int ai_read_place_unmoved(FENSTER *f, const char *real)
-{
- char landed[WPE_PATH_RESOLVED_MAX];
- (void)wpe_ai_scope_judge(f, real, WPE_SCOPE_READ, landed, sizeof landed);
- return landed[0] == '\0';
 }
 
 /* What the model reads from the line-reading tools when it asked for something they cannot give. */
@@ -22958,10 +22943,9 @@ static int ai_read_place_unmoved(FENSTER *f, const char *real)
  * A file outside the workspace goes through the scope gate first
  * (ai_scope_read_gate), at every dial.  A missing file is a result, not an
  * error, so the run goes on.
- * The name is resolved once and the gate, the check that the place did not
- * move and the read all use that place; the window between that check and the
- * read is accepted until the walk owner lands (design: the read then goes
- * below a folder it holds).
+ * The name is resolved once and the gate and the read use that place; the read
+ * follows no link on the way to it, so a link put there after the gate gets
+ * the model AI_TOOL_READ_MOVED_RESULT and nothing of another file.
  * Return: the malloc'd text, or NULL with @failed set (itself NULL out of memory).
  */
 static char *ai_read_file_text(FENSTER *f, const char *path, size_t *len, int *complete,
@@ -22980,11 +22964,8 @@ static char *ai_read_file_text(FENSTER *f, const char *path, size_t *len, int *c
   *failed = strdup(AI_TOOL_NO_FILE_RESULT);
   return NULL;
  }
- if (!ai_read_place_unmoved(f, real)) {
-  *failed = strdup(AI_TOOL_READ_MOVED_RESULT);
-  return NULL;
- }
- out = wpe_path_read_judged(real, WPE_AI_READ_SCAN_MAX, WPE_READ_CUT, len, &o);
+ wpe_ai_test_swap_at(AI_TEST_SWAP_BEFORE_OPEN);
+ out = wpe_path_read_place(real, WPE_AI_READ_SCAN_MAX, WPE_READ_CUT, len, &o);
  if (!out) {
   *failed = ai_read_refusal_result(real, &o, AI_TOOL_NO_FILE_RESULT);
   return NULL;
@@ -28512,8 +28493,8 @@ static enum ai_tool_step ai_agent_apply_patch(ai_async_op *op, const char *path,
  if (!ai_scope_read_gate(op->f, AI_TOOL_APPLY_PATCH, place, &result)) return ai_step_result(text, result);
  wpe_ai_test_swap_at(AI_TEST_SWAP_AFTER_READ_GATE);
  if (place == path) return ai_step_result(text, strdup(AI_PATCH_NO_FILE_RESULT));
- if (!ai_read_place_unmoved(op->f, real)) return ai_step_result(text, strdup(AI_TOOL_READ_MOVED_RESULT));
- old = wpe_path_read_judged(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, NULL, &o);
+ wpe_ai_test_swap_at(AI_TEST_SWAP_BEFORE_OPEN);
+ old = wpe_path_read_place(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, NULL, &o);
  if (!old) return ai_step_result(text, ai_read_refusal_result(real, &o, AI_PATCH_NO_FILE_RESULT));
  if (!body) result = strdup(AI_PATCH_NO_BLOCKS_RESULT);
  else if (!ai_apply_search_replace(old, body, &newc, perr, sizeof perr)) result = ai_tool_error_alloc(perr);
