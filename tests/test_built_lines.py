@@ -9,6 +9,7 @@ import os
 import pytest
 
 import test_debugger_integration as dbg
+import test_lsp_on_the_loop as lsp
 from wpe_driver import WpeSession
 
 CTRL_G = dbg.CTRL_G
@@ -301,6 +302,185 @@ def test_an_adapter_is_told_and_shows_the_lines_of_the_text(tmp_path, adapter,
             dbg._go_to_line(w, R_FOUR)          # "two" now stands two lower
             w.key(F4, delay=0.5)
             _stands(w, tmp_path, R_FOUR, "one\n")
+
+
+GO = (
+    "package main\n"
+    'import "os"\n'
+    "func say(s string) {\n"
+    '    f, _ := os.OpenFile("out.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY,'
+    " 0644)\n"
+    "    f.WriteString(s)\n"
+    "    f.Close()\n"
+    "}\n"
+    "func main() {\n"
+    '    say("one\\n")\n'
+    '    say("two\\n")\n'
+    '    say("three\\n")\n'
+    '    say("four\\n")\n'
+    "}\n"
+)
+G_ONE, G_FOUR = 9, 12
+
+
+def test_dlv_is_told_and_shows_the_lines_of_the_text(tmp_path):
+    case = dbg.DAP_CASES["dlv"]
+    dbg._need(*case["need"])
+    (tmp_path / "go.mod").write_text("module p\n\ngo 1.21\n")
+    with WpeSession(str(tmp_path), GO, filename="main.go", wait=2.0) as w:
+        _mark_at(w, G_ONE)
+        _mark_at(w, G_FOUR)
+        _go_on(w)
+        _stands(w, tmp_path, G_ONE, "", case["start_s"])
+        _put_in_above(w, G_ONE)
+        _go_on(w)
+        _stands(w, tmp_path, G_FOUR + 2, TO_THREE)
+
+
+def _close_the_window(w):
+    w.key(dbg.CTRL_W, delay=1.0)
+    assert dbg._wait_for(w, lambda: "int main" not in dbg._screen(w),
+                         dbg.STEP_TIMEOUT_S), dbg._screen(w)
+
+
+def _open_again(w):
+    """The File Manager, the source's name and Enter."""
+    w.key(dbg.F3, delay=1.2)
+    w.key("p.c", delay=0.6)
+    w.key("\r", delay=1.2)
+    if "File-Manager" in dbg._screen(w):
+        w.key(dbg.ESC, delay=1.0)
+    assert dbg._wait_for(w, lambda: "int main" in dbg._screen(w),
+                         dbg.STEP_TIMEOUT_S), dbg._screen(w)
+
+
+def test_the_window_closed_and_opened_again(tmp_path):
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _put_in_above(w, ONE)
+        w.key(dbg.F2, delay=0.8)
+        _close_the_window(w)
+        _open_again(w)
+        _go_on(w)
+        _stands(w, tmp_path, FOUR + 2, TO_THREE)
+
+
+def test_saved_and_closed_before_the_next_resume_still_gets_the_word(tmp_path):
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _put_in_above(w, ONE)
+        w.key(dbg.F2, delay=0.8)
+        _close_the_window(w)
+        _go_on(w)
+        _says(w, dbg.CHANGED_SINCE_BUILT)
+        _stands(w, tmp_path, FOUR + 2, TO_THREE)
+
+
+def test_the_project_file_keeps_the_lines_of_the_text(tmp_path):
+    """Saved while the session stands: the file holds the lines on the
+    screen, not the ones the debugger is told."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.c").write_text(PROG)
+    with WpeSession(str(tmp_path), dbg.PRJ_TEXT + "CMPFLAGS=\t-g\n",
+                    filename="p.prj", wait=1.5) as w:
+        dbg._open_the_project(w)
+        _mark_at(w, ONE)
+        _mark_at(w, FOUR)
+        _go_on(w)
+        dbg._run_the_projects_program(w)
+        _stands(w, tmp_path, ONE, "", dbg.START_TIMEOUT_S)
+        _put_in_above(w, ONE)
+        w.key("\033x", delay=1.0)
+        assert dbg._wait_for(
+            w, lambda: "project list has unsaved" in dbg._screen(w),
+            dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        w.key("s", delay=0.4)
+        w.ended_within(dbg.STEP_TIMEOUT_S, "the quit to end the editor")
+    saved = (tmp_path / "p.prj").read_text()
+    lines = [row for row in saved.splitlines() if "BREAKPOINTS" in row]
+    text = (tmp_path / "p.c").read_text().splitlines()
+    for word in ("one", "four"):
+        number = next(i for i, row in enumerate(text, 1) if word in row)
+        assert any(":%d" % number in row for row in lines), (lines, text)
+
+
+def test_go_to_definition_in_a_session_is_not_mapped(tmp_path):
+    """A language server reads the text on the screen: its line is that
+    text's line."""
+    dbg._need("gcc", "gdb")
+    method = "textDocument/definition"
+    try:
+        with WpeSession(str(tmp_path), PROG, filename="p.c", wait=1.5,
+                        env_extra=lsp._server_env(tmp_path, [])) as w:
+            _stop_with_marks(w, tmp_path, ONE)
+            _put_in_above(w, 1)
+            assert lsp._started(w, tmp_path), dbg._screen(w)
+            assert lsp._ask(w, tmp_path, "d", method), dbg._screen(w)
+            assert lsp._answered(w, tmp_path, method), dbg._screen(w)
+            w._drain(1.0)
+            w.key("Q", delay=0.4)
+            w.save()
+            rows = w.text().split("\n")
+            assert rows[lsp.DEF_LINE].startswith("Q"), rows
+    finally:
+        lsp._release_the_stub(tmp_path)
+        lsp._end_the_stub(tmp_path)
+
+
+PY = (
+    "def say(s):\n"
+    '    open("out.txt", "a").write(s)\n'
+    "\n"
+    'say("one\\n")\n'
+    'say("two\\n")\n'
+    'say("three\\n")\n'
+    'say("four\\n")\n'
+)
+JAVA = (
+    "import java.nio.file.*;\n"
+    "public class P {\n"
+    "  static void say(String s) throws Exception {\n"
+    '    Files.writeString(Path.of("out.txt"), s, StandardOpenOption.CREATE,'
+    " StandardOpenOption.APPEND);\n"
+    "  }\n"
+    "  public static void main(String[] a) throws Exception {\n"
+    '    say("one\\n");\n'
+    '    say("two\\n");\n'
+    '    say("three\\n");\n'
+    '    say("four\\n");\n'
+    "  }\n"
+    "}\n"
+)
+A68 = (
+    "INT y := 0;\n"
+    "y := 1;\n"
+    "y +:= 1;\n"
+    "y +:= 1;\n"
+    "y +:= 1;\n"
+    "print ((y, new line))\n"
+)
+# filename, program, needs, first mark, mark below the edit, written at it
+OTHERS = {
+    "pdb": ("p.py", PY, ("python3",), 4, 7, TO_THREE),
+    "jdb": ("P.java", JAVA, ("jdb", "javac"), 7, 10, TO_THREE),
+    "a68g": ("p.a68", A68, ("a68g",), 2, 5, ""),
+}
+
+
+@pytest.mark.parametrize("debugger", sorted(OTHERS))
+def test_the_other_debuggers_stop_below_an_edit_where_he_marked(tmp_path,
+                                                                debugger):
+    filename, program, need, first, below, written = OTHERS[debugger]
+    dbg._need(*need)
+    with WpeSession(str(tmp_path), program, filename=filename,
+                    wait=1.5) as w:
+        _mark_at(w, first)
+        _mark_at(w, below)
+        _go_on(w)
+        _stands(w, tmp_path, first, "", dbg.START_TIMEOUT_S * 2)
+        _put_in_above(w, first)
+        _go_on(w)
+        _stands(w, tmp_path, below + 2, written, dbg.START_TIMEOUT_S)
 
 
 CALLS = PROG.split("int main")[0] + (
