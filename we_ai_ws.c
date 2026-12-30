@@ -2067,7 +2067,7 @@ static char ws_hook_names_dir[WPE_PATH_SIZE];
  */
 static void ws_hook_names_again(void)
 {
- ws_hook_names_dir[0] = '\0';
+ memset(ws_hook_names_dir, 0, sizeof ws_hook_names_dir);
 }
 
 /** ws_git_run_forget - A new checkpoint: a refusal of the sandbox in the run before does not bind this one. */

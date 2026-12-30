@@ -524,11 +524,9 @@ def _real_named_hooks(row):
                   "XWPE_AI_CONTAIN_READ": os.path.dirname(os.path.dirname(host_git.real_path()))}
 
 
+@needs("fact:git-named-hooks")
 @pytest.mark.parametrize("key,says", [("c", ""), ("c", "no"), ("r", "")])
 def test_a_real_git_that_runs_named_hooks_runs_them_at_the_users_commit_alone(tmp_path, key, says):
-    version = host_git.run(["--version"], capture_output=True, text=True).stdout.split()[2]
-    if tuple(int(n) for n in version.split(".")[:2]) < (2, 54):
-        pytest.skip("git %s runs no hook a settings file names" % version)
     row = Signing(tmp_path, "ssh", sign=False)
     if says:
         _git(row.ws, "config", "rows.hook", says)

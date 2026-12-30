@@ -1460,6 +1460,13 @@ def _ask_git():
     return _first_line_of(host_git.argv(["--version"]), GIT_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
 
 
+def _ask_git_named_hooks():
+    """`yes` when git runs the hooks a settings file names (hook.<name>.command, git 2.54 on)."""
+    line = _ask_git()
+    numbers = re.match(r"git version (\d+)\.(\d+)", line)
+    return YES if numbers and tuple(map(int, numbers.groups())) >= (2, 54) else "no: %s" % line
+
+
 def _ask_bubblewrap():
     """The bubblewrap version line, or why there is none."""
     bwrap = _wrapper("bwrap")
@@ -1510,9 +1517,11 @@ FACTS = collections.OrderedDict([
     ("tmp-filesystem", Fact(_ask_tmp_filesystem, "the filesystem of the temporary folder")),
     ("compositor", Fact(_ask_compositor, "the Wayland compositor's version")),
     ("git", Fact(_ask_git, "the git version")),
+    ("git-named-hooks", Fact(_ask_git_named_hooks, "git runs the hooks a settings file names")),
     ("bubblewrap", Fact(_ask_bubblewrap, "the bubblewrap version")),
 ])
 DECLARABLE = {
+    "git-named-hooks": "this host's git runs no hook a settings file names (2.54 or later needed): %s",
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
     "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
