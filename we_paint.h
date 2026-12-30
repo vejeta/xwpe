@@ -96,6 +96,7 @@ typedef struct WpeTypedKey
  unsigned char pasted;            /* it came inside a paste */
  unsigned char paste_end;         /* no key: the paste that was kept ends here */
  unsigned char for_question;      /* typed to the open question: its reader takes it, not his window's */
+ unsigned char for_text;          /* a letter for his file alone: no box that comes in between reads it */
  void *window;                    /* the window a question kept it for (an opaque FENSTER), NULL
                                      for any: the window he was in is the one that gets it */
  unsigned char window_gone;       /* that window ended after the key was kept (wpe_paint_window_closing) */
@@ -296,6 +297,7 @@ int  wpe_paint_keys_next(WpeTypedKey *out);
 int  wpe_paint_keys_kept(void);
 int  wpe_paint_keys_room(void);
 int  wpe_paint_question_keep(int c);
+int  wpe_paint_question_keep_text(int c);
 int  wpe_paint_question_pasted(void);
 int  wpe_paint_question_text_next(const void *window, int (*writes)(int), WpeTypedKey *out);
 int  wpe_paint_question_letters(void);

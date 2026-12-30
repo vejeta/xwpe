@@ -1639,7 +1639,7 @@ static int paint_kept_by_question(const WpeTypedKey *k)
  return k->window != NULL || k->window_gone;
 }
 
-/** paint_box_stands -Is a box on the screen, below the read that goes on?  A field of a window is none. */
+/** paint_box_stands - Is a box on the screen, below the read that goes on?  A field of a window is none. */
 static int paint_box_stands(void)
 {
  int i;
@@ -1654,7 +1654,9 @@ static int paint_box_stands(void)
  * paint_kept_next_at - Where the kept key is that the reader of now gets, or -1 for none.
  *
  * What the user gets: a letter he typed for his file while a question stood is never typed into the box that
- * comes after it (the message of a commit): it waits until no box stands and goes into his file.
+ * comes after it (the message of a commit): it waits until no box stands and goes into his file.  A command
+ * he typed ahead (Alt-R for Find) opens its box, and the keys behind it are that box's.  A letter whose window
+ * is gone is given at once, to be dropped and counted.
  */
 static int paint_kept_next_at(void)
 {
@@ -1663,8 +1665,12 @@ static int paint_kept_next_at(void)
  if (!paint_box_stands())
   return paint_kept_n > 0 ? 0 : -1;
  for (i = 0; i < paint_kept_n; i++)
-  if (!paint_kept_by_question(paint_kept + paint_kept_head + i))
+ {
+  const WpeTypedKey *k = paint_kept + paint_kept_head + i;
+
+  if (!k->for_text || k->window_gone)
    return i;
+ }
  return -1;
 }
 
@@ -2520,6 +2526,7 @@ static void paint_question_paste_over(void)
  memset(&end, 0, sizeof end);
  end.paste_end = 1;
  end.window = newest->window;
+ end.for_text = newest->for_text;
  paint_kept_add(&end);
 }
 
@@ -2738,6 +2745,23 @@ int wpe_paint_question_keep(int c)
  }
  wpe_paint_trace("question kept a key for his window");
  return 1;
+}
+
+/**
+ * wpe_paint_question_keep_text - Keep a letter a question did not take, for the text of his window alone.
+ * @c: the key; the caller has seen that it writes in a text or moves in it.
+ *
+ * What the user gets: as wpe_paint_question_keep, and no box that opens before he is back in that window reads
+ * the letter as if it were typed for the box.
+ * Return: as wpe_paint_question_keep.
+ */
+int wpe_paint_question_keep_text(int c)
+{
+ int kept = wpe_paint_question_keep(c);
+
+ if (kept)
+  paint_kept[paint_kept_head + paint_kept_n - 1].for_text = 1;
+ return kept;
 }
 
 /**

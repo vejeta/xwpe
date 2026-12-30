@@ -3516,7 +3516,7 @@ static void test_a_letter_kept_for_his_file_is_not_typed_into_the_next_box(void)
 	reset();
 	script_clear();
 	wpe_paint_question_window(&his_window);
-	chk("a letter is kept for his window", wpe_paint_question_keep('w') != 0, 1);
+	chk("a letter is kept for his window", wpe_paint_question_keep_text('w') != 0, 1);
 	wpe_paint_question_window(NULL);
 	script_add(WPE_TYPED_KEY, 'x', 0);
 	(void)wpe_paint_keys_take_ahead();
@@ -3527,6 +3527,31 @@ static void test_a_letter_kept_for_his_file_is_not_typed_into_the_next_box(void)
 	chk("the letter is still kept", wpe_paint_keys_kept(), 1);
 	wpe_paint_modal_leave();
 	chk("with no box the letter comes", wpe_paint_keys_next(&k) && k.key == 'w' && k.window == &his_window, 1);
+	chk("and nothing is left", wpe_paint_keys_kept(), 0);
+}
+
+/* A command typed ahead opens a box, and the keys behind it are that box's.  A letter whose window is gone is
+   given under a box too: its reader drops and counts it. */
+static void test_keys_behind_a_command_typed_ahead_go_into_its_box(void)
+{
+	WpeTypedKey k;
+	int his_window = 0;
+
+	reset();
+	script_clear();
+	wpe_paint_question_window(&his_window);
+	chk("a key behind his command is kept", wpe_paint_question_keep('s') != 0, 1);
+	wpe_paint_question_window(NULL);
+	wpe_paint_modal_enter("the menu his command opened");
+	chk("the menu reads it", wpe_paint_keys_next(&k) && k.key == 's', 1);
+	wpe_paint_modal_leave();
+	wpe_paint_question_window(&his_window);
+	chk("a letter is kept for his text", wpe_paint_question_keep_text('z') != 0, 1);
+	wpe_paint_question_window(NULL);
+	wpe_paint_window_closing(&his_window);
+	wpe_paint_modal_enter("the menu bar of the empty desk");
+	chk("a letter whose window is gone is given to be dropped", wpe_paint_keys_next(&k) && k.window_gone, 1);
+	wpe_paint_modal_leave();
 	chk("and nothing is left", wpe_paint_keys_kept(), 0);
 }
 
@@ -3705,6 +3730,7 @@ int main(void)
 	test_k2_an_esc_typed_before_the_box_stops_the_wait_and_is_not_kept();
 	test_k2_the_release_clears_an_esc_nobody_read();
 	test_a_letter_kept_for_his_file_is_not_typed_into_the_next_box();
+	test_keys_behind_a_command_typed_ahead_go_into_its_box();
 	test_w1_a_look_stops_at_the_esc_and_keeps_what_follows();
 	test_w2_an_esc_for_an_unarmed_work_is_a_key();
 	test_w3_a_look_keeps_text_pastes_and_sizes();

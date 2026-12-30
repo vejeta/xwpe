@@ -14804,7 +14804,7 @@ static void ai_question_keeps_text(int c)
  if (!his || !(ai_key_writes(c) || wpe_paint_question_pasted()))
   return;
  wpe_paint_question_window(his);
- (void)wpe_paint_question_keep(c);
+ (void)wpe_paint_question_keep_text(c);
  wpe_paint_question_window(NULL);
 }
 
