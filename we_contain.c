@@ -3428,6 +3428,7 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_WHY_NO_BWRAP "bubblewrap was not found"
 #define CONTAIN_WHY_NO_PASTA "passt (pasta) was not found: the network can only be off"
 #define CONTAIN_WHY_NO_IP    "ip was not found: the network can only be off"
+#define CONTAIN_WHY_PASTA_FAILS "passt (pasta) cannot make a network here: the network can only be off"
 #define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
 #define CONTAIN_WHY_NO_BWRAP_FORCED "no namespaces (forced by XWPE_AI_CONTAIN_FORCE): the helper's own restrictions alone"
 #define CONTAIN_FORCE_WORD_MAX 32
@@ -3931,6 +3932,8 @@ static void contain_probe_pasta(WpeContainSystem *s)
  s->pasta_forward = s->pasta;
  if (!s->pasta)
   s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path, 0);
+ if (!s->pasta)
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_PASTA_FAILS);
 }
 
 /** contain_probe_word - Copy the word after @key in the helper's probe line into @buf ("" when absent). */
@@ -4178,8 +4181,10 @@ static void contain_system_force(WpeContainSystem *s)
  s->lock_start_cap = contain_force_start_abi();
  s->lock_no_landlock = contain_force_is(WPE_CONTAIN_FORCE_NO_LANDLOCK);
  s->lock_no_filter = contain_force_is(WPE_CONTAIN_FORCE_NO_FILTER);
- if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA))
-  s->pasta = 0;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA) && s->pasta) {
+  s->pasta = 0;                       /* the seam stands for a pasta that is there and fails */
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_PASTA_FAILS);
+ }
  if (contain_force_is(WPE_CONTAIN_FORCE_NAIVE_PID1)) {
   s->supervised = 0;
   s->naive_pid1 = 1;
@@ -13723,6 +13728,7 @@ const char *wpe_contain_word(int engine)
 #define CONTAIN_PROBE_SEP       ", "
 #define CONTAIN_PROBE_HINT_BWRAP "; install bubblewrap"
 #define CONTAIN_PROBE_HINT_PASTA "; install passt"
+#define CONTAIN_PROBE_HINT_PASTA_FAILS "; passt fails here"
 #define CONTAIN_PROBE_HINT_HELPER "; no helper"
 #define CONTAIN_PROBE_OS_UNKNOWN "this system"
 #define CONTAIN_PROBE_WORD_MAX   48     /* one word: "seccomp (libseccomp)", "landlock 6" */
@@ -13793,6 +13799,8 @@ static void contain_probe_hints(const WpeContainSystem *sys, const char *os, Wpe
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_BWRAP);
  else if (sys->namespaces && !sys->pasta && !sys->pasta_path[0])
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA);
+ else if (sys->namespaces && !sys->pasta)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA_FAILS);
  if (!sys->supervised)
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_HELPER);
 }

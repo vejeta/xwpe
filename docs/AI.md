@@ -2424,7 +2424,8 @@ project that leads out counts as outside) and judges where a path really lands:
   machine can hold (`this system: namespaces, landlock 6, seccomp (libseccomp),
   pasta`, or `this system: none (FreeBSD): environment and limits only`, with
   `install bubblewrap` or `install passt` after a semicolon when that tool is
-  missing, and `no helper` when `xwpe-contain` is not there). The dialog opens
+  missing, `passt fails here` when it is there and cannot make a network (the
+  commands then have none), and `no helper` when `xwpe-contain` is not there). The dialog opens
   at once: the line says `checking the sandbox...` until the editor has asked
   the system (a separate process does that, so Esc, Ok and every field work
   meanwhile), and the answer is written on the line when it is known; the

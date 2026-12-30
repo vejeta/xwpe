@@ -2620,7 +2620,8 @@ environment list.  @samp{Options}, @samp{AI} has a @samp{Containment} radio
 under it that says what this machine can hold (@samp{this system: namespaces,
 landlock 6, seccomp (libseccomp), pasta}, or @samp{this system: none (FreeBSD):
 environment and limits only}; after a semicolon, @samp{install bubblewrap} or
-@samp{install passt} when that tool is missing, and @samp{no helper} when
+@samp{install passt} when that tool is missing, @samp{passt fails here} when it
+is there and cannot make a network (the commands then have none), and @samp{no helper} when
 @file{xwpe-contain} is not there).  The dialog opens at once: the line says
 @samp{checking the sandbox...} until the editor has asked the system (a
 separate process does that, so @key{Esc}, Ok and every field work meanwhile),

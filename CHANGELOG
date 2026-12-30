@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant's sandbox: when passt is installed but cannot make a network
+  on your machine, the line under Containment in Options > AI now says "passt
+  fails here".  It only left the word out, and the commands had no network
+  without a reason.  Rows: tests/test_ai_contain_controls.py.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the
   debug adapter, also after Use mine.  A folder stays out when the project
