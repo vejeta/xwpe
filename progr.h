@@ -71,6 +71,12 @@ typedef void (*e_build_cont)(FENSTER *f, int result, void *data);
    0 to build, -1 when the user said no and nothing is built. */
 typedef int (*e_build_ask)(FENSTER *f);
 int e_p_make_then(FENSTER *f, e_build_ask ask, e_build_cont done, void *data);
+/** e_build_window_silent - Is the file of @f on a mount that does not answer?
+ * Return: 1 when it is and the user has read so, else 0. */
+int e_build_window_silent(FENSTER *f);
+/** e_build_source_silent - The same for what a build of now is made of: the
+ * open project, else the topmost source; @f: the window the key was pressed in. */
+int e_build_source_silent(FENSTER *f);
 int e_build_busy(void);
 void e_build_cancel(void);
 /* Is the build's end already on its way (Esc asked for it, the child not
@@ -158,6 +164,21 @@ struct WpeStartPlan;
 int e_java_vm_path(const char *beside, char *out, size_t n);
 int e_java_vm_words(struct WpeStartPlan *p, const char *java, const char *agent,
                     const char *classpath, int cp_from, const char *cls, int from);
+/* The program's Arguments, as the words the program gets.  The redirections
+   of the user's own text are not words: none is carried out, and they are
+   named here so that he can be told. */
+typedef struct {
+ char **word;                 /* NULL-ended, or NULL when there are none */
+ int    n;
+ char  *redirected;           /* them, as typed and each in quotes, or NULL */
+ int    reads, writes;        /* 1: one of them is an input, an output */
+} e_args_words;
+int e_args_words_make(const char *args, int from, const char *cwd, e_args_words *words,
+                      char *why, size_t n);
+void e_args_words_free(e_args_words *words);
+/* a68g reads options behind its file too, up to this word. */
+#define E_ARGS_END_MARK "--"
+int e_args_need_end_mark(const char *runner, const char *args);
 /* The class of a Java program and where java and jdb look for it. */
 typedef struct {
  char cls[WPE_PATH_SIZE];     /* the class with its package                  */

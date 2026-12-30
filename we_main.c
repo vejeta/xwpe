@@ -503,15 +503,28 @@ static int e_far_end_fd(void)
  return(e_emergency_save_running() || wpe_write_asks_for_note() ? -1 : wpe_end_wake_fd());
 }
 
+/** main_start_folder_begins - Note the folder the editor starts in; from here on a
+ * folder is asked before a file in it is looked at.
+ * @cn: the editor.
+ *
+ * Done before the first look at a file of the user's, the xwperc of that folder:
+ * the editor comes up although the folder, or the project it names, is on a
+ * network mount that died.
+ */
+static void main_start_folder_begins(ECNT *cn)
+{
+ e_opt_note_launch_dir(cn->dirct);             /* where ./xwperc and the instructions are read */
+ wpe_far_set_end(e_far_end_fd);                /* an end asked for gives up a wait for a folder */
+ wpe_read_set_far_hook(wpe_far_answers, wpe_far_answers_asked);   /* a read asks the mounts on its way */
+}
+
 /** e_write_hooks_set - Tell the owner of the Save whom to tell and whom to ask. */
 static void e_write_hooks_set(void)
 {
- wpe_far_set_end(e_far_end_fd);                /* an end asked for gives up a wait for a folder */
  wpe_write_set_saved_hook(e_lsp_after_save);   /* a save is told to the language server */
  wpe_write_set_end_hooks(wpe_end_requested, e_err_save);   /* a Save the end finds running keeps the text */
  wpe_write_set_ahead_hook(e_err_save_ahead);    /* and before a write to a slow folder all of it is kept */
  wpe_write_set_far_hook(wpe_far_answers_asked, wpe_far_asks_no_more);   /* a Save asks a folder first */
- wpe_read_set_far_hook(wpe_far_answers);        /* and a walk asks a mount point before it enters */
 }
 
 #ifdef WPE_AI
@@ -651,13 +664,13 @@ int main(int argc, char **argv)
 #ifdef PROG
  e_ini_prog(cn);
 #endif
- e_opt_note_launch_dir(cn->dirct);   /* where ./xwperc and the instructions are read */
+ main_start_folder_begins(cn);
  if (sd != 0)
  {
   /* Only whether the name exists: the read judges what is under it, so a
      link, a pipe or a device named xwperc is refused there and said once. */
   WpeSeen probe;
-  if (wpe_seen_look_name(OPTION_FILE, 0, &probe) == 0)
+  if (!wpe_read_path_silent(OPTION_FILE) && wpe_seen_look_name(OPTION_FILE, 0, &probe) == 0)
   {
    cn->optfile = e_mkfilename(cn->dirct, OPTION_FILE);
    e_opt_use_user_file(e_xdg_config_file_or_none());   /* the keys a project may not set */

@@ -2765,13 +2765,59 @@ static void test_an_async_command_that_ended_before_it_was_read_leaves_nothing_w
 
 	async_calls = 0;
 	async_said_all = 0;
-	chk("started", wpe_child_capture_async(NULL, quick, CAPTURE_MAX, "a quick one", async_ended, NULL), 0);
+	chk("started", wpe_child_capture_async(NULL, NULL, WPE_CAPTURE_NO_LIMIT, quick, CAPTURE_MAX, "a quick one", async_ended, NULL), 0);
 	until_one_exited(P_ALL, 0);
 	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
 		wpe_fd_poll(LOOP_SLICE_MS);
 	chk("the caller was told once", async_calls, 1);
 	chk_true("with the whole output", async_said_all);
 	chk("and the loop watches what it watched before", watched_count(), before);
+}
+
+/* 24c: a command nobody waits for that never answers is ended when its time is
+ * over, and one that answers in time is told once and leaves no timer behind
+ * that would call back into its record. */
+#define ASYNC_LIMIT_MS 300L
+
+static void test_an_async_command_that_hangs_is_ended_at_its_limit(void)
+{
+	char *hangs[] = { "sleep", "60", NULL };
+	char *quick[] = { "sh", "-c", "echo said", NULL };
+	long t0 = now_ms();
+
+	async_calls = 0;
+	async_said_all = 0;
+	chk("started", wpe_child_capture_async(NULL, NULL, ASYNC_LIMIT_MS, hangs, CAPTURE_MAX, "a hanging one",
+					       async_ended, NULL), 0);
+	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk("the caller was told once", async_calls, 1);
+	chk_true("not before its time was over", now_ms() - t0 >= ASYNC_LIMIT_MS);
+	chk("and not that it answered", async_said_all, 0);
+
+	async_calls = 0;
+	chk("a quick one started", wpe_child_capture_async(NULL, NULL, ASYNC_LIMIT_MS, quick, CAPTURE_MAX,
+							   "a quick one", async_ended, NULL), 0);
+	t0 = now_ms();
+	while (now_ms() - t0 < 2 * ASYNC_LIMIT_MS)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk("told once, also after its time", async_calls, 1);
+	chk_true("with its whole output", async_said_all);
+}
+
+/* 24d: a command with a folder of its own runs there, not in the editor's. */
+static void test_an_async_command_runs_in_the_folder_it_is_given(void)
+{
+	char *where[] = { "sh", "-c", "test \"$(pwd -P)\" = / && echo said", NULL };
+	long t0 = now_ms();
+
+	async_calls = 0;
+	async_said_all = 0;
+	chk("started", wpe_child_capture_async(NULL, "/", FILE_CASE_DEADLINE, where, CAPTURE_MAX, "where",
+					       async_ended, NULL), 0);
+	while (async_calls == 0 && now_ms() - t0 < FILE_CASE_DEADLINE)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("in the folder it was given", async_said_all);
 }
 
 /* 25: a command that cannot be run is not started; one whose output goes to a
@@ -4041,6 +4087,88 @@ static void test_a_keeper_does_not_count_the_ended_nobody_waits_for(void)
 }
 #endif
 
+#ifdef __linux__
+#define SAME_NUMBER_ARG    "--same-number"
+#define SAME_NUMBER_SKIP   77
+#define LAST_NUMBER_FILE   "/proc/sys/kernel/ns_last_pid"   /* of a pid namespace of one's own: writable */
+#define LEAVES_A_SESSION   "setsid sh -c 'echo $$; exec sleep 30' 2>/dev/null & read go; exit 0"
+
+/** next_number - Have the system give @pid to the next process. */
+static int next_number(pid_t pid)
+{
+	FILE *f = fopen(LAST_NUMBER_FILE, "w");
+
+	if (!f)
+		return 0;
+	fprintf(f, "%ld", (long)pid - 1);
+	return fclose(f) == 0;
+}
+
+/* Inside a pid namespace: the kept job of a command whose number a later child
+ * got is not ended with that child, and still ends when the editor does. */
+static int same_number_main(void)
+{
+	static Run command, later;
+	WpeChildSpec spec;
+	char *argv[4];
+	pid_t leader, job;
+
+	wpe_child_reap_install();
+	wpe_child_say_set(on_say);
+	memset(&command, 0, sizeof command);
+	spec_ai(&spec, argv, LEAVES_A_SESSION);
+	spec.rest = WPE_CHILD_REST_WITH_EDITOR;
+	spec.reach = WPE_CHILD_REACH_TREE;
+	spec.keeper = NULL;
+	chk("a command that leaves a job in a session of its own", wpe_child_start(&spec, &command.c, on_ended, &command), 0);
+	leader = command.c.pid;
+	job = read_pid(command.c.out_fd);
+	release_leader(&command);
+	chk("its job is kept", wpe_child_rest_of_commands(), 1);
+
+	memset(&later, 0, sizeof later);
+	spec_sh(&spec, argv, "exec sleep 30");
+	spec.group = WPE_CHILD_EDITORS_GROUP;
+	if (!next_number(leader))
+		return SAME_NUMBER_SKIP;
+	chk("a later child", wpe_child_start(&spec, &later.c, on_ended, &later), 0);
+	chk("has the command's number", later.c.pid, leader);
+	wpe_child_end(&later.c, SIGTERM);
+	loop_until_ended(&later, 1, SLACK_MS);
+	loop_for(EARLIER_GROUP_END_MS);
+	chk_true("the job runs on when that child was ended", !child_pid_ended(job));
+	chk("and is still counted", wpe_child_rest_of_commands(), 1);
+	wpe_child_rest_kill_commands();
+	loop_until_no_record(SLACK_MS);
+	chk("the editor's end ends it", wpe_child_rest_of_commands(), 0);
+	return fails != 0;
+}
+
+static void test_a_later_child_with_a_commands_number_does_not_end_its_job(void)
+{
+	char line[PATH_MAX + 64];
+	int status;
+
+	fflush(stdout);
+	snprintf(line, sizeof line, "unshare -Urpf --mount-proc '%s' " SAME_NUMBER_ARG, self_path);
+	if (system("unshare -Urpf --mount-proc true 2>/dev/null") != 0) {
+		printf("SKIP: a number given out again: no pid namespace here\n");
+		return;
+	}
+	status = system(line);
+	if (WIFEXITED(status) && WEXITSTATUS(status) == SAME_NUMBER_SKIP) {
+		printf("SKIP: a number given out again: %s cannot be written\n", LAST_NUMBER_FILE);
+		return;
+	}
+	chk("the part in the namespace", status, 0);
+}
+#else
+static void test_a_later_child_with_a_commands_number_does_not_end_its_job(void)
+{
+	printf("SKIP: a number is given out again on purpose on Linux only\n");
+}
+#endif
+
 /* A child that leads a group in the editor's own session gets no keeper: what
  * the keeper ends beside its group is its session's, which would be his. */
 static void test_a_group_in_the_editors_session_has_no_keeper(void)
@@ -4435,6 +4563,25 @@ static void run_named_row(const char *name, void (*row)(void))
 }
 #define run_row(row) run_named_row(#row, row)
 
+/* The keeper is a helper program that only a build with the assistant has, as
+   only an assistant command is given one. */
+#ifdef WPE_AI
+#define BUILD_HAS_A_KEEPER 1
+#else
+#define BUILD_HAS_A_KEEPER 0
+#endif
+
+/** run_keeper_named_row - Run a row that needs a kept group, or say by name
+ * that this build has nothing that keeps one. */
+static void run_keeper_named_row(const char *name, void (*row)(void))
+{
+	if (BUILD_HAS_A_KEEPER)
+		run_named_row(name, row);
+	else
+		printf("SKIP: %s: no keeper in a build without the assistant\n", name);
+}
+#define run_keeper_row(row) run_keeper_named_row(#row, row)
+
 /* A program named by a fifo is never opened to look for its interpreter: a
    plain open of a fifo with no writer waits for ever, and the editor looks at
    every program it says a sentence for.  The watchdog ends a row that waits. */
@@ -4484,9 +4631,14 @@ int main(int argc, char **argv)
 		return tty_probe_main();
 	if (argc > 1 && strcmp(argv[1], WAIT_ALL_PROBE_ARG) == 0)
 		return wait_all_probe_main();
+#ifdef __linux__
+	if (argc > 1 && strcmp(argv[1], SAME_NUMBER_ARG) == 0)
+		return same_number_main();
+#endif
 	self_path = realpath(argv[0], resolved) ? strdup(resolved) : argv[0];
-	chk_true("the keeper's helper is built beside the test",
-	         realpath(KEEPER_HELPER, keeper_path) != NULL);
+	if (BUILD_HAS_A_KEEPER)
+		chk_true("the keeper's helper is built beside the test",
+		         realpath(KEEPER_HELPER, keeper_path) != NULL);
 	bound_the_descriptor_table();
 	WpeChildWakeOpen();
 	wpe_child_say_set(on_say);
@@ -4495,7 +4647,7 @@ int main(int argc, char **argv)
 	   handler exists), and every row after it relies on that one. */
 	run_row(test_a_reaper_for_the_loop_wakes_it_when_a_child_ends);
 	/* Early: no other row's timers or children wake the loop for it yet. */
-	run_row(test_the_editors_end_goes_when_a_left_job_has_ended);
+	run_keeper_row(test_the_editors_end_goes_when_a_left_job_has_ended);
 	run_row(test_an_end_with_no_room_for_its_timer_kills_at_once);
 
 	run_row(test_twenty_children_ending_at_once_each_report_their_status);
@@ -4563,6 +4715,8 @@ int main(int argc, char **argv)
 	run_row(test_capture_ends_a_command_at_its_deadline_with_a_status);
 	run_row(test_capture_reads_an_output_larger_than_a_pipe_buffer);
 	run_row(test_an_async_command_that_ended_before_it_was_read_leaves_nothing_watched);
+	run_row(test_an_async_command_that_hangs_is_ended_at_its_limit);
+	run_row(test_an_async_command_runs_in_the_folder_it_is_given);
 	run_row(test_a_command_into_a_file_takes_its_names_as_arguments);
 	run_row(test_a_slow_capture_is_named_with_its_deadline);
 	run_row(test_a_short_command_the_user_cancels_is_ended_at_once);
@@ -4571,20 +4725,21 @@ int main(int argc, char **argv)
 	run_row(test_a_start_made_inside_a_start_takes_a_slot_of_its_own);
 	run_row(test_a_child_the_owner_no_longer_follows_is_not_signalled);
 	run_row(test_a_number_given_to_another_program_is_never_signalled);
-	run_row(test_a_stopped_group_never_holds_the_editor);
-	run_row(test_an_end_asked_reaches_a_stopped_group);
+	run_keeper_row(test_a_stopped_group_never_holds_the_editor);
+	run_keeper_row(test_an_end_asked_reaches_a_stopped_group);
 	run_row(test_a_record_dropped_lets_its_keeper_go_and_ends_nothing);
-	run_row(test_a_silent_keeper_keeps_what_left_the_group);
-	run_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
+	run_keeper_row(test_a_silent_keeper_keeps_what_left_the_group);
+	run_keeper_row(test_a_keeper_does_not_count_the_ended_nobody_waits_for);
+	run_row(test_a_later_child_with_a_commands_number_does_not_end_its_job);
 	run_row(test_a_group_in_the_editors_session_has_no_keeper);
-	run_row(test_a_lost_keeper_signals_nothing);
-	run_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);
+	run_keeper_row(test_a_lost_keeper_signals_nothing);
+	run_keeper_row(test_a_command_without_a_keeper_runs_and_the_next_has_one);
 	run_row(test_a_command_of_the_users_has_no_keeper);
 	run_row(test_the_keeper_is_no_child_of_the_command_and_holds_no_output);
 	run_row(test_the_keeper_holds_nothing_of_the_editors);
 	run_row(test_a_command_that_stops_its_group_can_be_ended);
 	run_row(test_the_keepers_socket_is_in_no_other_program);
-	run_row(test_a_commit_and_its_hook_end_with_a_killed_editor);
+	run_keeper_row(test_a_commit_and_its_hook_end_with_a_killed_editor);
 	run_row(test_a_child_that_has_no_group_of_its_own_gets_no_keeper);
 
 	if (fails) {

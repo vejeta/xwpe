@@ -8,7 +8,9 @@
  *    away) leaves no stale pixels next to it (clip);
  *  - an accent with no letter is drawn inside its own cell, and not in the
  *    next one, where the font puts a mark that follows a blank (alone);
- *  - a letter with no accent is drawn as it always was (plain).
+ *  - a letter with no accent is drawn as it always was (plain);
+ *  - a character the font draws wider than its cell leaves no ink beside it
+ *    (wide ink).
  *
  * A row whose premise the font does not meet (no ink beside the cell when
  * the text is drawn unclipped) says so and passes: it could not tell a clip
@@ -27,6 +29,7 @@
 #define LEFT_CELLS 2
 #define PAD_ROWS 8
 #define WHITE_PIXEL 0x00FFFFFFu
+#define WHAT_MAX 128
 
 static int fails;
 
@@ -145,6 +148,61 @@ static void row_plain(void)
       ink_inside("a", 1) == ink_inside("a", 0));
 }
 
+static void row_wide_ink(void)
+{
+  const char *circled = "\xE2\x92\xB6";       /* a circled A: one column */
+
+  if (!ink_outside(circled, 0))
+  {
+    printf("SKIP wide ink: this font keeps a circled letter in its cell\n");
+    return;
+  }
+  chk("a circled letter has ink in its own cell", ink_inside(circled, 1));
+  chk("  and none beside it", !ink_outside(circled, 1));
+}
+
+/* Is the cell of @utf8 the same, pixel by pixel, drawn with the clip and without? */
+static int cell_unchanged(const char *utf8)
+{
+  cairo_surface_t *a = draw(utf8, 0), *b = draw(utf8, 1);
+  int x, y, same = 1;
+
+  for (x = cell_w * LEFT_CELLS; x < cell_w * (LEFT_CELLS + 1); x++)
+    for (y = PAD_ROWS / 2; y < PAD_ROWS / 2 + cell_h; y++)
+      if (pixel_at(a, x, y) != pixel_at(b, x, y))
+        same = 0;
+  cairo_surface_destroy(a);
+  cairo_surface_destroy(b);
+  return same;
+}
+
+/* What the fixed-width font makes for one cell keeps its size and its place,
+ * also where its ink reaches the edge or a little past it: the lines and
+ * blocks a table is drawn with would else leave gaps between the rows. */
+static void row_own_width(void)
+{
+  static const char *const made[] = {
+    "\xE2\x94\x80", "\xE2\x94\x82", "\xE2\x94\xBC", "\xE2\x95\xAC",    /* lines and crossings */
+    "\xE2\x96\x88", "\xE2\x96\x93", "\xE2\x96\x91",                    /* blocks and shades */
+    "\xC3\xA9", "\xC3\xB1", "\xC3\x86", "\xC5\x93",                    /* accented e and n, AE, oe */
+    "\xD0\x96", "\xD0\xA9", "\xD1\x8E", "\xCE\xA9",                    /* wide Cyrillic, Omega */
+    "\xE2\x82\xAC", "\xE2\x80\xA6", "\xE2\x86\x92"                     /* euro, dots, arrow */
+  };
+  char what[WHAT_MAX];
+  size_t i;
+
+  for (i = 0; i < sizeof made / sizeof made[0]; i++)
+  {
+    PangoRectangle ink, logical;
+
+    pango_layout_set_text(layout, made[i], -1);
+    pango_layout_get_pixel_extents(layout, &ink, &logical);
+    snprintf(what, sizeof what, "%s is drawn as the font makes it (cell %d, ink %d+%d, wide %d)",
+             made[i], cell_w, ink.x, ink.width, logical.width);
+    chk(what, cell_unchanged(made[i]));
+  }
+}
+
 /* Pango, cairo and fontconfig keep their font caches until the process ends,
  * and a thread of Pango's may still be reading them then, so they cannot be
  * given back: cairo ends the process when one of its fonts is still held.
@@ -182,6 +240,8 @@ int main(void)
   row_clip();
   row_alone();
   row_plain();
+  row_wide_ink();
+  row_own_width();
   pango_font_metrics_unref(metrics);
   g_object_unref(font);
   pango_font_description_free(desc);

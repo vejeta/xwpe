@@ -1,8 +1,8 @@
 """What a sandboxed command sees of the user's build caches.
 
 A command has an empty home and, most of the time, no network, so a build has to find what it needs under the
-home: Maven's local repository and the modules of the tools in ~/.local/bin are shown, read-only.  What stands
-beside them and holds passwords (Maven's settings.xml) is not.
+home: Maven's local repository (with a private layer over it) and the modules of the tools in ~/.local/bin
+(read-only) are shown.  What stands beside them and holds passwords (Maven's settings.xml) is not.
 """
 import pytest
 
@@ -43,7 +43,19 @@ def test_a_command_reads_the_cache_and_cannot_change_it(tmp_path, name, holds):
     got = _command_sees(tmp_path, "cat ~/%s > got.txt 2>&1; echo x >> ~/%s && echo WROTE >> got.txt; "
                                   "echo END >> got.txt" % (name, name))
     assert holds in got, got
-    assert "WROTE" not in got, "a command changed the user's cache:\n" + got
+    assert (tmp_path / "home" / name).read_text() == holds + "\n", "a command changed the user's cache"
+    if name.startswith(".local"):
+        assert "WROTE" not in got, "the modules are read-only, a write must fail:\n" + got
+
+
+# @scenario SC-ai-contain-caches-maven-install
+def test_a_command_can_install_into_the_maven_cache_and_the_users_own_stays_as_it_was(tmp_path):
+    """`mvn install` puts what it built in the repository, and a later step of the same command reads it there."""
+    got = _command_sees(tmp_path, "mkdir -p ~/.m2/repository/org/x && echo BUILT-JAR > ~/.m2/repository/org/x/x.jar; "
+                                  "cat ~/.m2/repository/org/x/x.jar ~/.m2/repository/a.jar > got.txt 2>&1; echo END >> got.txt")
+    assert "BUILT-JAR" in got and "JAR-IN-CACHE" in got, got
+    kept = [p.name for p in (tmp_path / "home" / ".m2" / "repository").iterdir()]
+    assert kept == ["a.jar"], "a command changed the user's own cache"
 
 
 # @scenario SC-ai-contain-caches

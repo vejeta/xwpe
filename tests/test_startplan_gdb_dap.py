@@ -24,16 +24,16 @@ from host_tools import needs
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, wait_screen
 from test_startplan_debug import (CTRL_G, ENTER, ESC, RUN_IT, USE_MINE, RAN_WAIT,
-                                  SETTLE, BOX_WAIT, Folder, _debug_box, _own_line_joined,
-                                  _error_box_text, _plan_lines, _said_in_error_box, _screen,
-                                  _wait)
+                                  SETTLE, BOX_WAIT, GDB_SESSION_MARK, Folder, _debug_box,
+                                  _own_line_joined, _error_box_text, _plan_lines,
+                                  _said_in_error_box, _screen, _wait)
 
 pytestmark = needs("rustc", "gdb")
 
 CANARY_S = 40
 STOP_S = 40                # rustc, gdb's start and the program's end
 SEED_RS = "fn main() {\n    println!(\"hi\");\n}\n"
-HOME_INIT = "set auto-load safe-path /\nshell touch %s\n"
+HOME_INIT = "set auto-load safe-path /\n" + GDB_SESSION_MARK
 OWN_WORDS = "gdb with none of the folder's files"
 PY_TOUCH = "open(%r, 'w').close()\n"
 CHANGED_WORDS = "changed while the question"
@@ -64,7 +64,7 @@ class DapFolder(Folder):
 
     def trust_nothing(self):
         """The user's own ~/.gdbinit trusts no folder."""
-        (self.home / ".gdbinit").write_text("shell touch %s\n" % self.home_ran)
+        (self.home / ".gdbinit").write_text(GDB_SESSION_MARK % self.home_ran)
 
     def canary(self):
         """The real gdb started in the folder fires both markers, or skip."""
@@ -303,7 +303,7 @@ def test_gdb_dap_run_it_is_offered_at_80x24_with_two_files_listed(tmp_path):
         box = _debug_box(s, BOX_TITLE)
         buttons = [r for r in box.splitlines() if "Use mine" in r and "Cancel" in r]
         assert buttons and "Run it" in buttons[0], box
-        assert "No other file of the folder, nor one your ~/.gdbinit trusts, runs." in \
+        assert "No other file of the folder runs; not all your gdb folders load." in \
             " ".join(box.split()), box
         s.key(RUN_IT, delay=0.8)
         both = _wait(s, lambda: folder.ran.exists() and late.exists(), STOP_S)

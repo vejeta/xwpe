@@ -76,7 +76,6 @@ typedef struct {
 
 static struct dirfile **e_make_prj_opt_read(FENSTER *f, WpeReadOutcome *why, PrjAsk *ask);
 static FILE *e_prj_read_open(FENSTER *f, WpeReadOutcome *why, PrjAsk *ask);
-static char *e_prj_open_path(ECNT *cn);
 static void e_prj_hold_forget(void);
 
 int wfildes[2], efildes[2];
@@ -348,26 +347,57 @@ char *e_build_dir(FENSTER *f)
  return(NULL);
 }
 
+/** The folder a project name typed in Project Options was typed in; NULL
+    while the name in force is one the editor started with. */
+static char *e_prj_named_in;
+
+/** e_prj_named_here - The project's name was just typed: it names a file of
+    the folder the user is in, also after he browses elsewhere. */
+static void e_prj_named_here(void)
+{
+ char cwd[WPE_PATH_SIZE];
+
+ if (e_prj_named_in)
+  FREE(e_prj_named_in);
+ e_prj_named_in = getcwd(cwd, sizeof cwd) ? WpeStrdup(cwd) : NULL;
+}
+
+/**
+ * e_prj_path - Where the open project's file is, whatever folder the editor
+ * is in now.
+ *
+ * What the user gets: a project named by a relative name (your options, the
+ * folder's xwperc, Project Options) stays that file after the File Manager
+ * has moved.  A name from the options is read from the folder the editor
+ * was started in, a typed one from the folder it was typed in.  The stored
+ * name stays as it is: Options > Save writes it back as the user gave it.
+ * Return: a new string the caller frees ("" when no project is named), or
+ * NULL when out of memory.
+ */
+char *e_prj_path(void)
+{
+ const char *from = e_prj_named_in ? e_prj_named_in : e_opt_launch_dir();
+
+ if (!e_prog.project)
+  return(WpeStrdup(""));
+ if (!e_prog.project[0] || e_prog.project[0] == DIRC || !from)
+  return(WpeStrdup(e_prog.project));
+ return(e_mkfilename((char *)from, e_prog.project));
+}
+
 /**
  * e_prj_dir - The directory that holds the open project's .prj file.
  *
- * A project builds there whatever directory the editor was started from:
- * "wpe proj/p.prj" from the parent finds the project's sources, because a
- * relative .prj path is taken from the current directory.
+ * A project builds there whatever directory the editor is in: "wpe
+ * proj/p.prj" from the parent finds the project's sources.
  * Return: a new absolute path the caller frees, or NULL.
  */
 char *e_prj_dir(void)
 {
- char cwd[WPE_PATH_SIZE], *path, *slash, *dir;
+ char *path, *slash, *dir;
 
- if (!e_prog.project || !e_prog.project[0])
+ if (!e_prog.project || !e_prog.project[0] || !(path = e_prj_path()))
   return(NULL);
- if (e_prog.project[0] == DIRC)
-  path = WpeStrdup(e_prog.project);
- else if (!getcwd(cwd, sizeof cwd))
-  return(NULL);
- else
-  path = e_mkfilename(cwd, e_prog.project);
  slash = strrchr(path, DIRC);
  if (!slash)
  {
@@ -386,20 +416,22 @@ char *e_prj_dir(void)
  * e_prj_anchor_path - Make the open project's path absolute.
  *
  * A project build changes into the project's directory before it reads
- * the .prj file; a path relative to the directory the editor was started
- * in would no longer lead to it there.
+ * the .prj file; a relative path would no longer lead to it there.
  */
 static void e_prj_anchor_path(void)
 {
- char cwd[WPE_PATH_SIZE], *path;
+ char *path;
 
  if (!e_prog.project || !e_prog.project[0] || e_prog.project[0] == DIRC)
   return;
- if (!getcwd(cwd, sizeof cwd))
-  return;
- path = e_mkfilename(cwd, e_prog.project);
+ path = e_prj_path();
  if (!path)
   return;
+ if (path[0] != DIRC)
+ {
+  FREE(path);
+  return;
+ }
  /* A project the user chose himself stays his once its path is absolute. */
  if (e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, "Project", e_prog.project) == WPE_FROM_USER)
   e_opt_value_typed(E_OPT_SCOPE_PROGRAMMING, "Project", path);
@@ -439,6 +471,7 @@ static void e_build_popd(char *saved)
   return; /* the saved directory vanished mid-action; nothing safe to do */
 }
 
+int e_check_c_file_w(FENSTER *fw);
 static void e_make_multifile_hint(FENSTER *f);
 static void e_p_set_compiled_source(const char *name);
 static char *e_p_compiled_source;   /* the source this editor's build compiles */
@@ -534,12 +567,70 @@ static void e_compile_after(FENSTER *f, int result, void *data)
 }
 
 /**
+ * e_build_path_silent - Say that @path is on a mount that does not answer.
+ * @f: a window of the desktop; @what: the noun; @path: what the build would read.
+ * Return: 1 when it is and the user has read so, else 0.
+ */
+static int e_build_path_silent(FENSTER *f, const char *what, const char *path)
+{
+ if (path == NULL || !wpe_read_path_silent_asked(path))
+  return(0);
+ e_say_path_refused(f, what, path, ETIMEDOUT);
+ return(1);
+}
+
+int e_build_window_silent(FENSTER *f)
+{
+ char *path;
+ int silent;
+
+ if (e_window_pane(f) != WPE_PANE_FILE || !f->dirct || !f->datnam)
+  return(0);
+ path = e_mkfilename(f->dirct, f->datnam);
+ silent = e_build_path_silent(f, "file", path);
+ if (path)
+  FREE(path);
+ return(silent);
+}
+
+/** e_build_source_place - The place of the topmost window a compiler entry fits, 0 for none. */
+static int e_build_source_place(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0 && !e_check_c_file_w(cn->f[i]); i--)
+  ;
+ return(i);
+}
+
+/**
+ * e_build_source_silent - Is what this build is made of on a mount that does
+ * not answer: the open project, else the source?
+ * @f: the window the key was pressed in.
+ *
+ * What the user gets: F9, Alt-C, Ctrl-F9 and the debugger say so in one
+ * sentence and he goes on typing, where the first look at the source would
+ * sleep in the kernel with every window's text.  It is asked at each key, so
+ * F9 builds once the folder answers again.
+ * Return: 1 when it is and the user has read so, else 0.
+ */
+int e_build_source_silent(FENSTER *f)
+{
+ int i;
+
+ if (e_project_is_open())
+  return(e_build_path_silent(f, "project file", e_prog.project));
+ i = e_build_source_place(f->ed);
+ return(e_build_window_silent(i > 0 ? f->ed->f[i] : f));
+}
+
+/**
  * e_compile - Alt-C: compile the current file without linking, in the
  * background.
  */
 int e_compile(FENSTER *f)
 {
- if (e_build_chain_begin(f, NULL, NULL))
+ if (e_build_source_silent(f) || e_build_chain_begin(f, NULL, NULL))
   return(-1);
  WpeMouseChangeShape(WpeWorkingShape);
  efildes[0] = efildes[1] = -1;
@@ -605,13 +696,13 @@ static void e_p_make_after_link(FENSTER *f, int result, void *data)
  * debugger starts), or NULL; it gets 0 for a success.
  * @data: handed to @done.
  *
- * Return: 0 when the build started, -1 when another build is running or
- * the user kept the debug session.
+ * Return: 0 when the build started, -1 when another build is running, the
+ * source's folder does not answer or the user kept the debug session.
  */
 int e_p_make_then(FENSTER *f, e_build_ask ask, e_build_cont done, void *data)
 {
  wpe_ui_trace("e_p_make ENTER");
- if (e_build_chain_begin(f, done, data))
+ if (e_build_source_silent(f) || e_build_chain_begin(f, done, data))
   return(-1);
  g_build_ask = ask;
 #ifdef DEBUGGER
@@ -805,7 +896,7 @@ static void e_build_real_name(const char *path, char out[WPE_PATH_SIZE])
   return;
  memcpy(folder, len ? path : ".", len ? len : 1);
  folder[len ? len : 1] = '\0';
- if (realpath(folder, real) &&
+ if (wpe_read_real_name(folder, real) &&
      WPE_FMT_WHOLE(folder, "%s/%s", real, path + len) == WPE_FMT_OK)
   wpe_fmt_shown(out, WPE_PATH_SIZE, "%s", folder);
 }
@@ -2390,6 +2481,30 @@ static char *e_run_line_words(int k)
  return(wpe_fmt_end_heap(&words, NULL));
 }
 
+/* The interpreter that takes the words behind its file for its own. */
+#define E_ARGS_OWN_READER "a68g"
+
+/**
+ * e_args_need_end_mark - Must a "--" stand before the program's Arguments?
+ * @runner: the interpreter, as Compiler names it; @args: the Arguments.
+ *
+ * a68g takes a word behind the source file for a second file or for an
+ * option of its own, so a program run with Arguments did not start at all.
+ * Return: 1 when the editor writes the mark; 0 for other runners and when the
+ * user wrote it.
+ */
+int e_args_need_end_mark(const char *runner, const char *args)
+{
+ size_t mark = strlen(E_ARGS_END_MARK), len = runner ? strcspn(runner, " ") : 0;
+ size_t name = strlen(E_ARGS_OWN_READER);
+
+ if (len < name || strncmp(runner + len - name, E_ARGS_OWN_READER, name) ||
+     (len > name && runner[len - name - 1] != DIRC))
+  return(0);
+ args += strspn(args, " ");
+ return(strncmp(args, E_ARGS_END_MARK, mark) || (args[mark] && args[mark] != ' '));
+}
+
 /**
  * e_run_line - The shell line of a Run.
  * @v: the values; @args_as_text: 1 when the user's own Arguments follow as
@@ -2402,7 +2517,7 @@ static char *e_run_line_words(int k)
 static char *e_run_line(const e_run_values *v, int args_as_text)
 {
  char *words = NULL, *line;
- const char *first = E_RUN_LINE_ALL;
+ const char *first = E_RUN_LINE_ALL, *before;
  size_t size;
 
  if (args_as_text)
@@ -2415,7 +2530,7 @@ static char *e_run_line(const e_run_values *v, int args_as_text)
  if (v->kind == E_RUN_INTERPRETER && v->runner)
   size += strlen(v->runner) + 1;
  if (args_as_text)
-  size += strlen(v->args) + 1;
+  size += strlen(v->args) + strlen(E_ARGS_END_MARK) + 2;
  if (!(line = MALLOC(size)))
  {
   FREE(words);
@@ -2430,7 +2545,10 @@ static char *e_run_line(const e_run_values *v, int args_as_text)
  strcat(line, first);
  if (args_as_text)
  {
-  strcat(line, " ");
+  before = " ";
+  if (v->kind == E_RUN_INTERPRETER && e_args_need_end_mark(v->runner, v->args))
+   before = " " E_ARGS_END_MARK " ";
+  strcat(line, before);
   strcat(line, v->args);
  }
  FREE(words);
@@ -2857,6 +2975,313 @@ static void e_args_plan_words(WpeStartPlan *plan, const char *args, int role)
  wpe_startplan_value(plan, E_STARTCMD_XWPERC, E_ARGS_KEY, args, NULL);
 }
 
+/* The words of the user's Arguments, asked of the shell Run hands them to: it
+   prints each word between two marks and an end mark.  They stand in the word
+   list of a "for", where the shell's own grammar takes words and nothing else:
+   a redirection, a pipe or a second command there is a syntax error, found
+   before anything runs.  A $(command) of his that writes a file does not
+   overwrite one. */
+#define E_ARGS_WORD_BEGIN '\001'
+#define E_ARGS_WORD_END   '\002'
+#define E_ARGS_ALL_SAID   '\003'
+#define E_ARGS_LINE_FMT \
+ "set -C; exec 3>&1 >/dev/null\n" \
+ "for a in %s\n" \
+ "do printf '\\001%%s\\002' \"$a\" >&3\n" \
+ "done\n" \
+ "printf '\\003' >&3\n"
+/* Whether a piece of the text is words alone: read, never run (set -n). */
+#define E_ARGS_PARSE_FMT   "set -n\nfor a in %.*s\ndo :\ndone\n"
+#define E_ARGS_NOT_WORDS   "; | & ( ) or an open quote"
+#define E_ARGS_REDIRECTS   "<>"
+#define E_ARGS_OPERATOR    "<>&|"                  /* what an operator goes on with */
+#define E_ARGS_WORD_ENDS   " \t<>;&|)"             /* where a word may end */
+#define E_ARGS_BLANKS      " \t"
+#define E_ARGS_DIGITS      "0123456789"
+#define E_ARGS_CUT_FMT     "%s%s\"%.*s\""
+#define E_ARGS_SAID_MAX    (1024 * 1024)
+#define E_ARGS_PARSE_SAID_MAX 256           /* the verdict is the exit status */
+#define E_ARGS_DEADLINE_MS 5000L
+#define E_ARGS_NAME        "Arguments"
+#define E_ARGS_NO_MEMORY   "out of memory"
+#define E_ARGS_NO_ANSWER   "the shell gave no words"
+
+/**
+ * e_args_words_free - Release the words of e_args_words_make.
+ */
+void e_args_words_free(e_args_words *words)
+{
+ int i;
+
+ for (i = 0; i < words->n; i++)
+  free(words->word[i]);
+ free(words->word);
+ free(words->redirected);
+ words->word = NULL;
+ words->redirected = NULL;
+ words->n = words->reads = words->writes = 0;
+}
+
+/**
+ * e_args_words_add - Add one word of @len bytes.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_args_words_add(e_args_words *words, const char *text, size_t len)
+{
+ char **grown = realloc(words->word, ((size_t)words->n + 2) * sizeof *grown);
+
+ if (!grown)
+  return(-1);
+ words->word = grown;
+ if (!(grown[words->n] = malloc(len + 1)))
+  return(-1);
+ memcpy(grown[words->n], text, len);
+ grown[words->n][len] = '\0';
+ grown[++words->n] = NULL;
+ return(0);
+}
+
+/**
+ * e_args_words_of_folder - A folder's Arguments as Run's plan cuts them.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_args_words_of_folder(const char *args, e_args_words *words)
+{
+ WpeStartPlan *cut = wpe_startplan_new(WPE_START_RUN, E_ARGS_NAME);
+ int i, rc;
+
+ if (!cut)
+  return(-1);
+ rc = wpe_startplan_words(cut, args, WPE_WORD_TEXT, WPE_FROM_FOLDER, E_ARGS_SOURCE);
+ for (i = 0; rc == 0 && i < cut->nword; i++)
+  rc = e_args_words_add(words, cut->word[i].text, strlen(cut->word[i].text));
+ wpe_startplan_free(cut);
+ return(rc);
+}
+
+/**
+ * e_args_words_read - The words out of what the shell printed.
+ * @said: its output; @why, @n: receive its first line of complaint.
+ * Return: 0, or -1 when the end mark is missing or out of memory.
+ */
+static int e_args_words_read(const char *said, e_args_words *words, char *why, size_t n)
+{
+ const char *end, *p = said;
+
+ while (*p == E_ARGS_WORD_BEGIN && (end = strchr(p, E_ARGS_WORD_END)))
+ {
+  if (e_args_words_add(words, p + 1, (size_t)(end - p - 1)))
+  {
+   (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_MEMORY);
+   return(-1);
+  }
+  p = end + 1;
+ }
+ if (strchr(p, E_ARGS_ALL_SAID))
+  return(0);
+ (void)wpe_fmt_shown(why, n, "%.*s", (int)strcspn(p, "\n"), *p ? p : E_ARGS_NO_ANSWER);
+ return(-1);
+}
+
+/**
+ * e_args_shell - Give the shell a script about the user's Arguments.
+ * @line: the script; @cwd: the program's folder, or NULL; @said, @size:
+ * receive what it printed; @status: receives how it ended.
+ * Return: 0 once it has ended, -1 when it did not.
+ */
+static int e_args_shell(const char *line, const char *cwd, char *said, size_t size,
+                        int *status)
+{
+ WpeStartPlan *plan = wpe_startplan_new(WPE_START_RUN, E_ARGS_NAME);
+ int rc = -1;
+
+ if (!plan)
+  return(-1);
+ wpe_startplan_set_cwd(plan, cwd ? cwd : E_RUN_HERE);
+ wpe_startplan_shell(plan, line, WPE_FROM_USER, NULL);
+ plan->honest = 1;
+ wpe_startplan_judge(plan);
+ if (wpe_startplan_capture(plan, said, size, E_ARGS_DEADLINE_MS, status,
+                           E_ARGS_NAME) == WPE_CAPTURE_ENDED)
+  rc = 0;
+ wpe_startplan_free(plan);
+ return(rc);
+}
+
+/**
+ * e_args_words_only - Are these bytes of the Arguments whole words to the
+ * shell, with no operator and nothing left open?  Nothing of them runs.
+ * Return: 1 yes, 0 no or the shell could not be asked.
+ */
+static int e_args_words_only(const char *text, size_t len, const char *cwd)
+{
+ size_t size = strlen(E_ARGS_PARSE_FMT) + len + 1;
+ char *line = malloc(size), said[E_ARGS_PARSE_SAID_MAX];
+ int status = 0, yes = 0;
+
+ if (line && wpe_fmt_whole(line, size, E_ARGS_PARSE_FMT, (int)len, text) == WPE_FMT_OK)
+  yes = e_args_shell(line, cwd, said, sizeof said, &status) == 0 && status == 0;
+ free(line);
+ return(yes);
+}
+
+/**
+ * e_args_operator_from - Where the redirection with its < or > at @at begins:
+ * at the number of the stream when digits make a word of their own there.
+ */
+static size_t e_args_operator_from(const char *text, size_t at)
+{
+ size_t from = at;
+
+ while (from > 0 && strchr(E_ARGS_DIGITS, text[from - 1]))
+  from--;
+ if (from > 0 && !strchr(E_ARGS_BLANKS, text[from - 1]))
+  return(at);
+ return(from);
+}
+
+/**
+ * e_args_target_end - Where the word behind a redirection's operator ends, as
+ * the shell reads it: quotes and a $(command) are part of it.
+ * @at: the operator's < or >.
+ * Return: the offset behind the word, or 0 when there is none.
+ */
+static size_t e_args_target_end(const char *text, size_t at, const char *cwd)
+{
+ size_t from = at + strspn(text + at, E_ARGS_OPERATOR), end;
+
+ from += strspn(text + from, E_ARGS_BLANKS);
+ if (!text[from] || text[from] == '#')
+  return(0);
+ for (end = from + 1; ; end++)
+ {
+  if ((!text[end] || strchr(E_ARGS_WORD_ENDS, text[end])) &&
+      e_args_words_only(text + from, end - from, cwd))
+   return(end);
+  if (!text[end])
+   return(0);
+ }
+}
+
+/**
+ * e_args_redirected_add - Name one redirection that is left out.
+ * Return: 0, or -1 out of memory.
+ */
+static int e_args_redirected_add(e_args_words *words, const char *text, size_t len)
+{
+ const char *had = words->redirected ? words->redirected : "";
+ size_t size = strlen(had) + strlen(E_ARGS_CUT_FMT) + len + 1;
+ char *grown = malloc(size);
+
+ if (!grown || wpe_fmt_whole(grown, size, E_ARGS_CUT_FMT, had, *had ? " " : "",
+                             (int)len, text) != WPE_FMT_OK)
+ {
+  free(grown);
+  return(-1);
+ }
+ free(words->redirected);
+ words->redirected = grown;
+ return(0);
+}
+
+/**
+ * e_args_redirect_cut - Blank the first redirection of @text and name it.
+ *
+ * Which < or > is an operator the shell says: the one with nothing but whole
+ * words before it.  A quoted one, or one inside a $(command), has not.
+ * Return: 1 one was cut, 0 there is none to cut, -1 out of memory.
+ */
+static int e_args_redirect_cut(char *text, const char *cwd, e_args_words *words)
+{
+ size_t at, from, end;
+
+ for (at = strcspn(text, E_ARGS_REDIRECTS); text[at];
+      at += 1 + strcspn(text + at + 1, E_ARGS_REDIRECTS))
+ {
+  from = e_args_operator_from(text, at);
+  if (!e_args_words_only(text, from, cwd) || !(end = e_args_target_end(text, at, cwd)))
+   continue;
+  if (e_args_redirected_add(words, text + from, end - from))
+   return(-1);
+  if (text[at] == '<')
+   words->reads = 1;
+  else
+   words->writes = 1;
+  memset(text + from, ' ', end - from);
+  return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_args_words_alone - Leave @text with the words of the Arguments only.
+ * @words: receives the names of what was left out.
+ * Return: 0, or -1 with @why said.
+ */
+static int e_args_words_alone(char *text, const char *cwd, e_args_words *words,
+                              char *why, size_t n)
+{
+ int cut = 1;
+
+ while (cut > 0 && !e_args_words_only(text, strlen(text), cwd))
+  cut = e_args_redirect_cut(text, cwd, words);
+ if (cut > 0)
+  return(0);
+ (void)wpe_fmt_shown(why, n, "%s", cut ? E_ARGS_NO_MEMORY : E_ARGS_NOT_WORDS);
+ return(-1);
+}
+
+/**
+ * e_args_words_of_user - The user's own Arguments, cut by the shell.
+ *
+ * No redirection of his is carried out, so no file of his is made or changed
+ * by a start that hands the program words.
+ * Return: 0, or -1 with @why said.
+ */
+static int e_args_words_of_user(const char *args, const char *cwd, e_args_words *words,
+                                char *why, size_t n)
+{
+ size_t size = strlen(E_ARGS_LINE_FMT) + strlen(args) + 1;
+ char *line = malloc(size), *said = malloc(E_ARGS_SAID_MAX), *text = strdup(args);
+ int status = 0, rc = -1;
+
+ (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_ANSWER);
+ if (line && said && text && e_args_words_alone(text, cwd, words, why, n) == 0 &&
+     wpe_fmt_whole(line, size, E_ARGS_LINE_FMT, text) == WPE_FMT_OK &&
+     e_args_shell(line, cwd, said, E_ARGS_SAID_MAX, &status) == 0)
+  rc = e_args_words_read(said, words, why, n);
+ free(text);
+ free(line);
+ free(said);
+ return(rc);
+}
+
+/**
+ * e_args_words_make - The program's Arguments as the words Run gives it.
+ * @args: the text; @from: WPE_FROM_FOLDER or WPE_FROM_USER; @cwd: the folder
+ * the program runs in, or NULL; @words: receives them (e_args_words_free);
+ * @why, @n: receive the reason of a failure.
+ *
+ * What the user gets: a program that is debugged sees the same words as with
+ * Ctrl-F9.  His own text is the shell's (quotes, a * and $HOME count); a
+ * folder's text is only cut at its blanks and never reaches a shell.
+ * Return: 0, or -1.
+ */
+int e_args_words_make(const char *args, int from, const char *cwd, e_args_words *words,
+                      char *why, size_t n)
+{
+ int rc;
+
+ memset(words, 0, sizeof *words);
+ if (from != WPE_FROM_FOLDER)
+  rc = e_args_words_of_user(args, cwd, words, why, n);
+ else if ((rc = e_args_words_of_folder(args, words)) != 0)
+  (void)wpe_fmt_shown(why, n, "%s", E_ARGS_NO_MEMORY);
+ if (rc)
+  e_args_words_free(words);
+ return(rc);
+}
+
 /**
  * e_run_plan_make - The plan of a Run (Ctrl-F9).
  * @f: the source window; @v: the values, the folder's or the user's own.
@@ -2897,6 +3322,9 @@ static WpeStartPlan *e_run_plan_make(FENSTER *f, const e_run_values *v)
   wpe_startplan_free(plan);
   return(NULL);
  }
+ if (!args_as_text && v->args && v->args[0] && v->kind == E_RUN_INTERPRETER &&
+     e_args_need_end_mark(v->runner, v->args))
+  wpe_startplan_word(plan, E_ARGS_END_MARK, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
  if (!args_as_text && v->args && v->args[0])
   e_args_plan_words(plan, v->args, WPE_WORD_TEXT);
  plan->honest = 1;
@@ -3809,11 +4237,7 @@ static int e_comp_start(FENSTER *f, e_build_cont done, void *data,
   *handed = 1;
   return(e_c_project(f, done, data));
  }
- for (i = cn->mxedt; i > 0; i--)
- {
-  if (e_check_c_file_w(cn->f[i]))
-   break;
- }
+ i = e_build_source_place(cn);
  if (i == 0)
  {
   WPE_FMT_SHOWN(ostr, E_P_NO_CFILE_FMT, e_p_file_type(f->datnam));
@@ -6153,13 +6577,13 @@ static int e_err_window_at(ECNT *cn, const char *path)
 /** e_err_path_under - Is the file @path inside the folder @folder? */
 static int e_err_path_under(const char *path, const char *folder)
 {
- char *file = realpath(path, NULL), *dir = realpath(folder, NULL);
- size_t len = dir ? strlen(dir) : 0;
- int under = file && dir && !strncmp(file, dir, len) && file[len] == DIRC;
+ char file[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+ size_t len;
 
- free(file);
- free(dir);
- return(under);
+ if (!wpe_read_real_name(path, file) || !wpe_read_real_name(folder, dir))
+  return(0);
+ len = strlen(dir);
+ return(!strncmp(file, dir, len) && file[len] == DIRC);
 }
 
 /**
@@ -8598,7 +9022,10 @@ int e_project_name(FENSTER *f)
   /* Only a value he changed is his: OK on a folder's value cut to the
      field's room approves nothing. */
   if (strcmp(str, e_prog.project) != 0)
+  {
    e_opt_value_typed(E_OPT_SCOPE_PROGRAMMING, "Project", str);
+   e_prj_named_here();
+  }
   e_prog.project = REALLOC(e_prog.project, strlen(str) + 1);
   strcpy(e_prog.project, str);
   return(0);
@@ -8693,11 +9120,10 @@ void e_prj_say_not_opened(FENSTER *f, const char *path, const WpeReadOutcome *wh
  * path is set.
  *
  * Judged by a look at the name, so a pipe or a device under the project's
- * name is told from its kind and nothing waits.  The name is the open
- * path (a relative project is the file in its window's folder, the editor
- * being the one desktop), so a ChDir does not make a menu say "No project
- * open" for a project that is there.  It gates by kind only: no byte is
- * read through it and no question is asked, the readers ask.
+ * name is told from its kind and nothing waits.  The name is e_prj_path, so
+ * browsing elsewhere does not make a menu say "No project open" for a
+ * project that is there.  It gates by kind only: no byte is read through it
+ * and no question is asked, the readers ask.
  */
 static int e_project_open_error(WpeReadOutcome *why)
 {
@@ -8710,7 +9136,7 @@ static int e_project_open_error(WpeReadOutcome *why)
   wpe_read_outcome_errno(why, ENOENT);
   return(-1);
  }
- path = (WpeEditor != NULL) ? e_prj_open_path(WpeEditor) : WpeStrdup(e_prog.project);
+ path = e_prj_path();
  if (path == NULL)
  {
   wpe_read_outcome_errno(why, ENOMEM);
@@ -8883,28 +9309,6 @@ static int e_prj_release_old(ECNT *cn, const char *path)
  return(-1);
 }
 
-/**
- * e_prj_open_path - Where the open project's file is, in a form that does not
- * depend on the folder the editor is in now.
- * @cn: the editor.
- * Return: a new string (the caller frees it), or NULL when out of memory.
- *
- * The project may be held under a relative name (the Project key of xwperc,
- * Project Options' name field); it names the file in the folder of the
- * project's window.  Saving the list and asking whether another path is the
- * open project both use this, so they cannot disagree about which file the
- * open project is.  The stored name stays as it is: Options > Save writes it
- * back as the user gave it.
- */
-static char *e_prj_open_path(ECNT *cn)
-{
- int i = e_find_project_window(cn);
-
- if (i == 0 || e_prog.project[0] == DIRC)
-  return(WpeStrdup(e_prog.project));
- return(e_mkfilename(cn->f[i]->dirct, e_prog.project));
-}
-
 /* --- the project hold ----------------------------------------------------
    The open project is a second holder of what a window already has with the
    write owner: the file it read.  Every read of the project's bytes asks the
@@ -8915,7 +9319,7 @@ static char *e_prj_open_path(ECNT *cn)
 /** The file the editor read as the open project. */
 typedef struct {
  WpeFileIdentity file;   /* the object; known 0: nothing is held */
- char           *path;   /* the path it was read by (e_prj_open_path), malloc'd */
+ char           *path;   /* the path it was read by (e_prj_path), malloc'd */
  char           *place;  /* that path resolved when the hold was taken: the
                             place of the project's conversation */
  WpeFileIdentity before; /* known 1: the file the editor itself read or wrote
@@ -8947,7 +9351,7 @@ static void e_prj_hold_forget(void)
 
 /**
  * e_prj_hold_expect - The file to ask the owners for when the project is read or written.
- * @path: the project's path now (e_prj_open_path).
+ * @path: the project's path now (e_prj_path).
  * Return: the held file, or NULL when nothing is held or the hold was taken
  * by another path (the user named another project: it is forgotten here).
  *
@@ -8968,7 +9372,7 @@ static const WpeFileIdentity *e_prj_hold_expect(const char *path)
 
 /**
  * e_prj_hold_expect_write - The file the project's write is judged against.
- * @path: the project's path now (e_prj_open_path).
+ * @path: the project's path now (e_prj_path).
  * Return: the file the editor itself read or wrote last, or NULL when
  * nothing is held.
  *
@@ -9007,7 +9411,7 @@ static void e_prj_hold_take(const WpeSeen *seen, const char *path)
   return;
  }
  kept_path = WpeStrdup(path);
- kept_place = WpeStrdup(realpath(path, real) != NULL ? real : path);
+ kept_place = WpeStrdup(wpe_read_real_name(path, real) != NULL ? real : path);
  e_prj_hold_forget();
  if (kept_path == NULL || kept_place == NULL)
  {
@@ -9034,7 +9438,7 @@ const char *e_prj_hold_place(void)
  char *path;
  const WpeFileIdentity *held;
 
- if (WpeEditor == NULL || (path = e_prj_open_path(WpeEditor)) == NULL)
+ if (WpeEditor == NULL || (path = e_prj_path()) == NULL)
   return(NULL);
  held = e_prj_hold_expect(path);
  FREE(path);
@@ -9207,7 +9611,7 @@ static FILE *e_prj_read_asked(FENSTER *f, const char *path, const WpeSeen *asked
  */
 static FILE *e_prj_read_open(FENSTER *f, WpeReadOutcome *why, PrjAsk *ask)
 {
- char *path = e_prj_open_path(f->ed);
+ char *path = e_prj_path();
  WpeSeen asked;
  PrjAnswer answer;
  FILE *fp;
@@ -9250,8 +9654,10 @@ static int e_prj_same_file(const char *a, const char *b)
  char ra[WPE_PATH_SIZE], rb[WPE_PATH_SIZE];
  struct stat sa, sb;
 
- if (realpath(a, ra) != NULL && realpath(b, rb) != NULL && strcmp(ra, rb) == 0)
+ if (wpe_read_real_name(a, ra) != NULL && wpe_read_real_name(b, rb) != NULL && strcmp(ra, rb) == 0)
   return(1);
+ if (wpe_read_path_silent(a) || wpe_read_path_silent(b))
+  return(strcmp(a, b) == 0);                 /* nobody can tell more than the names do */
  if (stat(a, &sa) != 0 || stat(b, &sb) != 0)
   return(0);
  return(sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino);
@@ -9271,7 +9677,7 @@ static int e_prj_show_open(ECNT *cn, const char *path)
 
  if (i == 0 || e_prog.project[0] == '\0')
   return(0);
- open = e_prj_open_path(cn);
+ open = e_prj_path();
  if (open == NULL)
   return(0);
  same = e_prj_same_file(path, open);
@@ -10274,7 +10680,7 @@ int e_exec_make(FENSTER *f)
  char saved_cwd[WPE_PATH_SIZE];
  int i, file, cwd_changed;
 
- if (e_build_chain_begin(f, NULL, NULL))
+ if (e_build_window_silent(f) || e_build_chain_begin(f, NULL, NULL))
   return(-1);
  if (e_make_plan_approve(f))
  {
@@ -10458,6 +10864,8 @@ int e_run_sh(FENSTER *f)
 
  if (!e_window_title_ends_with(f, E_RUN_SH_SUFFIX))
   return(1);
+ if (e_build_window_silent(f))
+  return(0);
 
  WpeMouseChangeShape(WpeWorkingShape);
  f->filemode |= 0100;
@@ -11515,9 +11923,11 @@ static struct dirfile *e_prj_var(char *name)
  */
 void e_prj_folder(char *out, size_t sz)
 {
- char *slash;
+ char *slash, *path = e_prj_path();
 
- snprintf(out, sz, "%s", e_prog.project);
+ snprintf(out, sz, "%s", path ? path : e_prog.project);
+ if (path)
+  FREE(path);
  slash = strrchr(out, DIRC);
  if (slash == out) slash[1] = '\0';
  else if (slash) *slash = '\0';
@@ -13718,7 +14128,7 @@ static int e_prj_write(FENSTER *f, PrjAsk *ask)
  WpeWriteAside side;
  int ret = 0;
 
- path = e_prj_open_path(f->ed);
+ path = e_prj_path();
  if (path == NULL)
  {
   e_error(e_msg[ERR_LOWMEM], 0, f->fb);

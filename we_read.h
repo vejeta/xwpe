@@ -237,8 +237,10 @@ WPE_READ_RESULT char *wpe_read_text_fd(int fd, const WpeReadAsk *ask, size_t *le
 WPE_READ_RESULT DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o);
 
 /** wpe_read_set_far_hook - Name who tells whether a folder answers
- * (wpe_far_answers); NULL: nobody is asked. */
-void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms));
+ * (wpe_far_answers), and who does for what the user pressed a key for
+ * (wpe_far_answers_asked); NULL: nobody is asked. */
+void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms),
+                           int (*answers_asked)(const char *folder, int ms));
 
 /** wpe_read_mount_silent - Is @path a mount point that does not answer?
  *
@@ -255,6 +257,32 @@ int wpe_read_mount_silent(const char *path);
  * not asked again.
  */
 int wpe_read_path_silent(const char *path);
+
+/** wpe_read_mounts_below_silent - Which folders mounted somewhere in the folder @top do not answer?
+ *
+ * @each: called with @data for each, its name beginning as @top is spelled.
+ * What the user gets: a program that walks a whole project (git) is not started
+ * where it would sleep in the kernel for a dead mount.
+ * Return: how many; 0 also where the system has no table of mounts, and when
+ * @top itself cannot be reached.
+ */
+int wpe_read_mounts_below_silent(const char *top, void (*each)(const char *point, void *data), void *data);
+
+/** wpe_read_path_silent_asked - wpe_read_path_silent for what the user pressed a key for.
+ *
+ * What the user gets: pressing again reaches a folder that answers again or was
+ * mounted anew, however often it was silent before.
+ */
+int wpe_read_path_silent_asked(const char *path);
+
+/** wpe_read_real_name - @path without links, "." and "..", into @out, as realpath.
+ *
+ * What the user gets: a file of his is known by its real place, and one behind
+ * a mount that does not answer is refused (errno ETIMEDOUT), where realpath
+ * would sleep in the kernel.
+ * Return: @out, or NULL with errno set.
+ */
+char *wpe_read_real_name(const char *path, char out[WPE_PATH_SIZE]);
 
 /** wpe_read_file_silent - Is @path a link into a mount that does not answer, or
  * a single file mounted from one (a container's)?  Any other file costs two calls.

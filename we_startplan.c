@@ -240,6 +240,33 @@ WpeStartPlan *wpe_startplan_new(int kind, const char *name)
  return p;
 }
 
+/** startplan_admit_free - Free the files a path of the plan admits, and what each was. */
+static void startplan_admit_free(WpeStartPath *path)
+{
+ int a;
+
+ for (a = 0; a < path->nadmit; a++)
+ {
+  free(path->admit[a]);
+  free(path->admit_stamp[a]);
+ }
+ free(path->admit_stamp);
+ free(path->admit);
+}
+
+/** startplan_trust_free - Free what the plan holds of the user's own gdb trust. */
+static void startplan_trust_free(WpeStartPlan *p)
+{
+ int i;
+
+ for (i = 0; i < p->ntrust; i++)
+  free(p->trust[i]);
+ free(p->trust);
+ for (i = 0; i < p->nleft; i++)
+  free(p->left[i].entry);
+ free(p->left);
+}
+
 /**
  * wpe_startplan_free - Free a plan, and the user's own plan it holds.
  * @p: the plan, or NULL.
@@ -250,6 +277,7 @@ void wpe_startplan_free(WpeStartPlan *p)
 
  if (!p)
   return;
+ startplan_trust_free(p);
  for (i = 0; i < p->nword; i++)
  {
   free(p->word[i].text);
@@ -257,18 +285,11 @@ void wpe_startplan_free(WpeStartPlan *p)
  }
  for (i = 0; i < p->npath; i++)
  {
-  int a;
-
   free(p->path[i].path);
   free(p->path[i].root);
   free(p->path[i].source);
   free(p->path[i].content);
-  for (a = 0; a < p->path[i].nadmit; a++)
-   free(p->path[i].admit[a]);
-  for (a = 0; a < p->path[i].nadmit; a++)
-   free(p->path[i].admit_stamp[a]);
-  free(p->path[i].admit_stamp);
-  free(p->path[i].admit);
+  startplan_admit_free(&p->path[i]);
  }
  for (i = 0; i < p->ninput; i++)
  {
@@ -442,7 +463,8 @@ int wpe_startplan_words(WpeStartPlan *p, const char *text, int role, int from,
   blank = strchr(start, ' ');
   if (blank)
    *blank = '\0';
-  rc = wpe_startplan_word(p, start, role, from, source);
+  if (*start)                  /* several blanks part two words as one does */
+   rc = wpe_startplan_word(p, start, role, from, source);
   if (!blank)
    break;
   start = blank + 1;
@@ -1816,16 +1838,46 @@ static int startplan_env_is(const char *entry, const char *name)
 }
 
 /**
+ * startplan_env_drops_a_home - Is the child a debugger, and does the editor's
+ * environment name a home that is no whole path?
+ *
+ * gdb would look for the user's init file in its working folder, so a file the
+ * project ships there would run as if it were the user's, and nobody is asked.
+ */
+static int startplan_env_drops_a_home(const WpeStartPlan *run)
+{
+ int i;
+
+ if (run->kind != WPE_START_DEBUGGER && run->kind != WPE_START_DEBUG_ADAPTER)
+  return 0;
+ for (i = 0; environ && environ[i]; i++)
+  if (wpe_places_relative_home(environ[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * startplan_env_differs - Is the environment of this plan's child another than the editor's?
+ */
+static int startplan_env_differs(const WpeStartPlan *run)
+{
+ return run->nenv > 0 || startplan_reads_english(run) || startplan_env_drops_a_home(run);
+}
+
+/**
  * startplan_env_dropped - Is this entry of the editor's environment left out
- * of the child's: one the plan sets, and, for gdb, the three that decide the
- * language of its messages (LC_ALL wins over LC_MESSAGES, so it goes too and
- * its value is kept for the character set).
+ * of the child's: one the plan sets, for a debugger a home that is no whole
+ * path, and, for gdb, the three that decide the language of its messages
+ * (LC_ALL wins over LC_MESSAGES, so it goes too and its value is kept for the
+ * character set).
  */
 static int startplan_env_dropped(const WpeStartPlan *run, const char *entry)
 {
  size_t len;
  int k;
 
+ if (wpe_places_relative_home(entry) && startplan_env_drops_a_home(run))
+  return 1;
  for (k = 0; k < run->nenv; k++)
  {
   len = (size_t)(strchr(run->env[k], '=') - run->env[k]) + 1;
@@ -1899,7 +1951,7 @@ static size_t startplan_env_english(char **out, size_t n)
  * with the plan's list put in, a name the plan sets replacing the editor's.
  * @run: the plan that runs.
  * Return: the vector (the caller frees the vector, not its strings), or NULL
- * when the plan adds nothing, or out of memory (then @run->nenv is not 0).
+ * when it is the editor's own (startplan_env_differs says so), or out of memory.
  */
 static char **startplan_env_make(const WpeStartPlan *run)
 {
@@ -1907,7 +1959,7 @@ static char **startplan_env_make(const WpeStartPlan *run)
  size_t have = 0, n = 0;
  int i, k;
 
- if (run->nenv == 0 && !startplan_reads_english(run))
+ if (!startplan_env_differs(run))
   return NULL;
  while (environ && environ[have])
   have++;
@@ -2063,7 +2115,7 @@ int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *i
  if (!(words = calloc((size_t)n + 1, sizeof *words)))
   return -1;
  env = startplan_env_make(run);
- if ((run->nenv > 0 || startplan_reads_english(run)) && !env)
+ if (startplan_env_differs(run) && !env)
  {
   free(words);
   return -1;
@@ -2452,6 +2504,31 @@ int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms
  return rc;
 }
 
+/* A question the editor asks the user's debugger or interpreter about their own
+   set-up before it starts their program.  It is asked here, in a folder that holds
+   nothing of a project: a tool that reads the folder it runs in (gdb a .gdbinit,
+   python a sysconfig.py) would run a downloaded project's code to answer. */
+#define STARTPLAN_QUESTION_FOLDER "/"
+
+/**
+ * wpe_startplan_question - Ask a tool about the user's own set-up and wait for the answer.
+ * @name: what the status row calls it; @argv: fixed words of the editor's;
+ * @limit_ms: the most the user waits for it; the rest as wpe_child_probe.
+ * Return: as wpe_child_probe.
+ */
+int wpe_startplan_question(const char *name, char *const argv[], char *out, size_t max,
+                           long limit_ms, int *status)
+{
+ WpeStartPlan *p = wpe_startplan_fixed(WPE_START_PROBE, name, argv);
+ int rc;
+
+ if (!p)
+  return WPE_CAPTURE_NOT_STARTED;
+ rc = wpe_child_probe_plan_in(p, STARTPLAN_QUESTION_FOLDER, argv, out, max, limit_ms, status, name);
+ wpe_startplan_free(p);
+ return rc;
+}
+
 /* A short fixed command nobody waits for: its plan is kept until its end. */
 typedef struct {
  WpeStartPlan *plan;
@@ -2473,16 +2550,12 @@ static void startplan_async_ended(void *data, int status, const char *out, size_
 }
 
 /**
- * wpe_startplan_capture_async - Start a fixed short command of the editor's own and go on.
- * @kind: WPE_START_*; @name: its name; @argv: the command line; @max: the most of its output kept;
- * @done: called once from the loop, with its status and output, when it ended; @data: its argument.
- * Return: 0 started, -1 when nothing was started (nothing left running).
- *
- * The sandbox's probe: its plan is clean, as wpe_startplan_fixed says, and the command is
- * not waited for.
+ * startplan_async_start - Start a fixed short command nobody waits for.
+ * @cwd: its folder, or NULL for the editor's; @limit_ms: the most time it gets, or
+ * WPE_CAPTURE_NO_LIMIT; the rest as wpe_startplan_capture_async.
  */
-int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
-                                WpeChildAsyncFn done, void *data)
+static int startplan_async_start(int kind, const char *name, const char *cwd, long limit_ms,
+                                 char *const argv[], size_t max, WpeChildAsyncFn done, void *data)
 {
  StartplanAsync *a = calloc(1, sizeof *a);
 
@@ -2491,12 +2564,42 @@ int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], 
  a->plan = wpe_startplan_fixed(kind, name, argv);
  a->done = done;
  a->data = data;
- if (!a->plan || wpe_child_capture_async(a->plan, argv, max, name, startplan_async_ended, a) != 0) {
+ if (!a->plan || wpe_child_capture_async(a->plan, cwd, limit_ms, argv, max, name,
+                                         startplan_async_ended, a) != 0) {
   wpe_startplan_free(a->plan);
   free(a);
   return -1;
  }
  return 0;
+}
+
+/**
+ * wpe_startplan_capture_async - Start a fixed short command of the editor's own and go on.
+ * @kind: WPE_START_*; @name: its name; @argv: the command line; @max: the most of its output kept;
+ * @done: called once from the loop, with its status and output, when it ended; @data: its argument.
+ * Return: 0 started, -1 when nothing was started (nothing left running).
+ *
+ * The sandbox's probe: its plan is clean, as wpe_startplan_fixed says, and the command is
+ * not waited for.  It bounds its own steps, so it gets no limit here.
+ */
+int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
+                                WpeChildAsyncFn done, void *data)
+{
+ return startplan_async_start(kind, name, NULL, WPE_CAPTURE_NO_LIMIT, argv, max, done, data);
+}
+
+/**
+ * wpe_startplan_question_async - Ask a tool about the user's own set-up and go on.
+ * @limit_ms: when it is ended if it has not answered; the rest as wpe_startplan_capture_async.
+ *
+ * As wpe_startplan_question, for an answer the user need not wait for.
+ * Return: as wpe_startplan_capture_async.
+ */
+int wpe_startplan_question_async(const char *name, char *const argv[], size_t max, long limit_ms,
+                                 WpeChildAsyncFn done, void *data)
+{
+ return startplan_async_start(WPE_START_PROBE, name, STARTPLAN_QUESTION_FOLDER, limit_ms, argv,
+                              max, done, data);
 }
 
 /**
@@ -4485,7 +4588,7 @@ int wpe_startplan_tool_reads_known(const char *tool)
 #define STARTPLAN_LK_WORD   1   /* a word of the debugger's command line                */
 #define STARTPLAN_LK_INIT   2   /* an adapter's launch init command                     */
 #define STARTPLAN_LK_CWD    3   /* the folder an adapter's launch request names         */
-#define STARTPLAN_LINES_MAX 24
+#define STARTPLAN_LINES_MAX 40      /* the 16 entries of the user's safe-path among them */
 
 /* A line the editor writes must hold a path of the longest form its encoder
    writes it in, and a start-up file's line must fit a command whole.  Each
@@ -4914,12 +5017,13 @@ int wpe_startplan_gdb_arg(char *out, size_t n, const char *path, int form)
  * a path holding one would admit its first part whole, or a variable's
  * value: refused.  gdb also matches each entry as a wildcard pattern, so a
  * folder named with '*', '?' or '[' would admit the same file in other
- * folders: refused too.  Otherwise as the rest of the line.
- * Return: 0, or -1 as wpe_startplan_gdb_arg, or for ':', '$' and a wildcard.
+ * folders: refused too.  So is a name that ends in a blank: gdb drops it and
+ * would admit the folder named without it.  Otherwise as the rest of the line.
+ * Return: 0, or -1 as wpe_startplan_gdb_arg, or for ':', '$', a wildcard and a last blank.
  */
 int wpe_startplan_gdb_safe_path_arg(char *out, size_t n, const char *path)
 {
- if (!path || strpbrk(path, STARTPLAN_SAFE_PATH_REFUSED))
+ if (!path || !*path || strpbrk(path, STARTPLAN_SAFE_PATH_REFUSED) || path[strlen(path) - 1] == ' ')
   return -1;
  return wpe_startplan_gdb_arg(out, n, path, WPE_GDB_ARG_RAW);
 }
@@ -5257,20 +5361,105 @@ static int startplan_lines_move(const startplan_row *row, const char *folder, st
  }
 }
 
+static int startplan_gdb_admit(const startplan_row *row, const char *path, startplan_lines *l);
+
 /**
- * startplan_lines_of - The containment lines of a row: the pin, then the move.
- * @row: the row; @folder: the program's folder; @l: started lines, which
- * receive them (any line they held is freed first).
+ * startplan_lines_trust - After the pin, the entries of the user's own
+ * safe-path the plan gives gdb, one line each.
+ * @p: the plan; @row: its row; @l: the lines.
+ *
+ * What the user trusts at the shell then loads in the editor too.  An entry gdb
+ * refuses does not stop the start: the scripts there just do not load.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_lines_trust(const WpeStartPlan *p, const startplan_row *row, startplan_lines *l)
+{
+ int i;
+
+ if (row->load != STARTPLAN_LOAD_GDB && row->load != STARTPLAN_LOAD_MI)
+  return 0;
+ for (i = 0; i < p->ntrust; i++)
+ {
+  if (startplan_gdb_admit(row, p->trust[i], l) == 0)
+   l->outcome[l->n - 1] = WPE_REFUSAL_QUIET;
+  else if (l->nomem)
+   return -1;
+ }
+ return 0;
+}
+
+/**
+ * startplan_lines_of - The containment lines of a row: the pin, what the user
+ * trusts, then the move.
+ * @p: the plan, its trusted entries made; @row: the row; @folder: the program's
+ * folder; @l: started lines, which receive them (any line they held is freed first).
  * Return: 0, or -1 when a path cannot be given safely.
  */
-static int startplan_lines_of(const startplan_row *row, const char *folder, startplan_lines *l)
+static int startplan_lines_of(const WpeStartPlan *p, const startplan_row *row, const char *folder,
+                              startplan_lines *l)
 {
  startplan_lines_reset(l);
  if (startplan_lines_pin(row, l) < 0)
   return -1;
  if (startplan_lines_style(row, l) < 0)
   return -1;
+ if (startplan_lines_trust(p, row, l) < 0)
+  return -1;
  return startplan_lines_move(row, folder, l);
+}
+
+static void (*startplan_trust_hook)(WpeStartPlan *p, const char *program);
+
+/** wpe_startplan_set_trust_hook - Who asks for and judges the user's own gdb trust. */
+void wpe_startplan_set_trust_hook(void (*hook)(WpeStartPlan *p, const char *program))
+{
+ startplan_trust_hook = hook;
+}
+
+/**
+ * startplan_trust_make - Have the user's own gdb trust judged for this plan, once.
+ * @p: the plan, its folders set; @program: the program, or NULL.
+ *
+ * Once, so the start is checked against the very entries that were planned.
+ */
+static void startplan_trust_make(WpeStartPlan *p, const char *program)
+{
+ if (p->trust_asked || !startplan_trust_hook)
+  return;
+ p->trust_asked = 1;
+ startplan_trust_hook(p, program);
+}
+
+/** wpe_startplan_trust - The plan gives gdb this resolved place.  Return: 0, or -1 out of memory. */
+int wpe_startplan_trust(WpeStartPlan *p, const char *real)
+{
+ char **grown = realloc(p->trust, (size_t)(p->ntrust + 1) * sizeof *grown);
+
+ if (!grown)
+  return -1;
+ p->trust = grown;
+ if (!(p->trust[p->ntrust] = startplan_dup(real)))
+  return -1;
+ p->ntrust++;
+ return 0;
+}
+
+/**
+ * wpe_startplan_trust_left - The plan does not give gdb this entry of the user's.
+ * @entry: as the user wrote it, or "" when gdb gave no answer; @why: fixed text.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_startplan_trust_left(WpeStartPlan *p, const char *entry, const char *why)
+{
+ WpeStartLeft *grown = realloc(p->left, (size_t)(p->nleft + 1) * sizeof *grown);
+
+ if (!grown)
+  return -1;
+ p->left = grown;
+ if (!(p->left[p->nleft].entry = startplan_dup(entry)))
+  return -1;
+ p->left[p->nleft++].why = why;
+ return 0;
 }
 
 /**
@@ -5451,7 +5640,9 @@ static int startplan_contain_apart_lines(WpeStartPlan *p, const startplan_row *r
  char absolute[WPE_STARTPLAN_PATH_MAX];
  const char *refusal;
 
- if (startplan_lines_of(row, p->program_dir, lines) < 0)
+ if (row->load == STARTPLAN_LOAD_GDB || row->load == STARTPLAN_LOAD_MI)
+  startplan_trust_make(p, program);
+ if (startplan_lines_of(p, row, p->program_dir, lines) < 0)
  {
   p->contain_refused = startplan_lines_refusal(lines);
   return -1;
@@ -5764,6 +5955,52 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
 #define STARTPLAN_GDB_ADAPTER_OWN     "gdb with none of the folder's files"
 
 /**
+ * wpe_startplan_ask_gdb_trust - Ask gdb which folders the user's own set-up trusts.
+ * @out/@max: receive what it prints; @limit_ms, @status: as wpe_startplan_question.
+ *
+ * gdb reads the user's init file and no folder's, and answers in MI's words,
+ * which know no language and no line width.
+ * Return: as wpe_child_probe.
+ */
+int wpe_startplan_ask_gdb_trust(char *out, size_t max, long limit_ms, int *status)
+{
+ static char *argv[] = { STARTPLAN_GDB_TOOL, "-q", "-batch", STARTPLAN_IEX,
+                         STARTPLAN_GDB_LOCAL_INIT_OFF, "-ex",
+                         "interpreter-exec mi \"-gdb-show auto-load safe-path\"", NULL };
+
+ return wpe_startplan_question("gdb's trusted folders", argv, out, max, limit_ms, status);
+}
+
+#define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
+
+static int startplan_guard_word(WpeStartPlan *p, const char *text);
+
+/**
+ * startplan_adapter_trust - After the pin, what the user trusts in their own
+ * set-up, for gdb over DAP.
+ * @p: the adapter's plan, its program among its paths.
+ *
+ * A start-up command gdb refuses does not stop it, as over the console.
+ * Return: 0, or -1 out of memory.
+ */
+static int startplan_adapter_trust(WpeStartPlan *p)
+{
+ char arg[E_D_REQ_CMD_MAX], cmd[E_D_REQ_CMD_MAX];
+ int i;
+
+ startplan_trust_make(p, wpe_startplan_program_path(p));
+ for (i = 0; i < p->ntrust; i++)
+ {
+  if (wpe_startplan_gdb_safe_path_arg(arg, sizeof arg, p->trust[i]) < 0 ||
+      WPE_FMT_WHOLE(cmd, STARTPLAN_ADMIT_FMT, arg) != WPE_FMT_OK)
+   continue;
+  if (startplan_guard_word(p, STARTPLAN_IEX) < 0 || startplan_guard_word(p, cmd) < 0)
+   return -1;
+ }
+ return 0;
+}
+
+/**
  * wpe_startplan_adapter_own - Make a debug adapter's plan the start "Use
  * mine" runs, and name it for the box.
  * @own: the adapter's plan, listing nothing of the folder; @tool: the
@@ -5774,7 +6011,7 @@ int wpe_startplan_row_is_apart(const char *key, const char *program_tool)
  * word turns that file off and the second pins gdb's auto-load trust to its
  * own default, which keeps out the scripts beside the program, the ones
  * inside it and the ones its language names, as the console's start does.
- * The user's own safe-path therefore does not apply to this start.  The
+ * What the user trusts outside the project is given back after the pin.  The
  * words are the owner's, with every other gdb switch.
  * Return: what the box says the start does, or NULL when this adapter has
  * no such start (@own is left as it was).
@@ -5792,10 +6029,10 @@ const char *wpe_startplan_adapter_own(WpeStartPlan *own, const char *tool)
   return NULL;
  if (wpe_startplan_word(own, STARTPLAN_GDB_PIN, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL) < 0)
   return NULL;
+ if (startplan_adapter_trust(own) < 0)
+  return NULL;
  return STARTPLAN_GDB_ADAPTER_OWN;
 }
-
-#define STARTPLAN_ADMIT_FMT "add-auto-load-safe-path %s"
 
 /**
  * startplan_guard_word - Add one of the editor's own words that keeps the
@@ -5833,10 +6070,16 @@ int wpe_startplan_word_is_shown(const WpeStartPlan *p, int index)
  return !(w->role == WPE_WORD_OPERAND && wpe_startplan_is_apart(p));
 }
 
+/* The word that names the editor's port for dlv: another port at every start. */
+#define STARTPLAN_DIAL_BACK "--client-addr="
+
 /**
  * wpe_startplan_adapter_words - Put a debug adapter's command line into its plan.
  * @p: the plan; @argv: the adapter's program and the editor's fixed words
  * for it, nothing of the folder or the user among them.
+ *
+ * The word with the editor's port is no part of a kept answer, or the user
+ * would be asked at every start.
  *
  * The program is the one the user's system names; the words are the editor's.
  * A switch that only hands gdb a setting of the editor's, and the setting, are
@@ -5855,6 +6098,7 @@ int wpe_startplan_adapter_words(WpeStartPlan *p, char *const argv[])
    return -1;
   is_switch = !value && strcmp(argv[i], STARTPLAN_IEX) == 0;
   p->word[p->nword - 1].setting = value || is_switch;
+  p->word[p->nword - 1].once = !strncmp(argv[i], STARTPLAN_DIAL_BACK, strlen(STARTPLAN_DIAL_BACK));
   value = is_switch;
  }
  return 0;
@@ -5963,6 +6207,8 @@ int wpe_startplan_adapter_run(WpeStartPlan *p, const char *tool)
  if (!p || !tool || strcmp(tool, STARTPLAN_GDB_TOOL) != 0)
   return 0;
  if (startplan_guard_word(p, STARTPLAN_IEX) < 0 || startplan_guard_word(p, STARTPLAN_GDB_PIN) < 0)
+  return -1;
+ if (startplan_adapter_trust(p) < 0)
   return -1;
  for (i = 0; i < p->npath; i++)
  {
@@ -6139,7 +6385,7 @@ static int startplan_lines_present(const WpeStartPlan *p, const startplan_lines 
 static const char *startplan_apart_lines_breach(const WpeStartPlan *p, const startplan_row *row,
                                                 startplan_lines *lines)
 {
- if (startplan_lines_of(row, startplan_base(p), lines) < 0)
+ if (startplan_lines_of(p, row, startplan_base(p), lines) < 0)
   return lines->nomem ? WPE_STARTPLAN_REFUSE_DEBUG_MEMORY : WPE_STARTPLAN_REFUSE_DEBUG_PIN;
  if (!startplan_lines_present(p, lines))
   return WPE_STARTPLAN_REFUSE_DEBUG_PIN;

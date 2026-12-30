@@ -28,6 +28,8 @@ from wpe_driver import WpeSession, WAIT_SCALE, wait_until, write_user_store
 
 CTRL_G = "\x07"
 ESC = "\033"
+RUN_IT = "\033r"                  # Alt-R: Run it
+USE_MINE = "\033u"                # Alt-U: Use mine
 ALT_1 = "\0331"                   # window 1, the source (Messages came up)
 POLL_S = 0.2
 ASKED_S = 20                      # the start's first request reaches the stub
@@ -198,6 +200,8 @@ def reply(msg):
     after eight words (mode 2).  A word is a log line the test asks for by a
     write to the release pipe: the stand-in keeps no clock of its own."""
     method = msg.get("method")
+    if method == "debugSession/start":
+        note("ARGS " + json.dumps(msg["params"]["data"]["arguments"]))
     if method == "buildTarget/compile" and %(compile)d == 1:
         return                                # silent for good
     if method == "buildTarget/compile" and %(compile)d == 2:
@@ -424,6 +428,107 @@ def test_scala_debug_start_keeps_keys_while_the_build_server_answers(tmp_path):
     finally:
         _release_the_stub(tmp_path)
         _end_the_stub(tmp_path)
+
+
+@pytest.mark.parametrize("whose", ["user", "folder"])
+def test_scala_debug_session_is_asked_for_with_the_arguments(tmp_path, whose):
+    """The program debugged gets the Arguments: the user's own as the shell
+    reads them, a folder's cut at the blanks and only after its question,
+    though the build server itself was agreed to before."""
+    env = _project(tmp_path, answers=1)
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    where = cfg if whose == "user" else tmp_path
+    (where / "xwperc").write_text("[Programming]\nArguments : 'one two' -v\n")
+    want = ["one two", "-v"] if whose == "user" else ["'one", "two'", "-v"]
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            if whose == "folder":
+                assert _wait_for(w, lambda: "Arguments = 'one two' -v" in _screen(w),
+                                 SAID_S), _screen(w)
+                assert "ARGS" not in _stub_log(tmp_path)
+                w.key(RUN_IT, delay=0.5)
+            asked = _wait_for(w, lambda: "ARGS" in _stub_log(tmp_path), ASKED_S)
+            assert asked, _screen(w)
+            assert "Command from" not in _screen(w), _screen(w)
+    finally:
+        _release_the_stub(tmp_path)
+    assert "ARGS " + json.dumps(want) in _stub_log(tmp_path), _stub_log(tmp_path)
+
+
+def _folder_arguments(tmp_path, mine):
+    """A folder that sets Arguments, over the user's own @mine."""
+    if mine:
+        cfg = tmp_path / ".config" / "xwpe"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "xwperc").write_text("[Programming]\nArguments : %s\n" % mine)
+    (tmp_path / "xwperc").write_text("[Programming]\nArguments : theirs\n")
+
+
+@pytest.mark.parametrize("mine", ["mine", ""])
+def test_scala_use_mine_leaves_the_folders_arguments_out(tmp_path, mine):
+    """The question about a folder's Arguments offers Use mine at a Scala
+    start too: the same server is started, with the user's own Arguments."""
+    env = _project(tmp_path, answers=1)
+    _folder_arguments(tmp_path, mine)
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "Use mine" in _screen(w), SAID_S), _screen(w)
+            w.key(USE_MINE, delay=0.5)
+            asked = _wait_for(w, lambda: "ARGS" in _stub_log(tmp_path), ASKED_S)
+            w._drain(1.0)
+            screen = _screen(w)
+    finally:
+        _release_the_stub(tmp_path)
+    log = _stub_log(tmp_path)
+    assert "theirs" not in log, log
+    want = [mine] if mine else []
+    assert asked and "ARGS " + json.dumps(want) in log, "%s\n%s" % (log, screen)
+    assert "was not run" not in screen, screen
+
+
+def test_scala_use_mine_is_not_offered_for_a_server_never_agreed_to(tmp_path):
+    """Use mine starts the project's build server: it is offered only once
+    that server was said yes to."""
+    env = _project(tmp_path, answers=1)
+    (tmp_path / ".local" / "state" / "xwpe" / "start-commands").unlink()
+    _folder_arguments(tmp_path, "mine")
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "Arguments = theirs" in _screen(w),
+                             SAID_S), _screen(w)
+            assert "Use mine" not in _screen(w), _screen(w)
+            w.key(ESC, delay=0.8)
+    finally:
+        _release_the_stub(tmp_path)
+    assert not _stub_log(tmp_path), _stub_log(tmp_path)
+
+
+def test_scala_debug_runs_the_users_command_once_after_the_answer(tmp_path):
+    """A $(command) in the user's own Arguments runs once at a Scala start."""
+    env = _project(tmp_path, answers=1)
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    count = tmp_path / "count"
+    (cfg / "xwperc").write_text(
+        "[Programming]\nArguments : $(echo x >> %s; echo mine)\n" % count)
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="p.scala", wait=1.5,
+                        env_extra=env) as w:
+            w.key(CTRL_G, "r", delay=0.8)
+            assert _wait_for(w, lambda: "ARGS" in _stub_log(tmp_path), ASKED_S), \
+                _screen(w)
+            w._drain(1.0)
+    finally:
+        _release_the_stub(tmp_path)
+    assert 'ARGS ["mine"]' in _stub_log(tmp_path), _stub_log(tmp_path)
+    assert count.read_text() == "x\n", "his command ran %r" % count.read_text()
 
 
 RESTARTED = "The build server ended before it answered; starting it once more."

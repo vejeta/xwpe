@@ -154,6 +154,10 @@ int wpe_git_commondir_path(const char *gitdir, char *out, size_t n);
 /* The path of the settings of the git folder @common.  0, or -1 when it does not fit. */
 int wpe_git_config_path(const char *common, char *out, size_t n);
 
+/* Do the settings of the git folder @gitdir name a work tree, so that a git run beside it would change files somewhere
+   else?  1 also when they cannot be read. */
+int wpe_git_names_work_tree(const char *gitdir);
+
 /** wpe_git_setting_is_plain - Is the setting @key ("remote.url": no name between, lower case) with @value one
  *  git or everyday work writes, naming no program? */
 int wpe_git_setting_is_plain(const char *key, const char *value);

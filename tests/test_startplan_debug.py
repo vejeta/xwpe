@@ -41,6 +41,10 @@ SEED_JAVA = "class T { public static void main(String[] a) { System.out.println(
 BOX_WAIT = 30              # a build and the debugger's plan are done by then
 RAN_WAIT = 12              # a debugger that runs a folder file has run it by then
 SETTLE = 2.0               # whatever an answer leads to has started by then
+# A line of the user's ~/.gdbinit that marks that the debug session's gdb read
+# the file.  The editor also runs that file when it asks gdb which folders the
+# user trusts, in "/", so the question leaves no mark.
+GDB_SESSION_MARK = 'shell [ "$(pwd)" = / ] || touch %s\n'
 
 needs_python = needs("python3")
 needs_gdb = needs("gcc|cc", "gdb")
@@ -609,7 +613,7 @@ def test_startplan_folder_arguments_reach_gdb_only_after_the_box(tmp_path):
         s.key(ESC, delay=0.8)
         ran = _wait(s, folder.ran.exists, 4)
     lines = _plan_lines(folder)
-    assert "Then runs: r x ; %s" % folder.touch_line() in lines, lines
+    assert "Then runs: r x ';' %s" % folder.touch_line() in lines, lines
     assert "From ./xwperc: Arguments = x ; %s" % folder.touch_line() in lines, lines
     assert not ran, "the folder's Arguments ran a command after Esc"
 

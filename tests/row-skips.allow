@@ -81,6 +81,7 @@ tests/test_settings_project.py WQ=1
 tests/test_short_commands.py WQ=1
 tests/test_startplan_gdb_apart.py WQ=1
 tests/test_startplan_gdb_dap.py WQ=2
+tests/test_startplan_gdb_trust.py WQ=1
 tests/test_startplan_pdb_jdb_apart.py WQ=3
 # The length guess of the file manager's name box (NAME_BOX_MAX): the editor
 # says nothing a row can read about the box's size.  Trigger: the first red.

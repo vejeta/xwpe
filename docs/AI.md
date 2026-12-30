@@ -522,8 +522,9 @@ moment later.
   and a page that is being fetched is given up. The pane says so, the model is
   told that in place of the result, and the work goes on without the web. Where
   there is no sandbox, xwpe cannot close a command's network: the command is
-  ended, a program that detached itself runs on, and the pane and the model are
-  told exactly that.
+  ended, and the pane and the model are told that a program that detached
+  itself may run on. On Linux such a program is ended with the command unless it
+  was started with an emptied environment.
 - A reply or a task that the `claude` command-line program is still working on
   with the web is stopped, the pane says why, and you can ask again. A request
   you had queued behind it is kept and starts without the web, after your answer
@@ -1650,10 +1651,29 @@ project that leads out counts as outside) and judges where a path really lands:
     are not there, and what a command leaves running ends with it);
   - your workspace read-write, the folders you granted for reading read-only,
     and the folders of your `PATH` and the toolchain folders under your home
-    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`,
-    `~/.m2/repository`, ...) read-only, so `mvn test` finds what it downloaded
-    before (Gradle, npm, sbt and coursier write into their caches and do not
-    work from a read-only one yet); `AIContainRead` (colon separated folders, your own config file
+    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
+    read-only.  Gradle, npm, coursier, sbt, Ivy and Maven also write to their
+    caches while they build, so the assistant's commands get those
+    (`~/.gradle/caches`, `~/.gradle/wrapper`, `~/.npm/_cacache`,
+    `~/.cache/coursier`, `~/.sbt/boot`, `~/.ivy2/cache`, `~/.ivy2/local`,
+    `~/.m2/repository`) with a private layer in memory over each: a build finds
+    what you downloaded and can write (`mvn install` works), your own caches do
+    not change, and what a command adds there is gone when it ends.  To use a
+    download or an installed package in a second step, ask for both steps in
+    one command.  The files with your logins beside the caches are hidden, but
+    a password you wrote into the address of a download can stand in a cache's
+    own index, and a command can read it there: keep passwords in the tool's
+    login file.  This
+    needs bubblewrap 0.11 or later; elsewhere these caches are read-only, and
+    the pane says so once.  The layers of a command hold at most half of the
+    machine's memory; a write past that fails with "No space left on device".
+    A cache or toolchain folder that is a link is found where the link leads,
+    but not when it leads into your home's own folders or to a place with
+    logins, and not when the link lies where a command can write (your home is
+    the workspace): list the folder it leads to in `AIContainRead` then.  A
+    cache you moved with a variable (`GRADLE_USER_HOME`, `npm_config_cache`,
+    `COURSIER_CACHE`) is not found; a link in its usual place is.
+    `AIContainRead` (colon separated folders, your own config file
     only; `XWPE_AI_CONTAIN_READ` for one session) adds more.  Your home itself
     may be listed: it is shown read-only, whatever the workspace, with these
     places hidden (the list below), and the pane says once what stays
@@ -1706,7 +1726,12 @@ project that leads out counts as outside) and judges where a path really lands:
     `glab-cli`, `gcloud`, `rclone`, `op`, `containers/auth.json`), the files of
     databases, build tools and the display that hold a password (`~/.pgpass`,
     `~/.my.cnf`, `~/.mylogin.cnf`, `~/.gem/credentials`, `~/.m2/settings.xml`,
-    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`,
+    `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, Gradle's init
+    scripts and the keys in its cache (`cc-keystore`), `~/.ivy2/.credentials`,
+    `~/.ivy2/ivysettings.xml`, `~/.sbt/.credentials`, `~/.sbt/credentials`,
+    `~/.sbt/sonatype_credentials`, `credentials.sbt` and `sonatype.sbt` of each
+    sbt version, `~/.npm/_logs`, `~/.local/share/scalacli/secrets`,
+    coursier's `credentials.properties` under `~/.config/coursier`,
     `~/.Xauthority`), password databases (`*.kdbx` and `*.kdb` at the top of the
     home, `keepassxc` and `Bitwarden` under `~/.config`), mail
     (`~/.thunderbird`, `~/.claws-mail`, `~/.mail`, `~/Mail`, `~/Maildir`,
@@ -1869,7 +1894,8 @@ project that leads out counts as outside) and judges where a path really lands:
   must write into `.git` (git-lfs) then fails, and the checkpoint takes the
   snapshot copies instead and says so. The same holds when git cannot be asked at all:
   the pane says either that the sandbox that holds git could not be started on this
-  system or that git did not answer, and that only the files open in the editor are
+  system, that git did not answer, or which folder mounted in the project is not
+  answering (git would wait for it), and that only the files open in the editor are
   kept, so the review cannot see changes to other files. In a workspace so deep that bubblewrap
   before 0.12, which passes the options in one page, would refuse the private
   copy (its mount options must fit in 4096 bytes), the folder is shown
@@ -1981,8 +2007,9 @@ project that leads out counts as outside) and judges where a path really lands:
   engine's (politely first, a second later by force; what you ran yourself is
   left; on Linux what took a group of its own in the command's session, as
   `timeout` or a shell with job control does, ends too, and other systems leave
-  it; a group that is stopped is ended only when it goes on; a program that
-  makes a session of its own, as `setsid` does, is not reached); what the
+  it; a group that is stopped is ended only when it goes on; on Linux a program
+  that made a session of its own, as `setsid` does, ends too unless it was
+  started with an emptied environment, and other systems leave it); what the
   command left stands until the editor is next used: before a command starts
   the editor writes a record of what it saw (a `j-<pid>-<n>` file in the `ai-watch`
   folder of its state folder, written whole and then renamed into place, tied to
@@ -2288,7 +2315,8 @@ project that leads out counts as outside) and judges where a path really lands:
   `~/.local/share/pipx`, `~/.local/share/uv/tools`, `~/.local/share/uv/python`,
   `~/.pyenv`, `~/go`, `~/.local/lib`, `~/.asdf`, `~/.volta`, `~/.bun`,
   `~/.nodenv`, `~/.local/share/mise`, `~/.local/share/pnpm`, the file
-  `~/.tool-versions` and Maven's `~/.m2/repository`), are shown read-only, so its
+  `~/.tool-versions`, Maven's `~/.m2/repository` and the caches of Gradle, npm,
+  coursier, sbt and Ivy), are shown read-only, so its
   tools still run. When your workspace is the top folder of a linked worktree or
   a submodule whose repository lies elsewhere in your home, that repository is
   shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
@@ -2423,7 +2451,8 @@ project that leads out counts as outside) and judges where a path really lands:
   machine can hold (`this system: namespaces, landlock 6, seccomp (libseccomp),
   pasta`, or `this system: none (FreeBSD): environment and limits only`, with
   `install bubblewrap` or `install passt` after a semicolon when that tool is
-  missing, and `no helper` when `xwpe-contain` is not there). The dialog opens
+  missing, `passt fails here` when it is there and cannot make a network (the
+  commands then have none), and `no helper` when `xwpe-contain` is not there). The dialog opens
   at once: the line says `checking the sandbox...` until the editor has asked
   the system (a separate process does that, so Esc, Ok and every field work
   meanwhile), and the answer is written on the line when it is known; the
@@ -2439,7 +2468,7 @@ project that leads out counts as outside) and judges where a path really lands:
   newer than version N: it masks what the kernel has, it is not an older
   kernel), `landlock=none` and `seccomp=none` (the helper loads no Landlock
   rules, or no filter), `start-abi=N` (the cap applies to the start only, not to
-  the helper's probe), `no-pasta`, `naive-pid1`, `helper-noexec` (the session's
+  the helper's probe), `no-pasta`, `no-layers`, `layers`, `naive-pid1`, `helper-noexec` (the session's
   copy of a helper that lies where a command can write it cannot be run, as in a
   run folder mounted noexec: every start is refused with a row that names the
   helper and the copy), `old-pasta` (the network wrapper is taken for one that
@@ -2559,9 +2588,18 @@ with words, or the status alone when it printed none (status 127 and
 `not found` for a program the sandbox does not show). The bound reaches the command's process
 group. With a sandbox nothing runs on after its command: a detached program
 (`setsid`, `nohup ... &`) and a background job (`server &`) end with it.
-Without one, a command that detaches itself from the group is beyond the limit
-and runs on, and a command whose shell ends by itself and leaves a job in the
-background leaves it running: the status row says
+Without one, on Linux a program that detaches itself from the group is still the
+command's: it is ended at the limit, by Esc and when you quit. It is known by a
+word xwpe puts into the command's environment (`XWPE_START`), so a program
+started with an emptied environment, or one that writes over its own, is beyond
+reach, and so is one that hides its environment from every other program, as
+`ssh-agent` does: it runs on until you end it (`ssh-agent -k`); on macOS and the
+BSDs every detached program is, and runs on. An `ssh` connection that `git`
+keeps open (`ControlPersist`) ends with the command that started it, as with the
+sandbox on; one that ran before is not touched. If xwpe itself crashes or is killed, such
+programs end too: they are asked first and killed a second later. A command
+whose shell ends by itself and leaves a job in the background, detached or not,
+leaves it running: the status row says
 `the tool command left programs running; they end with the editor`, and
 the job lives until you quit the editor, which asks it to end, kills one that
 ignores that after two seconds, and kills it at once when the editor is ended

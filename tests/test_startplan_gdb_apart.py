@@ -36,8 +36,8 @@ import pytest
 from host_tools import needs
 from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, write_user_store
 from test_startplan_debug import (BOX_TEXT_W, CTRL_G, ENTER, ESC, RUN_IT, SEED_C,
-                                  USE_MINE, RAN_WAIT, SETTLE, BOX_WAIT, Folder, _debug_box,
-                                  _said_in_error_box,
+                                  USE_MINE, RAN_WAIT, SETTLE, BOX_WAIT, GDB_SESSION_MARK,
+                                  Folder, _debug_box, _said_in_error_box,
                                   _own_line_joined, _plan_lines, _screen, _wait)
 
 needs_gdb = needs("gcc|cc", "gdb")
@@ -48,7 +48,7 @@ STOP_S = 25                # a build, gdb's start and its first stop
 LOADED_S = 25              # the editor's last line reached gdb by then
 PIN = "set auto-load safe-path $debugdir:$datadir/auto-load"
 MI_PIN = "-gdb-set auto-load safe-path $debugdir:$datadir/auto-load"
-HOME_INIT = "set auto-load safe-path /\nshell touch %s\n"
+HOME_INIT = "set auto-load safe-path /\n" + GDB_SESSION_MARK
 
 # A program carrying its gdb script inside itself, as a file entry (emb.py,
 # looked up in gdb's working folder) and as a text entry (the script itself,

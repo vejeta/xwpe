@@ -5149,6 +5149,23 @@ static void ai_contain_link_once(FENSTER *f)
 }
 
 /**
+ * ai_contain_caches_once - Say once per session which build tools have a read-only cache here.
+ * @f: the window whose pane shows it.
+ *
+ * What the user gets: when the assistant's build fails because its tool could not write to its cache, the
+ * reason and the way out stand in the pane.
+ */
+static void ai_contain_caches_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_caches_note_once(line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment caches note said");
+}
+
+/**
  * ai_contain_notice_once - Tell the user, once per session, what the
  * assistant's commands can still reach.
  * @f: the window whose pane shows it.
@@ -26808,6 +26825,7 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
  if (with_git) wpe_ai_git_identity_hand(f);
  step = ai_tool_command_start(arg, 1, with_git, net, text);
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
+ ai_contain_caches_once(f);    /* ... and the build caches it could only show read-only */
  /* The notice stands before the line that says the command runs: while it runs, that line is the
     last the pane shows, and a warning below it would read as the run's end. */
  if (step != AI_STEP_WAITS) return step;       /* it answered at once: nothing runs */
@@ -27280,7 +27298,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  "[AI] the command was ended because web access was switched off; the assistant goes on without the web"
 /* Where no sandbox can close a command's network, nor hold what it starts: no more is claimed than was done. */
 #define AI_WEB_ENDED_UNHELD_WORDS \
- "this system cannot close a command's network, and a program that detached itself runs on"
+ "this system cannot close a command's network, and a program that detached itself may run on"
 #define AI_WEB_ENDED_UNHELD_RESULT AI_WEB_ENDED_COMMAND_RESULT "; " AI_WEB_ENDED_UNHELD_WORDS
 #define AI_WEB_ENDED_UNHELD_LINE \
  "[AI] the command was ended because web access was switched off; " AI_WEB_ENDED_UNHELD_WORDS
@@ -27302,7 +27320,7 @@ static void ai_web_say_ended(const char *line)
  *
  * What the user gets: with a sandbox, the command and all it started are gone and the work goes on without the
  * web; without one, the command is ended and the pane and the model read that the network is not closed and a
- * program that detached itself runs on.
+ * program that detached itself may run on.
  */
 static void ai_web_ends_command(void)
 {

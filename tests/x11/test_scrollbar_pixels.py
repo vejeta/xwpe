@@ -16,9 +16,13 @@ test_the_thumb_moves_by_pixels_when_the_view_scrolls
 test_a_dragged_thumb_follows_the_pointer_by_pixels
     A held drag puts the thumb's top where the pointer is, less the place
     the thumb was taken at, to within the line the view moves in.
+test_the_bars_look_the_same_after_a_menu_was_open
+    The picture after a menu was opened and left is the one before it, to the
+    last shade: the bars' end arrows keep to the cells the bar repaints.
 """
 import pytest
 
+import gui_owner
 from test_box_layout import _door, _window
 
 LINES = 150
@@ -36,6 +40,8 @@ THUMB_TAKEN_AT = (THUMB_X, 70)    # the first press, 19 px below the thumb's top
 THUMB_MOVED_TO = (THUMB_X, 200)
 DRAG_SLACK_PX = 4                 # the view moves a line (about 3 px of thumb) at a time
 WHEEL_AT = (300, 300)
+MENUS_OPENED = 3                  # each one paints the bars again
+BACK_S = 8                        # for the last menu to be off the screen
 VIEW_MOVED_PIXELS = 3000          # a scrolled screen differs by this many pixels
 
 
@@ -98,6 +104,25 @@ def test_the_thumb_moves_by_pixels_when_the_view_scrolls(xwpe):
     assert first > TRACK_TOP, "the thumb did not move (top row %d)" % first
     assert (first - TRACK_TOP) % CELL_PX != 0, \
         "the thumb moved by whole cells (top row %d)" % first
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_the_bars_look_the_same_after_a_menu_was_open(xwpe):
+    """A menu opened and left with Esc leaves no pixel of the window changed,
+    also not by one shade."""
+    from PIL import ImageChops
+    before = xwpe.screenshot()
+    for _ in range(MENUS_OPENED):
+        xwpe.key("alt+s", delay=0.5)
+        opened = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.5)
+    assert ImageChops.difference(before, opened).getbbox(), "no menu was opened"
+
+    def changed():
+        return ImageChops.difference(before, xwpe.screenshot()).getbbox()
+
+    gui_owner.wait_for(lambda: changed() is None, "the picture from before the menus", BACK_S,
+                       state_fn=lambda: "pixels changed in %s" % (changed(),))
 
 
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)

@@ -44,6 +44,23 @@ static int places_is_absolute(const char *s)
  return s != NULL && s[0] == '/';
 }
 
+/** wpe_places_relative_home - See we_places.h. */
+int wpe_places_relative_home(const char *entry)
+{
+ static const char *const names[] = { "HOME=", "XDG_CONFIG_HOME=", NULL };
+ const char *value;
+ int i;
+
+ for (i = 0; names[i]; i++)
+ {
+  if (strncmp(entry, names[i], strlen(names[i])) != 0)
+   continue;
+  value = entry + strlen(names[i]);
+  return *value && !places_is_absolute(value);
+ }
+ return 0;
+}
+
 /**
  * places_password_home - The home folder the password file gives this user.
  * @buf/@n: receive it.
@@ -497,6 +514,33 @@ static const char *places_chain_refusal(const char *real)
   walk[i] = kept;
  }
  return why;
+}
+
+/** places_others_write - Can others, or a group that is not the user's private one, write what this mode is of? */
+static int places_others_write(const struct stat *st)
+{
+ if ((st->st_mode & S_IWOTH) != 0)
+  return 1;
+ return (st->st_mode & S_IWGRP) != 0 && !places_group_is_private(st->st_gid);
+}
+
+/** wpe_places_planting_refusal - See we_places.h. */
+const char *wpe_places_planting_refusal(const char *real)
+{
+ char folder[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (stat(real, &st) != 0 || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)))
+  return "it is neither a folder nor a file";
+ if (st.st_uid != geteuid() && st.st_uid != 0 && !places_owner_is_the_system_at(st.st_uid, real))
+  return "its owner is neither you nor root";
+ if (places_others_write(&st))
+  return "others can write it";
+ if (S_ISDIR(st.st_mode))
+  return places_chain_refusal(real) ? "others can write a folder above it" : NULL;
+ if (wpe_path_folder(folder, sizeof folder, real) != 0 || places_chain_refusal(folder))
+  return "others can write a folder above it";
+ return NULL;
 }
 
 /**

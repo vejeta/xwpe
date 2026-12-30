@@ -481,14 +481,16 @@ static int e_debugged_program_has_key(int c)
  * text for the file, whatever runs: a program that asks for a password shows
  * nothing, and he would not see that his text went there.  A line begun
  * while it ran is typed to its end, also when it has stopped meanwhile.
- * Return: 1 when the program got it, 0 when it is the editor's.
+ * What he types while the program is built and its debugger starts is kept
+ * for it.
+ * Return: 1 when the program got it or will, 0 when it is the editor's.
  */
 static int e_debug_console_input(int c, FENSTER *f)
 {
  if (e_window_pane(f) != WPE_PANE_MESSAGES)
   return 0;
  if (!e_d_run_takes_typed_text() && !e_d_line_goes_on())
-  return 0;
+  return e_key_is_program_text(c) && e_d_typed_ahead_key(c);
  if (e_debugged_program_has_key(c))
  {
   e_d_pty_type(c);
@@ -1569,6 +1571,8 @@ int e_window_open(ECNT *cn, const WpeWindowAsk *ask, WpeReadOutcome *why)
   WpeFree(file);
   return(0);
  }
+ if (ask->pane == WPE_PANE_FILE && wpe_read_path_silent_asked(e_edit_ask_path(ask)))
+  return(e_edit_stop_before_window(path, file, why, ETIMEDOUT));   /* a look at the file would sleep */
  return(e_edit_open(cn, ask, path, file, why));
 }
 

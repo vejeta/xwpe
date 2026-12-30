@@ -247,6 +247,12 @@ typedef struct {
  const char *said_cwd;
 } WpeStartIo;
 
+/* An entry of the user's gdb safe-path that a start does not give gdb. */
+typedef struct {
+ char *entry;                /* as the user wrote it, or "" for the whole answer     */
+ const char *why;            /* fixed text, worded to follow "because "              */
+} WpeStartLeft;
+
 typedef struct WpeStartPlan {
  int kind;                   /* WPE_START_*                                           */
  int origin;                 /* WPE_CHILD_ORIGIN_USER                                 */
@@ -267,6 +273,10 @@ typedef struct WpeStartPlan {
  int load_word_at;           /* and in word                                          */
  int loaded;                 /* load_lines has run                                   */
  const char *load_refused;   /* why Run it is not offered, or NULL                   */
+ char **trust; int ntrust;   /* gdb: what of the user's own safe-path it is given after
+                                the pin, resolved; set once, by the trust hook      */
+ WpeStartLeft *left; int nleft; /* gdb: what of it is not, for the line in Messages  */
+ int trust_asked;            /* the hook has run for this plan                       */
  char *launch_cwd;           /* the program's folder for an adapter's launch request */
  WpeStartWord *init; int ninit; /* an adapter's launch init commands                 */
  WpeStartWord *word;  int nword;
@@ -315,6 +325,11 @@ int wpe_startplan_judge(WpeStartPlan *p);
 int wpe_startplan_own_usable(WpeStartPlan *p);
 int wpe_startplan_counts(const WpeStartPlan *p, int *outside, int *dropped, int *inside);
 const char *wpe_startplan_text(WpeStartPlan *p);
+/* What of the user's own gdb safe-path a start gives gdb: the editor's hook asks and
+   judges (we_gdbtrust.c) and answers with the two calls.  Without a hook nothing is given. */
+void wpe_startplan_set_trust_hook(void (*hook)(WpeStartPlan *p, const char *program));
+int wpe_startplan_trust(WpeStartPlan *p, const char *real);
+int wpe_startplan_trust_left(WpeStartPlan *p, const char *entry, const char *why);
 int wpe_startplan_remember(WpeStartPlan *p, int verdict);
 int wpe_startplan_covers(const WpeStartPlan *p, char *const argv[], const char **bad);
 int wpe_startplan_start(WpeStartPlan *p, char *const argv[], const WpeStartIo *io,
@@ -328,6 +343,13 @@ int wpe_startplan_capture(WpeStartPlan *p, char *out, size_t max, long deadline_
                           int *status, const char *what);
 int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,
                                 void (*done)(void *data, int status, const char *out, size_t len), void *data);
+/* A question to the user's debugger or interpreter about their own set-up, asked outside
+   every project's folder and with a time limit: waited for, and not waited for. */
+int wpe_startplan_question(const char *name, char *const argv[], char *out, size_t max,
+                           long limit_ms, int *status);
+int wpe_startplan_ask_gdb_trust(char *out, size_t max, long limit_ms, int *status);
+int wpe_startplan_question_async(const char *name, char *const argv[], size_t max, long limit_ms,
+                                 WpeChildAsyncFn done, void *data);
 int wpe_startplan_probe(WpeStartPlan *p, char *out, size_t max, long deadline_ms,
                         int *status, const char *what);
 int wpe_startplan_run_to_file(WpeStartPlan *p, const char *path, long deadline_ms,

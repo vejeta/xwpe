@@ -97,6 +97,10 @@ static int contain_force_abi(void);
 static int contain_force_start_abi(void);
 static int contain_force_is(const char *word);
 static int contain_probe_key(void);
+static int contain_under_any(const WpeContainList *l, const char *path);
+static int contain_way_is_commands(const WpeContainView *v, const char *name);
+static int contain_overlay_fits(const char *lower, const char *upper, const char *work);
+static WpeContainList contain_layers_asked;   /* the folders contain_layers_work was last asked about */
 static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox);
 static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
@@ -1673,6 +1677,7 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->rw);
  wpe_contain_list_free(&v->ro);
  wpe_contain_list_free(&v->overlays);
+ wpe_contain_list_free(&v->caches);
  wpe_contain_list_free(&v->overlay_uppers);
  wpe_contain_list_free(&v->overlay_works);
  wpe_contain_list_free(&v->sockets);
@@ -1837,6 +1842,7 @@ static const char *const contain_system_folders[] = {
 #define CONTAIN_BW_DIR      "--dir"
 #define CONTAIN_BW_OV_SRC   "--overlay-src"
 #define CONTAIN_BW_OVERLAY  "--overlay"
+#define CONTAIN_BW_OV_TMP   "--tmp-overlay"     /* the layer lies in the sandbox's own memory */
 #define CONTAIN_BW_DEV      "--dev"
 #define CONTAIN_BW_PROC     "--proc"
 #define CONTAIN_BW_SYMLINK  "--symlink"
@@ -2394,6 +2400,23 @@ static int contain_argv_overlays(ContainVec *a, const WpeContainView *v)
 }
 
 /**
+ * contain_argv_caches - Show each cache of a build tool with a layer in memory over it.
+ * @a: the vector; @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a build takes its locks and writes its index in the cache, and his own folder stays
+ * as it was.  The layer is on no disk, so the end of a command does not wait for one to be written.
+ */
+static int contain_argv_caches(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->caches.n; i++)
+  if (contain_vec_add2(a, CONTAIN_BW_OV_SRC, v->caches.v[i]) || contain_vec_add2(a, CONTAIN_BW_OV_TMP, v->caches.v[i]))
+   return -1;
+ return 0;
+}
+
+/**
  * contain_argv_names - The only emitter of a name: an empty folder for each one a ".." climbs, then a
  * link for each name that leads to a place bound at its real path.
  * @a: the vector; @v: the view.  Return: 0, or -1 out of memory.
@@ -2424,7 +2447,7 @@ static int contain_argv_places(ContainVec *a, const WpeContainView *v)
 {
  if (v->home[0] && contain_vec_add2(a, CONTAIN_BW_TMPFS, v->home))
   return -1;
- if (contain_argv_binds(a, v) || contain_argv_overlays(a, v))
+ if (contain_argv_binds(a, v) || contain_argv_overlays(a, v) || contain_argv_caches(a, v))
   return -1;
  if (contain_vec_add_each(a, CONTAIN_BW_BIND, &v->sockets))
   return -1;
@@ -2613,7 +2636,8 @@ static int contain_lock_places_rw(ContainVec *a, const WpeContainView *v)
   return -1;
  if (contain_lock_add_protected(a, v))
   return -1;
- if (v->lock == WPE_CONTAIN_LOCK_NS && contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->overlays, 0))
+ if (v->lock == WPE_CONTAIN_LOCK_NS && (contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->overlays, 0) ||
+                                        contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->caches, 0)))
   return -1;
  if (v->lock == WPE_CONTAIN_LOCK_NS && v->home[0] && contain_vec_add2(a, WPE_LOCK_OPT_RW, v->home))
   return -1;
@@ -2703,14 +2727,8 @@ static int contain_argv_streams(ContainVec *a, const WpeContainView *v)
 static int contain_pin_watched(const WpeContainView *v, size_t i)
 {
  const char *place = wpe_pin_entry_path(v->pins.v[i]);
- size_t k;
 
- if (!place)
-  return 0;
- for (k = 0; k < v->overlays.n; k++)
-  if (contain_inside(place, v->overlays.v[k]))
-   return 0;
- return 1;
+ return place && !contain_under_any(&v->overlays, place) && !contain_under_any(&v->caches, place);
 }
 
 /**
@@ -3428,6 +3446,7 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_WHY_NO_BWRAP "bubblewrap was not found"
 #define CONTAIN_WHY_NO_PASTA "passt (pasta) was not found: the network can only be off"
 #define CONTAIN_WHY_NO_IP    "ip was not found: the network can only be off"
+#define CONTAIN_WHY_PASTA_FAILS "passt (pasta) cannot make a network here: the network can only be off"
 #define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
 #define CONTAIN_WHY_NO_BWRAP_FORCED "no namespaces (forced by XWPE_AI_CONTAIN_FORCE): the helper's own restrictions alone"
 #define CONTAIN_FORCE_WORD_MAX 32
@@ -3861,6 +3880,17 @@ static void contain_userns_note(char *out, size_t n)
    route table is not mistaken for one without a sandbox. */
 static const WpeNetFacts contain_probe_facts;
 
+/** contain_list_add_all - Add every path of @from (NULL for none) to @to, each once.  Return: 0, or -1 out of memory. */
+static int contain_list_add_all(WpeContainList *to, const WpeContainList *from)
+{
+ size_t i;
+
+ for (i = 0; from && i < from->n; i++)
+  if (wpe_contain_list_add(to, from->v[i]))
+   return -1;
+ return 0;
+}
+
 /** contain_probe_view - The smallest view a probe runs in: the system folders and nothing else. */
 static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *pasta,
                               const char *ip, int forward)
@@ -3882,10 +3912,12 @@ static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *
  * start the real one, and say whether it started.
  * @bwrap, @pasta: the wrappers (pasta NULL for a network of loopback only);
  * @ip: the program pasta's script runs, or NULL; @forward: pasta is also given the options that forward
- * names (a pasta that does not know them fails here, and the network is then given with addresses only).
+ * names (a pasta that does not know them fails here, and the network is then given with addresses only);
+ * @layered: the folders to lay a layer in memory over, or NULL for none.
  * Return: 1 when the sandbox ran the program and it ended well.
  */
-static int contain_probe_run(const char *bwrap, const char *pasta, const char *ip, int forward)
+static int contain_probe_run(const char *bwrap, const char *pasta, const char *ip, int forward,
+                             const WpeContainList *layered)
 {
  WpeContainView v;
  WpeChildContain c;
@@ -3895,7 +3927,7 @@ static int contain_probe_run(const char *bwrap, const char *pasta, const char *i
  char **argv;
  int status = 0, ran, ok;
 
- if (contain_probe_view(&v, bwrap, pasta, ip, forward) != 0) {
+ if (contain_probe_view(&v, bwrap, pasta, ip, forward) != 0 || contain_list_add_all(&v.caches, layered) != 0) {
   wpe_contain_view_free(&v);
   return 0;
  }
@@ -3927,10 +3959,12 @@ static int contain_probe_run(const char *bwrap, const char *pasta, const char *i
 static void contain_probe_pasta(WpeContainSystem *s)
 {
  if (!contain_force_is(WPE_CONTAIN_FORCE_OLD_PASTA))     /* the seam stands for a pasta that refuses them */
-  s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path, 1);
+  s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path, 1, NULL);
  s->pasta_forward = s->pasta;
  if (!s->pasta)
-  s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path, 0);
+  s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path, 0, NULL);
+ if (!s->pasta)
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_PASTA_FAILS);
 }
 
 /** contain_probe_word - Copy the word after @key in the helper's probe line into @buf ("" when absent). */
@@ -4039,11 +4073,12 @@ static void contain_system_probe(WpeContainSystem *s)
   WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_BWRAP);
   return;
  }
- s->namespaces = contain_probe_run(s->bwrap, NULL, NULL, 0);
+ s->namespaces = contain_probe_run(s->bwrap, NULL, NULL, 0, NULL);
  if (!s->namespaces) {
   contain_userns_note(s->why, sizeof s->why);
   return;
  }
+ wpe_contain_list_free(&contain_layers_asked);      /* another bubblewrap may answer otherwise */
  have_ip = contain_wrapper_find(CONTAIN_IP_NAME, s->ip_path, sizeof s->ip_path);
  if (!contain_wrapper_find(CONTAIN_PASTA_NAME, s->pasta_path, sizeof s->pasta_path))
   WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_PASTA);
@@ -4178,8 +4213,10 @@ static void contain_system_force(WpeContainSystem *s)
  s->lock_start_cap = contain_force_start_abi();
  s->lock_no_landlock = contain_force_is(WPE_CONTAIN_FORCE_NO_LANDLOCK);
  s->lock_no_filter = contain_force_is(WPE_CONTAIN_FORCE_NO_FILTER);
- if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA))
-  s->pasta = 0;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA) && s->pasta) {
+  s->pasta = 0;                       /* the seam stands for a pasta that is there and fails */
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_PASTA_FAILS);
+ }
  if (contain_force_is(WPE_CONTAIN_FORCE_NAIVE_PID1)) {
   s->supervised = 0;
   s->naive_pid1 = 1;
@@ -4526,9 +4563,41 @@ static const char *const contain_toolchain_homes[] = {
  ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".local/share/uv/tools",
  ".local/share/uv/python", ".pyenv", "go",
  ".local/lib",            /* the modules of the tools in ~/.local/bin (pip --user) */
- ".m2/repository",        /* Maven builds offline from it, read-only (measured); ~/.m2 keeps the settings and stays hidden */
  ".asdf", ".volta", ".bun", ".nodenv", ".local/share/mise", ".local/share/pnpm",
  NULL
+};
+
+/* The folders under the user's home where the build tools keep what they downloaded, and nothing else: their
+   settings and logins lie beside these and are never listed here.  A command of the assistant gets each one
+   with a private layer over it (contain_caches_make), a hosted engine gets it read-only. */
+typedef struct {
+ const char *tool;        /* as the pane names it */
+ const char *folder;      /* below the home */
+ int own_programs;        /* the user's own formatter and git's filters read it too, read-only */
+} ContainToolCache;
+
+static const ContainToolCache contain_tool_caches[] = {
+ { "Gradle",   ".gradle/caches", 0 },
+ { "Gradle",   ".gradle/wrapper", 0 },
+ { "npm",      ".npm/_cacache", 0 },
+ { "coursier", ".cache/coursier", 0 },
+ { "sbt",      ".sbt/boot", 0 },
+ { "Ivy",      ".ivy2/cache", 0 },
+ { "Ivy",      ".ivy2/local", 0 },
+ { "Maven",    ".m2/repository", 1 },      /* ~/.m2 itself keeps the settings and stays hidden */
+ { NULL, NULL, 0 }
+};
+
+/* The variables a tool must be told, because it looks below XDG_CACHE_HOME, which is elsewhere in a sandbox. */
+typedef struct {
+ const char *env;
+ const char *folder;      /* below the home; the variable is given when the tool's cache is shown */
+} ContainToolCacheEnv;
+
+static const ContainToolCacheEnv contain_tool_cache_env[] = {
+ { "COURSIER_CACHE",         ".cache/coursier/v1" },
+ { "COURSIER_ARCHIVE_CACHE", ".cache/coursier/arc" },
+ { NULL, NULL }
 };
 
 /* The files under the home a toolchain reads to choose its version: shown read-only beside the folders. */
@@ -4544,7 +4613,10 @@ static const char *const contain_mask_home[] = {
  ".bash_history", ".zsh_history", ".python_history", ".local/share/fish/fish_history",
  ".psql_history", ".mysql_history", ".node_repl_history",
  ".pgpass", ".my.cnf", ".mylogin.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml", ".m2/settings-security.xml",
- ".gradle/gradle.properties", ".xwperc",
+ ".gradle/gradle.properties", ".gradle/init.gradle", ".gradle/init.gradle.kts", ".gradle/init.d",
+ ".gradle/caches/cc-keystore",         /* the key of what Gradle keeps encrypted in a project (contain_install_secrets has the rest) */
+ ".ivy2/.credentials", ".ivy2/ivysettings.xml", ".sbt/.credentials", ".sbt/credentials", ".sbt/sonatype_credentials",
+ ".sbt/1.0/credentials.sbt", ".npm/_logs", ".local/share/scalacli/secrets", ".xwperc",
  ".thunderbird", ".claws-mail", ".local/share/evolution", ".mail", "Mail", "Maildir", ".msmtprc", ".mbsyncrc", ".fetchmailrc",
  ".offlineimaprc",
  ".wastebasket",          /* what the user removed, and what a revert took away: it can come from any folder */
@@ -4553,7 +4625,8 @@ static const char *const contain_mask_home[] = {
 /* The same, relative to the configuration folder. */
 static const char *const contain_mask_config[] = {
  "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "hub", "Bitwarden",
- "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", "git/credentials", NULL
+ "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", "git/credentials",
+ "coursier/credentials.properties", NULL
 };
 #define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
 #define CONTAIN_GNUPG_NAME ".gnupg"
@@ -4617,6 +4690,7 @@ static int contain_bound_under(const WpeContainView *v, const char *path)
 {
  return contain_under_any(&v->roots, path) || contain_under_any(&v->grants, path) ||
         contain_under_any(&v->rw, path) || contain_under_any(&v->ro, path) ||
+        contain_under_any(&v->caches, path) ||
         contain_under_any(&v->swap_src, path);       /* a swapped folder is shown too, at its target */
 }
 
@@ -4741,7 +4815,9 @@ static const struct {
  { ".pyenv/versions", "pip.conf" }, { ".local/share/mise/installs/python", "pip.conf" },
  { ".asdf/installs/python", "pip.conf" }, { ".local/share/uv/python", "pip.conf" },
  { ".volta/tools/image/npm", "etc/npmrc" }, { ".volta/tools/image/npm", "npmrc" },
- { ".local/share/pnpm/global", ".npmrc" }, { ".sdkman/candidates/maven", "conf/settings.xml" }
+ { ".local/share/pnpm/global", ".npmrc" }, { ".sdkman/candidates/maven", "conf/settings.xml" },
+ { ".gradle/caches", "cc-keystore" },          /* one for each version of Gradle */
+ { ".sbt", "credentials.sbt" }, { ".sbt", "plugins/credentials.sbt" }, { ".sbt", "sonatype.sbt" }
 };
 #define CONTAIN_PYENV_INSTALLS  ".pyenv/versions"
 #define CONTAIN_PYENV_ENVS      "envs"       /* a virtualenv of pyenv lies below the version it was made from */
@@ -5196,35 +5272,51 @@ static void contain_mask_probe_make(WpeContainView *v, const char *home)
  contain_mask_probe_add(v, contain_state);
 }
 
-/** contain_mask_hit - Does @path hold a place the masks hide, or lie inside one? */
-static int contain_mask_hit(WpeContainView *v, const char *home, const char *path)
+/** contain_mask_is_own - Is the hidden place @masked one the table names inside the folder @own below @home (~/.cargo's login)? */
+static int contain_mask_is_own(const char *home, const char *own, const char *masked)
+{
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ size_t len = own ? strlen(own) : 0;
+ int i;
+
+ for (i = 0; own && contain_mask_home[i]; i++)
+  if (strncmp(contain_mask_home[i], own, len) == 0 && contain_mask_home[i][len] == '/' &&
+      wpe_path_join(path, sizeof path, home, contain_mask_home[i]) == 0 && realpath(path, real) && strcmp(real, masked) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_mask_hit - Does @path hold a place the masks hide, or lie inside one?
+ * @own: the folder below @home that led to @path, or NULL.  What is hidden inside that folder by its own
+ * name stays hidden in the view, so it does not count.
+ */
+static int contain_mask_hit(WpeContainView *v, const char *home, const char *path, const char *own)
 {
  size_t i;
 
  if (!v->mask_probe_made)
   contain_mask_probe_make(v, home);
  for (i = 0; i < v->mask_probe.n; i++)
-  if (contain_inside(v->mask_probe.v[i], path) || contain_inside(path, v->mask_probe.v[i]))
+  if (contain_inside(path, v->mask_probe.v[i]) ||
+      (contain_inside(v->mask_probe.v[i], path) && !contain_mask_is_own(home, own, v->mask_probe.v[i])))
    return 1;
  return 0;
 }
 
 /**
- * contain_place_gate - May a place the editor derived (a PATH folder, an
- * install folder, a toolchain home) be shown read-only?
+ * contain_place_narrow - Is a place the editor derived narrow enough to show nothing the empty home hides?
  * @v: the view so far; @path: its real path; @path_folder: it is a folder of
  * the user's own PATH (a program folder directly below the home is the user's
- * choice there).
+ * choice there); @own: the folder below the home that led there (contain_mask_hit), or NULL.
  *
  * Refused: "/" and the first level; a home (the process's and the password
  * file's), a folder above one, another user's home beside it; a folder directly
  * below a home that is not a toolchain home; an XDG base folder or one above
- * it; a place that holds a masked place or lies inside one; one that lies above
- * a writable place.  A wide folder shown read-only would show what the empty
- * home hides.
- * Return: 1 when it may be shown.
+ * it; a place that holds a masked place or lies inside one.
+ * Return: 1 when it is.
  */
-static int contain_place_gate(WpeContainView *v, const char *path, int path_folder)
+static int contain_place_narrow(WpeContainView *v, const char *path, int path_folder, const char *own)
 {
  size_t i;
 
@@ -5244,9 +5336,26 @@ static int contain_place_gate(WpeContainView *v, const char *path, int path_fold
    return 0;
  if (v->gate_config[0] && contain_inside(v->gate_config, path))
   return 0;
- if (v->home[0] && contain_mask_hit(v, v->home, path))
-  return 0;
- return !contain_any_under(&v->roots, path) && !contain_any_under(&v->rw, path);
+ return !v->home[0] || !contain_mask_hit(v, v->home, path, own);
+}
+
+/** contain_above_writable - Does @path hold a folder the command can write, or is it one? */
+static int contain_above_writable(const WpeContainView *v, const char *path)
+{
+ return contain_any_under(&v->roots, path) || contain_any_under(&v->rw, path);
+}
+
+/**
+ * contain_place_gate - May a place the editor derived (a PATH folder, an
+ * install folder, a toolchain home) be shown read-only?
+ * @v: the view so far; @path: its real path; @path_folder: see contain_place_narrow.
+ *
+ * Refused: a place that is not narrow, and one that lies above a writable place.
+ * Return: 1 when it may be shown.
+ */
+static int contain_place_gate(WpeContainView *v, const char *path, int path_folder)
+{
+ return contain_place_narrow(v, path, path_folder, NULL) && !contain_above_writable(v, path);
 }
 
 /**
@@ -5346,7 +5455,7 @@ static int contain_link_tree(WpeContainView *v, const char *folder, char *tree, 
    return 0;     /* a place the view hides, or one that holds it: its links would show what it hides */
  if (contain_link_tree_is_settings(v, tree))
   return 0;
- return !contain_mask_hit(v, v->home, tree);
+ return !contain_mask_hit(v, v->home, tree, NULL);
 }
 
 /**
@@ -5512,7 +5621,7 @@ static int contain_link_target_add(WpeContainView *v, ContainLinkPicks *k, const
  if (!realpath(link, real) || contain_inside(real, folder) || contain_target_shown(v, real) ||
      contain_under_any(&v->ro, real) || contain_picks_cover(k, real))
   return 0;
- if (contain_mask_hit(v, v->home, real) || contain_runtime_touches(real))
+ if (contain_mask_hit(v, v->home, real, NULL) || contain_runtime_touches(real))
   return contain_link_hidden(v);
  if (!contain_link_tree(v, folder, tree, sizeof tree) || !contain_inside(real, tree) ||
      contain_link_crosses(v, tree, real))
@@ -6000,15 +6109,56 @@ static int contain_mise_show(WpeContainView *v)
  return contain_view_show_file(v, path);
 }
 
+/**
+ * contain_home_folder_find - Where a folder the tables name below the home is.
+ * @v: the view; @folder: the table's word; @name, @real: receive its path as named and as it is
+ * (WPE_PATH_SIZE each).  Return: 1 when it is a folder.
+ */
+static int contain_home_folder_find(const WpeContainView *v, const char *folder, char *name, char *real)
+{
+ return v->home[0] && wpe_path_join(name, WPE_PATH_SIZE, v->home, folder) == 0 && contain_is_folder(name) &&
+        realpath(name, real) != NULL;
+}
+
+/**
+ * contain_home_link_followed - May a folder below the home that is a link be shown where the link leads?
+ * @v: the view; @folder: the table's word; @name, @real: from contain_home_folder_find.
+ *
+ * What the user gets: a cache or a toolchain he moved to another disk behind a link is found there, when
+ * the folder it leads to shows nothing the empty home hides.  A link that lies where a command can write
+ * (the home is the workspace, or a folder on the way is) may be a command's own, so it is not followed.
+ */
+static int contain_home_link_followed(WpeContainView *v, const char *folder, const char *name, const char *real)
+{
+ return strcmp(name, real) == 0 || (!contain_way_is_commands(v, name) && contain_place_narrow(v, real, 0, folder));
+}
+
+/** contain_toolchain_home_make - Show one toolchain folder, read-only, and its name when it is a link.  Return: 0, or -1. */
+static int contain_toolchain_home_make(WpeContainView *v, const char *folder)
+{
+ char name[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int moved;
+
+ if (!contain_home_folder_find(v, folder, name, real))
+  return 0;
+ moved = strcmp(name, real) != 0;
+ if (moved && contain_bound_any(v, real))
+  return contain_link_lay(v, name, real);
+ if (!contain_home_link_followed(v, folder, name, real))
+  return 0;
+ if (wpe_contain_list_add(&v->ro, real))
+  return -1;
+ return moved ? contain_link_lay(v, name, real) : 0;
+}
+
 /** contain_toolchains_make - Show the toolchains under the home and the PATH's folders, read-only. */
 static int contain_toolchains_make(WpeContainView *v, const char *path_env)
 {
  char dir[WPE_PATH_SIZE];
  int i, rc = 0;
 
- for (i = 0; v->home[0] && contain_toolchain_homes[i] && rc == 0; i++)
-  if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_homes[i]) == 0)
-   rc = contain_list_add_existing(&v->ro, dir);
+ for (i = 0; contain_toolchain_homes[i] && rc == 0; i++)
+  rc = contain_toolchain_home_make(v, contain_toolchain_homes[i]);
  for (i = 0; v->home[0] && contain_toolchain_files[i] && rc == 0; i++)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0)
    rc = contain_view_show_file(v, dir);
@@ -6017,6 +6167,149 @@ static int contain_toolchains_make(WpeContainView *v, const char *path_env)
  if (rc == 0)
   rc = contain_path_folders_make(v, path_env);
  return rc;
+}
+
+/* ---- the caches of the build tools ---------------------------------------------- */
+
+/* The names bubblewrap gives the folders of a layer in memory, for the length of the mount options. */
+#define CONTAIN_TMP_LAYER_UPPER "/tmp-overlay-upper-00"
+#define CONTAIN_TMP_LAYER_WORK  "/tmp-overlay-work-00"
+#define CONTAIN_TRACE_CACHE_NO_WATCH "contain caches read-only, the way to one cannot be watched: "
+
+static int contain_layers_answer;       /* what contain_layers_work was told about contain_layers_asked */
+static unsigned contain_caches_flat;    /* the rows of contain_tool_caches a start showed read-only, for the pane */
+static int contain_caches_unwatched;    /* ... because the way to one could not be watched, not for want of layers */
+static int contain_caches_said;         /* the note about them was said in this session */
+
+/** contain_list_same - Do @a and @b hold the same paths in the same order? */
+static int contain_list_same(const WpeContainList *a, const WpeContainList *b)
+{
+ size_t i;
+
+ for (i = 0; i < a->n && i < b->n; i++)
+  if (strcmp(a->v[i], b->v[i]) != 0)
+   return 0;
+ return a->n == b->n;
+}
+
+/**
+ * contain_layers_work - Can this system lay a layer in memory over these folders?
+ * @bwrap: the program that would; @folders: the user's caches (at least one).
+ *
+ * What the user gets: a bubblewrap without overlays, or a kernel that takes none over the file system his
+ * home is on, costs him a writable cache and never the command.  The answer is asked with his own folders,
+ * once a session for the same ones, because no version number tells it.
+ */
+static int contain_layers_work(const char *bwrap, const WpeContainList *folders)
+{
+ size_t i;
+
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_LAYERS))
+  return 0;
+ for (i = 0; i < folders->n; i++)
+  if (!contain_overlay_fits(folders->v[i], CONTAIN_TMP_LAYER_UPPER, CONTAIN_TMP_LAYER_WORK))
+   return 0;
+ if (contain_force_is(WPE_CONTAIN_FORCE_LAYERS))
+  return 1;
+ if (contain_list_same(&contain_layers_asked, folders))
+  return contain_layers_answer;
+ wpe_contain_list_free(&contain_layers_asked);
+ contain_layers_answer = contain_probe_run(bwrap, NULL, NULL, 0, folders);
+ if (contain_list_add_all(&contain_layers_asked, folders) != 0)
+  wpe_contain_list_free(&contain_layers_asked);      /* not kept: the next start asks again */
+ return contain_layers_answer;
+}
+
+/**
+ * contain_cache_find - Is there a cache at @folder below the home that a command may be shown?
+ * @v: the view; @folder: a row's folder; @name, @real: receive its path as named and as it is
+ * (WPE_PATH_SIZE each).
+ *
+ * What the user gets: a moved cache is found as contain_home_link_followed says.  A cache that is or holds
+ * the workspace is left as the workspace is.
+ */
+static int contain_cache_find(WpeContainView *v, const char *folder, char *name, char *real)
+{
+ return contain_home_folder_find(v, folder, name, real) && contain_home_link_followed(v, folder, name, real) &&
+        contain_place_narrow(v, real, 0, folder) && !contain_above_writable(v, real);
+}
+
+/**
+ * contain_caches_flatten - Show the caches read-only instead, and keep which and why for the pane.
+ * @v: the view; @unwatched: a layer could be laid, but the way to a cache could not be watched.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_caches_flatten(WpeContainView *v, int unwatched)
+{
+ char name[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int i, rc;
+
+ contain_caches_unwatched = unwatched;
+ for (i = 0; contain_tool_caches[i].tool; i++)
+  if (contain_cache_find(v, contain_tool_caches[i].folder, name, real) && contain_under_any(&v->caches, real))
+   contain_caches_flat |= 1u << i;
+ rc = contain_list_add_all(&v->ro, &v->caches);
+ wpe_contain_list_free(&v->caches);
+ return rc;
+}
+
+/**
+ * contain_caches_make - Show a command of the assistant the caches of the user's build tools.
+ * @v: the view, its workspace and home known.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: what builds without network in his terminal builds when the assistant runs it.  The
+ * tool takes its locks and writes its index in a layer that goes with the command, so nothing a command
+ * leaves there is run by his own next build.  A cache behind a link into the workspace stays writable as
+ * the workspace is, and so does one inside a folder a lane was given to write.  Where no layer can be laid
+ * the caches are read-only.
+ */
+static int contain_caches_make(WpeContainView *v)
+{
+ char name[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int i, moved;
+
+ for (i = 0; contain_tool_caches[i].tool; i++) {
+  if (!contain_home_folder_find(v, contain_tool_caches[i].folder, name, real))
+   continue;
+  moved = strcmp(name, real) != 0;
+  if (moved && (contain_under_any(&v->ro, real) || contain_under_any(&v->grants, real))) {
+   if (contain_link_lay(v, name, real))      /* he listed where it leads: read-only, as he listed it */
+    return -1;
+   continue;
+  }
+  if (!contain_cache_find(v, contain_tool_caches[i].folder, name, real))
+   continue;
+  if (moved && contain_link_lay(v, name, real))
+   return -1;
+  if (contain_under_any(&v->rw, real) || (moved && contain_under_any(&v->roots, real)))
+   continue;
+  if (wpe_contain_list_add(&v->caches, real))
+   return -1;
+ }
+ if (!v->caches.n)
+  return 0;
+ if (v->lock == WPE_CONTAIN_LOCK_NS && v->helper && v->helper[0] && contain_layers_work(v->bwrap, &v->caches))
+  return 0;
+ return contain_caches_flatten(v, 0);
+}
+
+/**
+ * contain_build_caches_make - Show a start the caches of the user's build tools, in the form its view gets.
+ * @v: the view, its toolchains shown; @p: the profile.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a command of the assistant can write in each cache (contain_caches_make).  His own
+ * formatter and git's filters read the ones the table marks for them, and cannot change them.
+ */
+static int contain_build_caches_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ int i;
+
+ if (p->view == WPE_CONTAIN_VIEW_TOOL)
+  return contain_caches_make(v);
+ for (i = 0; contain_tool_caches[i].tool; i++)
+  if (contain_tool_caches[i].own_programs && contain_toolchain_home_make(v, contain_tool_caches[i].folder))
+   return -1;
+ return 0;
 }
 
 /** contain_user_reads_make - The folders the user named in AIContainRead, shown read-only. */
@@ -8595,18 +8888,23 @@ static int contain_walk_push(ContainWalk *w, const char *text)
  return 0;
 }
 
-/** contain_walk_step_up - Climb one folder.  A folder the view hides is kept as an empty one, so the climb finds it. */
-static int contain_walk_step_up(const WpeContainView *v, ContainWalk *w, ContainLaid *laid)
+/** contain_walk_climb - Go to the folder above the one reached. */
+static void contain_walk_climb(ContainWalk *w)
 {
- char *slash;
+ char *slash = strrchr(w->at, '/');
 
- if (contain_view_hides(v, w->at) && wpe_contain_list_add(&laid->dir_spots, w->at))
-  return -1;
- slash = strrchr(w->at, '/');
  if (slash == w->at)
   w->at[1] = '\0';
  else
   *slash = '\0';
+}
+
+/** contain_walk_step_up - Climb one folder.  A folder the view hides is kept as an empty one, so the climb finds it. */
+static int contain_walk_step_up(const WpeContainView *v, ContainWalk *w, ContainLaid *laid)
+{
+ if (contain_view_hides(v, w->at) && wpe_contain_list_add(&laid->dir_spots, w->at))
+  return -1;
+ contain_walk_climb(w);
  return 0;
 }
 
@@ -8622,6 +8920,47 @@ static int contain_walk_follow_link(ContainWalk *w, const char *spot)
  if (text[0] == '/')
   w->at[0] = '/', w->at[1] = '\0';
  return contain_walk_push(w, text) == 0 ? 0 : 1;
+}
+
+/** contain_way_step - Go into @comp.  Return: 0, or 1 when it is a link a command can write, or cannot be walked. */
+static int contain_way_step(const WpeContainView *v, ContainWalk *w, const char *comp)
+{
+ char spot[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (wpe_path_join(spot, sizeof spot, w->at, comp) != 0 || lstat(spot, &st) != 0)
+  return 1;
+ if (!S_ISLNK(st.st_mode))
+  return wpe_path_copy(w->at, sizeof w->at, spot) != 0;
+ return ++w->hops > CONTAIN_NAME_HOPS_MAX || contain_under_any(&v->roots, spot) || contain_under_any(&v->rw, spot) ||
+        contain_walk_follow_link(w, spot);
+}
+
+/**
+ * contain_way_is_commands - Is a link on the way @name takes in a folder a command can write?
+ * @v: the view, its writable places known; @name: an absolute path.
+ * Return: 1 when one is, or when the way cannot be walked.
+ *
+ * What the user gets: a link the assistant's last command left in the workspace never chooses which other
+ * folder the next command is shown, also when his own link leads into the workspace first.
+ */
+static int contain_way_is_commands(const WpeContainView *v, const char *name)
+{
+ ContainWalk w;
+ char comp[WPE_PATH_SIZE];
+ int got;
+
+ memset(&w, 0, sizeof w);
+ if (wpe_path_copy(w.rest, sizeof w.rest, name) != 0)
+  return 1;
+ w.at[0] = '/';
+ while ((got = contain_walk_next(&w, comp, sizeof comp)) > 0) {
+  if (strcmp(comp, "..") == 0)
+   contain_walk_climb(&w);
+  else if (strcmp(comp, ".") != 0 && contain_way_step(v, &w, comp))
+   return 1;
+ }
+ return got < 0;
 }
 
 /** contain_walk_lay_link - A link the view hides: remember a link to its real target, and go on from there. */
@@ -9274,6 +9613,26 @@ static int contain_view_show_file(WpeContainView *v, const char *path)
 }
 
 /**
+ * contain_view_show_home_folder - Ask for one folder of the tables below the home, in the hosted command's view.
+ * @v: the view; @folder: the table's word.  Return: 0, or -1 out of memory.
+ *
+ * A link is followed by the rule of the assistant's own commands (contain_home_link_followed); one that
+ * leads to a folder the command sees anyway needs no leave.
+ */
+static int contain_view_show_home_folder(WpeContainView *v, const char *folder)
+{
+ char name[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (!contain_home_folder_find(v, folder, name, real))
+  return 0;
+ if (contain_view_hides(v, real) && !contain_home_link_followed(v, folder, name, real)) {
+  contain_name_refuse(v, name, real, WPE_CONTAIN_NAME_TOOLCHAIN, CONTAIN_WHY_PLACE_GATE, NULL);
+  return 0;
+ }
+ return contain_name_ask(v, name, WPE_CONTAIN_NAME_TOOLCHAIN, NULL);
+}
+
+/**
  * contain_view_show_toolchains - Ask for the toolchain homes below the home (read-only, when they are there).
  * @v: the view.  Return: 0, or -1 out of memory.
  *
@@ -9286,9 +9645,11 @@ static int contain_view_show_toolchains(WpeContainView *v)
  char dir[WPE_PATH_SIZE];
  int i;
 
- for (i = 0; v->home[0] && contain_toolchain_homes[i]; i++)
-  if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_homes[i]) == 0 &&
-      contain_name_ask(v, dir, WPE_CONTAIN_NAME_TOOLCHAIN, NULL))
+ for (i = 0; contain_toolchain_homes[i]; i++)
+  if (contain_view_show_home_folder(v, contain_toolchain_homes[i]))
+   return -1;
+ for (i = 0; contain_tool_caches[i].tool; i++)
+  if (contain_view_show_home_folder(v, contain_tool_caches[i].folder))
    return -1;
  for (i = 0; v->home[0] && contain_toolchain_files[i]; i++)
   if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_files[i]) == 0 && contain_view_show_file(v, dir))
@@ -9932,19 +10293,29 @@ static int contain_pin_chains(WpeContainView *v)
  * while the sandbox is made cannot make the overlay show another folder (the home, unmasked): the
  * start is held until the helper is ready, the editor reads the watch, and a start that saw any
  * change of the way is ended with the folder named.  Only a view of the namespace step with a helper
- * and an overlay holds (the floor shows no overlay).  A view that cannot be watched is refused.
+ * and an overlay holds (the floor shows no overlay).  A view that cannot be watched is refused, but for
+ * the build tools' caches, which can be shown without a layer: a command that needs none of them runs.
+ * A view has overlays (git's) or caches (a command's), never both.  Return: 0, or -1 out of memory.
  */
-static void contain_hold_open(WpeContainView *v)
+static int contain_hold_open(WpeContainView *v)
 {
- char why[WPE_HOLD_WHY_MAX];
- if (v->lock == WPE_CONTAIN_LOCK_HOST || !v->helper || !v->helper[0] || v->overlays.n == 0)
-  return;
+ const WpeContainList *lowers = v->overlays.n ? &v->overlays : &v->caches;
+ char why[WPE_HOLD_WHY_MAX], line[sizeof CONTAIN_TRACE_CACHE_NO_WATCH + WPE_HOLD_WHY_MAX];
+
+ if (v->lock == WPE_CONTAIN_LOCK_HOST || !v->helper || !v->helper[0] || lowers->n == 0)
+  return 0;
  wpe_hold_close(v->hold);
- v->hold = wpe_hold_open((const char *const *)v->overlays.v, v->overlays.n, why, sizeof why);
+ v->hold = wpe_hold_open((const char *const *)lowers->v, lowers->n, why, sizeof why);
  if (v->hold)
-  return;
+  return 0;
+ if (!v->overlays.n) {
+  if (WPE_FMT_SHOWN(line, "%s%s", CONTAIN_TRACE_CACHE_NO_WATCH, why) == WPE_FMT_OK)
+   wpe_child_trace_note(line);
+  return contain_caches_flatten(v, 1);
+ }
  contain_host_refuse(v, v->overlays.v[0], CONTAIN_WHY_NO_WATCH, CONTAIN_KEY_VIEW);
  WPE_FMT_SHOWN(v->refused_say, CONTAIN_SAY_NO_WATCH_FMT, v->overlays.v[0], why);
+ return 0;
 }
 
 /**
@@ -10001,7 +10372,8 @@ static int contain_view_pin(WpeContainView *v)
 
  if (!WPE_PIN_AVAILABLE || v->refused_why)
   return 0;
- contain_hold_open(v);                 /* before anything is pinned: a change from here on is seen */
+ if (contain_hold_open(v) != 0)        /* before anything is pinned: a change from here on is seen */
+  return -1;
  if (v->refused_why)
   return 0;
  contain_swap_seam(WPE_CONTAIN_SWAP_BEFORE_PIN, v->profile_name, v->scratch);
@@ -10233,6 +10605,7 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  if (contain_view_home(v) || contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
      contain_user_reads_make(v) ||
      contain_lane_places(v) || contain_toolchains_make(v, getenv("PATH")) ||
+     contain_build_caches_make(v, p) ||
      contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_home_hold(v, p) ||
      contain_view_cover(v, p))
   return -1;
@@ -10434,7 +10807,7 @@ int wpe_contain_holds_credentials(const char *path)
 
  memset(&v, 0, sizeof v);
  contain_home_real(home, sizeof home);
- hit = contain_mask_hit(&v, home, path);
+ hit = contain_mask_hit(&v, home, path, NULL);
  wpe_contain_view_free(&v);
  return hit;
 }
@@ -11441,6 +11814,28 @@ static int contain_plan_env_hook_caches(WpeContainPlan *plan, const WpeContainVi
   if (WPE_FMT_WHOLE(entry, "%s=%s", c->env, real) != WPE_FMT_OK)
    continue;                    /* a place too long to name is not named */
   if (contain_plan_env_add(plan, entry) != 0)
+   return -1;
+ }
+ return 0;
+}
+
+/**
+ * contain_plan_env_tool_caches - Tell a build tool where its shown cache is, when it would look elsewhere.
+ * @plan: the plan; @v: the view that was made for it.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: coursier, and sbt through it, finds what it downloaded.  A value he passes himself
+ * stays, and a cache the view does not show is not named.
+ */
+static int contain_plan_env_tool_caches(WpeContainPlan *plan, const WpeContainView *v)
+{
+ const ContainToolCacheEnv *e;
+ char name[WPE_PATH_SIZE], real[WPE_PATH_SIZE], entry[WPE_PATH_SIZE + 64];
+
+ for (e = contain_tool_cache_env; v->home[0] && e->env; e++) {
+  if (contain_env_value(plan->vec, e->env) || wpe_path_join(name, sizeof name, v->home, e->folder) != 0 ||
+      !realpath(name, real) || !(contain_under_any(&v->caches, real) || contain_under_any(&v->ro, real)))
+   continue;
+  if (WPE_FMT_WHOLE(entry, "%s=%s", e->env, name) == WPE_FMT_OK && contain_plan_env_add(plan, entry) != 0)
    return -1;
  }
  return 0;
@@ -13723,6 +14118,7 @@ const char *wpe_contain_word(int engine)
 #define CONTAIN_PROBE_SEP       ", "
 #define CONTAIN_PROBE_HINT_BWRAP "; install bubblewrap"
 #define CONTAIN_PROBE_HINT_PASTA "; install passt"
+#define CONTAIN_PROBE_HINT_PASTA_FAILS "; passt fails here"
 #define CONTAIN_PROBE_HINT_HELPER "; no helper"
 #define CONTAIN_PROBE_OS_UNKNOWN "this system"
 #define CONTAIN_PROBE_WORD_MAX   48     /* one word: "seccomp (libseccomp)", "landlock 6" */
@@ -13793,6 +14189,8 @@ static void contain_probe_hints(const WpeContainSystem *sys, const char *os, Wpe
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_BWRAP);
  else if (sys->namespaces && !sys->pasta && !sys->pasta_path[0])
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA);
+ else if (sys->namespaces && !sys->pasta)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA_FAILS);
  if (!sys->supervised)
   wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_HELPER);
 }
@@ -14554,6 +14952,36 @@ int wpe_contain_link_note_once(char *buf, size_t n)
  return buf[0] != '\0';
 }
 
+#define CONTAIN_CACHES_NOTE_HEAD "[AI] the caches of these build tools are read-only here: "
+#define CONTAIN_CACHES_NOTE_TAIL ". A build that has to write there fails. Writing needs bubblewrap 0.11 or later " \
+ "and a disk that can take a private layer."
+#define CONTAIN_CACHES_NOTE_UNWATCHED ". A build that has to write there fails. The system could not watch the way " \
+ "to these folders for changes, so no private layer was laid; the next command tries again."
+
+/** wpe_contain_caches_note_once - See we_contain.h. */
+int wpe_contain_caches_note_once(char *buf, size_t n)
+{
+ WpeFmtText t;
+ const char *last = NULL;
+ int i;
+
+ if (contain_caches_said || !contain_caches_flat)
+  return 0;
+ contain_caches_said = 1;
+ wpe_fmt_begin_shown(&t, buf, n);
+ wpe_fmt_add(&t, "%s", CONTAIN_CACHES_NOTE_HEAD);
+ for (i = 0; contain_tool_caches[i].tool; i++) {
+  if (!(contain_caches_flat & (1u << i)) || (last && strcmp(last, contain_tool_caches[i].tool) == 0))
+   continue;                    /* a tool with two folders is named once */
+  wpe_fmt_add(&t, "%s%s", last ? CONTAIN_PROBE_SEP : "", contain_tool_caches[i].tool);
+  last = contain_tool_caches[i].tool;
+ }
+ wpe_fmt_add(&t, "%s", contain_caches_unwatched ? CONTAIN_CACHES_NOTE_UNWATCHED : CONTAIN_CACHES_NOTE_TAIL);
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
+  buf[0] = '\0';
+ return buf[0] != '\0';
+}
+
 /** wpe_contain_notice_reset - Let the notice be said again (the tests). */
 void wpe_contain_notice_reset(void)
 {
@@ -14563,6 +14991,8 @@ void wpe_contain_notice_reset(void)
  contain_hosted_said = 0;
  contain_home_said = 0;
  contain_link_said = 0;
+ contain_caches_said = 0;
+ contain_caches_flat = 0;
  wpe_contain_list_free(&contain_link_dirs);
  wpe_contain_list_free(&contain_link_froms);
 }
@@ -14917,6 +15347,8 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
    contain_links_unshown_keep(&v);
   if (rc == 0 && p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_plan_env_hook_caches(plan, &v) != 0)
    rc = -1;
+  if (rc == 0 && contain_plan_env_tool_caches(plan, &v) != 0)
+   rc = -1;
  }
  wpe_contain_view_free(&v);
  free(program);
@@ -14926,6 +15358,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   return -1;
  plan->child.prog = plan->wrapper;
  plan->child.argv = plan->wrap;
+ plan->child.own_pids = 1;       /* contain_argv_flags asks bubblewrap for it in every wrap */
  plan->child.supervised = sys->supervised && p->view != WPE_CONTAIN_VIEW_HOST;
  if (contain_net_uses_pasta(contain_network_in_force(p, sys, &names)))
   plan->child.no_new_privs = 0;  /* pasta cannot start its command with it; the helper sets it on the command */
@@ -16512,15 +16945,17 @@ int wpe_contain_room_make(WpeContainRoom *r, WpeRoomKind kind)
  }
  if (contain_room_made_at(path, sizeof path) != 0)
   return -1;
+ errno = 0;
  rec = contain_room_rec_new(path);
  if (!rec || contain_room_folders_make(path) != 0 || contain_room_record_write(rec, kind) != 0) {
   char lost[WPE_PATH_SIZE];
+  int full = errno == ENOSPC || errno == EDQUOT ? errno : 0;      /* he can mend that one: the caller tells him */
 
   if (rec) {
    contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost);
    rec->live = 0;
   }
-  errno = EIO;
+  errno = full ? full : EIO;
   return -1;
  }
  if (wpe_path_copy(r->path, sizeof r->path, path) != 0)
@@ -16546,7 +16981,9 @@ int wpe_contain_room_write_in(WpeContainRoom *r, const char *leaf, const void *b
 
  if (!contain_room_writable_in(r) || leaf[0] == '\0' || wpe_contain_room_in(r, leaf, path, sizeof path) != 0)
   return -1;
- return wpe_write_record(path, (const char *)bytes, len, &o);
+ if (wpe_write_record(path, (const char *)bytes, len, &o) == 0) return 0;
+ errno = o.err;
+ return -1;
 }
 
 /** contain_room_folder_make - Make the empty folder `<room>/<part>/<leaf>`. */
@@ -17541,6 +17978,8 @@ static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, 
  contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
  run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
  run->hosted = contain_is_hosted_session(p);
+ if (run->watch && contain_sys.namespaces)
+  wpe_gitwatch_dies_with_editor(run->watch);       /* CONTAIN_BW_DIE, and a process space that ends whole */
  if (run->watch && run->hosted && contain_watch_host(run->watch) != 0) {
   wpe_gitwatch_free(run->watch);
   run->watch = NULL;

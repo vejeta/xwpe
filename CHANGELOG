@@ -20,6 +20,83 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A project named by a short name ("Project : app.prj" in your options, or
+  typed in Project Options > Save As) stays that project after you browse to
+  another folder in the File Manager: F9 builds it in its own folder, and
+  Show Definition finds names in the project's files that are not open, also
+  when you started wpe from another folder.
+  Rows: tests/test_project_relative_name.py.
+* A command of the assistant finds what Gradle, npm, coursier, sbt and Ivy
+  downloaded before, so a build that works offline in your terminal can work
+  when the assistant runs it.  Your own caches do not change, and the files
+  with your logins beside them stay hidden.  This needs bubblewrap 0.11 or
+  later; with an older one the caches are read-only and the pane says so.
+* "mvn install" works in a command of the assistant: Maven can write in its
+  repository, and your own ~/.m2/repository does not change.  What a command
+  installs or downloads is gone when that command ends, so ask for the steps
+  that need it in the same command.
+* The assistant's sandbox: a toolchain folder under your home that is a link
+  (~/.cargo or ~/.m2/repository kept on another disk) is found by its name in
+  a command.  A link that leads to your keys or to another folder of your
+  home, or one a command could have made, is no longer followed.
+* The assistant's sandbox: when passt is installed but cannot make a network
+  on your machine, the line under Containment in Options > AI now says "passt
+  fails here".  It only left the word out, and the commands had no network
+  without a reason.  Rows: tests/test_ai_contain_controls.py.
+* Under the debug adapters, a step that ended at code of no line in your own
+  function (F7 into a library whose source is not here, and back) put the mark
+  on line 1 of your file, and F7 had to be pressed once more.  The editor now
+  goes on to your next line.  A breakpoint, a signal or a Pause that stops at
+  such a place marks your caller's line, never line 1.
+  Rows: tests/test_stop_without_source.py.
+* Assistant: after r in a review, Alt-A O and r once more bring the
+  assistant's links back too, not only its files, and r after that makes
+  yours again.  A link you led elsewhere in between is named and left.
+  Rows: tests/test_ai_revert_links.py, tests/test_ai_revert_killed.py.
+* Assistant: when the editor was killed while a command worked and you then
+  began a repository of your own there (git init), the next start left you
+  without it: it was set aside, and with git the review was offered at every
+  start and never opened.  Your .git now stays, the pane says so, and the
+  review opens.  One with hooks in it, or with settings that lead git to
+  another place, is still set aside, and the pane says how to put it back.
+  Rows: tests/test_ai_open_run_dated.py, tests/test_ai_contain.c.
+* gdb: pretty-printers you keep in a folder of your own and trust in your
+  ~/.gdbinit load in the editor again, in the console, with MI and with the
+  debug adapter, also after Use mine.  A folder stays out when the project
+  can reach it, when others can write it or a folder above it, when it leads
+  over a link of the project's, or when it is not a whole path; Messages says
+  which one and why, and the box says when not all of them load.  A HOME or
+  XDG_CONFIG_HOME that is not a whole path no longer makes gdb read an init
+  file of the project.  Nothing else of the
+  project runs without your Run it.  Rows: tests/test_startplan_gdb_trust.py.
+* Python under pdb: F8 goes through a library kept behind a link, instead of
+  stopping inside it.  The question where Python keeps its libraries is asked
+  outside your project and ends after 30 seconds.  Rows:
+  tests/test_pause_in_a_wait.py.
+* Under the debug adapters, a step out of a library's code that takes long
+  (F8 off the comparison a sort of many elements calls) no longer runs
+  without a word: after two seconds the status row says "Still leaving the
+  library's code: Pause stops it", until the program stops.
+  Rows: tests/test_finish_out_of_a_library.py.
+* What you type in Messages between Run under the debugger and the program's
+  start (the build, the debugger's load) is the program's, as in a terminal:
+  it is kept, the status row counts it ("Kept for the program: 5 letters"),
+  and the program reads it when it asks.  It was refused as "Read-only window".
+  When the build fails, or you give the start up with Esc or Quit, the row says
+  how many letters never reached the program; none lands in your source or in
+  the next session.
+  Rows: tests/test_typed_before_the_program.py.
+* A debugged program that stops in a source which is not on this disk opens no
+  box "Can't find file" any more.  F7 into a library built elsewhere (Rust's
+  own, a Go or Python file that is not here) comes back to your line.  A stop
+  in a file of your folder that has gone is named on the status row ("Stopped
+  in helper.c:12, which is not on this disk"), and the mark, the Watches and
+  the Stack window stand on the line that called it.  The same under gdb, its
+  MI interface, the debug adapters, pdb and jdb.
+  Rows: tests/test_stop_without_source.py.
+* Alt-Q U paints each use exactly as the language server names it, also when
+  that is longer or shorter than the word under the cursor or spans several
+  lines.  It painted every use with the length of that word.
 * Pause pressed just as the program stops, after Run, Continue or Finish, is
   that stop's: the row says "Paused".  It said that there was nothing to pause.
   Under dlv, lldb-dap and gdb's adapter a program that stood at its start does
@@ -29,6 +106,19 @@ Bugs fixed in 1.6.x:
 * A question before a start that is read in pages says on its first page
   where Run it comes: "Page 1 of 3: Run it comes on the last page", in a
   narrow box "1/3: Run it on page 3".  Rows: tests/test_start_whole.py.
+* A program that is debugged gets the same Arguments as with Ctrl-F9, in every
+  language.  Python, Java, Algol 68, Go, Rust and Scala programs were debugged
+  without them.  Arguments a folder's xwperc sets are shown and asked about
+  first, and Use mine starts the program with your own; at a Scala start once
+  you have said yes to the project's build server.  Under gdb a folder's
+  Arguments are now plain words too, never shell text.  An Algol 68 program
+  run by a68g with Arguments did not start at all, also not with Ctrl-F9.
+  Under the debuggers that are handed words (pdb, jdb, a68g, the debug
+  adapters) a redirection in your Arguments is not carried out, no file is
+  made or changed for it, and Messages says so; a pipe or a second command
+  starts nothing.  gdb takes Arguments as long as the system does; it
+  refused them from about 6,000 bytes on.
+  Rows: tests/test_debug_arguments.py.
 * Algol 68 (a68g): Pause stops F8 on a loop that stands on one line and never
   ends.  Pressed with Ctrl-G I it was lost: the editor said that the program
   was stopping, and the step went on.  One F8 is no longer cut off after some
@@ -59,6 +149,20 @@ Bugs fixed in 1.6.x:
   again, and F8 passes a long loop that stands on one line.  Before, both
   could stop inside a call.  Rows: tests/test_algol68_debug.py,
   tests/test_brk_closed_window.py.
+* The editor ended while the assistant worked, and at the next start git could
+  not be started (missing, too slow, refused by the sandbox, or a folder is
+  mounted over one of the project's): the review was called empty and was never
+  offered again.  Now it stays, the pane says why it cannot be shown and what to
+  do, and Alt-A O or the next start shows it once git works.  Row:
+  tests/test_ai_open_run_dated.py.
+* The same with a disk that is full at the next start: the review was taken for
+  one whose old texts are lost, and once you answered it they were given up.  Now
+  the pane says that there is no room, and with room the whole review opens.  Row:
+  tests/test_ai_open_run_dated.py.
+* A review of which nothing can be shown any more, because what git needs for it
+  is damaged or gone, is not offered at every start for ever: the pane says that
+  it is lost, and a keeps the files as they are and ends it.  Row:
+  tests/test_ai_open_run_dated.py.
 * In a terminal and on the Linux console the middle and the right mouse button do
   what they do on X11 and Wayland: the right button copies the marked text (with
   Shift it cuts it), the middle button pastes it where you click, in a file and in
@@ -256,6 +360,15 @@ Bugs fixed in 1.6.x:
   Grep passes a single file mounted from such a mount, where it hung, and a
   folder mounted anew is listed again however often the old one was asked.
   Rows: tests/test_dead_mount.py, tests/test_far_walks.py.
+* Starting xwpe with a file on a network mount that stopped answering, or in a
+  folder whose xwperc names a project there, showed an empty screen that took
+  no key.  The editor now comes up after about two seconds, says that the
+  folder is not answering, and works on.  Opening a file or a project there
+  says the same.  Rows: tests/test_dead_mount_work.py.
+* Building, running or debugging a file on a network mount that stopped
+  answering hung the editor with all your text.  F9, Run and the debugger now
+  say that the folder is not answering and you go on typing; F9 builds the
+  file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
 * Ending a debug session cannot end another program of yours: when the program
   you were debugging had already ended and the system had given its process
   number to something else, Quit could stop that other program.  Rows:
@@ -560,9 +673,11 @@ Bugs fixed in 1.6.x:
   editor is gone: it asks first, waits a second, then kills.  On Linux it also
   ends what took a group of its own in the command's session (`timeout`, a
   shell with job control); other systems leave those.  A group that is stopped
-  (`kill -STOP 0`) is ended only when it goes on.  A program that makes a
-  session of its own (`setsid`) is not reached.  What you run yourself is not
-  touched.
+  (`kill -STOP 0`) is ended only when it goes on.  On Linux a program that made
+  a session of its own (`setsid`) ends too, also one that was kept after its
+  command had ended; one started with an emptied environment, or one that hides
+  it from other programs (`ssh-agent`), is not reached.
+  What you run yourself is not touched.  Rows: tests/test_child_end_letgo.py.
 * Quitting no longer waits two seconds for a background job of the
   assistant's that had ended at once.
 * In a container started without an init, commands of the assistant's that
@@ -609,7 +724,12 @@ Bugs fixed in 1.6.x:
   answers again during the work, what the assistant wrote in it is reviewed.
   The review of work that the editor's end cut off no longer freezes on such
   a folder either, and names it.
-  A git project still waits for git itself, which you can stop.
+  In a git project git waited there for up to ten minutes.  It is now not
+  started: when the folder is dead before the run, the checkpoint keeps copies
+  of the files open in the editor and says why; when it dies during the run,
+  the review names it, and Alt-A O reads it again once the folder is back.
+  A small project with a mounted folder in it is no longer said to be larger
+  than the editor checks: the words name that cause too.
 * A rescue copy of a file with a very long name is kept under a shorter name.
   The copies are readable by you alone, and where-from.txt beside them says
   which folder each came from.
@@ -889,7 +1009,7 @@ Bugs fixed in 1.6.x:
   network left it running, up to its time limit, and a page being fetched still
   reached the model.  Both are now ended at once, the pane says so, and the work
   goes on without the web.  Without a sandbox the pane says that a program that
-  detached itself runs on; a hosted command of your own is said to keep its
+  detached itself may run on; a hosted command of your own is said to keep its
   network.
 * A hosted engine that ended by itself in its first turn took the talk with it,
   though it had named its session.  /resume now goes on with it.
@@ -1162,6 +1282,10 @@ Bugs fixed in 1.6.x:
   with, what it did on 15 small tasks (all 45 runs right) and how far that
   number goes.  An agent reply that ends its tool line with a stray closing tag
   is read as the call it meant.
+* In the graphical window a character its font draws wider than its cell (a
+  circled letter, a warning sign) is made smaller and shown whole.  It was cut
+  by the letter after it, and drawn over that letter once the cursor had been
+  on it.
 * The question before a folder's command starts showed long Arguments cut, with
   Run it beside them: a folder could hide the end of what it runs behind a long
   start, a run of blanks or wide letters.  Every line is shown whole now, over
@@ -4448,6 +4572,12 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* With the sandbox off, a program that an assistant's command moved into a
+  session of its own no longer runs on unnoticed after the command's time
+  limit, Esc or Quit (Linux): it is ended like the rest of the command, and one
+  kept after its command ended is named on the status row.  A program started
+  with an emptied environment is still beyond reach.
 
 * What the hosted engine writes on its error stream ("Please run /login") now
   stands in the assistant's pane as the engine's own words, so a session that

@@ -160,6 +160,27 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
 #define WPE_CHILD_REST_ENDING   3   /* the polite signal is out: the grace runs */
 #define WPE_CHILD_REST_KILLED   4   /* SIGKILL is out: the kill grace runs */
 
+/* What left a command's group for one of its own.
+ *
+ * A command whose reach is TREE, started where no namespace ends everything
+ * with it, is started with a word of its own in its environment.  A program
+ * that runs outside the group and was started with that word is that
+ * command's, whoever its parent is by now.  It is held (pidfd) before the word
+ * is read again, and every signal goes through what holds it, so no other
+ * program can get one.  Once the group is empty and only such programs run
+ * (group_gone), the group's number is never signalled again.
+ */
+#define WPE_CHILD_TAG_NAME      WPE_KEEP_WORD_NAME
+#define WPE_CHILD_TAG_MAX       80    /* the name, the editor's number and start, a count */
+#define WPE_CHILD_OUT_MAX       16    /* held at once; the rest are found again when a signal goes out */
+#define WPE_CHILD_OUT_SEEN      1024  /* what one walk may name */
+#define WPE_CHILD_OUT_ROUNDS    4     /* walks one SIGKILL may take */
+
+typedef struct {
+ WpeProcidMark mark;
+ volatile sig_atomic_t held;         /* what holds it, or WPE_PROCID_ANOTHER for a free place */
+} WpeChildOut;
+
 typedef struct {
  volatile sig_atomic_t id;           /* the group (or named process), 0 while free:
                                         the handlers match on it alone */
@@ -174,7 +195,11 @@ typedef struct {
                                         left out of a look at the group */
  WpeProcidMark mark;                 /* NAMED only: which process the number meant when it was heard */
  volatile sig_atomic_t held;         /* NAMED only: what holds that process (wpe_procid_hold_marked) */
- long due_ms;                    /* the next step or look, or WPE_CHILD_REST_NO_DUE */
+ char tag[WPE_CHILD_TAG_MAX];        /* the word the command was started with, "" for none */
+ WpeChildOut out[WPE_CHILD_OUT_MAX]; /* what carries it outside the group */
+ volatile sig_atomic_t group_gone;   /* the group has emptied: its number is nobody's here */
+ int renumbered;                     /* a later child has that number: this record is not found by it */
+ long due_ms;                   /* the next step or look, or WPE_CHILD_REST_NO_DUE */
  long kill_ms;                       /* while the record is ending: when its grace is over */
  long serial;                        /* the order records were opened in */
  long runs;                          /* the member that ran at the last look, 0 for none */
@@ -1602,7 +1627,7 @@ static int wpe_child_rest_ended_with_editor(int policy, int state)
 
 /* What a keeper asked whether anybody is left answered. */
 #define WPE_CHILD_KEEPER_MEMBERS 1     /* "members" */
-#define WPE_CHILD_KEEPER_ALONE   2     /* "nobody but me", and it ends */
+#define WPE_CHILD_KEEPER_ALONE   2     /* "nobody but me"; it ends, unless it has the command's word */
 #define WPE_CHILD_KEEPER_SILENT  0     /* nothing in time: a stopped one */
 #define WPE_CHILD_KEEPER_GONE    (-1)  /* its end is closed: alone and ended, or killed */
 #define WPE_CHILD_KEEPER_HEARD   16    /* what one read of its socket takes */
@@ -1783,6 +1808,10 @@ static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
   return;
  }
  if (!wpe_child_rest_ended_with_editor(r->policy, r->state))
+  return;
+ for (int i = 0; i < WPE_CHILD_OUT_MAX; i++)   /* what was found before: no walk here */
+  (void)wpe_procid_signal_held(r->out[i].held, SIGKILL);
+ if (r->group_gone)
   return;
  if (wpe_child_leader_is_ours(id) || (!r->kept && !wpe_child_rest_number_reused(r)))
   kill(-id, SIGKILL);
@@ -2055,6 +2084,10 @@ static int wpe_child_group_has_members(int pgid, WpeChildRest *r, long *runs)
      one of its own.  Its members, or its silence, keep the record. */
   if (said != WPE_CHILD_KEEPER_ALONE && said != WPE_CHILD_KEEPER_GONE)
    return(1);
+  /* It stays for what left the group, which the caller looks for next, and is
+     let go with the record: a killed editor ends a kept job too. */
+  if (said == WPE_CHILD_KEEPER_ALONE && r->tag[0])
+   return(0);
   wpe_child_keeper_drop(r);
   if (said == WPE_CHILD_KEEPER_ALONE)
    r->keep_fd = WPE_CHILD_KEEPER_EMPTIED;
@@ -2115,7 +2148,8 @@ int wpe_child_report_owed(int pid, WpeChildEndedFn ended, void *data)
 /**
  * wpe_child_rest_find - The open record of group @id, or NULL.
  * @id: a group's number; a process a child named has records of its own and
- * is never found by this.
+ * is never found by this.  A group that has emptied, its record open for what
+ * left it, is found until a later child has the number.
  */
 static WpeChildRest *wpe_child_rest_find(int id)
 {
@@ -2124,7 +2158,8 @@ static WpeChildRest *wpe_child_rest_find(int id)
  if (id <= 0)
   return(NULL);
  for (i = 0; i < WPE_CHILD_REST_MAX; i++)
-  if (wpe_child_rests[i].id == id && wpe_child_rests[i].kind == WPE_CHILD_REST_GROUP)
+  if (wpe_child_rests[i].id == id && wpe_child_rests[i].kind == WPE_CHILD_REST_GROUP &&
+      !wpe_child_rests[i].renumbered)
    return(&wpe_child_rests[i]);
  return(NULL);
 }
@@ -2138,6 +2173,168 @@ static WpeChildRest *wpe_child_rest_free_record(void)
   if (!wpe_child_rests[i].id)
    return(&wpe_child_rests[i]);
  return(NULL);
+}
+
+/** wpe_child_rest_out_drop - Let go of the program held at place @i. */
+static void wpe_child_rest_out_drop(WpeChildRest *r, int i)
+{
+ int held = r->out[i].held;
+
+ r->out[i].held = WPE_PROCID_ANOTHER;
+ if (held >= 0)
+  close(held);
+}
+
+/**
+ * wpe_child_rest_out_runs - Does one of the programs held outside the group
+ * still run?  Those that have ended are let go of, so their places are free.
+ * @r: an open record.
+ */
+static int wpe_child_rest_out_runs(WpeChildRest *r)
+{
+ int i, runs = 0;
+
+ for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
+ {
+  if (r->out[i].held < 0)
+   continue;
+  if (wpe_procid_marked_runs(&r->out[i].mark))
+   runs = 1;
+  else
+   wpe_child_rest_out_drop(r, i);
+ }
+ return(runs);
+}
+
+/** wpe_child_signal_out - Send @sig to the program @pid through what holds it. */
+static void wpe_child_signal_out(int held, long pid, int sig)
+{
+ if (wpe_procid_signal_held(held, sig) == 0)
+  wpe_child_trace_end_signal(sig, (int)pid);
+}
+
+/**
+ * wpe_child_rest_out_place - Where a program found outside the group is held.
+ * @r: an open record; @pid: the program; @at: receives a free place, or -1
+ * when every one is taken.
+ * Return: 1 when the program is held already.
+ */
+static int wpe_child_rest_out_place(const WpeChildRest *r, long pid, int *at)
+{
+ int i;
+
+ *at = -1;
+ for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
+ {
+  if (r->out[i].held >= 0 && r->out[i].mark.pid == pid)
+   return(1);
+  if (r->out[i].held < 0 && *at < 0)
+   *at = i;
+ }
+ return(0);
+}
+
+/**
+ * wpe_child_rest_hold_out - Hold one program found outside the group, if it
+ * still carries the word once it is held.  One found after SIGKILL went out
+ * gets it at once.
+ * @r: an open record with a word; @pid: what the walk named; @sig: the signal
+ * that goes out now, or WPE_CHILD_NO_SIGNAL.
+ *
+ * With every place taken the program is held for the one signal and let go
+ * of, so a command that started more programs than there are places is still
+ * asked, and ended, whole.
+ * Return: 1 when it is a program not held before.
+ */
+static int wpe_child_rest_hold_out(WpeChildRest *r, long pid, int sig)
+{
+ WpeProcidMark mark;
+ int at, held;
+
+ if (wpe_child_rest_out_place(r, pid, &at))
+  return(0);
+ held = wpe_procid_hold_tagged(pid, r->tag, &mark);
+ if (held < 0)
+  return(0);
+ if (r->state == WPE_CHILD_REST_KILLED)
+  wpe_child_signal_out(held, pid, SIGKILL);
+ else if (at < 0 && sig != WPE_CHILD_NO_SIGNAL)
+  wpe_child_signal_out(held, pid, sig);
+ if (at < 0)
+ {
+  close(held);
+  return(1);
+ }
+ r->out[at].mark = mark;
+ r->out[at].held = held;
+ wpe_child_rest_trace(r, "found outside its group");
+ return(1);
+}
+
+/**
+ * wpe_child_rest_gather - Find what the command of @r has running outside its
+ * group, so that its end reaches that too.
+ * @r: an open record; one without a word costs nothing.
+ * @sig: the signal the caller sends to what is held next, which a program
+ * there is no place for gets here; WPE_CHILD_NO_SIGNAL for a look.
+ * Return: how many programs were not held before.
+ */
+static int wpe_child_rest_gather(WpeChildRest *r, int sig)
+{
+ long pids[WPE_CHILD_OUT_SEEN];
+ int i, n, found = 0;
+
+ if (!r->tag[0])
+  return(0);
+ (void)wpe_child_rest_out_runs(r);
+ n = wpe_procid_tagged(r->tag, r->group_gone ? 0L : (long)r->id, pids, WPE_CHILD_OUT_SEEN);
+ for (i = 0; i < n; i++)
+  found += wpe_child_rest_hold_out(r, pids[i], sig);
+ return(found);
+}
+
+/** wpe_child_rest_signal_out - Send @sig to what is held outside the group. */
+static void wpe_child_rest_signal_out(const WpeChildRest *r, int sig)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_OUT_MAX; i++)
+  if (r->out[i].held >= 0)
+   wpe_child_signal_out(r->out[i].held, r->out[i].mark.pid, sig);
+}
+
+/**
+ * wpe_child_rest_kill_out - SIGKILL to everything of the command outside its
+ * group, however many there are.
+ * @r: an open record, whose group has had its SIGKILL.
+ *
+ * Looks again after each SIGKILL, for what a program started just before it
+ * died, until a look finds nothing new.  Bounded: a program that starts new
+ * ones faster than they are found does not hold the editor.
+ */
+static void wpe_child_rest_kill_out(WpeChildRest *r)
+{
+ int round, found;
+
+ for (round = 0; round < WPE_CHILD_OUT_ROUNDS; round++)
+ {
+  found = wpe_child_rest_gather(r, SIGKILL);
+  wpe_child_rest_signal_out(r, SIGKILL);
+  if (!found)
+   return;
+ }
+}
+
+/** wpe_child_rest_group_empty - Is nothing of the group, or named process, left? */
+static int wpe_child_rest_group_empty(WpeChildRest *r)
+{
+ int id = (int)r->id;
+
+ if (wpe_child_rest_number_reused(r))
+  return(1);
+ if (r->kind == WPE_CHILD_REST_GROUP)
+  return(!wpe_child_group_has_members(id, r, &r->runs));
+ return(wpe_child_number_gone(id) || !wpe_procid_marked_there(&r->mark, r->held));
 }
 
 /**
@@ -2155,15 +2352,17 @@ static WpeChildRest *wpe_child_rest_free_record(void)
  */
 static int wpe_child_rest_empty(WpeChildRest *r)
 {
- int id = (int)r->id;
-
- if (id <= 0)
+ if (r->id <= 0)
   return(1);
- if (wpe_child_rest_number_reused(r))
+ if (!r->group_gone && !wpe_child_rest_group_empty(r))
+  return(0);
+ if (!r->tag[0])
   return(1);
- if (r->kind == WPE_CHILD_REST_GROUP)
-  return(!wpe_child_group_has_members(id, r, &r->runs));
- return(wpe_child_number_gone(id) || !wpe_procid_marked_there(&r->mark, r->held));
+ r->group_gone = 1;
+ if (wpe_child_rest_out_runs(r))     /* a kept job costs no walk at each look */
+  return(0);
+ (void)wpe_child_rest_gather(r, WPE_CHILD_NO_SIGNAL);
+ return(!wpe_child_rest_out_runs(r));
 }
 
 /**
@@ -2191,21 +2390,15 @@ static void wpe_child_rest_signal_named(const WpeChildRest *r, int sig)
  * A group with a keeper is signalled by its number only while the leader is
  * still this process's child; SIGCHLD is held over the question and the call.
  * After that the keeper sends it from inside, and with no keeper nothing is
- * sent: the number may be a program's of the user by then.
+ * sent: the number may be a program's of the user by then.  A group that has
+ * emptied is not signalled at all.
  */
-static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
+static void wpe_child_rest_signal_group(const WpeChildRest *r, int sig)
 {
  int target = (int)r->id;
  sigset_t saved;
  int by_number;
 
- if (target <= 0)
-  return;
- if (r->kind == WPE_CHILD_REST_NAMED)
- {
-  wpe_child_rest_signal_named(r, sig);
-  return;
- }
  WpeChildSignalBlock(&saved);
  if (r->kept)
   by_number = wpe_child_leader_is_ours(target);
@@ -2224,6 +2417,33 @@ static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
 }
 
 /**
+ * wpe_child_rest_signal - Send @sig to what the record holds: its group and
+ * what left it, or the one process a child named.
+ * @r: an open record.
+ *
+ * SIGKILL goes to the group first, so that nobody of it is left to start
+ * another program behind the look.
+ */
+static void wpe_child_rest_signal(WpeChildRest *r, int sig)
+{
+ if ((int)r->id <= 0)
+  return;
+ if (r->kind == WPE_CHILD_REST_NAMED)
+ {
+  wpe_child_rest_signal_named(r, sig);
+  return;
+ }
+ if (sig != SIGKILL)
+  (void)wpe_child_rest_gather(r, sig);
+ if (!r->group_gone)
+  wpe_child_rest_signal_group(r, sig);
+ if (sig == SIGKILL)
+  wpe_child_rest_kill_out(r);
+ else
+  wpe_child_rest_signal_out(r, sig);
+}
+
+/**
  * wpe_child_rest_close - The one way a record leaves the table.
  * @r: an open record, whose group has been looked at and found empty, or
  * that is evicted, or a named process that was given up on.
@@ -2237,6 +2457,11 @@ static void wpe_child_rest_close(WpeChildRest *r)
  if (r->kind == WPE_CHILD_REST_NAMED && r->held >= 0)
   close(r->held);
  r->held = WPE_PROCID_UNPINNED;
+ for (int i = 0; i < WPE_CHILD_OUT_MAX; i++)
+  wpe_child_rest_out_drop(r, i);
+ r->tag[0] = '\0';
+ r->group_gone = 0;
+ r->renumbered = 0;
  wpe_child_keeper_drop(r);
  r->kept = 0;
  r->keep_fd = WPE_CHILD_NO_FD;
@@ -2408,7 +2633,32 @@ static void wpe_child_rest_fill(WpeChildRest *r, int id, int kind, int policy,
  r->kill_ms = 0;
  r->serial = ++wpe_child_rest_serial;
  r->runs = 0;
+ r->tag[0] = '\0';
+ r->group_gone = 0;
+ r->renumbered = 0;
+ for (int i = 0; i < WPE_CHILD_OUT_MAX; i++)
+  r->out[i].held = WPE_PROCID_ANOTHER;
  r->id = id;
+}
+
+/**
+ * wpe_child_rest_renumber - A child just started has the number @id: a record
+ * that is still open for what an older command left outside its group keeps
+ * that, and is not found by the number again.
+ * @id: the new child's number.
+ *
+ * Without it the end of the new child would be taken for the older command's
+ * leader going, and would end the job the user was told is kept.
+ */
+static void wpe_child_rest_renumber(int id)
+{
+ WpeChildRest *r = wpe_child_rest_find(id);
+
+ if (!r || !r->tag[0])
+  return;
+ r->group_gone = 1;             /* a group with members keeps its number from being given out */
+ r->renumbered = 1;
+ (void)wpe_child_rest_look_one(r);
 }
 
 /**
@@ -2706,7 +2956,11 @@ static void wpe_child_rest_leader_gone(WpeChildRest *r, int stage, long due_ms)
  r->leader_gone = 1;
  if (wpe_child_rest_look_one(r))
   return;
+ if (!r->group_gone)              /* the look made the walk for an empty group */
+  (void)wpe_child_rest_gather(r, WPE_CHILD_NO_SIGNAL);
  wpe_child_rest_settle(r, stage, due_ms);
+ if (r->state == WPE_CHILD_REST_KILLED)
+  wpe_child_rest_kill_out(r);
  if (r->state == WPE_CHILD_REST_ENDING && r->kill_ms <= wpe_child_now_ms())
   wpe_child_rest_kill_now(r);
  wpe_child_ladder_rearm();
@@ -3421,6 +3675,8 @@ typedef struct {
  WpeChildSaid *said;             /* NULL for a child that says nothing */
  int fail_code;                  /* the exit of a command that cannot run */
  int report_wr;                  /* the child's end of the report pipe */
+ char tag[WPE_CHILD_TAG_MAX];    /* the word that names what this command starts, or "" */
+ char **envp;                    /* the environment with that word first, or NULL */
 } WpeChildWords;
 
 /**
@@ -3578,6 +3834,8 @@ static void wpe_child_words_free(WpeChildWords *w)
  free(w->echo);
  free(w->failed);
  free(w->said);
+ free(w->envp);                  /* the list only: its words are the tag and the plan's */
+ w->envp = NULL;
  wpe_child_candidates_free(w->candidates);
  w->echo = w->failed = NULL;
  w->said = NULL;
@@ -3687,6 +3945,43 @@ static int wpe_child_spec_says(const WpeChildSpec *spec)
  return(wpe_child_spec_wants_tty(spec) || spec->say_failed);
 }
 
+static int wpe_child_spec_leads_group(const WpeChildSpec *spec);
+
+/**
+ * wpe_child_tag_make - In the parent, before the fork: give a command whose
+ * end is to reach everything it starts a word of its own, first in a copy of
+ * the environment it gets.  An older word of the kind is left out.
+ * @spec: the child; @w: receives the word and the list.
+ *
+ * Only where no namespace ends everything with the command, and where a
+ * program's environment can be read.  With no start of this editor known there
+ * is no word that is surely this command's, so there is none.
+ * Return: 0, or -1 when out of memory.
+ */
+static int wpe_child_tag_make(const WpeChildSpec *spec, WpeChildWords *w)
+{
+ static unsigned long serial;
+ const WpeChildContain *k = spec->contain;
+ size_t i, n = 0, at = 1;
+
+ if (!k || !k->envp || k->own_pids || spec->reach != WPE_CHILD_REACH_TREE ||
+     !wpe_child_spec_leads_group(spec))
+  return(0);
+ if (wpe_procid_own_word(w->tag, sizeof w->tag, WPE_CHILD_TAG_NAME, ++serial) != 0)
+  return(0);
+ while (k->envp[n])
+  n++;
+ w->envp = malloc((n + 2) * sizeof *w->envp);
+ if (!w->envp)
+  return(-1);
+ w->envp[0] = w->tag;
+ for (i = 0; i < n; i++)
+  if (strncmp(k->envp[i], WPE_CHILD_TAG_NAME, strlen(WPE_CHILD_TAG_NAME)) != 0)
+   w->envp[at++] = k->envp[i];
+ w->envp[at] = NULL;
+ return(0);
+}
+
 /**
  * wpe_child_words_make - In the parent, before the fork: the command line the
  * build shows first, the line of a command that cannot run, and the sentences.
@@ -3704,7 +3999,7 @@ static int wpe_child_words_make(const WpeChildSpec *spec, WpeChildWords *w)
   w->failed = wpe_child_line_make(spec->exec_failed, spec->argv, &w->failed_len);
  if (wpe_child_spec_says(spec))
   w->said = wpe_child_said_make(spec);
- if (wpe_child_program_find(spec, w) < 0)
+ if (wpe_child_program_find(spec, w) < 0 || wpe_child_tag_make(spec, w) < 0)
  {
   wpe_child_words_free(w);
   errno = ENOMEM;
@@ -4277,11 +4572,17 @@ void wpe_child_close_from(int lo)
  * Only system calls: the memory is still the leader's.  Every signal but
  * SIGKILL and SIGSTOP that may be sent to the group is ignored, which the
  * helper keeps over its exec.
+ *
+ * Its environment is empty.  An editor started inside a command of another
+ * editor has that command's word in its own: a keeper that carried it too
+ * would be killed together with this editor, and what it is kept for would run
+ * on.  And what stays for hours holds no secret of the user's.
  */
 static WPE_CHILD_NOINLINE WPE_CHILD_NORETURN void
 wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
                       int ceiling)
 {
+ static char *const no_environment[] = { NULL };
  static const int ignored[] = { SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGTSTP,
                                 SIGTTIN, SIGTTOU, SIGPIPE, SIGUSR1, SIGUSR2,
                                 SIGALRM };
@@ -4305,7 +4606,7 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  wpe_child_close_span(WPE_KEEP_FD + 1, WPE_CHILD_FD_TO_END, ceiling);
  if (chdir("/") != 0)
   _exit(1);
- execv(path, argv);
+ execve(path, argv, no_environment);
  _exit(1);
 }
 
@@ -4313,7 +4614,8 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  * wpe_child_put_keeper - In the child: leave a keeper in the group it leads,
  * so that the group ends with the editor even when the editor is killed.
  * @path: the helper, or NULL; @sock: the keeper's end of the socket, or
- * none; @ceiling: the highest descriptor there may be.
+ * none; @ceiling: the highest descriptor there may be; @word: the word the
+ * command carries, "" for none, by which the keeper finds what left the group.
  *
  * The helper forks once more, writes the number of the keeper and ends, and
  * is waited for, so the command finds no child that it did not start and the
@@ -4321,11 +4623,11 @@ wpe_child_keeper_exec(const char *path, char *const *argv, int sock,
  * group gets no keeper: what the keeper signals is the group it is in.
  */
 static WPE_CHILD_NOINLINE void
-wpe_child_put_keeper(const char *path, int sock, int ceiling)
+wpe_child_put_keeper(const char *path, int sock, int ceiling, const char *word)
 {
  char number[WPE_CHILD_KEEPER_DIGITS];
  char *at = number + sizeof number - 1;
- char *argv[4];
+ char *argv[5];
  long group = (long)getpgrp();
  pid_t started;
 
@@ -4338,7 +4640,8 @@ wpe_child_put_keeper(const char *path, int sock, int ceiling)
  argv[0] = (char *)path;
  argv[1] = (char *)WPE_CONTAIN_HELPER_KEEP;
  argv[2] = at;
- argv[3] = NULL;
+ argv[3] = word[0] ? (char *)word : NULL;
+ argv[4] = NULL;
  started = vfork();
  if (started == 0)
   wpe_child_keeper_exec(path, argv, sock, ceiling);
@@ -4423,17 +4726,17 @@ static int wpe_child_contain_limits(const WpeChildContain *c)
  *
  * A contained child runs the path the parent resolved (it always holds a
  * slash, or is empty and then not found), so the exec searches nothing, and
- * gets the environment the parent built: it replaces the child's own copy of
- * the editor's.  Any other child runs its program as written, searched along
+ * gets the environment the parent built (@w's copy when the command has a word
+ * of its own): it replaces the child's own copy of the editor's.  Any other child runs its program as written, searched along
  * the PATH it inherited (a bare name the parent listed is tried path by path
  * instead, in wpe_child_exec).  No allocation, one variable set.
  * Return: what execvp is given.
  */
-static const char *wpe_child_program(const WpeChildSpec *spec)
+static const char *wpe_child_program(const WpeChildSpec *spec, const WpeChildWords *w)
 {
  if (!spec->contain)
   return(spec->argv[0]);
- environ = (char **)spec->contain->envp;
+ environ = w->envp ? w->envp : (char **)spec->contain->envp;
  return(spec->contain->prog);
 }
 
@@ -4491,7 +4794,7 @@ static const char *wpe_child_target(const WpeChildSpec *spec, const WpeChildWord
 {
  if (w->candidates)
   return(w->candidates[i]);
- return(wpe_child_program(spec));
+ return(wpe_child_program(spec, w));
 }
 
 /**
@@ -4539,7 +4842,7 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
 
  wpe_child_default_signals();
  wpe_child_take_group(spec);
- wpe_child_put_keeper(spec->keeper, keeper_end, k->ceiling);
+ wpe_child_put_keeper(spec->keeper, keeper_end, k->ceiling, w->tag);
  if (spec->die_with_editor && wpe_child_die_with_editor(editor) != 0)
   wpe_child_stop(w, WPE_CHILD_STAGE_EDITOR_GONE);
  wpe_child_io(spec, p, t, w);
@@ -4832,13 +5135,16 @@ static void wpe_child_keeper_forked(int sv[2])
  * Return: 1 when the record is open or none is needed, 0 when none was free.
  */
 static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid,
-                                int *keeper)
+                                int *keeper, const char *tag)
 {
  WpeChildRest *r;
 
+ wpe_child_rest_renumber((int)pid);
  if (!wpe_child_spec_leads_group(spec))
   return(1);
  r = wpe_child_rest_open((int)pid, (int)spec->rest, spec->what);
+ if (r)
+  (void)WPE_FMT_SHOWN(r->tag, "%s", tag);
  if (r && wpe_child_wants_keeper(spec))
  {
   r->keep_fd = *keeper;
@@ -5074,7 +5380,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  if (sv[1] != WPE_CHILD_NO_FD)
   close(sv[1]);
  w = wpe_child_slot_take(pid);
- if (!w || !wpe_child_start_rest(spec, pid, &kv[0]))
+ if (!w || !wpe_child_start_rest(spec, pid, &kv[0], words.tag))
  {
   /* Not reached: wpe_child_room took the slot's and the record's room
      before the fork. */
@@ -5228,10 +5534,18 @@ static void wpe_child_give_up(WpeChild *c)
  */
 static void wpe_child_end_signal(WpeChild *c, int sig)
 {
+ WpeChildRest *r = wpe_child_rest_find((int)c->pid);
+
  if (sig == SIGKILL)
   c->killed_by_end = 1;
+ if (r && sig != SIGKILL)
+  (void)wpe_child_rest_gather(r, sig);
  wpe_child_trace_end_signal(sig, (int)c->pid);
  wpe_child_signal(c, sig);
+ if (r && sig == SIGKILL)
+  wpe_child_rest_kill_out(r);
+ else if (r)
+  wpe_child_rest_signal_out(r, sig);
 }
 
 /**
@@ -5848,6 +6162,30 @@ void wpe_child_rest_look(void)
 }
 
 /**
+ * wpe_child_rest_kill_commands - The editor's end: SIGKILL to every command
+ * that carries a word of its own and still runs, and to what it started.
+ *
+ * What the user gets: he closes the terminal while a command of the assistant
+ * runs, and a program it put in a session of its own is gone with it.  The
+ * kill of the handlers cannot look for such a program, so the end that runs
+ * in order does it just before.  Closes the record of every group that has
+ * emptied first (wpe_child_rest_look).  Not for a handler.
+ */
+void wpe_child_rest_kill_commands(void)
+{
+ int i;
+
+ wpe_child_rest_look();
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  WpeChildRest *r = &wpe_child_rests[i];
+
+  if (r->id > 0 && r->tag[0] && wpe_child_rest_ended_with_editor(r->policy, r->state))
+   wpe_child_rest_signal(r, SIGKILL);
+ }
+}
+
+/**
  * wpe_child_rest_gone - Is nothing of the group the editor started left?
  * @id: the process ID of a child started here that led its group.
  *
@@ -6387,10 +6725,12 @@ static void wpe_capture_finish(WpeCapture *cap)
  * @plan: the start plan of a command the user started, or NULL;
  * @contain: how an assistant's command is held (we_contain.c), or NULL: only
  * one of the two is set;
+ * @cwd: the folder it runs in, or NULL for the editor's;
  * @path: where its output goes as a file, or NULL to read it into @out.
  * Return: WPE_CAPTURE_*; the rest as wpe_child_capture.
  */
 static int wpe_capture_run_as(const struct WpeStartPlan *plan, const WpeChildContain *contain,
+                              const char *cwd,
                               char *const argv[], const char *path, char *out, size_t max,
                               long deadline_ms, int *status, const char *what, int deaf)
 {
@@ -6406,6 +6746,7 @@ static int wpe_capture_run_as(const struct WpeStartPlan *plan, const WpeChildCon
  if (out && max)
   out[0] = '\0';
  wpe_capture_spec(&spec, plan, argv, path, what);
+ spec.cwd = cwd;
  if (contain)
  {
   spec.origin = WPE_CHILD_ORIGIN_AI;
@@ -6427,7 +6768,7 @@ static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
                            const char *path, char *out, size_t max, long deadline_ms,
                            int *status, const char *what, int deaf)
 {
- return(wpe_capture_run_as(plan, NULL, argv, path, out, max, deadline_ms, status, what,
+ return(wpe_capture_run_as(plan, NULL, NULL, argv, path, out, max, deadline_ms, status, what,
                            deaf));
 }
 
@@ -6443,7 +6784,22 @@ typedef struct {
  WpeCapture cap;                 /* the command; cap.out is the answer's buffer, owned here */
  WpeChildAsyncFn done;           /* told once when it ended */
  void *data;
+ int limit_timer;                /* ends it when its time is over, or WPE_ASYNC_NO_TIMER */
 } WpeAsyncCapture;
+
+#define WPE_ASYNC_NO_TIMER (-1)
+
+/**
+ * wpe_async_on_limit - The command's time is over: end it.  Its end is reported
+ * to wpe_async_on_end like any other, with the status of a killed program.
+ */
+static void wpe_async_on_limit(void *data)
+{
+ WpeAsyncCapture *a = data;
+
+ a->limit_timer = WPE_ASYNC_NO_TIMER;
+ wpe_child_end(&a->cap.child, SIGKILL);
+}
 
 /**
  * wpe_async_on_end - The owner: the command ended.  Release it, then tell the caller.
@@ -6457,6 +6813,8 @@ static void wpe_async_on_end(WpeChild *c, int status, int how, void *data)
  size_t len;
  int final;
 
+ if (a->limit_timer != WPE_ASYNC_NO_TIMER)
+  wpe_timer_del(a->limit_timer);
  wpe_capture_on_end(c, status, how, &a->cap);
  final = a->cap.status;
  wpe_capture_finish(&a->cap);
@@ -6470,13 +6828,16 @@ static void wpe_async_on_end(WpeChild *c, int status, int how, void *data)
 /**
  * wpe_child_capture_async - Start a short command of the editor's own and go on.
  * @plan: the start plan of the command, which the caller keeps until @done is called;
+ * @cwd: the folder it runs in, or NULL for the editor's; @limit_ms: the most time it
+ * gets before it is ended, or WPE_CAPTURE_NO_LIMIT;
  * @argv: the command; @max: the most of its output kept (one byte more is the end mark);
  * @what: names it on the status row; @done: called once, from the loop, with the
  * command's wait status (WPE_CAPTURE_STATUS_LOST when it did not end by itself) and its
  * output, which is the caller's only until @done returns; @data: its argument.
  * Return: 0 started, -1 when nothing could be started (nothing left running).
  */
-int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[], size_t max,
+int wpe_child_capture_async(const struct WpeStartPlan *plan, const char *cwd, long limit_ms,
+                            char *const argv[], size_t max,
                             const char *what, WpeChildAsyncFn done, void *data)
 {
  WpeAsyncCapture *a = calloc(1, sizeof *a);
@@ -6490,6 +6851,7 @@ int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[],
  a->cap.deaf = 1;
  a->done = done;
  a->data = data;
+ a->limit_timer = WPE_ASYNC_NO_TIMER;
  if (!a->cap.out)
  {
   free(a);
@@ -6497,6 +6859,7 @@ int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[],
  }
  wpe_capture_spec(&spec, plan, argv, NULL, what);
  spec.die_with_editor = 1;
+ spec.cwd = cwd;
  a->cap.what = spec.what;
  if (wpe_child_start(&spec, &a->cap.child, wpe_async_on_end, a) < 0)
  {
@@ -6504,6 +6867,8 @@ int wpe_child_capture_async(const struct WpeStartPlan *plan, char *const argv[],
   free(a);
   return(-1);
  }
+ if (limit_ms > WPE_CAPTURE_NO_LIMIT)
+  a->limit_timer = wpe_timer_add(limit_ms, 0, wpe_async_on_limit, a);
  if (a->cap.child.out_fd >= 0 &&
      wpe_fd_add(a->cap.child.out_fd, POLLIN, wpe_capture_on_readable, &a->cap) < 0)
  {
@@ -6528,7 +6893,7 @@ int wpe_child_probe_contained(const WpeChildContain *contain, char *const argv[]
                               char *out, size_t max, long deadline_ms, int *status,
                               const char *what)
 {
- return(wpe_capture_run_as(NULL, contain, argv, NULL, out, max, deadline_ms, status, what,
+ return(wpe_capture_run_as(NULL, contain, NULL, argv, NULL, out, max, deadline_ms, status, what,
                            WPE_CAPTURE_IGNORES_ESC));
 }
 
@@ -6600,6 +6965,22 @@ int wpe_child_probe_plan(const struct WpeStartPlan *plan, char *const argv[], ch
 {
  return(wpe_capture_run(plan, argv, NULL, out, max, deadline_ms, status, what,
                         WPE_CAPTURE_IGNORES_ESC));
+}
+
+/**
+ * wpe_child_probe_plan_in - wpe_child_probe_plan for a command that runs in a folder of its own.
+ * @cwd: the folder, or NULL for the editor's; the rest as there.
+ *
+ * A question to the user's debugger is asked away from their project, so
+ * nothing the project holds is read to answer it.
+ * Return: as wpe_child_probe.
+ */
+int wpe_child_probe_plan_in(const struct WpeStartPlan *plan, const char *cwd,
+                            char *const argv[], char *out, size_t max, long deadline_ms,
+                            int *status, const char *what)
+{
+ return(wpe_capture_run_as(plan, NULL, cwd, argv, NULL, out, max, deadline_ms, status, what,
+                           WPE_CAPTURE_IGNORES_ESC));
 }
 
 /**

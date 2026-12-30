@@ -253,6 +253,40 @@ static int gs_core_worktree(const char *gitdir, char *real)
  return found;
 }
 
+/** gs_names_key - Is the key @key set anywhere in the settings @text, also behind a section on the same line?  A
+ *  comment that looks like it counts too. */
+static int gs_names_key(const char *text, const char *key)
+{
+ const size_t n = strlen(key);
+ const char *p;
+
+ for (p = text; *p; p++)
+  if ((p == text || strchr(" \t\r\n]", p[-1])) && strncasecmp(p, key, n) == 0 &&
+      strchr("=\r\n#;", p[n + strspn(p + n, " \t")]))
+   return 1;
+ return 0;
+}
+
+/** wpe_git_names_work_tree - See we_gitscan.h. */
+int wpe_git_names_work_tree(const char *gitdir)
+{
+ WpeReadAsk ask = WPE_READ_ASK_CONFIG("a repository's settings");
+ char file[WPE_PATH_SIZE], *text;
+ WpeReadOutcome outcome;
+ struct stat st;
+ size_t len = 0;
+ int found;
+
+ if (wpe_git_config_path(gitdir, file, sizeof file) != 0)
+  return 1;
+ if (lstat(file, &st) != 0)
+  return errno != ENOENT;
+ text = wpe_read_text(file, &ask, &len, &outcome);
+ found = !text || gs_names_key(text, "worktree");
+ free(text);
+ return found;
+}
+
 /**
  * gs_in_modules - Is @gitdir the folder of the submodule at @top: kept by a repository that holds
  * @top, and naming @top itself as its work tree?  Without the second half a .git file could name any

@@ -79,7 +79,7 @@ we_opt.c e_get_opt_sw_tab 86
 we_opt.c e_opt_kst_run 86
 we_opt.c e_pr_ed_beispiel 119
 we_opt.c e_save_opt 69
-we_prog.c e_comp_start 134
+we_prog.c e_comp_start 130
 we_prog.c e_exec_make 64
 we_prog.c e_expand_var 83
 we_prog.c e_ini_prog 162
@@ -92,7 +92,6 @@ we_prog.c e_prj_setup 152
 we_prog.c e_prog_switch 72
 we_prog.c e_run_c_options 70
 we_prog.c e_run_options 81
-we_startplan.c wpe_startplan_free 65
 we_term.c WpeDllInit 101
 we_term.c e_find_key 96
 we_term.c e_t_initscr 89

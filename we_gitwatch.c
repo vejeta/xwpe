@@ -179,6 +179,8 @@ struct WpeGitWatch {
  int short_said;                              /* the user was told that not every folder was looked at */
  int began;                                   /* it watches a command of this editor (not one read back from a journal) */
  time_t started;
+ int dies;                                    /* the command cannot outlive the editor */
+ unsigned long long owner_pid;                /* from a journal: the editor that wrote it; 0 while the watch is its own */
  WpeGitScan scan;
  GwSnap *snaps;  size_t nsnaps;
  GwDir *dirs;    size_t ndirs;
@@ -948,6 +950,34 @@ static void gw_sha1(const unsigned char *data, size_t n, unsigned char out[GW_ID
  }
 }
 
+#define GW_PACK_SIGNATURE "PACK"
+#define GW_PACK_HEADER    12      /* signature, version, object count */
+#define GW_SHA256_SUM     32      /* the checksum at the end of a pack in a repository of SHA-256 names */
+
+/** gw_ends_in_sha256 - Do the last bytes of @b hold the SHA-256 of those before them? */
+static int gw_ends_in_sha256(const unsigned char *b, size_t n)
+{
+ char want[WPE_RUNHASH_HEX], has[WPE_RUNHASH_HEX];
+ size_t i, end;
+
+ if (n < GW_PACK_HEADER + GW_SHA256_SUM) return 0;
+ end = n - GW_SHA256_SUM;
+ wpe_runhash_sha256_hex(b, end, want);
+ for (i = 0; i < GW_SHA256_SUM; i++) (void)wpe_fmt_shown(has + 2 * i, sizeof has - 2 * i, "%02x", b[end + i]);
+ return strcmp(want, has) == 0;
+}
+
+/** wpe_gitwatch_pack_is_whole - See we_gitwatch.h. */
+int wpe_gitwatch_pack_is_whole(const void *bytes, size_t n)
+{
+ const unsigned char *b = bytes;
+ unsigned char sum[GW_IDX_SUM];
+
+ if (n < GW_PACK_HEADER + GW_IDX_SUM || memcmp(b, GW_PACK_SIGNATURE, sizeof GW_PACK_SIGNATURE - 1) != 0) return 0;
+ gw_sha1(b, n - GW_IDX_SUM, sum);
+ return memcmp(sum, b + n - GW_IDX_SUM, GW_IDX_SUM) == 0 || gw_ends_in_sha256(b, n);
+}
+
 /** What the index walk tells for each entry: where its flags are, what they say, and its path's hash. */
 typedef void (*GwIdxEntryFn)(size_t flags_at, size_t ext_at, unsigned flags, unsigned ext, unsigned long long hash,
                              void *ctx);
@@ -1421,6 +1451,112 @@ WpeGitWatch *wpe_gitwatch_begin(const char *root, int with_git, const char *home
 
 /* ---- the look after the command ------------------------------------------------ */
 
+/* How long after the last sign of an editor its command may still have been at work.  The sign comes once a second,
+   so an editor that answers is never this long without one. */
+#define GW_SIGN_MARGIN_S 3
+
+static int gw_has_commondir(const char *gitdir, char *p, size_t n);
+
+static WpeGitLastSignFn gw_last_sign;      /* set by the owner of the runs' files; NULL: nobody can tell */
+
+/** wpe_gitwatch_last_sign_set - See we_gitwatch.h. */
+void wpe_gitwatch_last_sign_set(WpeGitLastSignFn fn)
+{
+ gw_last_sign = fn;
+}
+
+/** wpe_gitwatch_dies_with_editor - See we_gitwatch.h. */
+void wpe_gitwatch_dies_with_editor(WpeGitWatch *w)
+{
+ w->dies = 1;
+}
+
+/** gw_over_since - From a journal: the moment from which the command was surely over.  0 when nobody can tell. */
+static int gw_over_since(const WpeGitWatch *w, WpeSeenMoment *over)
+{
+ if (!w->dies || !w->owner_pid || !gw_last_sign || !gw_last_sign(w->root, (long)w->owner_pid, over))
+  return 0;
+ over->moment_at.tv_sec += GW_SIGN_MARGIN_S;
+ return 1;
+}
+
+/** gw_in_the_middle - Does the git folder @gitdir stand in the middle of a rebase or the like, whose steps can run programs? */
+static int gw_in_the_middle(const char *gitdir)
+{
+ char p[WPE_PATH_SIZE];
+ struct stat st;
+ int i;
+
+ for (i = 0; i < GW_STATE_FOLDERS; i++)
+  if (wpe_path_join(p, sizeof p, gitdir, gw_state_folders[i]) != 0 || lstat(p, &st) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * gw_has_links - Is one of the names git keeps its data under a link in @gitdir?
+ *
+ * What the user gets: a config or a hooks folder that leads to a place a later command can write, also one that is not
+ * there yet, names no program today and one tomorrow.  No git of his makes such a link.
+ */
+static int gw_has_links(const char *gitdir)
+{
+ const char *const *name;
+ char p[WPE_PATH_SIZE];
+ struct stat st;
+
+ for (name = wpe_git_data_names(); *name; name++)
+  if (wpe_path_join(p, sizeof p, gitdir, *name) != 0 || (lstat(p, &st) == 0 && S_ISLNK(st.st_mode)))
+   return 1;
+ return 0;
+}
+
+/** gw_is_harmless - Does nothing in the git folder @path name a program or lead git to another place? */
+static int gw_is_harmless(const char *path)
+{
+ char what[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+
+ return !gw_has_commondir(path, common, sizeof common) && !gw_in_the_middle(path) && !gw_has_links(path) &&
+        !wpe_git_names_work_tree(path) && !wpe_git_runs_programs(path, path, what, sizeof what);
+}
+
+/**
+ * gw_made_by_him - Was the .git at @path made after the command was over, so by the user?
+ *
+ * What the user gets: after a kill he makes a repository of his own, or puts a clone there, and the next start leaves
+ * it where it is.  Two things have to hold.  The folder was made after the ended editor's last sign of life, with a
+ * margin, by a birth time that only this machine's kernel sets; its command ended with it.  And it is harmless: an
+ * editor that hung for long before it was killed gave no sign while its command worked, and then a hook that the
+ * command left is still set aside.  Any doubt is a 0.
+ */
+static int gw_made_by_him(const WpeGitWatch *w, const char *path)
+{
+ WpeSeenMoment over;
+ WpeSeen look;
+
+ if (!gw_over_since(w, &over) || wpe_seen_look_name(path, 0, &look) != 0 || !S_ISDIR(wpe_seen_kind(&look)))
+  return 0;
+ if (!wpe_seen_birth_told(&look) || wpe_seen_made_before(&look, &over) || !wpe_seen_disk_stamps_here(path))
+  return 0;
+ return gw_is_harmless(path);
+}
+
+/**
+ * gw_leave_his - Leave the .git at @path when the user made it after the command was over, and say so.
+ * Return: 1 when it is left.
+ *
+ * What the user gets: a .git that a command made while the editor hung cannot be told from his by its time, so none
+ * stays without a word.
+ */
+static int gw_leave_his(WpeGitWatch *w, const char *path)
+{
+ if (!gw_made_by_him(w, path))
+  return 0;
+ gw_tellf(w, "[AI] %s was made after the editor ended, so it is taken for yours and stays. If you did not make it, "
+             "look at it before you run git there.", path);
+ return 1;
+}
+
 /** gw_check_identity - Item 1: an entry that is not the one that was there. */
 static int gw_check_identity(WpeGitWatch *w)
 {
@@ -1431,7 +1567,7 @@ static int gw_check_identity(WpeGitWatch *w)
   const GwSnap *s = &w->snaps[i];
   struct stat st;
 
-  if (s->e.outside || lstat(s->e.path, &st) != 0)
+  if (s->e.outside || lstat(s->e.path, &st) != 0 || gw_leave_his(w, s->e.path))
    continue;
   if (s->mode == 0) {
    if (gw_hold(w, s->e.path, "a .git made by the command"))
@@ -1508,6 +1644,8 @@ static int gw_check_one_new(WpeGitWatch *w, const WpeGitEntry *e)
   return gw_hold(w, e->path, "a link named .git made by the command");
  if (gw_was_held(e->path))
   return gw_hold(w, e->path, "a repository that was set aside, put back by a command");
+ if (gw_leave_his(w, e->path))
+  return 0;
  if (!gw_new_entry_existed(w, e)) {
   if (e->top[0] && wpe_path_copy(top, sizeof top, e->top) == 0)
    top[sizeof top - 1] = '\0';
@@ -3144,14 +3282,18 @@ static void gw_host_name_new(WpeGitWatch *w, const WpeGitEntry *e)
              "run git there.", where, what);
 }
 
-/** gw_host_tell_short - Say once that a bound stopped the look. */
+/* The look ends at its bound and at each folder of another device, a mounted one: small projects have those too. */
+#define GW_SHORT_LINE \
+ "[AI] this workspace is larger than the editor checks for git repositories, or has a folder of another disk or of " \
+ "the network in it: repositories the editor did not look at are not protected and new ones there are not reported."
+
+/** gw_host_tell_short - Say once that a bound or a mounted folder stopped the look. */
 static void gw_host_tell_short(WpeGitWatch *w)
 {
  if (w->short_said)
   return;
  w->short_said = 1;
- gw_tell(w, "[AI] this workspace is larger than the editor checks for git repositories: repositories beyond what "
-            "it looked at are not protected and new ones there are not reported.");
+ gw_tell(w, GW_SHORT_LINE);
 }
 
 /** gw_host_tell_missed - Say, once each, what a look that ended with @rc did not see. */
@@ -3821,14 +3963,15 @@ int wpe_gitwatch_end(WpeGitWatch *w, WpeGitSayFn say, void *data)
  gw_check_identity(w);
  gw_check_new_repos(w);
  for (i = 0; w->with_git && i < w->ndirs; i++)
-  gw_check_dir(w, &w->dirs[i]);
+  if (!gw_made_by_him(w, w->dirs[i].path))
+   gw_check_dir(w, &w->dirs[i]);
  for (i = 0; i < w->ndirs; i++)
   if (w->dirs[i].incomplete)
    gw_tellf(w, "[AI] the git folder %s is too large to compare file names: second names for files were not checked.", w->dirs[i].path);
  if (w->partial)
   gw_tell(w, "[AI] this workspace has more git folders than the editor follows: the others were not looked at.");
  if (w->scan.partial)
-  gw_tell(w, "[AI] this workspace is larger than the editor checks for git repositories: repositories beyond what it looked at are not protected and new ones there are not reported.");
+  gw_tell(w, GW_SHORT_LINE);
  w->say = NULL;
  return w->nheld;
 }
@@ -4152,6 +4295,8 @@ static void gwj_build(GwBuf *b, const WpeGitWatch *w, int too_large)
  if (too_large) {
   gwb_line(b, &lines, "unrecorded");
  } else {
+  if (w->dies)
+   gwb_line(b, &lines, "T");
   gwj_put_ledger(b, &lines);
   gwj_put_scan(b, &lines, w);
   for (i = 0; i < w->places.n; i++) {
@@ -4517,19 +4662,18 @@ static int gwj_rec_ledger(char **f, size_t n)
 
 /**
  * gwj_owner_line_ok - Is the words @f of a record's owner line an owner line?
- * @f: the words of the line; @n: how many.
+ * @f: the words of the line; @n: how many; @pid: receives the number of the editor that wrote it.
  *
  * The journal owns the line's grammar (the start word carries the shape of the reader that
  * wrote it, which only the journal's parser knows), so a record of an editor on another system
  * is read here as it is read there.
  */
-static int gwj_owner_line_ok(char **f, size_t n)
+static int gwj_owner_line_ok(char **f, size_t n, unsigned long long *pid)
 {
- unsigned long long pid;
  WpeProcidStart start;
  char boot[WPE_JOURNAL_BOOT_MAX];
 
- return wpe_journal_owner_take(f, n, &pid, &start, boot, sizeof boot);
+ return wpe_journal_owner_take(f, n, pid, &start, boot, sizeof boot);
 }
 
 /** gwj_rec_header - The k-th header line: its value goes into the watch. */
@@ -4543,7 +4687,7 @@ static int gwj_rec_header(GwJ *j, int k, char **f, size_t n)
  switch (k) {
  case 0: return n == 3 && strcmp(f[1], GWJ_KIND) == 0 && strcmp(f[2], GWJ_VERSION) == 0 ? 0 : -1;
  case 1:      /* the owner line: its liveness was judged before this kind's replay was called */
-  return gwj_owner_line_ok(f, n) ? 0 : -1;
+  return gwj_owner_line_ok(f, n, &w->owner_pid) ? 0 : -1;
  case 2:
   if (n != 2 || gwj_u(f[1], &v))
    return -1;
@@ -4637,6 +4781,7 @@ static int gwj_record(GwJ *j, char **f, size_t n)
  case 'B': return gwj_rec_folder(&j->w->bares, f, n);
  case 'Y': return gwj_rec_folder(&j->w->progs, f, n);
  case 'M': return gwj_rec_folder(&j->w->made, f, n);
+ case 'T': return n == 1 ? (j->w->dies = 1, 0) : -1;
  default: return -1;
  }
 }
@@ -4761,7 +4906,9 @@ int wpe_gitwatch_journal_replay_text(char *text, WpeGitSayFn say, void *data, in
   wpe_gitwatch_end(j.w, say, data);
   wpe_gitwatch_marks_clear(j.w, say, data);
   if (j.w->nheld > 0 && say)
-   say("[AI] If you made something after the editor ended and it was set aside, release it in the review.", data);
+   say("[AI] If you made something after the editor ended and it was set aside, move it back "
+       "from the folder named above, or release it in the review. With a .git of yours back in its place the review "
+       "opens, and a in it ends it.", data);
   if (held)
    *held = j.w->nheld;
   rc = WPE_GITJOURNAL_ENDED;

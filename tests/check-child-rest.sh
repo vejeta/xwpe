@@ -47,8 +47,8 @@
 #  old-names   wpe_child_end_rest, WpeChildLinger and wpe_child_lingers
 #              nowhere: the record of a group is WpeChildRest.
 #  handler     the fields of a record the handlers read (id, kind, policy,
-#              state, leader_gone, kept, keep_fd) are volatile sig_atomic_t;
-#              the id is the
+#              state, leader_gone, kept, keep_fd, held, group_gone) are
+#              volatile sig_atomic_t; the id is the
 #              last thing wpe_child_rest_fill writes and the first thing
 #              wpe_child_rest_close clears, so a handler that reads it sees a
 #              record whole or free.
@@ -82,10 +82,10 @@ AWK_BLANK=$(cat "$(dirname "$0")/blank-c.awk")
 
 OWNER=we_child.c
 # The functions of we_child.c that may call kill(: each owns one kind of signal.
-KILL_OWNERS='wpe_child_end_from_handler wpe_child_rest_kill_at_end wpe_child_rest_empty wpe_child_rest_number_reused wpe_child_number_gone wpe_child_rest_signal wpe_child_signal wpe_child_signal_pid wpe_child_signal_named wpe_child_start wpe_child_end_named wpe_child_keeper_tell'
+KILL_OWNERS='wpe_child_end_from_handler wpe_child_rest_kill_at_end wpe_child_rest_empty wpe_child_rest_number_reused wpe_child_number_gone wpe_child_rest_signal_group wpe_child_signal wpe_child_signal_pid wpe_child_signal_named wpe_child_start wpe_child_end_named wpe_child_keeper_tell'
 SLOT_FREE_OWNERS='wpe_child_slot_close'
 REST_CLOSE_OWNERS='wpe_child_rest_look_one wpe_child_rest_evict_record'
-RECORD_FIELDS='id kind policy state leader_gone kept keep_fd'
+RECORD_FIELDS='id kind policy state leader_gone kept keep_fd held group_gone'
 # An assignment to a member called rest or reach, on any lvalue (a variable
 # of any name, a pointer, a designated initialiser) so a spec cannot be
 # renamed out of the rule.  Outside the makers, only the profile initialisers
@@ -511,6 +511,8 @@ canary handler-plain c_handler 'typedef struct {
  volatile sig_atomic_t leader_gone;
  volatile sig_atomic_t kept;
  volatile sig_atomic_t keep_fd;
+ volatile sig_atomic_t held;
+ volatile sig_atomic_t group_gone;
 } WpeChildRest;
 static void wpe_child_rest_fill(WpeChildRest *r, int id)
 {
@@ -528,6 +530,8 @@ canary handler-id-first c_handler 'typedef struct {
  volatile sig_atomic_t leader_gone;
  volatile sig_atomic_t kept;
  volatile sig_atomic_t keep_fd;
+ volatile sig_atomic_t held;
+ volatile sig_atomic_t group_gone;
 } WpeChildRest;
 static void wpe_child_rest_fill(WpeChildRest *r, int id)
 {
@@ -546,6 +550,8 @@ canary handler-id-late c_handler 'typedef struct {
  volatile sig_atomic_t leader_gone;
  volatile sig_atomic_t kept;
  volatile sig_atomic_t keep_fd;
+ volatile sig_atomic_t held;
+ volatile sig_atomic_t group_gone;
 } WpeChildRest;
 static void wpe_child_rest_fill(WpeChildRest *r, int id)
 {
@@ -564,6 +570,8 @@ canary handler-ok c_handler 'typedef struct {
  volatile sig_atomic_t leader_gone;
  volatile sig_atomic_t kept;
  volatile sig_atomic_t keep_fd;
+ volatile sig_atomic_t held;
+ volatile sig_atomic_t group_gone;
 } WpeChildRest;
 static void wpe_child_rest_fill(WpeChildRest *r, int id, int kind)
 {

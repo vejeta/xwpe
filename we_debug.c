@@ -5,6 +5,7 @@
 /* modify it under the terms of the                       */
 /* GNU General Public License, see the file COPYING.      */
 
+#include <limits.h>
 #include "messages.h"
 #include "edit.h"
 #include "we_rowkey.h"
@@ -29,6 +30,7 @@
 #include "we_startcmd.h"
 #include "we_rundir.h"
 #include "we_startplan.h"
+#include "we_gdbtrust.h"
 #include "we_platform.h"
 #include "we_waitline.h"
 #include "we_progrow.h"
@@ -278,6 +280,9 @@ char **e_d_swtchs; /* e_d_swtchs[i] is the i-th watch expression (a char*) */
    (E_D_LINE): their "at file:line" comes after a function name and
    arguments of any length. */
 #define E_D_LINE_MARGIN  512
+/* The command that starts the program carries its Arguments: room for the
+   longest single argument a kernel hands a program. */
+#define E_D_RUN_LINE_MAX (128 * 1024)
 #define E_D_LINE_MAX     (WPE_PATH_SIZE + E_D_LINE_MARGIN)
 /* A debugger line of any length, read by e_d_line_read_nb_whole. */
 typedef struct
@@ -761,7 +766,8 @@ static int e_d_gdbmi_word_of(const char *line, const char **mi)
  */
 static int e_d_gdbmi_line_of(const char *line, int token, char *out, size_t n)
 {
- char quoted[E_D_GDBMI_QUOTED_MAX];
+ size_t size = E_D_GDBMI_QUOTE_ESCAPE * strlen(line) + 1;
+ char *quoted;
  const char *mi;
 
  if (e_d_gdbmi_word_of(line, &mi))
@@ -776,9 +782,12 @@ static int e_d_gdbmi_line_of(const char *line, int token, char *out, size_t n)
   snprintf(out, n, "%d%s\n", token, line);
   return(1);
  }
- e_d_gdbmi_quote(quoted, sizeof quoted, line);
+ if (!(quoted = malloc(size)))     /* a run command with long Arguments */
+  return(0);
+ e_d_gdbmi_quote(quoted, size, line);
  snprintf(out, n, "%d%s%s%s\n", token, E_D_GDBMI_CONSOLE_HEAD, quoted,
           E_D_GDBMI_CONSOLE_TAIL);
+ free(quoted);
  return(1);
 }
 
@@ -855,6 +864,181 @@ int e_d_pty_type(int key)
  return(-1);
 }
 
+/* ---- letters typed before the program runs ----
+
+   From Run under the debugger until the program runs (its build, the
+   debugger's load, its settings) there is no terminal to type into yet.
+   What the user types in Messages then is kept here and given to the
+   program's terminal when the program first goes, as a shell's terminal
+   keeps what is typed ahead of a program.
+
+   The screen's owner keeps keys too (wpe_paint_question_keep), but it hands
+   them back to the editor's key loop, in front of every later key, and that
+   is over with the question.  These must outlive any number of the editor's
+   own keys and never come back to the editor. */
+
+/* As much as a terminal keeps for a program that does not read yet. */
+#define E_D_TYPED_AHEAD_MAX 4096
+#define E_D_TYPED_AHEAD_LINE_MAX 80
+#define E_D_TYPED_AHEAD_FMT "Kept for the program: %d letter%s%s"
+#define E_D_TYPED_AHEAD_FULL ", no more fit"
+#define E_D_TYPED_AHEAD_LOST_FMT "%d letter%s never reached the program"
+#define E_D_TYPED_AHEAD_LOST_WHAT "the letters typed for a program that did not start"
+
+static struct
+{
+ int keys[E_D_TYPED_AHEAD_MAX];
+ int n;                                /* how many are kept */
+ size_t bytes;                         /* what the program will read for them */
+ int lost;                             /* dropped, and not said yet */
+ char line[E_D_TYPED_AHEAD_LINE_MAX];  /* the row as it was last said */
+} e_d_typed;
+
+/** e_d_typed_ahead_plural - The end of "letter" for @n of them. */
+static const char *e_d_typed_ahead_plural(int n)
+{
+ return(n == 1 ? "" : "s");
+}
+
+/** e_d_typed_ahead_say - The status row says how many letters wait for the program; @more: E_D_TYPED_AHEAD_FULL or "". */
+static void e_d_typed_ahead_say(const char *more)
+{
+ e_status_drop_held_line(e_d_typed.line);
+ if (e_d_typed.n == 0)
+  return;
+ (void)WPE_FMT_SHOWN(e_d_typed.line, E_D_TYPED_AHEAD_FMT, e_d_typed.n, e_d_typed_ahead_plural(e_d_typed.n), more);
+ e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], e_d_typed.line);
+}
+
+/** e_d_typed_ahead_forget - Nothing is kept any more, and the row does not say so. */
+static void e_d_typed_ahead_forget(void)
+{
+ e_status_drop_held_line(e_d_typed.line);
+ e_d_typed.n = 0;
+ e_d_typed.bytes = 0;
+}
+
+/** e_d_typed_ahead_say_lost - The status row says how many letters reached no program. */
+static void e_d_typed_ahead_say_lost(void *data)
+{
+ char line[E_D_TYPED_AHEAD_LINE_MAX];
+ int lost = e_d_typed.lost;
+
+ (void)data;
+ e_d_typed.lost = 0;
+ if (lost == 0)
+  return;
+ (void)WPE_FMT_SHOWN(line, E_D_TYPED_AHEAD_LOST_FMT, lost, e_d_typed_ahead_plural(lost));
+ e_status_say_until_key(WpeEditor->f[WpeEditor->mxedt], line);
+}
+
+/**
+ * e_d_typed_ahead_drop - No program will read what was typed for it: the
+ * build failed, the start was given up, or the session ended first.
+ *
+ * What the user gets: the letters land nowhere else, not in his source and
+ * not in the next session, and the status row says how many there were.  It
+ * is said behind the line of whatever ended the start, which stays in
+ * Messages.
+ */
+static void e_d_typed_ahead_drop(void)
+{
+ if (e_d_typed.n == 0)
+  return;
+ e_d_typed.lost += e_d_typed.n;
+ e_d_typed_ahead_forget();
+ wpe_paint_request(e_d_typed_ahead_say_lost, NULL, E_D_TYPED_AHEAD_LOST_WHAT);
+}
+
+/** e_d_typed_ahead_is_open - Is there a program on its way that will read what is typed now? */
+static int e_d_typed_ahead_is_open(void)
+{
+ if (e_d_start_ending())
+  return(0);
+ return(e_d_typed.n > 0 || e_d_session_on_its_way() || e_d_ga_go_pending());
+}
+
+/** e_d_typed_ahead_erase - Backspace takes back the last letter of the line being typed, as a terminal does. */
+static void e_d_typed_ahead_erase(void)
+{
+ unsigned char buf[E_PTY_KEY_BYTES_MAX];
+
+ if (e_d_typed.n == 0 || e_d_typed.keys[e_d_typed.n - 1] == WPE_CR)
+  return;
+ e_d_typed.n--;
+ e_d_typed.bytes -= (size_t)e_pty_key_bytes(e_d_typed.keys[e_d_typed.n], buf);
+ e_d_typed_ahead_say("");
+}
+
+/**
+ * e_d_typed_ahead_key - Keep a key typed in Messages for the program that is
+ * on its way.
+ * @key: a key e_key_is_program_text took for the program.
+ *
+ * What the user gets: he answers the program's first question while it is
+ * still built, as in a terminal, and the status row counts what waits.
+ * Return: 1 when the key was the program's, 0 when none is on its way.
+ */
+int e_d_typed_ahead_key(int key)
+{
+ unsigned char buf[E_PTY_KEY_BYTES_MAX];
+ size_t len;
+
+ if (!e_d_typed_ahead_is_open())
+  return(0);
+ if (key == WPE_DC)
+ {
+  e_d_typed_ahead_erase();
+  return(1);
+ }
+ len = (size_t)e_pty_key_bytes(key, buf);
+ if (e_d_typed.bytes + len > E_D_TYPED_AHEAD_MAX)
+ {
+  e_d_typed_ahead_say(E_D_TYPED_AHEAD_FULL);
+  return(1);
+ }
+ e_d_typed.keys[e_d_typed.n++] = key;
+ e_d_typed.bytes += len;
+ e_d_typed_ahead_say("");
+ return(1);
+}
+
+/**
+ * e_d_typed_ahead_give - The program runs: what was typed for it goes to its
+ * terminal, once and in order, where it waits until the program reads.
+ *
+ * He typed it in Messages, so it counts as typed there: a stop in the middle
+ * of his line leaves him in it.  A program without a terminal of its own
+ * reads nothing he types, and the row says that the letters are lost.
+ */
+static void e_d_typed_ahead_give(void)
+{
+ unsigned char out[E_D_TYPED_AHEAD_MAX];
+ int fd = e_d_program_terminal();
+ size_t len = 0;
+ int i, r;
+
+ if (e_d_typed.n == 0)
+  return;
+ if (fd < 0)
+ {
+  e_d_typed_ahead_drop();
+  return;
+ }
+ for (i = 0; i < e_d_typed.n; i++)
+  len += (size_t)e_pty_key_bytes(e_d_typed.keys[i], out + len);
+ r = wpe_fd_write(fd, out, len, E_D_PROGRAM_WHAT, E_D_INPUT_ENDS);
+ if (r != WPE_FD_WRITE_SENT && r != WPE_FD_WRITE_QUEUED)
+ {
+  e_d_typed_ahead_drop();
+  return;
+ }
+ for (i = 0; i < e_d_typed.n; i++)
+  e_told_program_key(e_d_typed.keys[i]);
+ e_d_dialogue.put_there = 0;    /* he answers the program: he is in Messages of his own */
+ e_d_typed_ahead_forget();
+}
+
 /**
  * e_d_close_fd - Close one of the session's descriptors (the debugger's
  * input among them).
@@ -910,35 +1094,37 @@ static size_t e_d_gdbmi_lines_max(const char *cmd)
  */
 static int e_d_gdbmi_send_lines(const char *cmd)
 {
- char line[E_D_REQ_CMD_MAX + 1];
- char out[E_D_GDBMI_LINE_MAX];
  const char *p = cmd, *nl;
- size_t len, used = 0, room = e_d_gdbmi_lines_max(cmd) * E_D_GDBMI_LINE_MAX;
- char *all = malloc(room);
+ size_t len, used = 0;
+ /* every line's frame, and each byte of the command quoted */
+ size_t room = e_d_gdbmi_lines_max(cmd) * E_D_GDBMI_LINE_MAX
+               + E_D_GDBMI_QUOTE_ESCAPE * strlen(cmd);
+ char *all = malloc(room), *line = malloc(strlen(cmd) + 1);
  int r;
 
- if (!all)
+ if (!all || !line)
+ {
+  free(all);
+  free(line);
   return(WPE_FD_WRITE_REFUSED);
+ }
  while (*p)
  {
   nl = strchr(p, '\n');
   len = nl ? (size_t)(nl - p) : strlen(p);
-  if (len >= sizeof line)
-   len = sizeof line - 1;
   memcpy(line, p, len);
   line[len] = '\0';
   p = nl ? nl + 1 : p + strlen(p);
   if (!line[0])
    continue;
-  if (!e_d_gdbmi_line_of(line, e_d_gdbmi_next_token(), out, sizeof out))
+  if (!e_d_gdbmi_line_of(line, e_d_gdbmi_next_token(), all + used, room - used))
    continue;
   e_d_mi.token = e_d_gdbmi_next_token();
-  len = strlen(out);
-  memcpy(all + used, out, len);
-  used += len;
+  used += strlen(all + used);
  }
  r = e_d_pipe_write(all, used);
  free(all);
+ free(line);
  return(r);
 }
 
@@ -1668,6 +1854,7 @@ static int  e_d_dap_run(FENSTER *f);
 static int  e_d_dap_step(FENSTER *f, int sw);
 static int  e_d_dap_watches(FENSTER *f, int sw);
 static void e_d_dap_quit(FENSTER *f);
+static void e_d_dap_leaving_end(void);
 static void e_d_dap_take_output(void);          /* what waits in the adapter's terminal */
 static int  e_d_dap_exit_code(long *code);      /* the `exited` event's code */
 static void e_d_dap_exit_line(char *msg, size_t n, long code);
@@ -3213,6 +3400,45 @@ static void e_d_pause_report(ECNT *cn)
  e_d_pause_took_back[0] = '\0';
 }
 
+/* The stop shown is in a source that is not on this disk: the mark stands on
+   the innermost frame whose file is here, and the row names the place. */
+#define E_D_STOPPED_NOT_HERE_FMT " Stopped in %s:%d, which is not on this disk"
+static const char *e_d_dap_basename(const char *path);  /* (below) */
+static struct
+{
+ int on;                     /* this is such a stop */
+ int line;                   /* where the program stands */
+ char name[E_D_LINE_MAX];    /* ... and the file's name, without its folder */
+} e_d_no_source;
+
+/**
+ * e_d_no_source_note - The stop about to be shown is at @line of @file, which
+ * is not on this disk: the row says so once the stop is on the screen.
+ */
+static void e_d_no_source_note(const char *file, int line)
+{
+ e_d_no_source.on = 1;
+ e_d_no_source.line = line;
+ (void)WPE_FMT_SHOWN(e_d_no_source.name, "%s", e_d_dap_basename(file));
+}
+
+/**
+ * e_d_no_source_say - Name the place of a stop whose source is not here.
+ * @cn: the editor.
+ *
+ * What the user gets: no box in his way.  Words about a crash, a refused
+ * breakpoint or his Pause stand before it.
+ */
+static void e_d_no_source_say(ECNT *cn)
+{
+ char row[E_D_LINE_MAX + sizeof E_D_STOPPED_NOT_HERE_FMT];
+
+ if (!e_d_no_source.on || e_d_stop_has_words || e_d_run.pause != E_D_PAUSE_NONE || !e_d_session_runs())
+  return;
+ (void)WPE_FMT_SHOWN(row, E_D_STOPPED_NOT_HERE_FMT, e_d_no_source.name, e_d_no_source.line);
+ e_status_say_until_key(e_d_run_window(cn), row);
+}
+
 #define E_D_OWN_SIGINT_LINE \
  " The program handles SIGURG itself: breakpoint changes wait for its stops"
 
@@ -3672,6 +3898,7 @@ static void e_d_run_stop_tail(ECNT *cn, const E_D_RUN_OPS *ops)
   return;
  e_d_run_say_own_sigint(cn);
  e_d_pause_kept_is_taken();
+ e_d_no_source_say(cn);
  e_d_pause_report(cn);
  e_d_step_close();
 }
@@ -4033,7 +4260,10 @@ static void e_d_run_mark_going(const E_D_RUN_OPS *ops)
  if (!was_going && out >= 0)   /* the program has a terminal of its own */
   wpe_ui_trace(E_D_RUN_KEYS_TRACE);
  if (!was_going)
+ {
+  e_d_typed_ahead_give();
   e_d_dialogue_goes_on();
+ }
  if (out < 0)
   return;
  if (ops->on_output)
@@ -4143,6 +4373,7 @@ static void e_d_pause_facts_forget(void)
  g_dap_pause_preempted = 0;
  g_dap_pause_hidden_call = 0;
  g_dap_pause_other_goroutine = 0;
+ e_d_no_source.on = 0;
 }
 
 /**
@@ -5613,6 +5844,7 @@ static void e_d_session_end(FENSTER *f)
  char died[E_D_DIED_LINE_MAX];
 
  e_d_step_close();                 /* the program's end is where its step is shown to end */
+ e_d_typed_ahead_drop();           /* it never ran: a program that runs has its letters */
  jdb_trace("e_d_quit: CALLED, e_d_swtch=%d, e_deb_type=%d\n",
            e_d_swtch, e_deb_type);
  /* Quit while the program still compiles for its session: the compiler is
@@ -9051,7 +9283,7 @@ static int e_d_brk_file_line(const char *file, int row_line)
 }
 
 /**
- * e_d_brk_list_add -Give the list a new entry for @line of @file, not told
+ * e_d_brk_list_add - Give the list a new entry for @line of @file, not told
  * to any debugger yet.
  * @file: the window's file name; @line: 1-based.
  *
@@ -9814,6 +10046,40 @@ static char *e_d_contain_refusal_line(int why)
  return(E_D_CONTAIN_TOO_LONG_LINE);
 }
 
+#define E_D_GDB_LEFT_FMT \
+ "gdb loads no scripts from %s, which your gdb settings trust, because %s."
+#define E_D_GDB_LEFT_ALL_FMT \
+ "gdb loads no scripts from the folders your gdb settings trust, because %s."
+
+/**
+ * e_d_gdb_trust_say - Say in Messages which folders of the user's own gdb
+ * settings this start does not trust, and why.
+ * @f: a window of the desktop; @run: the plan that runs, or NULL.
+ *
+ * What the user gets: when his printers do not load he reads the reason.  Each
+ * folder is said once while the editor runs, so a start is not noisy.
+ */
+static void e_d_gdb_trust_say(FENSTER *f, const WpeStartPlan *run)
+{
+ const WpeStartLeft *left;
+ char *line;
+ int i;
+
+ for (i = 0; run && i < run->nleft; i++)
+ {
+  left = &run->left[i];
+  if (!wpe_gdbtrust_first_time(left->entry))
+   continue;
+  if (left->entry[0])
+   line = wpe_fmt_dup(E_D_GDB_LEFT_FMT, left->entry, left->why);
+  else
+   line = wpe_fmt_dup(E_D_GDB_LEFT_ALL_FMT, left->why);
+  if (line)
+   e_d_p_message(line, f, E_MESSAGES_BEHIND);
+  free(line);
+ }
+}
+
 /**
  * e_d_contain_keep - Take over the folder and the lines of the plan that
  * runs, before the plan is freed.
@@ -9846,6 +10112,7 @@ static int e_d_contain_keep(WpeStartPlan *plan, FENSTER *f)
   snprintf(e_d_cl.dir, sizeof e_d_cl.dir, "%s", dir);
   free(dir);
  }
+ e_d_gdb_trust_say(f, run);
  return(0);
 }
 
@@ -10478,7 +10745,8 @@ static void e_d_plan_words(WpeStartPlan *p, const char *operand)
 /**
  * e_d_run_takes_arguments - Does this debugger's run command carry the
  * program's Arguments (e_deb_run)?
- * Return: 1 for gdb, dbx, xdb and sdb; pdb, jdb and a68g run without them.
+ * Return: 1 for gdb, dbx, xdb and sdb; pdb, jdb's VM and a68g are started
+ * with them.
  */
 static int e_d_run_takes_arguments(void)
 {
@@ -10495,6 +10763,34 @@ static const char *e_d_run_word(void)
  return(E_D_RUN_WORD);
 }
 
+/* The user answered "Use mine": this session's program gets his own Arguments,
+   never the folder's. */
+static int e_d_args_own;
+static int e_d_args_choose_words(FENSTER *f, int own, int answered);
+/* The words of the program's Arguments (e_d_args_words_ready). */
+static e_args_words e_d_args_words;
+/* The program that runs jdb's debuggee, and a debug adapter's request that
+   starts its program, as the box names what the Arguments go to. */
+#define E_D_JDB_JAVA        "java"
+#define E_D_DAP_LAUNCH_WORD "launch"
+#define E_D_OWN_ARGS_TEXT   "your own Arguments"
+#define E_D_ARGS_WHY_MAX    160
+#define E_D_ARGS_UNREAD_FMT "Not started: the Arguments cannot be read (%s)"
+/* What Messages says of the redirections a debugger that is handed words
+   leaves out: its name and the redirections, and what the program does
+   instead.  One line while it fits inside the frame of 80 columns; else two,
+   the redirections last, where Messages keeps them in view. */
+#define E_D_ARGS_LEFT_FMT   "Arguments: %s skips %s; the program %s"
+#define E_D_ARGS_FIRST_FMT  "The program %s."
+#define E_D_ARGS_SECOND_FMT "Arguments: %s skips %s"
+#define E_D_ARGS_LINE_MAX_SHOWN 78
+#define E_D_ARGS_WRITES     "writes to Messages"
+#define E_D_ARGS_READS      "reads what you type"
+#define E_D_ARGS_BOTH       E_D_ARGS_READS " and " E_D_ARGS_WRITES
+/* The bytes a shell reads as themselves. */
+#define E_D_ARGS_PLAIN \
+ "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-"
+
 /**
  * e_d_arguments - The program's Arguments, the one place the debugger reads
  * them.
@@ -10504,9 +10800,296 @@ static const char *e_d_arguments(void)
 {
  const char *args = e_prog.arguments;
 
+ if (args && args[0] && e_d_args_own &&
+     e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args) == WPE_FROM_FOLDER)
+  args = e_opt_own_value(E_D_PLAN_KEY_ARGS);
  if (!args || !args[0])
   return(NULL);
  return(args);
+}
+
+/**
+ * e_d_arguments_from - Whose the Arguments in force are.
+ * @args: what e_d_arguments gave.
+ * Return: WPE_FROM_*; the user's after "Use mine".
+ */
+static int e_d_arguments_from(const char *args)
+{
+ if (!args || e_d_args_own)
+  return(WPE_FROM_USER);
+ return(e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args));
+}
+
+/* The adapter that is being started, for that line. */
+static const char *e_d_args_asker;
+
+/**
+ * e_d_dap_name - An adapter's command as the user knows it, without its path.
+ */
+static const char *e_d_dap_name(const char *program)
+{
+ const char *base = strrchr(program, DIRC);
+
+ return(base ? base + 1 : program);
+}
+
+/**
+ * e_d_args_say_left_out - Tell the user which redirections of his Arguments
+ * this start does not carry out, so he does not wait for a file.
+ */
+static void e_d_args_say_left_out(FENSTER *f, const e_args_words *words)
+{
+ char line[E_D_LINE_MAX];
+ const char *instead = E_D_ARGS_WRITES, *who;
+
+ if (!words->redirected)
+  return;
+ if (words->reads)
+  instead = words->writes ? E_D_ARGS_BOTH : E_D_ARGS_READS;
+ who = e_d_args_asker ? e_d_args_asker : e_d_start_label();
+ (void)WPE_FMT_SHOWN(line, E_D_ARGS_LEFT_FMT, who, words->redirected, instead);
+ if (strlen(line) > E_D_ARGS_LINE_MAX_SHOWN)
+ {
+  (void)WPE_FMT_SHOWN(line, E_D_ARGS_FIRST_FMT, instead);
+  e_d_p_message(line, f, E_MESSAGES_BEHIND);
+  (void)WPE_FMT_SHOWN(line, E_D_ARGS_SECOND_FMT, who, words->redirected);
+ }
+ e_d_p_message(line, f, E_MESSAGES_BEHIND);
+}
+
+/**
+ * e_d_args_words_ready - Make the words the program gets of the Arguments in
+ * force (e_d_args_words), for a debugger that is handed words.
+ * @f: the window, for the status row; @dir: the folder the program runs in,
+ * or NULL; @answered: 1 once nothing is left to ask about the start.
+ *
+ * The words are those of Run.  Arguments with a line break start nothing, and
+ * neither does a text the shell cannot read; the status row says why.  The
+ * user's own text may hold a $(command), so the shell reads it once, after the
+ * answer: a start he cancels runs nothing of it.  Until then there are no words.
+ * Return: 0, or -1 when the program may not be started.
+ */
+static int e_d_args_words_ready(FENSTER *f, const char *dir, int answered)
+{
+ const char *args = e_d_arguments();
+ char why[E_D_ARGS_WHY_MAX], line[E_D_LINE_MAX];
+
+ e_args_words_free(&e_d_args_words);
+ if (!args)
+  return(0);
+ if (!wpe_startplan_line_ok(args))
+ {
+  (void)e_d_sendable(f, args, E_D_NOT_SENT_ARGS);
+  return(-1);
+ }
+ if (!answered && e_d_arguments_from(args) != WPE_FROM_FOLDER)
+  return(0);
+ if (e_args_words_make(args, e_d_arguments_from(args), dir, &e_d_args_words,
+                       why, sizeof why) == 0)
+ {
+  e_d_args_say_left_out(f, &e_d_args_words);
+  return(0);
+ }
+ (void)WPE_FMT_SHOWN(line, E_D_ARGS_UNREAD_FMT, why);
+ e_status_say_until_key(f, line);
+ return(-1);
+}
+
+/**
+ * e_d_args_folder_line - A folder's Arguments for gdb's run command: the
+ * words Run gives the program, each quoted when the shell gdb starts the
+ * program through would read more than a word in it.
+ * @args: the folder's text.
+ * Return: the text, valid until the next call, or NULL out of memory.
+ */
+static const char *e_d_args_folder_line(const char *args)
+{
+ static char *line = NULL;
+ char why[E_D_ARGS_WHY_MAX], *to;
+ const char *word;
+ e_args_words words;
+ int i, quoted;
+
+ free(line);
+ /* at most four bytes for one ('), and two quotes and a blank for a word */
+ line = malloc(strlen(args) * 7 + 1);
+ if (!line || e_args_words_make(args, WPE_FROM_FOLDER, NULL, &words, why, sizeof why))
+  return(NULL);
+ for (to = line, i = 0; i < words.n; i++)
+ {
+  word = words.word[i];
+  quoted = word[strspn(word, E_D_ARGS_PLAIN)] != '\0';
+  if (i)
+   *to++ = ' ';
+  if (quoted)
+   *to++ = '\'';
+  for (; *word; word++)
+  {
+   if (*word == '\'')          /* '\'' : out of the quotes, a quote, in again */
+   {
+    *to++ = '\'';
+    *to++ = '\\';
+    *to++ = '\'';
+   }
+   *to++ = *word;
+  }
+  if (quoted)
+   *to++ = '\'';
+ }
+ *to = '\0';
+ e_args_words_free(&words);
+ return(line);
+}
+
+/**
+ * e_d_run_line_arguments - The Arguments as the run command carries them.
+ * Return: the text, or NULL when there are none.
+ */
+static const char *e_d_run_line_arguments(void)
+{
+ const char *args = e_d_arguments();
+
+ if (e_deb_type == DEB_GDB && args && e_d_arguments_from(args) == WPE_FROM_FOLDER &&
+     wpe_startplan_line_ok(args))
+  return(e_d_args_folder_line(args));
+ return(args);
+}
+
+/* pdb takes a -c, -m or -h behind the script for its own from Python 3.13 on,
+   and only some versions know a mark that ends its options.  Every version runs
+   a -c in front of the script before its first line. */
+#define E_D_PDB_COMMAND_OPT   "-c"
+#define E_D_PDB_ARGV_BEGIN    "!__import__(\"sys\").argv.extend(__import__(\"os\").fsdecode(w) for w in ["
+#define E_D_PDB_ARGV_END      "])"
+/* The bytes that mean nothing to pdb or in a Python string. */
+#define E_D_PDB_PLAIN \
+ "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./=:,-"
+
+/**
+ * e_d_args_like_options - Does one of the program's words look like an option?
+ */
+static int e_d_args_like_options(void)
+{
+ int i;
+
+ for (i = 0; i < e_d_args_words.n; i++)
+  if (e_d_args_words.word[i][0] == '-')
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_pdb_argv_command - The pdb command that hands the program its words.
+ * Each byte that could end a string or a command is written as its number.
+ * Return: the malloc'd command, or NULL out of memory.
+ */
+static char *e_d_pdb_argv_command(void)
+{
+ WpeFmtText text;
+ const char *byte;
+ int i;
+
+ wpe_fmt_begin_heap(&text);
+ wpe_fmt_add(&text, "%s", E_D_PDB_ARGV_BEGIN);
+ for (i = 0; i < e_d_args_words.n; i++)
+ {
+  wpe_fmt_add(&text, "%s", "b\"");
+  for (byte = e_d_args_words.word[i]; *byte; byte++)
+   if (strchr(E_D_PDB_PLAIN, *byte))
+    wpe_fmt_add(&text, "%c", *byte);
+   else
+    wpe_fmt_add(&text, "\\x%02x", (unsigned char)*byte);
+  wpe_fmt_add(&text, "%s", "\",");
+ }
+ wpe_fmt_add(&text, "%s", E_D_PDB_ARGV_END);
+ return(wpe_fmt_end_heap(&text, NULL));
+}
+
+/**
+ * e_d_plan_ends_in_operand - Is the plan's last word what is debugged?
+ */
+static int e_d_plan_ends_in_operand(const WpeStartPlan *p)
+{
+ return(p && p->nword && p->word[p->nword - 1].role == WPE_WORD_OPERAND);
+}
+
+/**
+ * e_d_plan_word_before_operand - Add an option in front of the plan's last
+ * word, the script.  The box does not show it: it shows the words it carries.
+ */
+static void e_d_plan_word_before_operand(WpeStartPlan *p, const char *word, int role, int from)
+{
+ WpeStartWord operand;
+
+ if (wpe_startplan_word(p, word, role, from,
+                        from == WPE_FROM_FOLDER ? E_D_PLAN_SOURCE_ARGS : NULL))
+  return;
+ p->word[p->nword - 1].setting = 1;
+ operand = p->word[p->nword - 2];
+ p->word[p->nword - 2] = p->word[p->nword - 1];
+ p->word[p->nword - 1] = operand;
+}
+
+/**
+ * e_d_plan_args_command - Hand a Python program words pdb would take for its
+ * own options.
+ * @p: the plan, which ends in the script; @from: whose they are.
+ */
+static void e_d_plan_args_command(WpeStartPlan *p, int from)
+{
+ char *command = e_d_pdb_argv_command();
+
+ if (!command)
+  return;
+ e_d_plan_word_before_operand(p, E_D_PDB_COMMAND_OPT, WPE_WORD_OPTION, WPE_FROM_EDITOR);
+ e_d_plan_word_before_operand(p, command, WPE_WORD_TEXT, from);
+ FREE(command);
+}
+
+/**
+ * e_d_plan_args_words - Put the program's words behind its name on the
+ * debugger's command line (pdb, a68g).
+ * @p: the plan; @from: whose they are.
+ *
+ * Python hands all that follows the script to it, but for words that look like
+ * an option of pdb (e_d_plan_args_command).  a68g reads options behind the
+ * file too, up to a "--".
+ */
+static void e_d_plan_args_words(WpeStartPlan *p, int from)
+{
+ int i;
+
+ if (e_deb_type == DEB_PDB && e_d_args_like_options())
+ {
+  e_d_plan_args_command(p, from);
+  return;
+ }
+ if (e_deb_type == DEB_A68G && e_d_args_words.n && strcmp(e_d_args_words.word[0], E_ARGS_END_MARK))
+  e_d_plan_word(p, E_ARGS_END_MARK, WPE_WORD_OPTION, WPE_FROM_EDITOR);
+ for (i = 0; i < e_d_args_words.n; i++)
+  wpe_startplan_word(p, e_d_args_words.word[i], WPE_WORD_TEXT, from,
+                     from == WPE_FROM_FOLDER ? E_D_PLAN_SOURCE_ARGS : NULL);
+}
+
+/**
+ * e_d_plan_args_told - Tell the plan of Arguments that no command line of it
+ * carries (jdb's VM, a debug adapter's launch): a folder's are shown and
+ * asked about, and an answer holds for these Arguments alone.
+ * @p: the plan; @starts: what they are handed to, for the box.
+ * Return: the Arguments' origin, WPE_FROM_*.
+ */
+static int e_d_plan_args_told(WpeStartPlan *p, const char *starts)
+{
+ const char *args = e_d_arguments();
+ int from = e_d_arguments_from(args);
+ char line[E_D_LINE_MAX];
+
+ if (!args || from != WPE_FROM_FOLDER)
+  return(WPE_FROM_USER);
+ (void)WPE_FMT_SHOWN(line, E_D_RUN_LINE_FMT, starts, args);   /* the value below is whole */
+ wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
+ wpe_startplan_value(p, E_STARTCMD_XWPERC, E_D_PLAN_KEY_ARGS, args, NULL);
+ return(from);
 }
 
 /**
@@ -10514,19 +11097,32 @@ static const char *e_d_arguments(void)
  * the plan's input: a folder's Arguments are shown and asked about, and no
  * Arguments with a line break are ever sent.
  * @p: the plan.
+ * pdb and a68g get them as words of their own command line (the user's own
+ * after the answer, e_d_args_into_plan), and jdb's VM is started with them.
  * Return: the Arguments' origin, WPE_FROM_*.
  */
 static int e_d_plan_arguments(WpeStartPlan *p)
 {
- const char *args = e_d_arguments();
+ const char *args = e_d_arguments(), *sent;
  char line[E_D_LINE_MAX];
- int from;
+ int from = e_d_arguments_from(args);
 
- if (!e_d_run_takes_arguments() || !args)
+ if (!args)
   return(WPE_FROM_USER);
- from = e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_ARGS, args);
- snprintf(line, sizeof line, E_D_RUN_LINE_FMT, e_d_run_word(), args);
- wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
+ if (e_deb_type == DEB_JDB)
+  return(e_d_plan_args_told(p, E_D_JDB_JAVA));
+ if (e_d_run_takes_arguments())
+ {
+  sent = e_d_run_line_arguments();
+  snprintf(line, sizeof line, E_D_RUN_LINE_FMT, e_d_run_word(), sent ? sent : args);
+  wpe_startplan_input(p, line, from, E_D_PLAN_SOURCE_ARGS);
+ }
+ else if (e_d_plan_ends_in_operand(p))  /* never the first word after "-m pdb" */
+ {
+  e_d_plan_args_words(p, from);
+  if (e_deb_type == DEB_PDB && e_d_args_like_options())
+   return(e_d_plan_args_told(p, p->word[p->nword - 1].text));
+ }
  if (from == WPE_FROM_FOLDER)
   wpe_startplan_value(p, E_STARTCMD_XWPERC, E_D_PLAN_KEY_ARGS, args, NULL);
  return(from);
@@ -10622,6 +11218,53 @@ static char *e_d_named_source(char *file, char *out, size_t n)
 }
 
 /**
+ * e_d_gdb_trust_ground - Where a file of the project may lie, for one start of gdb.
+ * @g: receives it, the caller frees it; @p: the plan, its folders set;
+ * @program: the program, or NULL; @home: the user's home, or NULL.
+ *
+ * The program's folder, the one its links lead to, the editor's own, the one
+ * whose options are used and the project's.  A plan that knows no folder of
+ * its program leaves the ground in doubt, so nothing is trusted.
+ */
+static void e_d_gdb_trust_ground(WpeGdbGround *g, const WpeStartPlan *p, const char *program,
+                                 const char *home)
+{
+ const char *dir = p->program_dir ? p->program_dir : p->cwd;
+ char project[WPE_PATH_SIZE];
+
+ wpe_gdbtrust_ground_start(g, home);
+ if (!dir)
+  g->unsure = 1;
+ wpe_gdbtrust_ground_add(g, dir);
+ wpe_gdbtrust_ground_add(g, p->folder);
+ wpe_gdbtrust_ground_add_file(g, program, dir);
+ wpe_gdbtrust_ground_add(g, ".");
+ wpe_gdbtrust_ground_add(g, e_opt_start_folder());
+ e_prj_folder(project, sizeof project);
+ wpe_gdbtrust_ground_add(g, project);
+}
+
+/**
+ * e_d_gdb_trust_fill - Give a start of gdb the folders the user trusts in his
+ * own gdb settings, but for those the project can reach.
+ * @p: the plan; @program: the program, or NULL.
+ *
+ * What the user gets: his pretty-printers, kept in a folder of his and trusted
+ * in ~/.gdbinit, load in the editor as they do at the shell.  The start plan's
+ * owner calls this once for each plan (wpe_startplan_set_trust_hook).
+ */
+static void e_d_gdb_trust_fill(WpeStartPlan *p, const char *program)
+{
+ WpeGdbGround ground;
+ char found[WPE_PATH_SIZE];
+ const char *home = wpe_user_home(found, sizeof found) == 0 ? found : NULL;
+
+ e_d_gdb_trust_ground(&ground, p, program, home);
+ wpe_gdbtrust_admit(p, &ground, wpe_gdbtrust_list(home));
+ wpe_gdbtrust_ground_free(&ground);
+}
+
+/**
  * e_d_plan_contain - Give the debugger's plan its working folder, and for a
  * debugger that starts apart its program and the commands that load it.
  * @f: the source window; @p: the plan; @type: the debugger the plan is for;
@@ -10639,6 +11282,7 @@ static void e_d_plan_contain(FENSTER *f, WpeStartPlan *p, int type, const char *
  char *dir = e_build_dir(f);
 
  e_d_program_folder_keep(dir);
+ wpe_startplan_set_trust_hook(e_d_gdb_trust_fill);
  wpe_startplan_program_origin(p, e_d_prog_origin, E_D_PLAN_SOURCE_PROG);
  if (type == DEB_JDB)
  {
@@ -10761,9 +11405,78 @@ static const char *e_d_own_text(int type, int folder_chose)
 }
 
 /**
+ * e_d_args_are_folders - Did the start folder set the Arguments in force?
+ */
+static int e_d_args_are_folders(void)
+{
+ const char *args = e_d_arguments();
+
+ return(args && e_d_arguments_from(args) == WPE_FROM_FOLDER);
+}
+
+/**
+ * e_d_args_choose - Take the Arguments in force (@own 0) or the user's own
+ * (1) for the session.
+ * @f: the source window.
+ *
+ * Their words are made for a debugger that is started with them; a run
+ * command carries the text itself.
+ * Return: 0, or -1 when the program may not be started (said).
+ */
+static int e_d_args_choose(FENSTER *f, int own)
+{
+ if (!e_d_run_takes_arguments())
+  return(e_d_args_choose_words(f, own, 0));
+ e_d_args_own = own;
+ return(0);
+}
+
+/**
+ * e_d_args_choose_words - e_d_args_choose for a debug adapter too, whose
+ * launch carries the words.
+ * @answered: 0 while the start may still be asked about, 1 when it goes on
+ * (e_d_args_words_ready).
+ * Return: as e_d_args_choose.
+ */
+static int e_d_args_choose_words(FENSTER *f, int own, int answered)
+{
+ char *dir;
+ int rc;
+
+ e_d_args_own = own;
+ dir = e_build_dir(f);
+ rc = e_d_args_words_ready(f, dir, answered);
+ if (dir)
+  FREE(dir);
+ return(rc);
+}
+
+/**
+ * e_d_args_into_plan - The start goes on: read the user's own Arguments and
+ * put them on the command line of a debugger that takes them there.
+ * @f: the source window; @plan: the answered plan.
+ *
+ * A folder's words are in the plan since before the question.
+ * Return: 0, or -1 when the program may not be started (said).
+ */
+static int e_d_args_into_plan(FENSTER *f, WpeStartPlan *plan)
+{
+ WpeStartPlan *run = wpe_startplan_running(plan);
+
+ if (e_d_run_takes_arguments())
+  return(0);
+ if (e_d_args_choose_words(f, e_d_args_own, 1))
+  return(-1);
+ if (e_deb_type != DEB_JDB && !e_d_args_are_folders() && e_d_plan_ends_in_operand(run))
+  e_d_plan_args_words(run, WPE_FROM_USER);
+ return(0);
+}
+
+/**
  * e_d_plan_offers_own - Is there a start of the user's own to offer?
  * @p: the plan.
  *
+ * A folder's Arguments are left out of it: the program gets the user's own.
  * For a debugger that starts apart, when the folder holds a start-up file
  * the plan lists: the contained start without the editor's load lines is
  * the user's own.  (A debugger the folder chose is offered against the user's
@@ -10773,7 +11486,9 @@ static const char *e_d_own_text(int type, int folder_chose)
  */
 static int e_d_plan_offers_own(const WpeStartPlan *p)
 {
- return(wpe_startplan_is_apart(p) && e_d_plan_reads_first(p) != NULL);
+ if (e_d_plan_reads_first(p))
+  return(wpe_startplan_is_apart(p));
+ return(e_d_args_are_folders());
 }
 
 /**
@@ -10787,6 +11502,9 @@ static int e_d_plan_offers_own(const WpeStartPlan *p)
 static int e_d_plan_set_own(FENSTER *f, WpeStartPlan *p, const char *operand,
                             E_STARTPLAN_SHOW *show)
 {
+ WpeStartPlan *own;
+ int reads;
+
  show->own = NULL;
  if (e_d_deb_origin == WPE_FROM_FOLDER)
  {
@@ -10797,8 +11515,13 @@ static int e_d_plan_set_own(FENSTER *f, WpeStartPlan *p, const char *operand,
  }
  if (!e_d_plan_offers_own(p))
   return(0);
- wpe_startplan_set_own(p, e_d_plan_make(f, operand, 1));
- show->own = e_d_own_text(e_deb_type, 0);
+ reads = e_d_plan_reads_first(p) != NULL;
+ own = e_d_args_choose(f, 1) == 0 ? e_d_plan_make(f, operand, 1) : NULL;
+ (void)e_d_args_choose(f, 0);
+ if (!own)
+  return(0);
+ wpe_startplan_set_own(p, own);
+ show->own = reads ? e_d_own_text(e_deb_type, 0) : E_D_OWN_ARGS_TEXT;
  return(0);
 }
 
@@ -10829,6 +11552,8 @@ static WpeStartPlan *e_d_plan_approved(FENSTER *f, const char *prog, int *use_ow
  operand[0] = '\0';
  if (prog && prog[0] && wpe_startplan_operand(operand, sizeof operand, NULL, prog))
   return(NULL);
+ if (e_d_args_choose(f, 0))
+  return(NULL);
  if (!(p = e_d_plan_make(f, operand, 0)))
   return(NULL);
  swaps = e_d_plan_set_own(f, p, operand, &show);
@@ -10842,6 +11567,8 @@ static WpeStartPlan *e_d_plan_approved(FENSTER *f, const char *prog, int *use_ow
   FREE(shown);
  if (verdict == WPE_STARTCMD_USE_OWN && swaps)
   *use_own_debugger = 1;
+ else if (verdict == WPE_STARTCMD_USE_OWN && e_d_args_choose(f, 1))
+  verdict = WPE_STARTCMD_CANCEL;
  if (verdict == WPE_STARTCMD_CANCEL || *use_own_debugger)
  {
   wpe_startplan_free(p);
@@ -10956,7 +11683,6 @@ static void e_d_pty_slave_close(void)
  * end of the session.
  */
 
-#define E_D_JDB_JAVA      "java"
 #define E_D_JDB_AGENT_FMT \
  "-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:%d"
 #define E_D_JDB_AGENT_MAX 128
@@ -11144,7 +11870,9 @@ static int e_d_jdb_vm_await_end(void)
  * The java beside jdb (the user's), the editor's agent option, and the
  * class of the file the user debugs; it runs in the build's folder and runs
  * the folder's own program, which the plan says.  A class named like an
- * option is no class java could run, and is never handed to it.
+ * option is no class java could run, and is never handed to it.  The
+ * program's words follow the class, where java reads no option; a folder's
+ * were asked about at the session's start (e_d_plan_args_told).
  * Return: the judged plan (the caller frees it), or NULL when nothing may
  * start.
  */
@@ -11162,6 +11890,7 @@ static WpeStartPlan *e_d_jdb_vm_plan(const char *agent)
   wpe_startplan_free(p);
   return(NULL);
  }
+ e_d_plan_args_words(p, WPE_FROM_USER);
  p->honest = 1;
  wpe_startplan_judge(p);
  return(p);
@@ -11698,7 +12427,7 @@ int e_exec_deb(FENSTER *f, const char *prog)
   wpe_startplan_free(plan);
   return(E_D_EXEC_NOT_FOUND);
  }
- if (e_d_contain_keep(plan, f) < 0)
+ if (e_d_args_into_plan(f, plan) || e_d_contain_keep(plan, f) < 0)
  {
   wpe_startplan_free(plan);
   return(E_D_EXEC_CANCELLED);
@@ -12291,6 +13020,7 @@ static void e_d_dap_say_ending(FENSTER *f)
  */
 static void e_d_dap_quit(FENSTER *f)
 {
+ e_d_dap_leaving_end();
  e_d_run_forget();
  g_dap_closing = 1;
  e_d_dr_forget();
@@ -13373,17 +14103,18 @@ static void e_d_dap_set_program_origin(const e_d_dap_lang *lang)
 /**
  * e_d_dap_plan_file - Name the folder file a debug adapter's answer is kept
  * for.
- * @p: the plan.
+ * @p: the plan; @args_from: whose the program's Arguments are.
  *
- * The start folder's xwperc when it placed the program the adapter loads, so
- * the answer is remembered for that folder; else the start-up file the
- * adapter's working folder holds, as before.
+ * The start folder's xwperc when it placed the program the adapter loads or
+ * set its Arguments, so the answer is remembered for that folder; else the
+ * start-up file the adapter's working folder holds, as before.
  */
-static void e_d_dap_plan_file(WpeStartPlan *p)
+static void e_d_dap_plan_file(WpeStartPlan *p, int args_from)
 {
  const WpeStartPath *reads = e_d_plan_reads_first(p);
 
- if (e_d_prog_origin == WPE_FROM_FOLDER && e_opt_start_folder())
+ if ((e_d_prog_origin == WPE_FROM_FOLDER || args_from == WPE_FROM_FOLDER) &&
+     e_opt_start_folder())
   wpe_startplan_set_file(p, E_STARTCMD_XWPERC, e_opt_start_folder());
  else if (reads && p->cwd)
   wpe_startplan_set_file(p, reads->path, p->cwd);
@@ -13420,7 +14151,7 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
   wpe_startplan_adapter_run(p, tool);
  }
  wpe_startplan_adapter_terminal(p, tool, e_d_pty_slave_name);
- e_d_dap_plan_file(p);
+ e_d_dap_plan_file(p, e_d_plan_args_told(p, E_D_DAP_LAUNCH_WORD));
  p->honest = 1;
  return(p);
 }
@@ -13440,13 +14171,18 @@ static const char *e_d_dap_plan_set_own(WpeStartPlan *p, char *const argv[], con
                                         const char *program)
 {
  WpeStartPlan *own;
- const char *words;
+ const char *words = E_D_OWN_ARGS_TEXT;
+ int reads = e_d_plan_reads_first(p) != NULL;
 
- if (!e_d_plan_reads_first(p))
+ if (!reads && !e_d_args_are_folders())
   return(NULL);
- if (!(own = e_d_dap_plan_make(argv, cwd, program, 1)))
+ e_d_args_own = 1;
+ own = e_d_dap_plan_make(argv, cwd, program, 1);
+ e_d_args_own = 0;
+ if (!own)
   return(NULL);
- words = wpe_startplan_adapter_own(own, e_d_dap_tool(argv[0]));
+ if (reads)
+  words = wpe_startplan_adapter_own(own, e_d_dap_tool(argv[0]));
  if (!words)
  {
   wpe_startplan_free(own);
@@ -13489,8 +14225,17 @@ static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  if (shown)
   FREE(shown);
+ /* The session has not taken the adapter's name yet. */
+ e_d_args_asker = e_d_dap_name(argv[0]);
+ if (verdict != WPE_STARTCMD_CANCEL &&
+     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1))
+  verdict = WPE_STARTCMD_CANCEL;
+ e_d_args_asker = NULL;
  if (verdict != WPE_STARTCMD_CANCEL)
+ {
+  e_d_gdb_trust_say(WpeEditor->f[WpeEditor->mxedt], wpe_startplan_running(p));
   return(p);
+ }
  e_d_dap_plan_cancelled = 1;
  wpe_startplan_free(p);
  return(NULL);
@@ -13546,7 +14291,13 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
 
  e_d_dap_plan_cancelled = 0;
  wpe_startplan_last_refusal_clear();
+ wpe_startplan_set_trust_hook(e_d_gdb_trust_fill);
  e_dap_set_planner(e_d_dap_plan);
+ if (e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], 0, 0))
+ {
+  e_d_dap_plan_cancelled = 1;        /* the status row says why */
+  return(NULL);
+ }
  if (e_d_dap_takes_terminal(adapter[0]))
   e_d_pty_open();
  if (lang->stdio)
@@ -13555,6 +14306,7 @@ static e_dap_session *e_d_dap_spawn(char *const *adapter,
   s = e_dap_start(adapter, program, entry_func, dir, &g_dap_host);
  if (!s)
   e_d_pty_close();
+ e_dap_set_arguments(s, e_d_args_words.word);
  if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_LLDB_TOOL))
   e_dap_set_lldb(s);
  if (e_d_dap_takes_terminal(adapter[0]))
@@ -14040,6 +14792,10 @@ static void e_d_bsp_deliver_held(void)
 #define E_D_BSP_WHAT   "build server"
 #define E_D_BSP_WHO    "This folder's .bsp file"
 #define E_D_BSP_SOURCE ".bsp/%s"
+/* What the status row says after "Use mine" at a connection file that came with
+   the folder: its server does start, only the folder's Arguments are left out. */
+#define E_D_BSP_MINE_SAID "Use mine: .bsp/%s's server starts without the folder's Arguments"
+#define E_D_BSP_MINE_WHAT "what Use mine started"
 #define E_D_BSP_SOURCE_MAX 512
 
 /**
@@ -14181,8 +14937,60 @@ static WpeStartPlan *e_d_bsp_plan_make(const char *rootdir, const char *file,
  wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, from, source);
  for (i = 1; argv[i]; i++)
   wpe_startplan_word(p, argv[i], WPE_WORD_TEXT, from, source);
+ (void)e_d_plan_args_told(p, E_D_DAP_LAUNCH_WORD);
  p->honest = 1;
  return(p);
+}
+
+/**
+ * e_d_bsp_plan_set_own - Offer the user's own Arguments in place of a
+ * folder's, when the build server itself needs no question: it is the
+ * user's own, or was said yes to in this folder without these Arguments.
+ * @p: the plan; the rest as e_d_bsp_plan_make.
+ * Return: what the box names that start by, or NULL when there is none.
+ */
+static const char *e_d_bsp_plan_set_own(WpeStartPlan *p, const char *rootdir, const char *file,
+                                        char *const *argv, int from)
+{
+ WpeStartPlan *own;
+ int verdict;
+
+ if (!e_d_args_are_folders())
+  return(NULL);
+ e_d_args_own = 1;
+ own = e_d_bsp_plan_make(rootdir, file, argv, from);
+ e_d_args_own = 0;
+ if (!own)
+  return(NULL);
+ verdict = wpe_startplan_judge(own);
+ if (verdict != WPE_PLAN_RUN && verdict != WPE_PLAN_CLEAN)
+ {
+  wpe_startplan_free(own);
+  return(NULL);
+ }
+ wpe_startplan_set_own(p, own);
+ return(E_D_OWN_ARGS_TEXT);
+}
+
+/** e_d_bsp_paint_mine - The paint owner's turn for e_d_bsp_say_mine's line. */
+static void e_d_bsp_paint_mine(void *data)
+{
+ e_status_hold(data);
+ e_status_paint(WpeEditor->fb, data);
+ e_refresh();
+}
+
+/**
+ * e_d_bsp_say_mine - Say what "Use mine" started for a folder's connection
+ * file, so the status row does not read as if its server was left alone.
+ * @file: the connection file's name.
+ */
+static void e_d_bsp_say_mine(const char *file)
+{
+ static char line[E_D_BSP_SOURCE_MAX];
+
+ (void)WPE_FMT_SHOWN(line, E_D_BSP_MINE_SAID, file);
+ wpe_paint_request(e_d_bsp_paint_mine, line, E_D_BSP_MINE_WHAT);
 }
 
 /**
@@ -14195,7 +15003,8 @@ static WpeStartPlan *e_d_bsp_plan_make(const char *rootdir, const char *file,
  * folder and command, as a folder's compiler is.  The very file and command
  * the editor's own setup-ide wrote at the user's key are his and start
  * without a question.  There is no build server of the user's own to start
- * instead, so "Use mine" is not offered.
+ * instead, so "Use mine" is offered for a folder's Arguments only, and it
+ * starts the same server without them.
  * Return: the plan answered for (we_bsp.c frees it), or NULL to start nothing.
  */
 static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *const *argv)
@@ -14217,10 +15026,13 @@ static WpeStartPlan *e_d_bsp_plan(const char *rootdir, const char *file, char *c
  show.who = E_D_BSP_WHO;
  show.what = E_D_BSP_WHAT;
  show.shown = text;
- show.own = NULL;
+ show.own = e_d_bsp_plan_set_own(p, rootdir, file, argv, from);
  verdict = e_startplan_approve(WpeEditor->f[WpeEditor->mxedt], p, &show);
  FREE(text);
- if (verdict == WPE_STARTCMD_RUN)
+ if (verdict == WPE_STARTCMD_USE_OWN && show.own && from == WPE_FROM_FOLDER)
+  e_d_bsp_say_mine(file);
+ if ((verdict == WPE_STARTCMD_RUN || (verdict == WPE_STARTCMD_USE_OWN && show.own)) &&
+     e_d_args_choose_words(WpeEditor->f[WpeEditor->mxedt], verdict == WPE_STARTCMD_USE_OWN, 1) == 0)
   return(p);
  wpe_startplan_free(p);
  return(NULL);
@@ -14249,6 +15061,11 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
   e_d_bsp.timer[i] = E_D_BSP_NO_TIMER;
  e_d_bsp.held = e_d_bsp.ready = e_d_bsp.ok = 0;
  e_bsp_set_planner(e_d_bsp_plan);
+ if (e_d_args_choose_words(f, 0, 0))
+ {
+  e_d_resume_drop();
+  return(-1);
+ }
  e_d_bsp.b = e_bsp_start_async(dir, &e_d_bsp.io, e_d_bsp_done, NULL,
                                err, sizeof err);
  if (!e_d_bsp.b)
@@ -14257,6 +15074,7 @@ static int e_d_bsp_begin(FENSTER *f, const char *dir)
   e_error(err[0] ? err : E_D_BSP_FAILED_LINE, 0, f->fb);
   return(-1);
  }
+ e_bsp_set_arguments(e_d_bsp.b, e_d_args_words.word);
  e_d_bsp.fd = e_d_bsp.said_fd = E_D_BSP_NO_FD;
  if (e_d_bsp_watch_launcher() != 0)
  {
@@ -14885,6 +15703,7 @@ static int e_d_dap_take_first_run(FENSTER *f, int kind)
 
  if (e_d_pause_kept)
   kind = E_D_DAP_ON_STOP_SHOW;
+ e_d_dap_leaving_end();
  g_dap_first = 0;
  g_dap_run.kind = kind;
  g_dap_run.first = 1;
@@ -14910,6 +15729,7 @@ static int e_d_dap_resume_run(FENSTER *f, const char *verb, int kind)
 {
  if (e_dap_ended(g_dap))
   return(e_d_dap_end_session(f));
+ e_d_dap_leaving_end();
  g_dap_run.kind = kind;
  g_dap_run.first = 0;
  g_dap_run.stepped = e_dap_thread(g_dap);
@@ -15169,6 +15989,8 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
  cmd(f->ed->f[f->ed->mxedt], e_d_resume_arg);
  e_d_key_applying = 0;
  e_d_build_done = 0;
+ if (!e_d_swtch && !e_d_session_on_its_way())
+  e_d_way_given_up();        /* the start was refused */
 }
 
 /**
@@ -15225,7 +16047,7 @@ static void e_d_scala_setup_done(int ok, const char *dir)
   e_d_after_build(top, 0, NULL);
   return;
  }
- e_d_resume_cmd = NULL;
+ e_d_resume_drop();
  e_d_p_message(E_D_SCALA_SETUP_FAILED_LINE, top, 1);
  e_status_say(top, E_D_SCALA_SETUP_FAILED_LINE);
 }
@@ -15249,7 +16071,7 @@ static int e_d_scala_setup_first(FENSTER *f, const char *dir)
  }
  if (e_scala_setup_begin(&e_scala_setup_dap, dir, e_d_scala_setup_done) != 0)
  {
-  e_d_resume_cmd = NULL;
+  e_d_resume_drop();
   e_error(E_D_SCALA_SETUP_FAILED_LINE, 0, f->fb);
   return(1);
  }
@@ -15399,11 +16221,13 @@ static void e_d_way_begins(e_d_resume_fn cmd)
 }
 
 /**
- * e_d_way_given_up - The start ended without a session: a Pause kept for it
- * is forgotten, and the row no longer promises a stop.
+ * e_d_way_given_up - The start ended without a session: the letters typed for
+ * its program are dropped with a word, a Pause kept for it is forgotten, and
+ * the row no longer promises a stop.
  */
 static void e_d_way_given_up(void)
 {
+ e_d_typed_ahead_drop();
  if (!e_d_way_pause)
   return;
  e_d_way_pause = 0;
@@ -17084,6 +17908,7 @@ static void e_d_dap_start_on_program_output(int fd, void *data)
  *
  * Go and Scala build nothing in the editor first, so Messages may not be
  * open yet; the waiting line, and Esc's promise, must be seen.
+ * Return: 1 when Messages was opened here.
  */
 static int e_d_dap_start_messages(FENSTER *f)
 {
@@ -17110,7 +17935,9 @@ static int e_d_messages_empty(BUFFER *b)
  * Messages and Watches share the bottom strip: an empty Messages left open
  * would hide the Watches a user added before Run, which the first stop
  * fills.  A Messages that received any output stays open, and so does one the
- * assistant's task was started from: the editor's tidying ends no task.
+ * assistant's task was started from: the editor's tidying ends no task.  With
+ * letters kept for the program he is typing in it: closed under his fingers,
+ * his next letter would land in his source.
  */
 static void e_d_dap_start_close_messages(ECNT *cn)
 {
@@ -17118,7 +17945,7 @@ static void e_d_dap_start_close_messages(ECNT *cn)
  FENSTER *top = cn->f[cn->mxedt];
  int i;
 
- if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)))
+ if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)) || e_d_typed.n > 0)
   return;
  e_d_start.opened_messages = 0;
  if (e_window_put_away(mf) == WPE_CLOSE_KEPT)
@@ -17814,6 +18641,25 @@ static int e_d_top_file_window(ECNT *cn)
  return(0);
 }
 
+/**
+ * e_d_text_window_raise - Bring the topmost text window that is not Messages to the front.
+ * @f: the window the key was pressed in; it is Messages when the cursor is there from a build.
+ * Return: that window, or @f when there is none.
+ */
+static FENSTER *e_d_text_window_raise(FENSTER *f)
+{
+ ECNT *cn = f->ed;
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_window_pane(cn->f[i]) != WPE_PANE_MESSAGES && DTMD_ISTEXT(cn->f[i]->dtmd))
+   break;
+ if (i == 0)
+  return(f);
+ e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+ return(cn->f[cn->mxedt]);
+}
+
 int e_start_debug(FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -17825,16 +18671,7 @@ int e_start_debug(FENSTER *f)
  rfildes[0] = rfildes[1] = -1;
  if (e_d_swtch)
   return(0);
- /* Find the source file window -- f may point to Messages if the
-    cursor is there from a previous compile.  Same fix as #45. */
- for (i = cn->mxedt; i > 0; i--)
-  if (e_window_pane(cn->f[i]) != WPE_PANE_MESSAGES && DTMD_ISTEXT(cn->f[i]->dtmd))
-   break;
- if (i > 0)
- {
-  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-  f = cn->f[cn->mxedt];
- }
+ f = e_d_text_window_raise(f);
  /* DAP-debugged languages (Go, ...) are built and launched by the adapter
     (e.g. `dlv dap` compiles the package itself), so we bypass xwpe's compiler
     pipeline entirely -- no e_p_make, no e_exec_deb.  Scan ALL windows for the
@@ -17843,6 +18680,8 @@ int e_start_debug(FENSTER *f)
     watch before pressing Run), so trusting the focused window would mis-route a
     .go session into the gdb path.  Find a .go window explicitly and debug it. */
  i = e_d_top_file_window(cn);
+ if ((i > 0 && e_build_window_silent(cn->f[i])) || e_build_source_silent(f))
+  return(-1);
  if (i > 0 && e_d_dap_lang_for(cn->f[i]))
   return(e_d_start_dap_session(cn->f[i]));
  if (!e_d_build_done)
@@ -18576,13 +19415,12 @@ static int e_d_run_hand_over_continue(FENSTER *f, const E_D_RUN_OPS *ops,
  */
 static int e_d_run_arguments(FENSTER *f, const char **args)
 {
- *args = e_d_arguments();
- if (*args && !e_d_sendable(f, *args, E_D_NOT_SENT_ARGS))
- {
-  *args = NULL;
-  return(-1);
- }
- return(0);
+ *args = e_d_run_line_arguments();
+ if (wpe_startplan_line_ok(*args))      /* ";;" is pdb's mark, and pdb is never sent them */
+  return(0);
+ (void)e_d_sendable(f, *args, E_D_NOT_SENT_ARGS);
+ *args = NULL;
+ return(-1);
 }
 
 /* What the status row says when the program's Arguments do not fit the
@@ -18623,7 +19461,7 @@ static WPE_FMT_MUST_READ int e_d_run_command(char *out, size_t n, const char *ar
   return(wpe_fmt_whole(out, n, "c\n"));
  }
  /* jdb: the VM the editor started is already connected and held at its
-    start; "cont" lets it run.  No arguments reach the program. */
+    start, with the program's Arguments; "cont" lets it run. */
  if (e_deb_type == DEB_JDB)
   return(wpe_fmt_whole(out, n, "cont\n"));
  /* pdb: the program is already loaded and paused at line 1; "continue"
@@ -18657,7 +19495,7 @@ static WPE_FMT_MUST_READ int e_d_run_command(char *out, size_t n, const char *ar
 int e_deb_run(FENSTER *f)
 {
  ECNT *cn = f->ed;
- char eing[E_D_LINE_MAX + 128];
+ static char eing[E_D_RUN_LINE_MAX];
  const char *args;
  int ret, prsw = 0, main_brk = 0;
 
@@ -19860,12 +20698,17 @@ static void e_d_pdb_take_goes_on(E_D_STEP_REPLY *r)
 /* Isolated, and with the working folder taken off its path before the first
    import, so no sysconfig.py or site.py of his folder is ever run. */
 #define E_D_PDB_FOLDERS_ISOLATED "-I"
+/* Each folder is named twice, as python knows it and with its links resolved:
+   pdb names a file by either. */
 #define E_D_PDB_FOLDERS_QUESTION \
- "import sys;sys.path[:]=[p for p in sys.path if p];import site,sysconfig;" \
- "print(*[sysconfig.get_path(k) for k in" \
- "('stdlib','platstdlib','purelib','platlib')]," \
- "site.getusersitepackages(),sep=chr(10))"
-#define E_D_PDB_FOLDERS_MAX      4096
+ "import sys;sys.path[:]=[p for p in sys.path if p];import os,site,sysconfig;" \
+ "f=[sysconfig.get_path(k) for k in" \
+ "('stdlib','platstdlib','purelib','platlib')]+" \
+ "site.getsitepackages()+[site.getusersitepackages()];" \
+ "print(*dict.fromkeys(f+[os.path.realpath(p) for p in f]),sep=chr(10))"
+#define E_D_PDB_FOLDERS_MAX      16384
+/* Nobody waits for it: the time only ends an interpreter that hangs. */
+#define E_D_PDB_FOLDERS_LIMIT_MS 30000L
 
 /* The answer: one folder a line, "" until it has come. */
 static char e_d_pdb_folders[E_D_PDB_FOLDERS_MAX];
@@ -19903,9 +20746,10 @@ static void e_d_pdb_folders_ask(void)
 
  if (asked)
   return;
- asked = wpe_startplan_capture_async(WPE_START_PROBE, E_D_PDB_FOLDERS_ASKER,
-                                     argv, sizeof e_d_pdb_folders - 1,
-                                     e_d_pdb_folders_answered, NULL) == 0;
+ asked = wpe_startplan_question_async(E_D_PDB_FOLDERS_ASKER, argv,
+                                      sizeof e_d_pdb_folders - 1,
+                                      E_D_PDB_FOLDERS_LIMIT_MS,
+                                      e_d_pdb_folders_answered, NULL) == 0;
 }
 
 /**
@@ -20151,7 +20995,7 @@ static int e_d_pdb_step_out_of_internal(FENSTER *f)
 }
 
 /**
- * e_d_pdb_finish_up- Finish function reached the end of the function:
+ * e_d_pdb_finish_up - Finish function reached the end of the function:
  * ask pdb for the caller's line.
  *
  * pdb's "return" stops at the end of the function, still inside it; "up"
@@ -20184,6 +21028,22 @@ static void e_d_pdb_note_return(E_D_PDB_RUN *r)
 
 static int e_d_pdb_file_is_library(const char *file);   /* (below) */
 static int e_d_gp_leave_library(ECNT *cn);               /* (below) */
+static int e_d_source_is_here(ECNT *cn, const char *file);  /* (below) */
+static int e_d_source_is_users(const char *file);        /* (below) */
+
+/**
+ * e_d_pdb_place_is_not_his - Is a stop in @file one the user is not shown: a file
+ * of a library's, or one that is not on this disk and was never in his folder?
+ * @cn: the editor.
+ */
+static int e_d_pdb_place_is_not_his(ECNT *cn, const char *file)
+{
+ if (!file[0])
+  return(0);
+ if (e_d_pdb_file_is_library(file))
+  return(1);
+ return(!e_d_source_is_here(cn, file) && !e_d_source_is_users(file));
+}
 
 /**
  * e_d_pdb_library_stop_is_wanted - Did the user ask to stand in this file of
@@ -20233,7 +21093,7 @@ static void e_d_pdb_stop_shown(FENSTER *f)
  }
  r->finish_up = 0;
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
- if (file[0] && e_d_pdb_file_is_library(file) &&
+ if (e_d_pdb_place_is_not_his(f->ed, file) &&
      !e_d_pdb_library_stop_is_wanted(f->ed, file, line) &&
      e_d_gp_leave_library(f->ed))
   return;
@@ -20520,7 +21380,7 @@ static int e_d_pdb_stop_is_left(ECNT *cn)
  if (e_d_pdb_stop_is_internal(r->reply.buf, &r->spill))
   return(1);
  line = e_d_pdb_answer_place(r->reply.buf, &r->spill, file, sizeof file);
- return(file[0] && e_d_pdb_file_is_library(file) &&
+ return(e_d_pdb_place_is_not_his(cn, file) &&
         !e_d_pdb_library_stop_is_wanted(cn, file, line));
 }
 
@@ -22929,7 +23789,7 @@ static int e_d_gdb_step_go(FENSTER *f, const char *cmd)
 static int e_d_pdb_step_go(FENSTER *f, int sw)
 {
  e_d_nstack = 0;
- if (sw)
+ if (sw || e_d_no_source.on)      /* pdb stands on the caller's frame: its next line is out of the call */
   return(e_d_ga_go_step(f, E_D_PDB_NEXT, NULL));
  return(e_d_ga_go_step(f, E_D_PDB_STEP, NULL));
 }
@@ -22950,6 +23810,8 @@ static int e_d_pdb_step_go(FENSTER *f, int sw)
 static int e_d_jdb_step_go(FENSTER *f, int sw)
 {
  e_d_nstack = 0;
+ if (e_d_no_source.on)            /* jdb steps the innermost frame, whose source he does not see */
+  return(e_d_ga_go_step(f, E_D_JDB_FINISH, NULL));
  if (sw)
   return(e_d_ga_go_step(f, E_D_JDB_NEXT, NULL));
  return(e_d_ga_go_step(f, E_D_JDB_STEP, NULL));
@@ -24753,6 +25615,49 @@ static int e_d_source_is_users(const char *file)
  return(!strncmp(there, here, n) && (there[n] == DIRC || !there[n]));
 }
 
+/**
+ * e_d_source_is_open - Does a window of the editor hold the source @file?
+ * @cn: the editor.
+ */
+static int e_d_source_is_open(ECNT *cn, const char *file)
+{
+ int i;
+
+ for (i = cn->mxedt; i > 0; i--)
+  if (e_d_brk_window_shows(cn->f[i], file))
+   return(1);
+ return(0);
+}
+
+/**
+ * e_d_source_is_here - Can the editor show the source a debugger names: a file
+ * on this disk, or one a window still holds?
+ * @cn: the editor; @file: the debugger's name for it.
+ *
+ * Asked of a stop before it is shown, under every debugger that names a file:
+ * a stop whose source is not here is gone on from, or marked on the caller.
+ */
+static int e_d_source_is_here(ECNT *cn, const char *file)
+{
+ char name[WPE_PATH_SIZE], room[WPE_PATH_SIZE];
+ const char *full;
+
+ if (wpe_path_copy(name, sizeof name, file))
+  return(0);
+ full = e_d_named_source(name, room, sizeof room);
+ return(access(full, F_OK) == 0 || e_d_source_is_open(cn, full));
+}
+
+/**
+ * e_d_source_of_his_is_gone - Is @file a source of the user's own folder that
+ * is not on the disk any more?  A stop there is shown, on its caller.
+ * @cn: the editor.
+ */
+static int e_d_source_of_his_is_gone(ECNT *cn, const char *file)
+{
+ return(!e_d_source_is_here(cn, file) && e_d_source_is_users(file));
+}
+
 #define E_D_STOPPED_IN_LINE " Stopped at the mark. Your line to the program goes on here, Enter ends it"
 
 /**
@@ -24803,6 +25708,30 @@ static void e_d_note_his_code_shown(int asked, FENSTER *f)
 }
 
 /**
+ * e_d_source_not_here - The source to show is not on this disk.
+ * @f: the window on top; @file, @line, @asked: as e_d_show_source.
+ * Return: 0 when the program was sent on out of a library, else not 0.
+ *
+ * Under gdb a stop in a library is left for the user's code; looking at a
+ * frame never runs the program.  Any other stop is named on the status row,
+ * and a source the user picked himself is refused in a box.
+ */
+static int e_d_source_not_here(FENSTER *f, char *file, int line, int asked)
+{
+ char str[WPE_PATH_SIZE + 64];
+
+ if (asked == E_D_SOURCE_STOP && e_deb_type == DEB_GDB && !e_d_source_is_users(file))
+  return(e_d_ga_leave_unknown_source(f->ed));
+ if (asked == E_D_SOURCE_STOP)
+ {
+  e_d_no_source_note(file, line);
+  return(1);
+ }
+ WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
+ return(e_error_around(str, file, 0, f->fb));
+}
+
+/**
  * e_d_show_source - Show a source line of the program: the window of the
  * file on top, the cursor and the debugger's mark on the line.
  * @file, @line: the place; @f: the window the command came from;
@@ -24818,7 +25747,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  FENSTER ftmp;
  int i;
  WpeReadOutcome open_why;
- char str[WPE_PATH_SIZE + 64], shown[WPE_PATH_SIZE];
+ char shown[WPE_PATH_SIZE];
 
 /*   if(schirm != e_d_save_schirm) e_d_switch_out(0);  */
  e_d_switch_out(0);
@@ -24840,15 +25769,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  if (i <= 0)
  {
   if (access(file, 0))
-  {
-   /* Source file not found -- stepped into system/library code.
-      Set a temporary breakpoint at the next user function (main)
-      and continue, skipping all libc frames. */
-   if (asked == E_D_SOURCE_STOP && e_deb_type == DEB_GDB && !e_d_source_is_users(file))
-    return(e_d_ga_leave_unknown_source(cn));   /* looking at a frame never runs the program */
-   WPE_FMT_SHOWN(str, E_D_CANTFILE_FMT, file);     /* the table's entry, which the compiler checks here */
-   return(e_error_around(str, file, 0, f->fb));
-  }
+   return(e_d_source_not_here(f, file, line, asked));
   if (e_edit_outcome(cn, file, &open_why))
   {
    e_d_say_source_refused(f, file, &open_why, asked);
@@ -26807,10 +27728,12 @@ static int e_d_dap_panic_entry_in_his_function(void)
         e_d_dap_frame_is_users(&e_d_frames[0]));
 }
 
-/* What a stop after a step means (F8, over, and Finish function): the one
- * place that says it.  Finish has one row more, before (b): while the function
+/* What a stop after a step means (F7, into, F8, over, and Finish function): the
+ * one place that says it.  Finish has one row more, before (b): while the function
  * it was asked in has not returned, the stop is left by a STEP OUT, wherever
- * it stands; and at (d) it is SHOWN.
+ * it stands; and at (d) it is SHOWN.  F7 went in on purpose: its end is SHOWN
+ * in any file that is here and in one of his that has gone; a library's source
+ * that is not on this disk is left by (c) and (d) as F8 leaves it.
  *
  *   the stop is        | frame 0     | a frame of his below | it is
  *   -------------------+-------------+----------------------+------------------
@@ -26829,10 +27752,11 @@ static int e_d_dap_panic_entry_in_his_function(void)
  *                      |             |                      | to the exit or to the
  *                      |             |                      | next stop
  *
- * Under lldb-dap a step out is a run to the instruction where his nearest
- * function goes on (e_dap_run_out_to).  One row is for it, before (b): the
- * instruction is in his file but has no line, and one step OVER goes on to the
- * line behind the call.
+ * One row is before all of these but Finish's, for the end of any step, F7's
+ * too: the instruction is in his file but has no line (under lldb-dap a step
+ * out is a run to the instruction where his nearest function goes on,
+ * e_dap_run_out_to), and a step OVER goes on to a line.  A stop that is shown
+ * at such a place all the same is marked on the caller's line.
  */
 static int e_d_dap_frame_is_users(const e_d_frame *fr);   /* (below) */
 #define E_D_DAP_VERB_OUT        "stepOut"
@@ -26861,6 +27785,65 @@ static void e_d_stands_in_library_say(ECNT *cn)
 
 #define E_D_HELD_FOR_HIT_LINE \
  " Not gone on yet: another thread is at a breakpoint too. Press the key again"
+
+#define E_D_LEAVING_LINE " Still leaving the library's code: Pause stops it"
+#define E_D_LEAVING_LINE_WHAT "the row of a long way out"
+#define E_D_LEAVING_SAY_MS 2000   /* a way out shorter than this says nothing */
+
+static struct
+{
+ int timer;              /* runs from the first stop that is left */
+ int said;               /* the time is over: the line is owed or on the row */
+} g_dap_leaving;
+
+/**
+ * e_d_dap_leaving_say - The status row says that the program still goes out
+ * of a library's code, with the key that stops it.
+ * @data: unused.
+ */
+static void e_d_dap_leaving_say(void *data)
+{
+ static const WpeRowKey pause = { "Pause", CtrlBrk, 0 };
+
+ (void)data;
+ if (!g_dap_leaving.said)
+  return;                           /* the stop came while a box was open */
+ e_row_keys(E_D_LEAVING_LINE, &pause, 1);
+ e_status_say_until_key(e_d_run_window(e_d_run.cn), E_D_LEAVING_LINE);
+}
+
+/** e_d_dap_leaving_on_timer - The way out has taken long: say so, but not over a Pause's own words. */
+static void e_d_dap_leaving_on_timer(void *data)
+{
+ (void)data;
+ g_dap_leaving.timer = 0;
+ if(e_d_pause_kept || e_d_run.pause != E_D_PAUSE_NONE)
+  return;
+ g_dap_leaving.said = 1;
+ wpe_paint_request(e_d_dap_leaving_say, NULL, E_D_LEAVING_LINE_WHAT);
+}
+
+/**
+ * e_d_dap_leaving_begin - A stop inside a library's code is left by a step
+ * out: when the way out takes long, the user is told so, once.
+ */
+static void e_d_dap_leaving_begin(void)
+{
+ if (g_dap_leaving.timer > 0 || g_dap_leaving.said)
+  return;
+ g_dap_leaving.timer = wpe_timer_add(E_D_LEAVING_SAY_MS, 0, e_d_dap_leaving_on_timer, NULL);
+}
+
+/** e_d_dap_leaving_end - The way out is over: nothing is said any more. */
+static void e_d_dap_leaving_end(void)
+{
+ if (g_dap_leaving.timer > 0)
+  wpe_timer_del(g_dap_leaving.timer);
+ g_dap_leaving.timer = 0;
+ g_dap_leaving.said = 0;
+ if (e_status_drop_held_line(E_D_LEAVING_LINE))
+  wpe_paint_request(e_d_bars_after_run_show, WpeEditor, "the bar after a long way out");
+}
 
 /**
  * e_d_dap_held_say - F8 (or Run, F7, Finish, Go to cursor) led to another
@@ -26957,6 +27940,20 @@ static int e_d_dap_stop_ends_step(void)
 }
 
 /**
+ * e_d_dap_into_a_source_not_here - Did F7 end in a library whose source is not
+ * on this disk (Rust's /rustc/<hash>/library, Go's without its source)?
+ * Return: 1 when it did.
+ */
+static int e_d_dap_into_a_source_not_here(void)
+{
+ const e_d_frame *fr = &e_d_frames[0];
+
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_INTO || e_d_nframes == 0 || !fr->file[0] || fr->user)
+  return(0);
+ return(!e_d_source_is_here(WpeEditor, fr->file));
+}
+
+/**
  * e_d_dap_after_step - Read the table above for the stop whose stack was
  * just taken.
  * Return: E_D_AFTER_STEP_SHOW, _OUT, _GO_ON or _OVER.
@@ -26965,12 +27962,14 @@ static int e_d_dap_after_step(void)
 {
  int i, finish = (g_dap_run.kind == E_D_DAP_ON_STOP_OUT);
 
- if ((g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish) || !e_d_dap_stop_ends_step())
+ if (!e_d_dap_stop_ends_step())
   return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (finish && g_dap_run.finish_depth > 0 && e_d_nframes >= g_dap_run.finish_depth)
   return(e_d_dap_step_out_again());               /* his function has not returned yet */
  if (e_d_dap_stands_before_a_line() && g_dap_run.runtime_steps++ < E_D_DAP_RUNTIME_STEPS_MAX)
-  return(E_D_AFTER_STEP_OVER);
+  return(E_D_AFTER_STEP_OVER);                    /* any step, F7 too: a step out would skip the rest */
+ if (g_dap_run.kind != E_D_DAP_ON_STOP_OVER && !finish && !e_d_dap_into_a_source_not_here())
+  return(E_D_AFTER_STEP_SHOW);                    /* (a) */
  if (e_d_nframes == 0 || e_d_dap_frame_is_users(&e_d_frames[0]))
   return(E_D_AFTER_STEP_SHOW);                    /* (b) */
  for (i = 1; i < e_d_nframes; i++)
@@ -27116,7 +28115,7 @@ static int e_d_dap_frame_is_users(const e_d_frame *fr)
   return(0);
  if (!fr->user && !e_d_dap_file_entered(fr->file))
   return(0);
- return(access(fr->file, R_OK) == 0);
+ return(access(fr->file, R_OK) == 0 || e_d_source_is_open(WpeEditor, fr->file));
 }
 
 /**
@@ -27214,7 +28213,8 @@ static int e_d_dap_pause_pick(int by_pause)
 
  g_dap_pause_no_user = 0;
  g_dap_pause_other_thread = 0;
- if (e_d_dap_in_user_code() && g_dap_stop_file[0])
+ if (e_d_dap_in_user_code() && g_dap_stop_file[0] && !e_d_dap_stands_before_a_line() &&
+     e_d_source_is_here(WpeEditor, g_dap_stop_file))
   return(0);
  i = e_d_dap_first_his_frame();
  if (i >= 0)
@@ -27304,6 +28304,13 @@ static int e_d_dc_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
    st->leave_verb = e_d_dap_verb_after_step(how);
    return(E_D_STEP_STOP);          /* the stop is left, not shown */
   }
+  if (e_d_dap_stop_has_place() && !e_d_source_is_here(WpeEditor, g_dap_stop_file))
+  {
+   e_d_no_source_note(g_dap_stop_file, g_dap_stop_line);
+   st->pause_frame = e_d_dap_pause_pick(0);       /* before the watches: they read that frame */
+  }
+  else if (e_d_dap_stands_before_a_line())
+   st->pause_frame = e_d_dap_pause_pick(0);       /* a breakpoint's stop at no line */
  }
  return(E_D_STEP_NEXT);
 }
@@ -27657,6 +28664,7 @@ static const E_D_STEP e_d_dap_watch_steps[] =
  */
 static void e_d_dap_stop_tail(ECNT *cn, int shown)
 {
+ e_d_dap_leaving_end();
  e_d_run_stop_chores(cn->f[cn->mxedt]);
  if (!shown)
   return;
@@ -27686,7 +28694,7 @@ static void e_d_dc_stop_show(void *data)
  if (st->words[0])
   e_d_stop_error(st->words);     /* before the mark */
  e_d_dap_show_stop(cn->f[cn->mxedt], st->values, st->nvalues);
- if (st->pause || st->signal)
+ if (st->pause || st->signal || e_d_no_source.on)
   e_d_nstack = st->pause_frame;
  e_d_dc_free(st);
  e_d_dap_stop_tail(cn, 1);
@@ -27747,8 +28755,10 @@ static void e_d_dap_leave_lifted(void)
   e_d_dap_stopped_by_pause(e_d_run_window(cn));
   return;
  }
+ if (!strcmp(e_d_dap_leave_verb, E_D_DAP_VERB_OUT) && !e_d_dap_frame_is_users(&e_d_frames[0]))
+  e_d_dap_leaving_begin();
  e_d_dap_run_on(e_d_run_window(cn), e_d_dap_leave_verb);
- if (pauses && g_dap && e_dap_pause_again(g_dap) == 0)
+ if (pauses && g_dap &&e_dap_pause_again(g_dap) == 0)
  {
   e_d_run.pause = E_D_PAUSE_ASKED;
   e_d_pause_watch();
@@ -29134,6 +30144,64 @@ static int e_d_gs_source_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* steps: a source of his that has gone from the disk.  gdb's listing is read
+   for the innermost frame whose source is here; that one is marked and
+   selected, so the watches read its variables and the next F8 or F7 finishes
+   out of the frames inside it, as after a Pause in a library. */
+
+static int e_d_gs_gone_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->line <= 0 || !e_d_source_of_his_is_gone(st->cn, st->file))
+  return(E_D_STEP_CMD_NONE);
+ e_d_no_source_note(st->file, st->line);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GDB_WHERE) == WPE_FMT_OK ? E_D_STEP_CMD_SEND : E_D_STEP_CMD_NONE);
+}
+
+/**
+ * e_d_gs_gone_row - Take @row of the listing as the frame to mark, when it is
+ * a caller whose source is here.
+ * Return: 1 when it is.
+ */
+static int e_d_gs_gone_row(E_D_GA_CTX *st, char *row)
+{
+ char file[E_D_LINE_MAX];
+ int line = e_make_line_num(row, file);
+ int frame = e_ds_where_row_frame(row);
+
+ if (line <= 0 || frame == E_DS_NOT_FOUND || frame <= 0 || !e_d_source_is_here(st->cn, file))
+  return(0);
+ if (wpe_path_copy(st->file, sizeof st->file, file))
+  return(0);
+ st->pause_frame = frame;
+ st->line = line;
+ return(1);
+}
+
+static int e_d_gs_gone_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ const char *p = ans->text ? ans->text : "";
+ char *row;
+ int found = 0;
+
+ (void)how;
+ while (!found && *p && (row = e_d_text_take_row(&p)) != NULL)
+ {
+  found = e_d_gs_gone_row(st, row);
+  FREE(row);
+ }
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_gs_gone_frame_cmd(char *cmd, size_t n, void *ctx)
+{
+ if (!e_d_no_source.on)
+  return(E_D_STEP_CMD_NONE);
+ return(e_d_gs_frame_cmd(cmd, n, ctx));
+}
+
 /* step: the Stack window's rows, when it is open */
 
 static int e_d_gs_stack_cmd(char *cmd, size_t n, void *ctx)
@@ -29740,6 +30808,8 @@ static const E_D_STEP e_d_gdb_stop_steps[] =
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
  { e_d_gs_source_cmd, e_d_gs_source_answered },
+ { e_d_gs_gone_where_cmd, e_d_gs_gone_where_answered },
+ { e_d_gs_gone_frame_cmd, e_d_gs_frame_answered },
  { e_d_gs_stack_cmd,  e_d_gs_stack_answered },
  { e_d_gs_watch_cmd,  e_d_gs_watch_answered },
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
@@ -30757,7 +31827,8 @@ static int e_d_ga_leave_unknown_source(ECNT *cn)
 #define E_D_GDB_PAGE_HEIGHT  "set height 0"
 /* A resume command: "r" with the program's arguments, or "advance" with a
    path. */
-#define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + 2)
+/* the longest request, and the run command with its Arguments */
+#define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + E_D_RUN_LINE_MAX)
 
 /* What a start or a resume is to do once the debugger has answered. */
 struct e_d_ga_go
@@ -32681,11 +33752,63 @@ static int e_d_gp_cursor_clear_cmd(char *cmd, size_t n, void *ctx)
  return(e_d_pdb_cursor_brk_cmd(0, cmd, n));
 }
 
+/* steps: a source of his that has gone from the disk: pdb goes up to the
+   innermost frame whose source is here, which is marked and watched */
+
+static int e_d_gp_first_users_frame(int from);            /* (below) */
+static void e_d_gp_place_from_frame(E_D_GA_CTX *st, const e_d_frame *fr);  /* (below) */
+
+static int e_d_gp_gone_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->line <= 0 || e_d_source_is_here(st->cn, st->file))
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GP_WHERE) == WPE_FMT_OK);
+}
+
+static int e_d_gp_gone_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ int his;
+
+ (void)how;
+ e_d_no_source_note(st->file, st->line);
+ e_d_pdb_take_frames(ans->text);
+ his = e_d_gp_first_users_frame(1);
+ if (his < 0)
+  return(E_D_STEP_NEXT);
+ st->up = his;
+ e_d_gp_place_from_frame(st, &e_d_frames[his]);
+ return(E_D_STEP_NEXT);
+}
+
+static int e_d_gp_gone_up_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->up <= 0)
+  return(0);
+ return(wpe_fmt_whole(cmd, n, E_D_GP_UP_FMT, st->up) == WPE_FMT_OK);
+}
+
+static int e_d_gp_gone_up_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ (void)how;
+ (void)ans;
+ e_d_nstack = st->up;
+ return(E_D_STEP_NEXT);
+}
+
 /* The answers of a stop the user is shown: the Stack window and the watches,
    then the breakpoints changed while the program ran and Go to cursor's
    own. */
 static const E_D_STEP e_d_pdb_stop_steps[] =
 {
+ { e_d_gp_gone_where_cmd,   e_d_gp_gone_where_answered },
+ { e_d_gp_gone_up_cmd,      e_d_gp_gone_up_answered },
  { e_d_gp_frames_cmd,       e_d_gp_frames_answered },
  { e_d_gp_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
@@ -34551,11 +35674,42 @@ static const E_D_STEP e_d_jdb_settle_steps[] =
  { NULL, NULL }
 };
 
+/* steps: a stop in a class whose source is not found: jdb goes up to the
+   innermost frame whose source is, which is marked and watched */
+
+static int e_d_gj_up_cmd(char *cmd, size_t n, void *ctx);                       /* (below) */
+static int e_d_gj_up_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx);     /* (below) */
+
+static int e_d_gj_gone_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ char cls[E_D_STOP_PATH_MAX], path[E_D_STOP_PATH_MAX];
+
+ if (st->line <= 0 || !st->stop || !e_ds_jdb_stop_class(st->stop, cls, sizeof cls) ||
+     e_d_jdb_find_source(st->cn, cls, path, sizeof path))
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GJ_WHERE) == WPE_FMT_OK);
+}
+
+static int e_d_gj_gone_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ (void)how;
+ e_d_jdb_take_frames(st->cn, ans->text);
+ st->user_frame = e_d_jdb_user_frame();
+ if (st->user_frame > 0 && e_d_frames[0].file[0])
+  e_d_no_source_note(e_d_frames[0].file, st->line);
+ return(E_D_STEP_NEXT);
+}
+
 /* The answers of a stop the user is shown: the Stack window and the watches,
    then the breakpoints changed while the program ran and the editor's own
    two. */
 static const E_D_STEP e_d_jdb_stop_steps[] =
 {
+ { e_d_gj_gone_where_cmd,   e_d_gj_gone_where_answered },
+ { e_d_gj_up_cmd,           e_d_gj_up_answered },
  { e_d_gj_frames_cmd,       e_d_gj_frames_answered },
  { e_d_gj_stop_watch_cmd,   e_d_gs_watch_answered },
  { e_d_gb_remove_cmd,       e_d_gb_remove_answered },
@@ -34575,10 +35729,18 @@ static const E_D_STEP e_d_jdb_stop_steps[] =
 static void e_d_gj_show_stop(ECNT *cn, const char *stop)
 {
  FENSTER *f = e_d_ga_window();
+ char file[E_D_STOP_PATH_MAX];
 
  if (stop)
  {
-  e_d_jdb_mark_stop(f, stop);
+  if (e_d_no_source.on)
+  {
+   e_ds_take_cli_stop_line(&e_d_session, DEB_JDB, stop);
+   (void)WPE_FMT_SHOWN(file, "%s", e_d_frames[e_d_nstack].file);
+   e_d_goto_break(file, e_d_frames[e_d_nstack].line, f);
+  }
+  else
+   e_d_jdb_mark_stop(f, stop);
   e_d_switch_out(0);
   e_d_jdb_say_exception(e_d_ga_window(), stop);
  }
@@ -37654,14 +38816,15 @@ static int e_d_gm_stop_in_his_gone_source(void)
 
  if (e_d_session.nframes < 1 || fr->line <= 0 || !fr->file[0])
   return(0);
- return(access(fr->file, F_OK) != 0 && e_d_source_is_users(fr->file));
+ return(e_d_source_of_his_is_gone(WpeEditor, fr->file));
 }
 
 /**
  * e_d_gm_mark_from_session - Mark the stop on the innermost frame the
  * session holds whose source is here, and after Pause make that frame gdb's
- * selected one, so the watches read the user's locals.  A source of the
- * user's that has gone takes the mark all the same, so he is told of it.
+ * selected one, so the watches read the user's locals.  At a stop in a source
+ * of the user's that has gone the row names it, and with no caller to mark the
+ * place itself is taken.
  * @st: the stop's context.
  */
 static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
@@ -37673,7 +38836,11 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
  e_d_where_frame = 0;
  m = e_d_session.marked_frame;
  if (e_d_gm_stop_in_his_gone_source())
-  m = 0;
+ {
+  e_d_no_source_note(e_d_session.frames[0].file, e_d_session.frames[0].line);
+  if (m < 0)
+   m = 0;
+ }
  if (m < 0 || m >= e_d_session.nframes)
  {
   st->line = -1;
@@ -41227,6 +42394,8 @@ typedef struct
  char *name;                     /* symbol, lens title, action title, or NULL */
  char *path;                     /* its file, or NULL for the file asked about */
  int   line, character;          /* 0-based line; character is a byte column */
+ int   has_end;                  /* a location: the server gave its end    */
+ int   end_line, end_character;  /* ... that line and byte column          */
  int   has_edit;                 /* an action: its edit is in hand         */
  e_lsp_ask_range range;          /* a selection range                      */
 } e_lsp_ask_row;
@@ -41850,6 +43019,12 @@ static void e_lsp_locs_told(E_D_REQ_END how, const e_lsp_location *locs, int n,
   rows[i].line = locs[i].line;
   rows[i].character = e_lsp_conv_col(&conv, locs[i].path, locs[i].line,
                                      locs[i].character);
+  rows[i].has_end = locs[i].has_end;
+  rows[i].end_line = locs[i].end_line;
+  if (locs[i].has_end)
+   rows[i].end_character = e_lsp_conv_col(&conv, locs[i].path,
+                                          locs[i].end_line,
+                                          locs[i].end_character);
  }
  e_lsp_conv_end(&conv);
  e_lsp_text_index_free(own);
@@ -42429,7 +43604,7 @@ void e_scala_setup_cancel(void)
  FENSTER *top = WpeEditor->f[WpeEditor->mxedt];
 
  if (e_scala_setup_busy(&e_scala_setup_dap, NULL))
-  e_d_resume_cmd = NULL;
+  e_d_resume_drop();
  e_scala_setup_drop(&e_scala_setup_lsp);
  e_scala_setup_drop(&e_scala_setup_dap);
  g_lsp_setup_for[0] = '\0';
@@ -43797,6 +44972,29 @@ static int e_lsp_ui_highlight(FENSTER *f)
 }
 
 /**
+ * e_lsp_highlight_mark - Mark one occurrence over the range the server
+ * named, a part on each line it spans, so the user sees exactly that text.
+ * @r: the occurrence; @wlen: the word's length, for an answer with no end.
+ */
+static void e_lsp_highlight_mark(const e_lsp_ask_row *r, int wlen)
+{
+ int line, last = r->has_end ? r->end_line : r->line;
+
+ for (line = r->line; line <= last && g_hl_nactive < LSP_MAX_DIAG; line++)
+ {
+  e_lsp_diag_mark *m = &g_hl_active[g_hl_nactive++];
+
+  m->line = line;
+  m->sev = 0;
+  m->c0 = line == r->line ? r->character : 0;
+  if (!r->has_end)
+   m->c1 = r->character + wlen;
+  else
+   m->c1 = line == last ? r->end_character : INT_MAX;   /* the whole rest */
+ }
+}
+
+/**
  * e_lsp_highlight_show - The occurrences came: each painted in the
  * found-word colour, or a box saying there are none.
  * @f: the window it was asked from; @a: the answer.
@@ -43811,14 +45009,8 @@ static void e_lsp_highlight_show(FENSTER *f, const e_lsp_ask_t *a)
   return;
  }
  g_hl_nactive = 0;
- for (i = 0; i < a->n && g_hl_nactive < LSP_MAX_DIAG; i++)
- {
-  g_hl_active[g_hl_nactive].line = a->rows[i].line;
-  g_hl_active[g_hl_nactive].c0 = a->rows[i].character;
-  g_hl_active[g_hl_nactive].c1 = a->rows[i].character + a->wlen;
-  g_hl_active[g_hl_nactive].sev = 0;
-  g_hl_nactive++;
- }
+ for (i = 0; i < a->n; i++)
+  e_lsp_highlight_mark(&a->rows[i], a->wlen);
  e_schirm(f, 1);
  e_cursor(f, 0);
 }

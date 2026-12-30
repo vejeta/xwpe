@@ -500,9 +500,10 @@ def test_a_folders_run_program_for_python_is_asked(tmp_path):
 @needs_sh
 def test_python_and_a68g_still_run_as_interpreters(tmp_path):
     """Controls: Python runs `python3 <source> A1` and Algol 68 (a68g)
-    `a68g <source> A1`, the source as its absolute path."""
-    for tool, filename, seed in (("python3", "t.py", "print(1)\n"),
-                                 ("a68g", "t.a68", "# a #\nprint(1)\n")):
+    `a68g <source> -- A1`, the source as its absolute path; the mark keeps
+    a68g from taking the program's words for its own options."""
+    for tool, filename, seed, words in (("python3", "t.py", "print(1)\n", "[A1]"),
+                                        ("a68g", "t.a68", "# a #\nprint(1)\n", "[--] [A1]")):
         sub = tmp_path / tool
         sub.mkdir()
         kit = Kit(sub)
@@ -511,7 +512,7 @@ def test_python_and_a68g_still_run_as_interpreters(tmp_path):
         with kit.session(filename=filename, seed=seed) as s:
             s.key(CTRL_F9, delay=2.0)
             src = str(kit.ws / filename)
-            assert pn._until(s, lambda: "%s [%s] [A1]" % (tool, src) in kit.lines(), 20), \
+            assert pn._until(s, lambda: "%s [%s] %s" % (tool, src, words) in kit.lines(), 20), \
                 "%s: %r\n%s" % (tool, kit.lines(), pn._text(s))
             pn._intact(s, "Ctrl-F9 on " + filename)
 

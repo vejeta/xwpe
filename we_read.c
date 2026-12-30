@@ -422,6 +422,8 @@ static void read_clear_nonblock(int fd, const WpeReadAsk *ask, const WpeReadOutc
   (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
 }
 
+static int read_name_refused_silent(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o);
+
 /**
  * read_begin - Open, judge and release a name for reading.
  * @path: the name; @ask: the ask; @folder: the folder face; @o: the outcome.
@@ -433,7 +435,7 @@ static int read_begin(const char *path, const WpeReadAsk *ask, int folder, WpeRe
 
  memset(o, 0, sizeof *o);
  o->why = WPE_READ_DONE;
- if (read_look_before(path, ask, folder, o) != 0)
+ if (read_name_refused_silent(path, ask, o) || read_look_before(path, ask, folder, o) != 0)
   return -1;
  fd = read_target_open_fd(path, ask, folder);
  if (fd < 0)
@@ -477,6 +479,8 @@ int wpe_read_name_ok(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
 {
  memset(o, 0, sizeof *o);
  o->why = WPE_READ_DONE;
+ if (read_name_refused_silent(path, ask, o))
+  return -1;
  return read_look_before(path, ask, 0, o);
 }
 
@@ -959,16 +963,27 @@ FILE *wpe_read_stream_open(const char *path, const WpeReadAsk *ask, WpeReadOutco
 
 /** What tells whether a folder answers (wpe_read_set_far_hook). */
 static int (*read_folder_answers)(const char *folder, int ms);
+static int (*read_folder_answers_asked)(const char *folder, int ms);
 
-void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms))
+void wpe_read_set_far_hook(int (*answers)(const char *folder, int ms),
+                           int (*answers_asked)(const char *folder, int ms))
 {
  read_folder_answers = answers;
+ read_folder_answers_asked = answers_asked;
 }
+
+/* How hard a mount is asked. */
+typedef enum {
+ READ_LATELY,        /* the answer of a second ago is good enough */
+ READ_AGAIN,         /* one remembered as silent is asked again */
+ READ_ASKED          /* every mount is asked now, for what the user pressed a key for: it may
+                        have died in the second since it last answered */
+} read_asking_t;
 
 int wpe_read_mount_silent(const char *path)
 {
  return(read_folder_answers != NULL && wpe_seen_is_mount_point(AT_FDCWD, path) &&
-        !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
+        !wpe_seen_mount_is_local(path) && !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS));
 }
 
 #define READ_MOUNTS_KEPT 32       /* mount points whose last answer is remembered */
@@ -976,14 +991,15 @@ int wpe_read_mount_silent(const char *path)
 
 /** read_mount_silent_lately - wpe_read_mount_silent, asked once a second for one mount.
  *
- * @path: the name; @again: 1 when a mount remembered as silent is asked again.
+ * @path: the name; @asking: how hard.
  * Many folders of one look lie on the same few mounts: a child is not sent to
  * the mount for each of them.
  */
-static int read_mount_silent_lately(const char *path, int again)
+static int read_mount_silent_lately(const char *path, read_asking_t asking)
 {
  static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } kept[READ_MOUNTS_KEPT];
  static int next;
+ int (*answers)(const char *folder, int ms) = asking == READ_ASKED ? read_folder_answers_asked : read_folder_answers;
  struct timespec now;
  int i;
 
@@ -992,14 +1008,15 @@ static int read_mount_silent_lately(const char *path, int again)
  (void)clock_gettime(CLOCK_MONOTONIC, &now);
  for (i = 0; i < READ_MOUNTS_KEPT && strcmp(kept[i].path, path); i++)
   ;
- if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && !(again && kept[i].silent))
+ if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && asking != READ_ASKED &&
+     !(asking == READ_AGAIN && kept[i].silent))
   return(kept[i].silent);
  if (i == READ_MOUNTS_KEPT)
  {
   i = next;
   next = (next + 1) % READ_MOUNTS_KEPT;
  }
- kept[i].silent = !(*read_folder_answers)(path, WPE_FAR_ANSWER_MS);
+ kept[i].silent = !wpe_seen_mount_is_local(path) && !(*answers)(path, WPE_FAR_ANSWER_MS);
  (void)clock_gettime(CLOCK_MONOTONIC, &now);         /* a silent mount took its time */
  kept[i].when = now.tv_sec;
  if (wpe_path_copy(kept[i].path, sizeof kept[i].path, path))
@@ -1078,18 +1095,35 @@ static void read_above_note(char way[WPE_PATH_SIZE], size_t len, const struct ti
  read_above.when = *when;
 }
 
-/** read_path_silent - wpe_read_path_silent; @again: 1 when a mount remembered as silent is asked again. */
-static int read_path_silent(const char *path, int again)
+/** read_whole_name - @path from the root, into @whole when it is relative.
+ *
+ * What the user gets: a name typed in a working folder that lies deep in a dead
+ * mount is known to be on it.
+ * Return: the name; @path itself when nobody knows the working folder.
+ */
+static const char *read_whole_name(const char *path, char whole[WPE_PATH_SIZE])
 {
- char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ char here[WPE_PATH_SIZE];
+
+ if (path[0] == '/' || getcwd(here, sizeof here) == NULL || here[0] != '/' ||
+     wpe_path_join(whole, WPE_PATH_SIZE, here, path))
+  return(path);
+ return(whole);
+}
+
+/** read_path_silent - wpe_read_path_silent; @asking: how hard a mount on the way is asked. */
+static int read_path_silent(const char *path, read_asking_t asking)
+{
+ char way[WPE_PATH_SIZE] = "", rest[WPE_PATH_SIZE], name[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
  struct timespec since;
  int links = 0, link;
  size_t skip, len, above;
 
  if (read_folder_answers == NULL)
   return(0);
+ path = read_whole_name(path, whole);
  (void)clock_gettime(CLOCK_MONOTONIC, &since);
- above = read_above_covers(path, &since);
+ above = asking == READ_ASKED ? 0 : read_above_covers(path, &since);
  if (above > 0)
   since = read_above.when;
  if (wpe_path_copy(rest, sizeof rest, path + above) ||
@@ -1110,11 +1144,13 @@ static int read_path_silent(const char *path, int again)
   memcpy(name, rest + skip, len);
   name[len] = '\0';
   memmove(rest, rest + skip + len, strlen(rest + skip + len) + 1);
+  if (strcmp(name, ".") == 0)
+   continue;                                /* the folder it stands in was asked already */
   above = strlen(way);
   if ((way[0] && way[strlen(way) - 1] != '/' && wpe_path_cat(way, sizeof way, "/")) ||
       wpe_path_cat(way, sizeof way, name))
    return(0);
-  if (read_mount_silent_lately(way, again))
+  if (read_mount_silent_lately(way, asking))
    return(1);
   link = read_way_link(way, rest);
   if (link < 0 || (link && ++links > READ_LINKS_MAX))
@@ -1124,7 +1160,65 @@ static int read_path_silent(const char *path, int again)
 
 int wpe_read_path_silent(const char *path)
 {
- return(read_path_silent(path, 0));
+ return(read_path_silent(path, READ_LATELY));
+}
+
+int wpe_read_path_silent_asked(const char *path)
+{
+ return(read_path_silent(path, READ_ASKED));
+}
+
+char *wpe_read_real_name(const char *path, char out[WPE_PATH_SIZE])
+{
+ if (wpe_read_path_silent(path))
+ {
+  errno = ETIMEDOUT;
+  return(NULL);
+ }
+ return(realpath(path, out));
+}
+
+/** The folder whose mounts are looked at, and who is told of those that did not answer. */
+typedef struct {
+ const char *spelled;               /* as the caller names it */
+ char top[WPE_PATH_SIZE];           /* its real name, as the table has it; "" for the root */
+ void (*each)(const char *point, void *data);
+ void *data;
+ int silent;
+} read_below_t;
+
+/** read_below_ask - wpe_seen_mounts: ask @point when it lies in the folder.
+ *
+ * Every mount on the way to it is asked first: one that lies inside a dead one
+ * cannot even be looked at. */
+static void read_below_ask(const char *point, void *data)
+{
+ read_below_t *b = data;
+ char named[WPE_PATH_SIZE];
+ size_t len = strlen(b->top);
+
+ if (strncmp(point, b->top, len) != 0 || point[len] != '/' || point[len + 1] == '\0' ||
+     !read_path_silent(point, READ_LATELY))
+  return;
+ b->silent++;
+ if (!wpe_path_join(named, sizeof named, b->spelled, point + len + 1))
+  (*b->each)(named, b->data);
+}
+
+int wpe_read_mounts_below_silent(const char *top, void (*each)(const char *point, void *data), void *data)
+{
+ read_below_t b;
+
+ if (wpe_read_real_name(top, b.top) == NULL)
+  return(0);
+ if (strcmp(b.top, "/") == 0)
+  b.top[0] = '\0';
+ b.spelled = top;
+ b.each = each;
+ b.data = data;
+ b.silent = 0;
+ wpe_seen_mounts(read_below_ask, &b);
+ return(b.silent);
 }
 
 /** read_link_silent - Does the entry @name of the folder @dirfd lead through a
@@ -1163,21 +1257,24 @@ int wpe_read_file_silent(const char *path)
  return(1);
 }
 
-/** read_folder_silent - Is the folder @path on a mount that does not answer?
+/** read_name_refused_silent - Refuse, as timed out, a name behind a mount that does not answer.
+ * @path, @ask: the name and its ask; @o: the outcome.
  *
- * The working folder is asked for by its whole name: it may lie deep in a mount.
- * A mount just found silent is asked again, which is a short question: a folder
- * that came back between two walks is in the second one.
+ * What the user gets: opening a file or a folder on a dead network mount says
+ * so, where the first look at it would sleep in the kernel with every window's
+ * text.  A name inside a folder that is open already is not asked for: that
+ * folder answered when it was opened.  A mount just found silent is asked
+ * again, which is a short question, and never refused from memory: a file of a
+ * mount that came back is read, so the assistant has his text to put back.
+ * Return: 1 when it was refused, with the outcome set, else 0.
  */
-static int read_folder_silent(const char *path)
+static int read_name_refused_silent(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
 {
- char here[WPE_PATH_SIZE];
-
- if (read_folder_answers == NULL)
+ if (ask->dirfd != AT_FDCWD || !read_path_silent(path, READ_AGAIN))
   return(0);
- if (strcmp(path, ".") == 0 && getcwd(here, sizeof here) != NULL)
-  return(read_path_silent(here, 1));
- return(read_path_silent(path, 1));
+ read_silent_met++;
+ read_note_system(o, ETIMEDOUT);
+ return(1);
 }
 
 /**
@@ -1187,23 +1284,13 @@ static int read_folder_silent(const char *path)
  * The one way to list a folder: opened as a folder and judged on the
  * descriptor, so a name that is a pipe is refused by its kind before it is
  * opened.  A folder on a mount that does not answer, reached through a link or
- * while the mount died under a walk too, is refused as timed out, where the open
- * would sleep in the kernel with every window's text.
+ * while the mount died under a walk too, is refused as timed out (read_begin).
  * Return: the folder, to be closed with closedir, or NULL with the outcome set.
  */
 DIR *wpe_read_folder(const char *path, const WpeReadAsk *ask, WpeReadOutcome *o)
 {
  DIR *d;
- int fd;
-
- if (ask->dirfd == AT_FDCWD && read_folder_silent(path))
- {
-  read_silent_met++;
-  memset(o, 0, sizeof *o);
-  read_note_system(o, ETIMEDOUT);
-  return NULL;
- }
- fd = read_begin(path, ask, 1, o);
+ int fd = read_begin(path, ask, 1, o);
 
  if (fd < 0)
   return NULL;

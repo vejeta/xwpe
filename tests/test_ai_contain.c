@@ -1117,14 +1117,22 @@ static int a_sandbox_is_there(void);
 /* @scenario SC-ai-contain-108 */
 static void test_the_report_says_whether_git_may_write(void)
 {
-	char line[600];
+	char line[600], here[PATH_MAX];
 
 	if (!a_sandbox_is_there())
 		return;
+	/* The report is about the folder it is asked in, and the folder the test
+	 * was started in may lie inside somebody's repository. */
+	if (!getcwd(here, sizeof here) || chdir(root) != 0) {
+		fails++;
+		return;
+	}
 	wpe_contain_report_line(&wpe_contain_tool_git, line, sizeof line);
 	chk_true("git work is git=rw", strstr(line, " git=rw") != NULL);
 	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
 	chk_true("any other command is git=ro", strstr(line, " git=ro") != NULL);
+	if (chdir(here) != 0)
+		fails++;
 }
 
 /* @scenario SC-ai-contain-107 */
@@ -5726,6 +5734,145 @@ static void test_only_the_workspaces_own_repository_is_shown_and_read_only(void)
 	hv_restore(root);
 }
 
+/** hv_tool_view - The view of a command of the assistant in @root/@ws, with a helper and the seam's word @force. */
+static int hv_tool_view(WpeContainView *v, WpeContainSystem *sys, const char *root, const char *ws, const char *force)
+{
+	WpeChildSpec spec;
+	char cwd[PATH_MAX], *argv[] = { "/bin/true", NULL };
+	int rc;
+
+	memset(&spec, 0, sizeof spec);
+	memset(sys, 0, sizeof *sys);
+	sys->namespaces = sys->supervised = sys->lock = 1;
+	snprintf(sys->bwrap, sizeof sys->bwrap, "/usr/bin/bwrap");
+	snprintf(sys->helper, sizeof sys->helper, "/bin/true");
+	hv_path(cwd, sizeof cwd, root, ws);
+	spec.cwd = cwd;
+	spec.argv = argv;
+	setenv(WPE_CONTAIN_ENV_FORCE, force, 1);
+	rc = wpe_contain_test_view_make(v, &wpe_contain_tool, sys, &spec, NULL);
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	return rc;
+}
+
+static const char *const hv_caches[] = { "home/.gradle/caches", "home/.gradle/wrapper", "home/.npm/_cacache",
+	"home/.cache/coursier", "home/.sbt/boot", "home/.ivy2/cache", "home/.ivy2/local", "home/.m2/repository" };
+#define HV_CACHES (sizeof hv_caches / sizeof hv_caches[0])
+
+/* @scenario SC-ai-contain-tool-caches-own-programs */
+static void test_the_users_formatter_and_gits_filters_still_read_the_maven_repository(void)
+{
+	static const WpeContainProfile *const own[] = { &wpe_contain_hook, &wpe_contain_git };
+	WpeContainView v;
+	char root[PATH_MAX], maven[PATH_MAX], npm[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	for (i = 0; i < HV_CACHES; i++)
+		hv_dirs(root, hv_caches[i]);
+	hv_path(maven, sizeof maven, root, "home/.m2/repository");
+	hv_path(npm, sizeof npm, root, "home/.npm/_cacache");
+	for (i = 0; i < sizeof own / sizeof own[0]; i++) {
+		hv_made(&v, own[i], root, "ws");
+		chk_true("Maven's repository is read-only", list_has(&v.ro, maven) && !list_has(&v.caches, maven));
+		chk_true("a cache they never had is not shown", !list_has(&v.ro, npm) && !list_has(&v.caches, npm));
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-tool-caches-plan */
+static void test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only(void)
+{
+	WpeContainSystem sys;
+	WpeContainView v;
+	char root[PATH_MAX], p[PATH_MAX], note[600], *prog[] = { "/bin/true", NULL }, **a;
+	size_t i;
+	int src;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	wpe_contain_notice_reset();
+	for (i = 0; i < HV_CACHES; i++)
+		hv_dirs(root, hv_caches[i]);
+
+	chk("a view with layers is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_LAYERS), 0);
+	chk_true("and is not refused", v.refused_why == NULL);
+	chk("the web stays off", v.net, WPE_CONTAIN_NET_OFF);
+	chk_true("a start with a layer is held", v.hold != NULL);
+	a = wpe_contain_ns_argv(&v, prog);
+	for (i = 0; a && i < HV_CACHES; i++) {
+		hv_path(p, sizeof p, root, hv_caches[i]);
+		src = at_pair(a, "--overlay-src", p);
+		chk_true(hv_caches[i], src > 0 && at_pair(a, "--tmp-overlay", p) == src + 2);
+		chk_true("... and is bound no other way", at_pair(a, "--bind", p) < 0 && at_pair(a, "--ro-bind", p) < 0);
+	}
+	chk_true("a vector is made", a != NULL);
+	wpe_contain_env_free(a);
+	for (i = 0; i < 3; i++) {
+		static const char *const beside[] = { "home/.gradle", "home/.npm", "home/.ivy2" };
+		hv_path(p, sizeof p, root, beside[i]);
+		chk_true("the folder with the logins is not shown", !list_has(&v.caches, p) && !list_has(&v.ro, p));
+	}
+	chk("nothing to say", wpe_contain_caches_note_once(note, sizeof note), 0);
+	wpe_contain_view_free(&v);
+
+	chk("a view without layers is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_NO_LAYERS), 0);
+	chk("no layer", (long)v.caches.n, 0);
+	chk_true("a start without one is not held", v.hold == NULL);
+	for (i = 0; i < HV_CACHES; i++) {
+		hv_path(p, sizeof p, root, hv_caches[i]);
+		chk_true("the cache is read-only", list_has(&v.ro, p));
+	}
+	wpe_contain_view_free(&v);
+	chk("the note is said", wpe_contain_caches_note_once(note, sizeof note), 1);
+	chk_true("each tool once", strstr(note, "here: Gradle, npm, coursier, sbt, Ivy, Maven.") != NULL);
+	chk("and once only", wpe_contain_caches_note_once(note, sizeof note), 0);
+	wpe_contain_notice_reset();
+	hv_restore(root);
+}
+
+/* @scenario SC-ai-contain-tool-caches-links */
+static void test_a_cache_behind_a_link_is_judged_by_where_it_leads(void)
+{
+	WpeContainSystem sys;
+	WpeContainView v;
+	char root[PATH_MAX], big[PATH_MAX], ssh[PATH_MAX], in_ws[PATH_MAX], home[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_dirs(root, "home/.npm");
+	hv_dirs(root, "home/.sbt");
+	hv_dirs(root, "home/.ivy2");
+	hv_dirs(root, "home/.gradle");
+	hv_dirs(root, "data/npm");
+	hv_dirs(root, "ws/ivy");
+	hv_link_in(root, "data/npm", "home/.npm/_cacache");
+	hv_link_in(root, "home/.ssh", "home/.sbt/boot");
+	hv_link_in(root, "home", "home/.gradle/caches");
+	hv_link_in(root, "ws/ivy", "home/.ivy2/cache");
+	hv_path(big, sizeof big, root, "data/npm");
+	hv_path(ssh, sizeof ssh, root, "home/.ssh");
+	hv_path(in_ws, sizeof in_ws, root, "ws/ivy");
+	hv_path(home, sizeof home, root, "home");
+
+	chk("a view is made", hv_tool_view(&v, &sys, root, "ws", WPE_CONTAIN_FORCE_LAYERS), 0);
+	chk_true("a cache on another disk has its layer", list_has(&v.caches, big));
+	chk_true("a link to the keys shows nothing", !list_has(&v.caches, ssh) && !list_has(&v.ro, ssh));
+	chk_true("a link to the home shows nothing", !list_has(&v.caches, home) && !list_has(&v.ro, home));
+	chk_true("one into the workspace stays the workspace's", !list_has(&v.caches, in_ws) && !list_has(&v.ro, in_ws));
+	wpe_contain_view_free(&v);
+
+	chk("a view of the home is made", hv_tool_view(&v, &sys, root, "home", WPE_CONTAIN_FORCE_LAYERS), 0);
+	chk_true("where a command can make the link it is not followed", !list_has(&v.caches, big) && !list_has(&v.ro, big));
+	wpe_contain_view_free(&v);
+	hv_restore(root);
+}
+
 /* @scenario SC-ai-contain-toolchain-five */
 static void test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should(void)
 {
@@ -6181,10 +6328,11 @@ static void test_the_one_list_of_credential_places_holds_the_logins_and_the_hist
 		".azure", ".vault-token", ".terraform.d", ".bash_history", ".zsh_history", ".python_history",
 		".local/share/fish/fish_history", ".psql_history", ".mysql_history", ".node_repl_history",
 		"snap/firefox", ".pgpass", ".my.cnf", ".Xauthority", ".gem/credentials", ".m2/settings.xml",
-		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir", NULL
+		".gradle/gradle.properties", ".xwperc", ".netrc", ".thunderbird", "Mail", "Maildir",
+		".ivy2/.credentials", ".sbt/.credentials", ".sbt/1.0/credentials.sbt", NULL
 	};
 	static const char *const cfg[] = { "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "keepassxc",
-	                                   "git/credentials", NULL };
+	                                   "git/credentials", "coursier/credentials.properties", NULL };
 	int i, all = 1;
 
 	for (i = 0; home[i]; i++)
@@ -8627,7 +8775,7 @@ static void test_the_probe_line_names_what_the_system_gives_and_the_package_it_l
 	chk_true("a full Linux system says all four", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp), pasta"));
 	probe_system(&s, 1, 0, 1, "6");
 	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
-	chk_true("no pasta, with pasta installed but unusable: no hint", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp)"));
+	chk_true("pasta installed but unusable: that is said, not to install it", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp); passt fails here"));
 	s.pasta_path[0] = '\0';
 	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
 	chk_true("pasta missing names its package", !strcmp(line, "this system: namespaces, landlock 6, seccomp (libseccomp); install passt"));
@@ -9055,6 +9203,88 @@ static const char *start_word_of_this_system(unsigned long long value)
 	else
 		snprintf(word, sizeof word, "%c%llu", PROCID_EXPECT_SHAPE, value);
 	return word;
+}
+
+/** The editor that ended gave its last sign ten seconds ago. */
+#define SIGN_AGO_S 10
+
+/** sign_long_ago - The last sign of any editor, for the watch. */
+static int sign_long_ago(const char *root, long pid, WpeSeenMoment *last)
+{
+	(void)root;
+	(void)pid;
+	wpe_seen_moment_now(last);
+	last->moment_at.tv_sec -= SIGN_AGO_S;
+	return 1;
+}
+
+/** What a .git made after the last sign holds besides the bare minimum, and whether it stays. */
+typedef struct { const char *what, *file, *text, *link, *to; int stays; } LateGit;
+
+/** late_git_replay - The .git of @fx is moved away and made anew with what @g says; the next editor's look.
+ *  Return: 1 when it stayed.  Moved, not removed: the new one must not get the old one's inode. */
+static int late_git_replay(const JFix *fx, const LateGit *g)
+{
+	char git[PATH_MAX + 8], p[PATH_MAX + 64];
+	struct stat st;
+	int held = 0;
+
+	snprintf(git, sizeof git, "%s/.git", fx->ws);
+	snprintf(p, sizeof p, "%s/old-history", fx->base);
+	chk("the old .git is moved away", rename(git, p), 0);
+	mk_dir(git);
+	snprintf(p, sizeof p, "%s/HEAD", git);
+	mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/objects", git);
+	mk_dir(p);
+	snprintf(p, sizeof p, "%s/refs", git);
+	mk_dir(p);
+	snprintf(p, sizeof p, "%s/%s", git, g->file ? g->file : g->link);
+	if (g->file)
+		mk_file(p, g->text);
+	else
+		chk("a link in the late .git", symlink(g->to, p), 0);
+	chk("the late record is replayed", jreplay(fx, &held), WPE_GITJOURNAL_ENDED);
+	return lstat(git, &st) == 0;
+}
+
+/* @scenario SC-ai-open-run-44 */
+static void test_a_git_made_after_the_last_sign_stays_only_when_it_is_harmless_and_is_said(void)
+{
+	static const LateGit late[] = {
+		{ "one with git's own settings", "config", "[core]\n\tbare = false\n[branch \"worktree\"]\n\tremote = origin\n", NULL, NULL, 1 },
+		{ "one whose settings name a work tree", "config", "[core]\n\tworktree = /home\n", NULL, NULL, 0 },
+		{ "one that names it on the section's line", "config", "[core] WorkTree=/home\n", NULL, NULL, 0 },
+		{ "one that includes settings", "config", "[include]\n\tpath = ../later\n", NULL, NULL, 0 },
+		{ "one whose settings are a link to what is not there yet", NULL, NULL, "config", "../later", 0 },
+		{ "one whose hooks are such a link", NULL, NULL, "hooks", "../later", 0 },
+	};
+	size_t i;
+
+	wpe_gitwatch_last_sign_set(sign_long_ago);
+	for (i = 0; i < sizeof late / sizeof *late; i++) {
+		WpeGitWatch *w;
+		WpeSeen look;
+		JFix fx;
+
+		if (jfix_make(&fx))
+			break;
+		w = wpe_gitwatch_begin(fx.ws, 1, fx.base, fx.held);
+		if (w)
+			wpe_gitwatch_dies_with_editor(w);
+		chk("the late record is written", w ? wpe_gitwatch_journal_save(w, fx.journal) : -1, 0);
+		wpe_gitwatch_free(w);
+		jfile_set(fx.journal, "pid", "2147483646");
+		if (wpe_seen_look_name(fx.ws, 0, &look) != 0 || !wpe_seen_birth_told(&look) || !wpe_seen_disk_stamps_here(fx.ws)) {
+			printf("SKIP: %s tells no birth\n", fx.ws);
+			jfix_drop(&fx);
+			break;
+		}
+		chk(late[i].what, late_git_replay(&fx, &late[i]), late[i].stays);
+		chk("a late .git that stays is said", strstr(jsaid, "it is taken for yours and stays") != NULL, late[i].stays);
+		jfix_drop(&fx);
+	}
+	wpe_gitwatch_last_sign_set(NULL);
 }
 
 /* @scenario SC-procid-watch-record-start */
@@ -12767,8 +12997,14 @@ int main(int argc, char **argv)
 	test_a_swap_at_the_instant_the_watches_stand_is_seen();
 	make_root();
 	{
-		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];
+		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX], home[PATH_MAX];
 
+		/* A home of its own: a command is shown the build tools' caches of the
+		 * home, and a writable layer over one waits for the editor's word,
+		 * which a row that blocks on the command's end never gives. */
+		snprintf(home, sizeof home, "%s/home", root);
+		make_dir(home);
+		setenv("HOME", home, 1);
 		snprintf(ws, sizeof ws, "%s/ws", root);
 		snprintf(bin, sizeof bin, "%s/ws/bin", root);
 		snprintf(tools, sizeof tools, "%s/tools", root);
@@ -12929,6 +13165,7 @@ int main(int argc, char **argv)
 	test_a_tool_start_made_after_the_clearing_git_ended_and_before_its_output_ended_is_refused();
 	test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot();
 	test_a_name_with_a_line_break_forges_no_record_in_the_held_ledger();
+	test_a_git_made_after_the_last_sign_stays_only_when_it_is_harmless_and_is_said();
 	test_a_watch_record_with_a_prefixed_start_is_replayed_by_the_watch();
 	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();
@@ -13025,6 +13262,9 @@ int main(int argc, char **argv)
 	run_folder_owner_rows();
 	test_the_editors_own_settings_are_known_and_the_rest_is_named();
 	test_only_the_workspaces_own_repository_is_shown_and_read_only();
+	test_the_users_formatter_and_gits_filters_still_read_the_maven_repository();
+	test_the_caches_of_the_build_tools_get_a_layer_or_are_read_only();
+	test_a_cache_behind_a_link_is_judged_by_where_it_leads();
 	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
 	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();
 	test_the_version_managers_settings_are_shown_only_when_they_name_versions();

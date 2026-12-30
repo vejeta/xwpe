@@ -24,6 +24,7 @@
 #include "we_far.h"
 #include "we_shown.h"
 #include "we_render.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <wchar.h>
 #include "we_asktext.h"
@@ -3229,7 +3230,9 @@ void e_startcmd_typed(const char *folder, const char *key, const char *text)
 #define E_STARTPLAN_DEBUGS_FMT   "Debugs: %s"
 #define E_STARTPLAN_ENV_FMT      "Sets in its environment: %s"
 #define E_STARTPLAN_GUARD_LINE \
- "No other file of the folder, nor one your ~/.gdbinit trusts, runs."
+ "No other file of the folder runs; your trusted gdb folders load."
+#define E_STARTPLAN_GUARD_SOME_LINE \
+ "No other file of the folder runs; not all your gdb folders load."
 #define E_STARTPLAN_NO_RUN_IT_FMT "Run it is not offered: %s"
 #define E_STARTPLAN_LINE_LOST     "no memory for a line that says what runs"
 #define E_STARTPLAN_RUNS_LINE_FMT "    %s"
@@ -3479,18 +3482,23 @@ static void e_startplan_lines_debugs(e_startplan_lines *l, const WpeStartPlan *p
 }
 
 /**
- * e_startplan_lines_guard - What a start of gdb keeps out, in two lines, since
+ * e_startplan_lines_guard - What a start of gdb keeps out, in one line, since
  * the words that do it are not in the command shown.
  * @l: the lines; @p: the plan.
  *
  * What the user gets: the box says that nothing else of the folder runs, and
- * that what his own ~/.gdbinit trusts outside the folder is not loaded.
+ * that the folders of their own that their ~/.gdbinit trusts still load, or
+ * that not all of them do; Messages names those with the reason.
  */
 static void e_startplan_lines_guard(e_startplan_lines *l, const WpeStartPlan *p)
 {
+ const char *line = E_STARTPLAN_GUARD_LINE;
+
  if (!wpe_startplan_guarded(p))
   return;
- e_startplan_line_add(l, "%s", E_STARTPLAN_GUARD_LINE);
+ if (p->nleft > 0)
+  line = E_STARTPLAN_GUARD_SOME_LINE;
+ e_startplan_line_add(l, "%s", line);
 }
 
 /**

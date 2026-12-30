@@ -13,6 +13,7 @@
 door|wpe_ckrec_walk|ck_admit_tool_name with the whole path of the folder (the folder itself may be a place)
 door|wpe_ckrec_listed|ck_admit_tool_name with the folders above the name; its own name is the leaf check of ck_listed_is_hidden
 door|wpe_ckrec_unread|ck_admit_tool_name with the whole path (git can name a place itself as an ignored folder)
+door|wpe_ckrec_silent_folder|ck_admit_tool_name with the whole path (a folder mounted in the workspace that does not answer; nothing in it is read)
 walk|ck_walk_dir|wpe_own_is_hidden on every entry of the folder
 adder|ck_add_entry|its callers below
 adder|ck_look_folder_entry|a folder: the callers below judge it

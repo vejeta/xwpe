@@ -25,7 +25,7 @@ from build_config import requires
 from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
-from test_ai_revert_basket import SECOND_DISK, _review, _ws, other_disk  # noqa: F401  (other_disk is a fixture)
+from test_ai_revert_basket import SECOND_DISK, _again, _r, _review, _ws, other_disk # noqa: F401  (other_disk is a fixture)
 from wpe_driver import WPE_BIN, wait_screen, wait_until
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -189,6 +189,51 @@ def test_r_killed_at_any_step_loses_no_text(tmp_path, shim, git, then, which):
     make = lambda top: Dies(top, shim, git)
     at, kept = _place(which, "r-git" if git else "r-plain", tmp_path, make)
     _killed_revert(make(tmp_path / "dies"), at, kept, then)
+
+
+class DiesInTheWayBack(Dies):
+    """The review is reverted whole, and the editor dies when r brings the run's work back."""
+
+    def names(self):
+        """What stands at each name that the run changed."""
+        project = self.project()
+        return {n: project.get(n) for n in ("changed.txt", "gone.txt", "from.txt", "over.txt", "link", "made.txt")}
+
+    def press(self, key):
+        self.arm.unlink()
+        self.runs = self.names()
+        _r(self.ws)
+        self.reverted = self.names()
+        _again(self.ws)
+        self.arm.touch()
+        self.ws.answer(key)
+
+    def settled(self):
+        assert wait_until(self.ws.s, lambda: self.ws.trace().count(ENDS["r"]) >= 2, 90, what="the way back"), shown(self.ws.s)
+        super().settled()
+
+
+# @scenario SC-ai-revert-killed-10
+@pytest.mark.parametrize("which", _steps(FEW))
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_the_way_back_killed_at_any_step_leaves_his_side_to_have(tmp_path, shim, git, which):
+    """Killed while the run's files and its link come back: r at the next start makes every name his again."""
+    make = lambda top: DiesInTheWayBack(top, shim, git)
+    at, _ = _place(which, "r-back-git" if git else "r-back-plain", tmp_path, make)
+    d = make(tmp_path / "dies")
+    steps = d.answer("r", at)
+    stood = d.names()
+    with d.ws.start() as s:
+        waits = wait_screen(s, WAITS, 15)
+        if waits:
+            ends = d.ws.trace().count(ENDS["r"])
+            d.ws.open_it()
+            _r(d.ws, ends + 1)
+        said = shown(s)
+    _table(d, at, steps, (stood, {}), said)
+    assert d.reverted["link"] == "-> old.txt" and d.runs["link"] == "-> made.txt"
+    assert waits or stood in (d.reverted, d.runs), said      # nothing was begun, or all of it was done
+    assert d.names() == (d.reverted if waits else stood), "%s\n%s\n%s" % (steps[-1], stood, said)
 
 
 # @scenario SC-ai-revert-killed-04

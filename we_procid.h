@@ -58,6 +58,21 @@ void wpe_procid_read(long pid, WpeProcid *out);
    Read on Linux only; elsewhere the answer is 0. */
 int  wpe_procid_group_ended(long pgid, long *runs, long except);
 
+/* A word of this editor's own for the environment of a command, "@name<pid>.<start>.@count", so that
+   what the command starts can be known by it.  @word: @n bytes.  0, or -1 (and "") where no program's
+   environment can be read (all but Linux), where this editor's start is not known, or when it does
+   not fit. */
+int  wpe_procid_own_word(char *word, size_t n, const char *name, unsigned long count);
+
+/* Was the process @pid, of this editor's user, started with the word @entry ("NAME=value") in its
+   environment?  0 for the editor itself, for the first process, and whenever it cannot be read:
+   nothing is taken on a doubt. */
+int  wpe_procid_carries(long pid, const char *entry);
+
+/* The processes that run, in another group than @except (0 for none), and carry @entry: at most
+   @max of their numbers into @pids.  Return: how many.  One walk over the table. */
+int  wpe_procid_tagged(const char *entry, long except, long *pids, int max);
+
 /* The start of this editor, for the owner line of a record; value 0 when it is not known. */
 void wpe_procid_own_start(WpeProcidStart *out);
 
@@ -135,6 +150,11 @@ void wpe_procid_mark(long pid, WpeProcidMark *out);
    start cannot be read or compared. */
 int  wpe_procid_hold_marked(const WpeProcidMark *mark);
 
+/* Hold the process @pid, named by wpe_procid_tagged, if it carries @entry once it is held, and mark
+   it in @mark: a descriptor the caller closes, else WPE_PROCID_ANOTHER, also where the system has no
+   such hold.  What is held is what was asked, whatever became of the number since the walk. */
+int  wpe_procid_hold_tagged(long pid, const char *entry, WpeProcidMark *mark);
+
 /* Send @sig to the marked process, @held as wpe_procid_hold_marked gave it: 0 when it was sent,
    -1 when nothing was. */
 int  wpe_procid_signal_marked(const WpeProcidMark *mark, int held, int sig);
@@ -144,5 +164,9 @@ int  wpe_procid_marked_there(const WpeProcidMark *mark, int held);
 
 /* Send @sig through the descriptor @held alone, and nothing without one.  Async-signal-safe. */
 int  wpe_procid_signal_held(int held, int sig);
+
+/* Does the marked process still run?  0 also for one that has ended and waits, and when its start
+   cannot be compared. */
+int  wpe_procid_marked_runs(const WpeProcidMark *mark);
 
 #endif /* WE_PROCID_H */

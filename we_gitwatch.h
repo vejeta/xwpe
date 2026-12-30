@@ -145,6 +145,18 @@ typedef int (*WpeGitIndexFn)(int op, const char *gitdir, const char *paths, size
 /* Set the function above (NULL: none, and such an index is said as not checked). */
 void wpe_gitwatch_index_runner_set(WpeGitIndexFn fn);
 
+/* When the editor @pid, which has ended, last said that its command was at work in @root: 1 with the moment in @last,
+   0 when nobody can tell (no such file, another boot, a clock that was set). */
+typedef int (*WpeGitLastSignFn)(const char *root, long pid, WpeSeenMoment *last);
+
+/* Set the function above.  With it a .git that the user made after a kill stays his; without it, or when it cannot
+   tell, such a .git is set aside as one the command could have made. */
+void wpe_gitwatch_last_sign_set(WpeGitLastSignFn fn);
+
+/* The command that @w watches ends with the editor, however that ends (a sandbox that dies with its parent): said
+   before wpe_gitwatch_journal_save, for the editor that reads the journal. */
+void wpe_gitwatch_dies_with_editor(WpeGitWatch *w);
+
 /* Clear the marks found by wpe_gitwatch_end in indexes read through git, and
    say so.  Called by the owner of the runs once the run's lease is released,
    because it starts a git that writes the git folder.  Returns how many
@@ -157,5 +169,10 @@ size_t wpe_gitwatch_marks_clear(WpeGitWatch *w, WpeGitSayFn say, void *data);
    (description, branches, remotes, any name a command or a tool left) cannot
    be changed by a command with git work. */
 int wpe_gitwatch_writes_name(const char *name);
+
+/* Are the @n bytes at @bytes a pack of git, whole as it was written?  Its last bytes are the checksum of all the
+   others (SHA-1, or SHA-256 in a repository of such names).  So a git that could not unpack it met another
+   trouble, a full disk for one, and the pack is good for another time. */
+int wpe_gitwatch_pack_is_whole(const void *bytes, size_t n);
 
 #endif /* WE_GITWATCH_H */

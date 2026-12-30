@@ -1323,6 +1323,12 @@ Any other file that changed, @samp{by it or by you}, or that is gone,
 @samp{missing}: the run or you may have done it.  @kbd{r} leaves it and says how
 many it left; @kbd{f} asks you about each one.
 @end itemize
+When git cannot be started then (it is missing, the sandbox refuses it, a folder is
+mounted over one of the project's), the review stays: the pane says why it cannot be
+shown, and @kbd{Alt-A O} shows it once git works again, now or at a later start.
+The same holds for a disk that is full at that moment: make room, then press
+@kbd{Alt-A O}.  When what git needs is lost for good and no file is known, the pane
+says so, and @kbd{a} keeps the files as they are and ends that review.
 The editor notes when each command begins and ends, and once a second while it
 runs, and compares that with the time the system stamped on the file, which no
 program can set.  So what you saved before a command, between two or after the
@@ -1581,8 +1587,9 @@ A command that runs with the open network is ended with everything it started,
 and a page that is being fetched is given up.  The pane says so, the model is
 told that in place of the result, and the work goes on without the web.  Where
 there is no sandbox, xwpe cannot close a command's network: the command is
-ended, a program that detached itself runs on, and the pane and the model are
-told exactly that.
+ended, and the pane and the model are told that a program that detached itself
+may run on.  On GNU/Linux such a program is ended with the command unless it was
+started with an emptied environment.
 @item
 A reply or a task that the @code{claude} command-line program is still working on
 with the web is stopped, the pane says why, and you can ask again.  A request you
@@ -1784,10 +1791,29 @@ editor, your other programs, the desktop and the session bus are not there and
 what a command leaves running ends with it.  It sees your workspace
 read-write, the folders you granted for reading read-only, and the folders of
 your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
-@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv},
-@file{~/.m2/repository}, @dots{}) read-only, so @command{mvn test} finds what it
-downloaded before (Gradle, npm, sbt and coursier write into their caches and do
-not work from a read-only one yet); @code{AIContainRead} (colon separated folders, your own file only;
+@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
+read-only.  Gradle, npm, coursier, sbt, Ivy and Maven also write to their
+caches while they build, so the assistant's commands get those
+(@file{~/.gradle/caches}, @file{~/.gradle/wrapper}, @file{~/.npm/_cacache},
+@file{~/.cache/coursier}, @file{~/.sbt/boot}, @file{~/.ivy2/cache},
+@file{~/.ivy2/local}, @file{~/.m2/repository}) with a private layer in memory
+over each: a build finds what you downloaded and can write
+(@command{mvn install} works), your own caches do not change, and what a
+command adds there is gone when it ends.  To use a download or an installed
+package in a second step, ask for both steps in one command.  The files with
+your logins beside the caches are hidden, but a password you wrote into the
+address of a download can stand in a cache's own index, and a command can read
+it there: keep passwords in the tool's login file.  This needs bubblewrap 0.11 or later;
+elsewhere these caches are read-only, and the pane says so once.
+The layers of a command hold at most half of the machine's memory; a write past
+that fails with ``No space left on device''.  A cache or toolchain folder that is
+a link is found where the link leads, but not when it leads into your home's own
+folders or to a place with logins, and not when the link lies where a command can
+write (your home is the workspace): list the folder it leads to in
+@code{AIContainRead} then.  A cache you moved with a variable
+(@env{GRADLE_USER_HOME}, @env{npm_config_cache}, @env{COURSIER_CACHE}) is not
+found; a link in its usual place is.
+@code{AIContainRead} (colon separated folders, your own file only;
 @env{XWPE_AI_CONTAIN_READ} for one session) adds more.  Your home itself may
 be listed: it is shown read-only, whatever the workspace, with these
 places hidden (the list below), and the pane says once what stays hidden.  One
@@ -1845,7 +1871,14 @@ the CLI logins under @file{~/.config} (@file{gh}, @file{hub}, @file{glab-cli},
 of databases, build tools and the display that hold a password
 (@file{~/.pgpass}, @file{~/.my.cnf}, @file{~/.mylogin.cnf},
 @file{~/.gem/credentials}, @file{~/.m2/settings.xml},
-@file{~/.m2/settings-security.xml}, @file{~/.gradle/gradle.properties},
+@file{~/.m2/settings-security.xml}, @file{~/.gradle/gradle.properties}, Gradle's
+init scripts and the keys in its cache (@file{cc-keystore}),
+@file{~/.ivy2/.credentials}, @file{~/.ivy2/ivysettings.xml},
+@file{~/.sbt/.credentials}, @file{~/.sbt/credentials},
+@file{~/.sbt/sonatype_credentials}, @file{credentials.sbt} and
+@file{sonatype.sbt} of each sbt version, @file{~/.npm/_logs},
+@file{~/.local/share/scalacli/secrets}, coursier's @file{credentials.properties}
+under @file{~/.config/coursier},
 @file{~/.Xauthority}), password databases (@file{*.kdbx} and @file{*.kdb} at the
 top of the home, @file{keepassxc} and @file{Bitwarden} under @file{~/.config}),
 mail (@file{~/.thunderbird}, @file{~/.claws-mail}, @file{~/.mail},
@@ -2111,18 +2144,26 @@ assistant command ends that command's whole group, and the engine's: it asks
 first and a second later uses force.  What you ran yourself is left.  On
 Linux what took a group of its own in the command's session, as
 @command{timeout} or a shell with job control does, ends too; other systems
-leave it.  A group that is stopped is ended only when it goes on, and a
-program that makes a session of its own, as @command{setsid} does, is not
-reached.
+leave it.  A group that is stopped is ended only when it goes on.  On Linux a
+program that made a session of its own, as @command{setsid} does, ends too
+unless it was started with an emptied environment; other systems leave it.
 What the command left stands until the editor is next used.  Before a command
 starts the editor writes a
 record of what it saw (a @file{j-@var{pid}-@var{n}} file in the @file{ai-watch}
 folder of its state folder, written whole and then renamed into place, tied to
 the editor's process, its start time and the boot).  The next editor to start
 reads it when the assistant is first opened or its first command runs, does the
-check the dead one never did, and says so in the pane.  Because you may have
-made files after the editor ended, the pane adds that you can release what it
-set aside in the review.  A record that is cut short, larger than 64 MiB, not
+check the dead one never did, and says so in the pane.  A @file{.git} you made
+yourself more than about four seconds after the editor was killed stays where it
+is, when the command ran under bubblewrap, the file system is one of this
+machine and says when the folder was made, and nothing in it names a program (a
+hook, a setting that runs one) or leads git to another place (a work tree, a link
+for its settings or hooks).  The pane names the @file{.git} that stays.  When you
+did not make it, look at it before you run git there: an editor that had hung for a
+while before it was killed cannot tell it from one the command made.
+Because you may have
+made other files after the editor ended, the pane adds that you can move back or
+release what it set aside.  A record that is cut short, larger than 64 MiB, not
 yours, or that does not parse is never acted on: the pane says that workspace
 was not checked and nothing was moved, and you should look at its @file{.git},
 hooks and config yourself.  Tying the record to the editor's start time
@@ -2451,8 +2492,8 @@ home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.local/share/uv/python}, @file{~/.pyenv}, @file{~/go}, @file{~/.local/lib},
 @file{~/.asdf}, @file{~/.volta}, @file{~/.bun}, @file{~/.nodenv},
 @file{~/.local/share/mise}, @file{~/.local/share/pnpm}, the file
-@file{~/.tool-versions} and Maven's @file{~/.m2/repository}), are shown
-read-only, so its tools still run.  When your workspace is the top folder of a
+@file{~/.tool-versions}, Maven's @file{~/.m2/repository} and the caches of
+Gradle, npm, coursier, sbt and Ivy), are shown read-only, so its tools still run.  When your workspace is the top folder of a
 linked worktree or a submodule whose repository lies elsewhere in your home,
 that repository is shown too, all of it read-only: @command{git status},
 @command{log}, @command{diff} and @command{show} work, and @command{add},
@@ -2613,7 +2654,8 @@ environment list.  @samp{Options}, @samp{AI} has a @samp{Containment} radio
 under it that says what this machine can hold (@samp{this system: namespaces,
 landlock 6, seccomp (libseccomp), pasta}, or @samp{this system: none (FreeBSD):
 environment and limits only}; after a semicolon, @samp{install bubblewrap} or
-@samp{install passt} when that tool is missing, and @samp{no helper} when
+@samp{install passt} when that tool is missing, @samp{passt fails here} when it
+is there and cannot make a network (the commands then have none), and @samp{no helper} when
 @file{xwpe-contain} is not there).  The dialog opens at once: the line says
 @samp{checking the sandbox...} until the editor has asked the system (a
 separate process does that, so @key{Esc}, Ok and every field work meanwhile),
@@ -2769,9 +2811,18 @@ printed with words, or the status alone when it printed none (status 127 and
 ignores SIGTERM therefore ends at the limit plus those two seconds.  The bound
 reaches the command's process group.  With a sandbox nothing runs on after its
 command: a detached program (@command{setsid}, @command{nohup @dots{} &}) and a
-background job (@command{server &}) end with it.  Without one, a command that
-detaches itself from the group is beyond the limit and runs on, and a command
-whose shell ends by itself and leaves a job in the background leaves it running:
+background job (@command{server &}) end with it.  Without one, on GNU/Linux a
+program that detaches itself from the group is still the command's: it is ended
+at the limit, by @key{Esc} and when you quit.  It is known by a word xwpe puts
+into the command's environment (@env{XWPE_START}), so a program started with an
+emptied environment, or one that writes over its own, is beyond reach, and so is
+one that hides its environment from every other program, as @command{ssh-agent}
+does: it runs on until you end it (@samp{ssh-agent -k}); on macOS and the BSDs
+every detached program is, and runs on.  An @command{ssh} connection that
+@command{git} keeps open (@code{ControlPersist}) ends with the command that
+started it, as with the sandbox on; one that ran before is not touched.  If xwpe itself crashes or is killed, such
+programs end too: they are asked first and killed a second later.  A command whose shell ends
+by itself and leaves a job in the background, detached or not, leaves it running:
 the status row says
 @samp{the tool command left programs running; they end with the
 editor}, and the job lives until you quit the editor, which asks it to end,
@@ -3220,6 +3271,11 @@ back, so a workspace you cannot lose files in belongs under git.
 When git cannot be asked (the sandbox that holds it could not be started on this
 system, or it did not answer), the pane says which and that only the files open
 in the editor are kept, so the review cannot see changes to other files.
+The same when a folder mounted in the project, a network folder for instance, is
+not answering: git would wait for it, so it is not started, and the pane names
+the folder.  When the folder falls silent during the run, the review says that
+it could not be read and lists no change; @kbd{Alt-A O} reads it again once the
+folder is back.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file
@@ -3695,9 +3751,9 @@ the model @samp{TOOL ERROR: timed out after @var{N} s}; default 600.  Also
 settable with @env{XWPE_AI_TOOL_TIMEOUT}, for one session.  Covers the agent's
 @code{run_command}, the read-only tools (@code{list_dir}, @code{grep},
 @code{glob}) in every loop, and the post-edit hook (@code{AIEditHook}).  The
-bound ends the command's process group; without a sandbox, a command that
-detaches itself from it (@command{setsid}, @command{nohup @dots{} &}) is beyond
-it.  The value is whole
+bound ends the command's process group; without a sandbox, a program that
+detaches itself from it (@command{setsid}) is reached on GNU/Linux alone, and
+not when it was started with an emptied environment.  The value is whole
 seconds, at most 86400 (a day); a value that is not all digits (@samp{30s},
 @samp{-5}, an empty one), is 0, or is above 86400 means the default, so a
 mistyped key never leaves a command running for as long as it likes.  The key is

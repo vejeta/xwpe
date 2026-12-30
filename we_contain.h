@@ -193,6 +193,8 @@ extern const WpeContainProfile wpe_contain_local_model;   /* an engine that talk
 #define WPE_CONTAIN_FORCE_NONE      "none"
 #define WPE_CONTAIN_FORCE_NO_PASTA  "no-pasta"
 #define WPE_CONTAIN_FORCE_NAIVE_PID1 "naive-pid1"
+#define WPE_CONTAIN_FORCE_NO_LAYERS "no-layers"   /* bubblewrap or the kernel can lay no layer over a build tool's cache */
+#define WPE_CONTAIN_FORCE_LAYERS    "layers"      /* ... or can, for a unit row whose view is never started */
 /* "no-bwrap": the system without bubblewrap, so the second layer alone (the
    helper's Landlock and seccomp, on the host's own paths) is what holds the
    command.  "abi=N": the helper uses no more of Landlock than version N, as an
@@ -338,7 +340,7 @@ int wpe_contain_in_outer_repo(const char *workspace);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \
  "[AI] git work is not available yet in a folder inside a bigger repository; read-only git still works"
 #define WPE_CONTAIN_PARTIAL_REFUSAL \
- "[AI] git work is not available here: the workspace is larger than the editor can check for repositories."
+ "[AI] git work is not available here: the workspace is larger than the editor can check for repositories, or has a folder of another disk or of the network in it."
 #define WPE_CONTAIN_REFTABLE_REFUSAL \
  "[AI] git work is not available in this repository: it keeps its refs in a format the editor cannot check yet."
 #define WPE_CONTAIN_NO_STATE_REFUSAL \
@@ -528,6 +530,10 @@ int wpe_contain_env_refused_note_once(char *buf, size_t n);
    for the assistant's commands).  Said once per session, after the first start that left one out:
    1 with the text in @buf, then 0. */
 int wpe_contain_link_note_once(char *buf, size_t n);
+/* The note for a system where no private layer can be laid over the caches of the build tools: they are
+   read-only, so a build that must write there fails, and the note names the tools whose cache he has.
+   Said once per session, after the first start that showed one so: 1 with the text in @buf, then 0. */
+int wpe_contain_caches_note_once(char *buf, size_t n);
 /* Do the mount options of an overlay of these folders fit in one page?  Bubblewrap before
    0.12 passes them in one page (the editor then shows a git folder read-only past it);
    0.13 has no such limit.  1 when they fit, else 0. */
@@ -592,6 +598,8 @@ typedef struct WpeContainView {
  const char *profile_name;       /* the profile's name ("tool", "git"): the test swap seam asks it, nothing else does */
  WpeContainList overlays;       /* git folders shown as read-only with a private upper layer: a write (a filter's
                                     own store, as git-lfs keeps) lands in the upper and is dropped with it */
+ WpeContainList caches;          /* the build tools' caches, each shown with a layer in the sandbox's own memory over it: what
+                                    a command writes there goes with the command (contain_caches_make) */
  WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
  WpeContainList overlay_works;   /* the work folder of each overlay, same order */
  int overlay_deep;               /* an overlay the hooks' form asked for has options past the mount page

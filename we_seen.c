@@ -542,7 +542,66 @@ void wpe_seen_mounts(void (*each)(const char *point, void *data), void *data)
 }
 
 #if WPE_PLATFORM_MOUNT_TABLE
-#define SEEN_MOUNT_POINT_WORD 4    /* the words before the mount point in a line with numbers */
+/** seen_kind_is_local - Does this machine's own kernel keep a file system of @kind?
+ *
+ * Every kind that is not named here is asked: a network one, a FUSE one, autofs
+ * (a look at it may mount a network folder) and overlay (its layers may lie on
+ * a network folder).  The kind says nothing of what lies under the disk: an ext4
+ * on a loop file of a network folder, or on a disk served over the network,
+ * can still fall silent.  That is rare, and such a mount is not asked.
+ */
+static int seen_kind_is_local(const char *kind)
+{
+ static const char *const local[] = {
+  "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs", "nilfs2",
+  "vfat", "msdos", "exfat", "ntfs3", "iso9660", "udf", "squashfs", "erofs",
+  "tmpfs", "ramfs", "devtmpfs", "devpts", "proc", "sysfs", "cgroup2"
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof local / sizeof local[0]; i++)
+  if (strcmp(kind, local[i]) == 0)
+   return(1);
+ return(0);
+}
+#endif
+
+int wpe_seen_table_tells_local(FILE *table, const char *point)
+{
+#if WPE_PLATFORM_MOUNT_TABLE
+ struct mntent entry;
+ char line[SEEN_MOUNT_LINE];
+ int local = 0;
+
+ while (getmntent_r(table, &entry, line, (int)sizeof line) != NULL)
+  if (strcmp(entry.mnt_dir, point) == 0)
+   local = seen_kind_is_local(entry.mnt_type);      /* of two at one place the later one is on top */
+ return(local);
+#else
+ (void)table; (void)point;
+ return(0);
+#endif
+}
+
+int wpe_seen_mount_is_local(const char *point)
+{
+#if WPE_PLATFORM_MOUNT_TABLE
+ FILE *table = setmntent(WPE_PLATFORM_MOUNT_TABLE_NAME, "re");
+ int local;
+
+ if (table == NULL)
+  return(0);
+ local = wpe_seen_table_tells_local(table, point);
+ endmntent(table);
+ return(local);
+#else
+ (void)point;
+ return(0);
+#endif
+}
+
+#if WPE_PLATFORM_MOUNT_TABLE
+#define SEEN_MOUNT_POINT_WORD 4   /* the words before the mount point in a line with numbers */
 
 /** seen_octal - Is @c a digit of the table's octal escapes? */
 static int seen_octal(char c)
