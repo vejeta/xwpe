@@ -53,6 +53,12 @@ ENDED_SAID = "the edit hook left programs running: ended"
 RETURN_LINE = "Return-Code: 0"
 
 
+# A program that left the command's session is known by the word in its
+# environment, which the editor can read on Linux only; the manual says so.
+reads_environments = pytest.mark.skipif(
+    not gui_owner.IS_LINUX, reason="no program's environment can be read here: a detached program runs on")
+
+
 # ---------------------------------------------------------------- helpers --
 
 def _text(path):
@@ -366,6 +372,7 @@ def _detached_standin(tmp_path, gate, pidf, deaf, wait):
 
 
 # @scenario SC-child-end-5
+@reads_environments
 @pytest.mark.parametrize("deaf", [False, True], ids=["plain", "deaf-to-term"])
 def test_a_detached_program_of_a_command_ends_with_the_editor(tmp_path, deaf):
     """With the sandbox off, a program a command put in a session of its own
@@ -394,6 +401,7 @@ def test_a_detached_program_of_a_command_ends_with_the_editor(tmp_path, deaf):
 
 
 # @scenario SC-child-end-5
+@reads_environments
 @pytest.mark.parametrize("deaf", [False, True], ids=["plain", "deaf-to-term"])
 def test_a_command_ended_at_its_deadline_ends_its_detached_program(tmp_path, deaf):
     """The deadline of a command ends what it put in a session of its own too."""
@@ -458,6 +466,7 @@ def _none_runs(s, pids):
 
 
 # @scenario SC-child-end-5
+@reads_environments
 def test_quit_ends_more_detached_programs_than_are_held_at_once(tmp_path):
     """However many programs a command put in sessions of their own, Quit
     leaves none of them, those that ignore SIGTERM included."""
@@ -478,6 +487,7 @@ def test_quit_ends_more_detached_programs_than_are_held_at_once(tmp_path):
 
 
 # @scenario SC-child-end-3
+@reads_environments
 def test_a_closed_terminal_ends_the_detached_program_of_a_running_command(tmp_path):
     """The terminal is closed while the command still runs, so nothing has
     looked for what it detached yet: that program is gone too."""
@@ -506,6 +516,7 @@ def _kill_the_editor(s):
 
 
 # @scenario SC-child-end-3
+@reads_environments
 @pytest.mark.parametrize("count", [1, 3, MANY])
 def test_a_killed_editor_ends_what_a_running_command_detached(tmp_path, count):
     """The editor is killed while a command runs: what the command put in
@@ -527,6 +538,7 @@ def test_a_killed_editor_ends_what_a_running_command_detached(tmp_path, count):
 
 
 # @scenario SC-child-end-3
+@reads_environments
 @pytest.mark.parametrize("count", [1, MANY])
 def test_a_killed_editor_ends_the_detached_job_it_kept(tmp_path, count):
     """The command ended well and its detached job was kept, said once: no
@@ -572,6 +584,7 @@ while True:
 
 
 # @scenario SC-child-end-3
+@reads_environments
 def test_a_killed_editor_ends_what_a_deaf_command_starts_to_the_last(tmp_path):
     """The command goes on detaching programs until its SIGKILL: the one it
     started last ends as well."""
@@ -597,7 +610,38 @@ def _none_runs_of(s, pidf):
                       what="every program the command started to end")
 
 
+def _session_runs(session):
+    """Does any process of the session @session, a command's leader, still run?"""
+    for name in os.listdir("/proc"):
+        try:
+            if name.isdigit() and os.getsid(int(name)) == session and gui_owner.process_running(int(name)):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+# @scenario SC-child-end-5
+@reads_environments
+def test_nothing_stays_beside_a_command_that_left_nothing(tmp_path):
+    """The process beside a command ends with it when the command left no
+    job, with the editor still up."""
+    pidf = tmp_path / "leader.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, "#!/bin/sh\necho $$ > %s\necho READY\n" % pidf)
+    with WpeSession(str(tmp_path), SEED,
+                    env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+        _run_tool_step(s, tmp_path, pidf, 1)
+        session = os.getsid(s.proc.pid)
+        assert _session_runs(session), "the look does not find the editor's own session"
+        leader = _pids(pidf)[0]
+        assert wait_until(s, lambda: not _session_runs(leader), GONE_S,
+                          what="the command's session to be empty")
+        assert s.alive()
+
+
 # @scenario SC-child-end-3
+@reads_environments
 def test_a_killed_editor_asks_a_detached_program_before_it_ends_it(tmp_path):
     """A program that listens to SIGTERM gets it once, and time to finish."""
     gate = program_gate.ProgramGate(tmp_path)
@@ -621,6 +665,7 @@ def test_a_killed_editor_asks_a_detached_program_before_it_ends_it(tmp_path):
 
 
 # @scenario SC-child-end-6
+@reads_environments
 def test_a_killed_editor_leaves_a_program_that_emptied_its_environment(tmp_path):
     """Nothing says whose such a program is, so it is not touched; the manual
     says that it runs on."""
@@ -645,6 +690,7 @@ def test_a_killed_editor_leaves_a_program_that_emptied_its_environment(tmp_path)
 
 
 # @scenario SC-child-end-6
+@reads_environments
 def test_a_killed_editor_leaves_the_job_of_another_editor(tmp_path):
     """Two editors, each with a detached job it kept: the end of one is not
     the end of the other's."""

@@ -28,7 +28,7 @@
  *
  * Its starter has made it deaf to the signals a group is sent, has given it
  * /dev/null as its input and output and has closed every other descriptor
- * (we_child.c).  It was started by exec and has one thread, so after its forks
+ * (we_child.c).  It was started by exec and has one thread, so after its fork
  * it may call anything: it is no copy of the editor.
  */
 #include <dirent.h>
@@ -230,8 +230,12 @@ static int keep_out_left(pid_t group, const char *word)
 
 /**
  * keep_out_kill - SIGKILL to everything that carries the word, wherever it is.
- * Looks again after each, for what one of them started before it died, until a
- * look finds nothing; bounded, for a program that starts others faster.
+ * @word: the command's, or NULL.
+ *
+ * The command's own group is not left out: a member that still runs could
+ * start another program behind the look.  Looks again after each, for what
+ * one of them started before it died, until a look finds nothing; bounded, for
+ * a program that starts others faster.
  */
 static void keep_out_kill(const char *word)
 {
@@ -239,6 +243,8 @@ static void keep_out_kill(const char *word)
  WpeProcidMark mark;
  int round, i, n, held;
 
+ if (!word)
+  return;
  for (round = 0; round < KEEP_OUT_ROUNDS; round++)
  {
   n = wpe_procid_tagged(word, 0L, pids, KEEP_OUT_SEEN);
@@ -253,55 +259,6 @@ static void keep_out_kill(const char *word)
    close(held);
   }
  }
-}
-
-/** keep_wait_closed - Wait until every other holder of the pipe whose reading end is @fd has ended. */
-static void keep_wait_closed(int fd)
-{
- char none;
-
- while (read(fd, &none, 1) < 0 && errno == EINTR)
-  ;
-}
-
-/**
- * keep_out_kill_after - Have what carries the word killed once the keeper has
- * ended.
- *
- * The SIGKILL of the group ends the keeper with it, and before that signal a
- * member may still start another program.  So the last look is made by a
- * process outside the group, which waits for the keeper's end.  Where it cannot be
- * made the keeper looks itself, before the group is killed.
- */
-static void keep_out_kill_after(const char *word)
-{
- int keeper_ends[2];
- pid_t last;
-
- if (!word)
-  return;
- if (pipe(keeper_ends) != 0)
- {
-  keep_out_kill(word);
-  return;
- }
- last = fork();
- if (last == 0)
- {
-  setpgid(0, 0);
-  close(keeper_ends[1]);
-  keep_wait_closed(keeper_ends[0]);
-  keep_out_kill(word);
-  _exit(0);
- }
- if (last < 0)
- {
-  close(keeper_ends[1]);
-  keep_out_kill(word);
- }
- else
-  setpgid(last, last);      /* here too: it is out of the group before the group is killed */
- close(keeper_ends[0]);
 }
 
 /**
@@ -336,8 +293,8 @@ static void keep_editor_gone(pid_t group, const char *word)
    return;
  }
  keep_strays(group, SIGKILL);
- keep_out_kill_after(word);
- keep_signal(group, SIGKILL);
+ keep_out_kill(word);
+ keep_signal(group, SIGKILL);     /* last: it ends the keeper */
 }
 
 /**
