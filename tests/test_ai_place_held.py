@@ -14,13 +14,15 @@ point.  The rows hold two things:
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_place_held.py (as wpe, never we).
 """
 import os
+import subprocess
 
 import pytest
 
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
 from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
-from wpe_driver import wait_screen
+from gui_owner import REVERT_ALL_DONE
+from wpe_driver import wait_review_answerable, wait_screen, wait_trace
 from test_ai_read_scope import (ALT, SEED, SECRET, Server, Tree, WpeSession,
                                 _agent_run, _answer_boxes, _config, _env, _screen)
 
@@ -232,6 +234,64 @@ def test_the_box_of_a_hosted_write_is_not_read_through_a_link(tmp_path):
         s.key("n", delay=0.5)
     assert os.path.islink(str(sub)), "the swap did not happen"
     assert SECRET not in box, box
+
+
+def _holding(tree, text):
+    """Every plain file of the run, the folder outside apart, that holds @text."""
+    found = []
+    for folder, names, files in os.walk(str(tree.root)):
+        if folder == str(tree.out):
+            continue
+        for name in files:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                with open(path, "rb") as held:
+                    if text.encode() in held.read():
+                        found.append(path)
+    return found
+
+
+def test_no_copy_for_a_revert_is_taken_through_a_link(tmp_path):
+    """The folder is swapped just before the write, so before the copy of the old text."""
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    # a file git ignores is in no checkpoint: it is copied just before the write
+    (tree.ws / ".gitignore").write_text("sub/\n")
+    git = ["git", "-C", str(tree.ws), "-c", "user.name=t", "-c", "user.email=t@example.org",
+           "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", ".gitignore", "in.txt"], ["commit", "-q", "-m", "seed"]):
+        subprocess.run(git + args, check=True)
+    before = _holding(tree, SECRET)
+    env = _swap(sub, tree.out)
+    env["XDG_STATE_HOME"] = str(tree.root / "state")     # the copies are kept there
+    trace = tree.root / "ai.trace"
+    put_back = "TOOL run_command cd %s && test -L sub && rm sub && mv sub.orig sub" % tree.ws
+
+    def revert(s, server):
+        wait_review_answerable(s, trace, 15)
+        s.key("r", delay=1.5)
+        assert wait_trace(s, trace, REVERT_ALL_DONE, 30), trace.read_text()
+
+    server, boxes, screen, said, results = _agent_run(
+        tree, [WRITE % (sub / "a.txt"), put_back], "auto", ["y"], env_extra=env, then=revert)
+    assert not os.path.islink(str(sub)), "the folder was not put back: %s" % results
+    assert (sub / "a.txt").read_text() == SUB_TEXT, "r brought the text from outside in"
+    assert _holding(tree, SECRET) == before, "the text outside was copied"
+    assert _outside(tree)["a.txt"] == (SECRET + " a\n").encode()
+
+
+def test_no_permission_bits_are_recorded_through_a_link(tmp_path):
+    """r puts the recorded bits on the workspace file, so they must be its own."""
+    tree = Tree(tmp_path)
+    sub = _sub(tree)
+    (sub / "a.txt").chmod(0o640)
+    (tree.out / "a.txt").chmod(0o751)
+    env = _swap(sub, tree.out)
+    env["XDG_STATE_HOME"] = str(tree.root / "state")
+    _run(tree, WRITE % (sub / "a.txt"), env)
+    assert os.path.islink(str(sub)), "the swap did not happen"
+    bits = [p.read_text().split()[0] for p in (tree.root / "state").rglob("*.mode")]
+    assert "751" not in bits, bits
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")

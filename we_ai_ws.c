@@ -2677,7 +2677,8 @@ enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
  * @f: any window of the editor; @path: the file; @told: set once the pane
  * has said that a copy could not be written; @then: the look the checkpoint
  * took of the file when the run began, or NULL when it took none; @when:
- * WS_IMAGE_AT_CHECKPOINT or WS_IMAGE_AT_WRITE; @taken: receives the look the
+ * WS_IMAGE_AT_CHECKPOINT or WS_IMAGE_AT_WRITE, where @path is the judged
+ * place the write goes to and is read without following a link; @taken: receives the look the
  * copy was read under (NULL when the caller does not need it); @taken_text: receives the digest
  * of the copy's bytes (NULL when the caller does not need it).
  * Return: WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE (it is left out and said, and
@@ -2700,9 +2701,13 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  WpeReadOutcome ro;
  WpeWriteOutcome wo;
  char dst[WS_LEAF_MAX];
- char *text = ws_read_before_image(path, &tlen, &ro);
+ char *text;
  WpeCkText digest;
  int err;
+ if (when == WS_IMAGE_AT_WRITE)        /* the copy is of the very file the write then changes */
+  text = wpe_path_read_place(path, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, &tlen, &ro);
+ else
+  text = ws_read_before_image(path, &tlen, &ro);
  if (!text) {
   ws_say_left_out(f, path, &ro);
   if (when == WS_IMAGE_AT_CHECKPOINT) wpe_ckrec_then_asked(ck_rec, path, &ro);
@@ -3697,7 +3702,9 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  *
  * The read owner opens the file: the name is looked at first without
  * following a link, so a device is never opened, and the file is then opened
- * without following a link and without waiting.  The bits come from the
+ * without following a link and without waiting.  The folder is reached without
+ * following one either (@real is the judged place), so the bits of a file
+ * behind a link put there since are never taken.  The bits come from the
  * descriptor, never from a name looked up separately, which is the mode of a
  * link when a link took the place.  The descriptor is judged against the
  * look at the name: a file that took the name in between, even one with the
@@ -3708,10 +3715,15 @@ static int ws_mode_of_file(const char *real, mode_t *mode)
  WpeSeen named;
  WpeReadAsk ask;
  WpeReadOutcome o;
- int fd;
- if (wpe_seen_look_name(real, 0, &named) != 0) return -1;
- ask = WPE_READ_ASK_JUDGED(WS_READ_WHAT, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_CUT, &named);
- fd = wpe_read_open(real, &ask, &o);
+ const char *leaf;
+ int fd = -1, by_link, dirfd = wpe_seen_place_folder(real, &leaf, &by_link);
+ if (dirfd < 0) return -1;
+ if (wpe_seen_look_at(dirfd, leaf, 0, &named) == 0) {
+  ask = WPE_READ_ASK_AT(WPE_READ_ASK_JUDGED(WS_READ_WHAT, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_CUT,
+                                            &named), dirfd);
+  fd = wpe_read_open(leaf, &ask, &o);
+ }
+ close(dirfd);
  if (fd < 0) return -1;
  close(fd);
  *mode = o.mode & WS_MODE_BITS;
