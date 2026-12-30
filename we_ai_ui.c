@@ -34812,16 +34812,16 @@ static void host_end_by_the_box(void)
 /**
  * host_session_opens - Read the project's instructions, take the checkpoint, then start the hosted engine.
  * @f: the window the session is anchored to; @resume: the kept session's word to go on with, "" for a new session.
- * @reading_stopped: set to 1 when he stopped the reading.  It comes first, so a start given up there has no
- * checkpoint, no git service and no review to give back.
  * Return: 1 when the session is live, 0 when it is not (the pane says why).
+ *
+ * The reading comes first, so a start given up there has no checkpoint, no git service and no review to give back.
  *
  * What the user gets: whatever the engine writes is in the review, also what
  * it or a hook of its own writes as soon as it runs, and r has the text that
  * stood there before.  No process of the session exists until the checkpoint
  * is whole; Esc in its box starts nothing.
  */
-static int host_session_opens(FENSTER *f, const char *resume, int *reading_stopped)
+static int host_session_opens(FENSTER *f, const char *resume)
 {
  char err[AI_START_WHY_MAX], stopped[AI_CK_SENTENCE_MAX], line[160], instructions[WPE_PATH_SIZE] = "";
  WpeAiWaitScope reading;
@@ -34832,8 +34832,7 @@ static int host_session_opens(FENSTER *f, const char *resume, int *reading_stopp
  wpe_ai_task_begins();
  ai_reading_begin(&reading);
  (void)host_instructions_file(f, instructions, sizeof instructions);   /* leaves the path empty when there is none */
- *reading_stopped = ai_reading_stopped(f, &reading);
- if (*reading_stopped)
+ if (ai_reading_stopped(f, &reading))
   return 0;
  if (!host_checkpoint_lets_start(f, AI_CK_TAIL_HOST, stopped, sizeof stopped)) {
   wpe_ai_trace("host start stopped");
@@ -34933,7 +34932,6 @@ static int host_resume_word_for(FENSTER *f, char *task, char *resume, size_t n)
 static int host_begin_session(FENSTER *f, char *task)
 {
  char resume[WPE_AI_SESSION_ID_LEN + 1] = "";
- int reading_stopped = 0;
 
  host_talk_open(f);
  host_program_note(f);
@@ -34944,11 +34942,28 @@ static int host_begin_session(FENSTER *f, char *task)
   host_talk_end_session(NULL);
   return 0;
  }
- if (host_session_opens(f, resume, &reading_stopped))
+ if (host_session_opens(f, resume))
   return 1;
- if (reading_stopped)             /* his words stand in the next task box, /resume as he typed it */
-  ai_task_wait(resume[0] ? HOST_RESUME_WORD : task);
+ ai_task_wait(resume[0] ? HOST_RESUME_WORD : task);     /* nothing was sent: his words stand in the next task box, /resume as he typed it */
  host_talk_end_session(NULL);
+ return 0;
+}
+
+/**
+ * host_ready_for - Is the hosted engine there and covered by a checkpoint, so that @task can be sent?
+ * @f: the pane's window; @task: what he typed.
+ *
+ * What the user gets: a task that was not sent, because he stopped the checkpoint or the engine did not start,
+ * stands in the next task box.
+ * Return: 1 to send it, 0 when it does not go out (the pane says why).
+ */
+static int host_ready_for(FENSTER *f, char *task)
+{
+ if (!g_host)
+  return host_begin_session(f, task);
+ if (host_next_turn_covered(f))
+  return 1;
+ ai_task_wait(task);
  return 0;
 }
 
@@ -35002,7 +35017,7 @@ int e_ai_host(FENSTER *f)
   return 0;
  if (!host_task_read(f, task, &typed))
   return 0;
- if (!(g_host ? host_next_turn_covered(f) : host_begin_session(f, task))) {
+ if (!host_ready_for(f, task)) {
   wpe_ai_taint_typed_free(typed);
   return 0;
  }

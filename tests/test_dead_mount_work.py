@@ -302,6 +302,29 @@ def test_the_looks_before_a_start_in_a_slow_folder_are_seen_and_stopped(tmp_path
 
 
 @dead_mount
+def test_a_hosted_task_stopped_in_the_checkpoint_is_in_the_next_box(tmp_path, monkeypatch):
+    """Esc while the checkpoint of a hosted session was taken started nothing, and what he had typed was gone."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
+    env = _hosted_env(tmp_path, _assistant_in_the_project(tmp_path, "true", "none"))
+    with _session(tmp_path, "local.txt", env=env) as w:
+        _task(w, "keptwords")
+        flag.write_text(SLOW_ANSWERS_S)
+        w.key("\r", delay=0.3)
+        assert wait_screen(w, "taking the checkpoint", BEFORE_THE_COPY_S), _screen(w) + _trace(tmp_path)[-3000:]
+        w.key(ESC, delay=0.2)
+        assert wait_until(w, lambda: "host start stopped" in _trace(tmp_path), END_DEADLINE_S,
+                          what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
+        flag.unlink()
+        assert not (tmp_path / "ran").exists()
+        _task(w, "")                         # the box again: the words are in it
+        w.key("\r", delay=0.3)
+        assert wait_until(w, lambda: "host send" in _trace(tmp_path), END_DEADLINE_S,
+                          what="the second start"), _screen(w) + _trace(tmp_path)[-3000:]
+        assert wait_pane_words(w, "keptwords", END_DEADLINE_S), _screen(w)
+        _hang_up(w, END_DEADLINE_S)
+
+
+@dead_mount
 def test_the_reading_of_a_later_turn_of_a_chat_is_seen_and_stopped(tmp_path, monkeypatch):
     """Each turn of a chat reads the project again: the same box, and Esc ends the chat as during its answer."""
     flag = _editor_over_dead_mount(tmp_path, monkeypatch, standing_in="", life=LONG_LIFE_S)
