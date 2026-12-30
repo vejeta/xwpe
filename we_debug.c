@@ -30867,6 +30867,18 @@ static int e_d_gdb_next_fullname(const char **p, char *file, size_t n)
 }
 
 /**
+ * e_d_gdb_is_elsewhere - Is @name, a whole path gdb gave, a file that is on
+ * this disk and is not @file?  A name that is not on this disk is where the
+ * program was built, and says nothing against @file.  Links are followed.
+ */
+static int e_d_gdb_is_elsewhere(const char *name, const char *file)
+{
+ struct stat named;
+
+ return(!stat(name, &named) && !wpe_seen_names_same_now(file, name));
+}
+
+/**
  * e_d_gdb_in_another_file - Did gdb set a breakpoint in a file that is on
  * this disk and is not @file?  @text: its answer to E_D_GDBMI_BRK_INFO.
  *
@@ -30876,12 +30888,11 @@ static int e_d_gdb_next_fullname(const char **p, char *file, size_t n)
  */
 static int e_d_gdb_in_another_file(const char *text, const char *file)
 {
- struct stat named;
  char name[WPE_PATH_SIZE];
  const char *p = text ? text : "";
 
  while (e_d_gdb_next_fullname(&p, name, sizeof name))
-  if (!stat(name, &named) && !wpe_seen_names_same_now(file, name))
+  if (e_d_gdb_is_elsewhere(name, file))
    return(1);
  return(0);
 }
@@ -32067,6 +32078,7 @@ struct e_d_ga_go
  char *frames;               /* Finish: gdb's frames, kept for that question */
  int place_line;             /* Go to cursor: the line gdb is asked about, or 0 */
  int place_noted;            /* its file was told by the shorter name just now */
+ int place_look;             /* which file a shorter name means is asked: E_D_LOOK_* */
  char place_why[E_D_BRK_MSG_MAX]; /* why the program does not run there, or "" */
  int first_step;             /* the first run (pdb, a68g) was asked by a step key */
  int stops_at_start;         /* the first run ends where the program starts, for a Pause */
@@ -32908,6 +32920,15 @@ static int e_d_gdb_finish_now(E_D_GA_GO *go)
 #define E_D_GDB_PLACE_BEHIND "is out of range"
 #define E_D_GDB_PLACE_MAX    4096   /* of an MI answer's words */
 
+/* "info line" names a file without its folder.  A listing of the place makes
+   that file gdb's current one, whose whole path it then tells. */
+#define E_D_GDB_LIST_FMT     "list %s"
+#define E_D_GDB_SOURCE_CMD   "info source"
+#define E_D_GDB_LOCATED_IN   "Located in "
+
+/* What the place step is asking, in E_D_GA_GO.place_look. */
+enum { E_D_LOOK_NONE, E_D_LOOK_LIST, E_D_LOOK_SOURCE };
+
 #define E_D_GOTO_REFUSED_FMT "Not run: %s"
 #define E_D_GOTO_NO_FILE_FMT "Not run: gdb does not know the file %s"
 #define E_D_GOTO_OTHER_FMT   "Not run: %s is another file for gdb: %s"
@@ -33032,16 +33053,52 @@ static void e_d_gdb_place_verdict(E_D_GA_GO *go, const E_D_ANSWER *ans,
 }
 
 /**
+ * e_d_gdb_source_verdict - Read gdb's answer about the file a place told by
+ * a shorter name lies in: one in another file, such as an object linked in
+ * from a subfolder, is why the program is not to run there.
+ * @go: the context; @text: the answer to E_D_GDB_SOURCE_CMD.
+ *
+ * Only a file of the same name counts: gdb keeps its earlier current file
+ * when it could not list the place.
+ */
+static void e_d_gdb_source_verdict(E_D_GA_GO *go, const char *text)
+{
+ char other[WPE_PATH_SIZE];
+ const char *file = e_d_goto_path();
+ const char *name = e_ds_file_last_name(file);
+ const char *at = strstr(text, E_D_GDB_LOCATED_IN);
+
+ if (!at)
+  return;
+ at += strlen(E_D_GDB_LOCATED_IN);
+ if (wpe_fmt_whole(other, sizeof other, "%.*s", (int)strcspn(at, "\r\n"),
+                   at) == WPE_FMT_OK &&
+     !strcmp(e_ds_file_last_name(other), name) &&
+     e_d_gdb_is_elsewhere(other, file))
+  WPE_FMT_SHOWN(go->place_why, E_D_GOTO_OTHER_FMT, name,
+                e_d_name_with_folder(other));
+}
+
+/**
  * e_d_gg_place_cmd - Ask gdb about the place Go to cursor was pressed at, by
- * the file's whole path, or by the shorter name once gdb did not know that.
+ * the file's whole path, or by the shorter name once gdb did not know that;
+ * after a shorter name, ask which file it went to.
  */
 static int e_d_gg_place_cmd(char *cmd, size_t n, void *ctx)
 {
  E_D_GA_GO *go = ctx;
+ const char *fmt = E_D_GDB_PLACE_FMT;
 
  if (go->how != E_D_GO_CURSOR)
   return(0);
- if (e_d_place_verb(E_D_GDB_PLACE_FMT, E_D_SYNTAX_GDB, e_d_goto_path(),
+ if (go->place_look == E_D_LOOK_SOURCE)
+ {
+  snprintf(cmd, n, "%s", E_D_GDB_SOURCE_CMD);
+  return(1);
+ }
+ if (go->place_look == E_D_LOOK_LIST)
+  fmt = E_D_GDB_LIST_FMT;
+ if (e_d_place_verb(fmt, E_D_SYNTAX_GDB, e_d_goto_path(),
                     go->place_line, cmd, n))
   return(1);
  WPE_FMT_SHOWN(go->place_why, "%s", e_d_place_why);
@@ -33050,18 +33107,34 @@ static int e_d_gg_place_cmd(char *cmd, size_t n, void *ctx)
 
 /**
  * e_d_gg_place_take - gdb answered about the place: ask once more by the
- * shorter name, or keep the verdict.
+ * shorter name, ask which file that name meant, or keep the verdict.
  * @go: the context; @ans: the answer; @text: its words.
  */
 static int e_d_gg_place_take(E_D_GA_GO *go, const E_D_ANSWER *ans,
                              const char *text)
 {
- if (e_d_gdb_again_by_name(e_d_goto_path(), ans))
+ if (go->place_look == E_D_LOOK_LIST)
  {
-  go->place_noted = 1;
+  go->place_look = E_D_LOOK_SOURCE;
   return(E_D_STEP_AGAIN);
  }
- e_d_gdb_place_verdict(go, ans, text);
+ if (go->place_look == E_D_LOOK_SOURCE)
+  e_d_gdb_source_verdict(go, text);
+ else
+ {
+  if (e_d_gdb_again_by_name(e_d_goto_path(), ans))
+  {
+   go->place_noted = 1;
+   return(E_D_STEP_AGAIN);
+  }
+  e_d_gdb_place_verdict(go, ans, text);
+  if (!go->place_why[0] &&
+      e_d_gdb_told_short(e_d_goto_path(), go->place_line))
+  {
+   go->place_look = E_D_LOOK_LIST;
+   return(E_D_STEP_AGAIN);
+  }
+ }
  if (go->place_why[0] && go->place_noted)
   e_d_gdb_unnote_last();
  return(E_D_STEP_NEXT);

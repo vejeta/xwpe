@@ -81,6 +81,10 @@ Bugs fixed in 1.6.x:
   pending" (or "failed"): the status row says that the program has no code
   there yet, or that the debugger could not set it.
   Rows: tests/test_stop_without_source.py, tests/test_debugger_integration.py.
+* gdb: Go to cursor in a b.c that is not part of the program, while the program
+  links a b.o built inside a subfolder, no longer runs to that other b.c and
+  marks your file.  It says "Not run: b.c is another file for gdb: a/b.c".
+  Row: tests/test_debugger_integration.py.
 * gdb: a breakpoint in a file that is not part of the program no longer stops
   it in another file of the same name, such as b.c stopping in a/b.c.  The mark
   stays hollow and gdb's "No source file named ..." is shown.  A program that

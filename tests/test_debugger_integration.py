@@ -19359,6 +19359,41 @@ def test_gdb_steps_back_out_of_a_library_that_names_a_source_not_here(
 
 # ---- a breakpoint and a namesake of its file ----
 
+LINKED_MAIN = ('#include <stdio.h>\nvoid work(void);\nint main(void)\n{\n'
+               '  work();\n  puts("done");\n  return 0;\n}\n')
+LINKED_TWIN = ('#include <stdio.h>\nvoid work(void)\n{\n  int mine = 1;\n'
+               '  printf("in %s %%d\\n", mine);\n}\n')
+
+
+# @scenario SC-debug-05
+def test_gdb_go_to_cursor_passes_a_namesake_linked_in_from_a_subfolder(
+        tmp_path, gdb_interface):
+    """The program links a/b.o, which gdb knows as "b.c" alone; Go to cursor
+    in the b.c beside main.c, which is not in the program, says why it does
+    not run and does not stop in a/b.c."""
+    _need("gcc", "gdb")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "b.c").write_text(LINKED_TWIN % "a")
+    gui_owner.run_tool(["gcc", "-g", "-c", "b.c"], FRAME_LIBRARY_BUILD_S,
+                       cwd=str(tmp_path / "a"), check=True)
+    (tmp_path / "b.c").write_text(LINKED_TWIN % "the top one")
+    (tmp_path / "p.c").write_text(LINKED_MAIN)
+    project = (PRJ_TEXT + "CMPFLAGS=\t-g\nLDFLAGS=\ta/b.o\n"
+               "BREAKPOINTS=\tp.c:5\n")
+    (tmp_path / "p.prj").write_text(project)
+    with WpeSession(str(tmp_path), project, filename="p.prj", wait=1.5) as w:
+        _open_the_project(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: "work();" in (_marked_text(w) or ""))
+        _open_source_file(w, "b.c")
+        _go_to_line(w, 4)
+        w.key(CTRL_G, "u", delay=1.0)
+        assert _wait_for(w, lambda: "Not run:" in _screen(w)
+                         or "int mine = 1;" in (_marked_text(w) or ""),
+                         START_TIMEOUT_S), _screen(w)
+        assert "Not run:" in _screen(w), _screen(w)
+
 TWIN_WORK = ('static void work(void)\n{\n  int mine = 1;\n'
              '  printf("in %s %%d\\n", mine);\n}\n')
 TWIN_MAIN = ('#include <stdio.h>\n#include "%s"\nint main(void)\n{\n'
