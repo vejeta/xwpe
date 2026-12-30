@@ -13,7 +13,10 @@ import test_lsp_on_the_loop as lsp
 from wpe_driver import WpeSession
 
 CTRL_G = dbg.CTRL_G
+CTRL_K = "\x0b"
+CTRL_R = "\x12"
 CTRL_U = "\x15"
+CTRL_V, CTRL_X = "\x16", "\x18"
 CTRL_Y = "\x19"
 F4 = dbg.F4
 F8 = dbg.F8
@@ -374,6 +377,211 @@ def test_saved_and_closed_before_the_next_resume_still_gets_the_word(tmp_path):
         _go_on(w)
         _says(w, dbg.CHANGED_SINCE_BUILT)
         _stands(w, tmp_path, FOUR + 2, TO_THREE)
+
+
+def _ran_to_its_end(w, tmp_path):
+    assert dbg._wait_for(
+        w, lambda: _written(tmp_path).endswith("six\n")
+        and dbg._mark_line(w) is None, dbg.STEP_TIMEOUT_S), \
+        "written %r, mark %s:\n%s" % (_written(tmp_path), dbg._mark_line(w),
+                                      dbg._screen(w))
+
+
+def _marks_are(w, _stop, *lines):
+    """The marks are on @lines; the one on the stop's line @_stop is under the
+    mark of the stop and cannot be read off the screen."""
+    assert dbg._wait_for(
+        w, lambda: dbg._breakpoint_lines(w) == list(lines),
+        dbg.STEP_TIMEOUT_S), \
+        "marks %s, not %s:\n%s" % (dbg._breakpoint_lines(w), lines,
+                                   dbg._screen(w))
+
+
+def _is_hollow(w, line):
+    assert dbg._wait_for(w, lambda: line in w.unconfirmed_breakpoint_lines(),
+                         dbg.HOLLOW_WAIT_S), \
+        "the mark on line %d should be hollow:\n%s" % (line, dbg._screen(w))
+
+
+def _block(w, first, count):
+    """Mark @count whole lines from line @first on."""
+    dbg._go_to_line(w, first)
+    w.key(CTRL_K, "b", delay=0.3)
+    dbg._go_to_line(w, first + count)
+    w.key(CTRL_K, "k", delay=0.3)
+
+
+def _four_and_five_moved_below_six(w, tmp_path, interface="cli"):
+    _stop_with_marks(w, tmp_path, ONE, FOUR)
+    _block(w, FOUR, 2)
+    dbg._go_to_line(w, SIX + 1)
+    w.key(CTRL_K, "v", delay=0.6)
+    _marks_are(w, ONE, FOUR + 1)
+
+
+@pytest.mark.parametrize("interface", dbg.GDB_INTERFACES)
+def test_a_block_moved_with_its_mark(tmp_path, interface):
+    """The mark goes with its text, the program stops at that text, and no
+    word says the line is new."""
+    with _session(tmp_path, interface) as w:
+        _four_and_five_moved_below_six(w, tmp_path)
+        assert NEW_LINE not in dbg._screen(w), dbg._screen(w)
+        assert FOUR + 1 not in w.unconfirmed_breakpoint_lines()
+        _go_on(w)
+        _stands(w, tmp_path, FOUR + 1, TO_THREE)
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["undo", "redo"])
+def test_a_block_move_undone_keeps_the_stop(tmp_path, again):
+    with _session(tmp_path) as w:
+        _four_and_five_moved_below_six(w, tmp_path)
+        w.key(CTRL_U, delay=0.6)
+        _marks_are(w, ONE, FOUR)
+        if again:
+            w.key(CTRL_R, delay=0.6)
+            _marks_are(w, ONE, FOUR + 1)
+        _go_on(w)
+        _stands(w, tmp_path, FOUR + (1 if again else 0), TO_THREE)
+
+
+@pytest.mark.parametrize("to", [ONE + 1, SIX + 1], ids=["above", "below"])
+def test_a_block_copied_leaves_the_stop_on_the_first_text(tmp_path, to):
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _block(w, FOUR, 2)
+        dbg._go_to_line(w, to)
+        w.key(CTRL_K, "c", delay=0.6)
+        now = FOUR + (2 if to < FOUR else 0)
+        _marks_are(w, ONE, now)
+        _go_on(w)
+        _stands(w, tmp_path, now, TO_THREE)
+
+
+def test_a_block_cut_and_put_back_elsewhere_can_be_marked_again(tmp_path):
+    """The cut takes the mark; the pasted line is the program's line again."""
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _block(w, FOUR, 2)
+        w.key(CTRL_X, delay=0.6)
+        dbg._go_to_line(w, SIX - 1)
+        w.key(CTRL_V, delay=0.6)
+        now = next(i for i, row in enumerate(_saved_rows(w), 1)
+                   if "four" in row)
+        if now not in dbg._breakpoint_lines(w):
+            _mark_at(w, now)
+        _go_on(w)
+        _stands(w, tmp_path, now, TO_THREE)
+
+
+def _saved_rows(w):
+    w.key(dbg.F2, delay=0.8)
+    return w.text().splitlines()
+
+
+def _another_program_writes(tmp_path, text):
+    (tmp_path / "p.c").write_text(text)
+
+
+def test_changed_by_another_program_while_closed(tmp_path):
+    """The word is said although his own hand changed nothing, and the stop
+    is on the marked text."""
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _close_the_window(w)
+        _another_program_writes(tmp_path, "/* a */\n/* b */\n" + PROG)
+        _open_again(w)
+        _marks_are(w, None, ONE + 2, FOUR + 2)
+        _go_on(w)
+        _says(w, dbg.CHANGED_SINCE_BUILT)
+        _stands(w, tmp_path, FOUR + 2, TO_THREE)
+
+
+def test_the_marked_line_taken_out_by_another_program(tmp_path):
+    """No line of the new text is the marked one: the program is not stopped
+    where he sees another line, and the mark that is left is hollow."""
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _close_the_window(w)
+        _another_program_writes(tmp_path, PROG.replace(' say("four\\n");\n',
+                                                       " /* gone */\n"))
+        _open_again(w)
+        _is_hollow(w, FOUR)
+        _says(w, "Line %d %s" % (FOUR, NEW_LINE))
+        _go_on(w)
+        _says(w, dbg.CHANGED_SINCE_BUILT)
+        _ran_to_its_end(w, tmp_path)
+
+
+def test_the_text_rewritten_by_a_formatter(tmp_path):
+    dbg._need("gcc", "gdb")
+    method = "textDocument/formatting"
+    try:
+        with WpeSession(str(tmp_path), PROG, filename="p.c", wait=1.5,
+                        env_extra=lsp._server_env(tmp_path, [])) as w:
+            _stop_with_marks(w, tmp_path, ONE, FOUR)
+            _put_in_above(w, ONE)
+            assert lsp._started(w, tmp_path), dbg._screen(w)
+            assert lsp._ask(w, tmp_path, "f", method), dbg._screen(w)
+            assert dbg._wait_for(
+                w, lambda: lsp.FORMAT_MARK.strip() in dbg._screen(w),
+                lsp.SAID_S), dbg._screen(w)
+            _marks_are(w, ONE + 2, FOUR + 2)
+            _go_on(w)
+            _says(w, dbg.CHANGED_SINCE_BUILT)
+            _stands(w, tmp_path, FOUR + 2, TO_THREE)
+    finally:
+        lsp._release_the_stub(tmp_path)
+        lsp._end_the_stub(tmp_path)
+
+
+def test_saved_as_another_name_in_a_session(tmp_path):
+    """The program was built from the old name's file, which is on the disk as
+    it was: the word is said, the marks in the new file are hollow, and the
+    stop is shown in the old one."""
+    with _session(tmp_path) as w:
+        _stop_with_marks(w, tmp_path, ONE, FOUR)
+        _put_in_above(w, ONE)
+        w.key("\033f", delay=0.5)
+        w.key("a", delay=0.8)
+        w.key("\033n", delay=0.4)
+        w.key("other.c", delay=0.4)
+        w.key("\r", delay=0.8)
+        assert dbg._wait_for(w, lambda: (tmp_path / "other.c").exists(),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        _is_hollow(w, FOUR + 2)
+        _go_on(w)
+        _says(w, dbg.CHANGED_SINCE_BUILT)
+        assert dbg._wait_for(w, lambda: _written(tmp_path) == TO_THREE
+                             and "p.c" in dbg._screen(w),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert "10:1" in dbg._screen(w), dbg._screen(w)
+
+
+def test_a_mark_set_while_gdb_answers_is_told_after_it_by_its_built_line(
+        tmp_path):
+    """Two lines in above and a mark on puts("six"), both while gdb has not
+    answered `where`: nothing is sent out of turn, and after the answer gdb is
+    told the line the program was built with."""
+    dbg._need("gcc", "gdb")
+    with WpeSession(str(tmp_path), PROG, filename="p.c", wait=1.5,
+                    env_extra=dbg._gdb_stub_env("where")) as w:
+        _mark_at(w, ONE)
+        w.key(CTRL_G, "r", delay=0.5)
+        dbg._gdb_stub_holds(w, tmp_path, "where")
+        w.key(dbg.ALT_1, delay=0.5)
+        _put_in_above(w, ONE)
+        _mark_at(w, SIX + 2)
+        assert "RELEASE" not in dbg._gdb_stub_log(tmp_path)
+        held = dbg._gdb_stub_log(tmp_path)
+        dbg._gdb_stub_release(tmp_path)
+        _stands(w, tmp_path, ONE + 2, "")
+        assert dbg._wait_for(
+            w, lambda: ":%d" % SIX in dbg._gdb_stub_log(tmp_path)[len(held):],
+            dbg.STEP_TIMEOUT_S), dbg._gdb_stub_log(tmp_path)
+        told = dbg._gdb_stub_log(tmp_path)[len(held):]
+        assert ":%d" % (SIX + 2) not in told, told
+        _go_on(w)
+        _stands(w, tmp_path, SIX + 2, TO_THREE + "four\nfive\n")
 
 
 def test_the_project_file_keeps_the_lines_of_the_text(tmp_path):

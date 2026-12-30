@@ -1861,6 +1861,7 @@ int e_test_command(const char *str);
 int e_brk_schirm(FENSTER *f);
 void e_d_brk_rows_of_lines(FENSTER *f);
 void e_d_brk_window_closing(FENSTER *f);
+void e_d_brk_window_renamed(FENSTER *f, const char *old_path);
 int e_d_brk_line_of_text(int i);
 void e_d_built_for_build(ECNT *cn);
 int e_d_reinit_brks(FENSTER *f,char * prj);

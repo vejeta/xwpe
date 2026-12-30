@@ -158,7 +158,16 @@ Bugs fixed in 1.6.x:
   program stops where you marked.  A breakpoint on a line that is new is
   hollow and says it stops there when you run the program again.  Before, a
   breakpoint moved by an edit could stop the program on a line you never
-  marked.  Rows: tests/test_built_lines.py.
+  marked.  A block you move takes its breakpoints along, and the line numbers
+  in the Stack window are those of your text.  When you take out the line the
+  program stands on, no line is marked and the status row says so.
+  Rows: tests/test_built_lines.py.
+* A source that another program changed while its window was closed is now
+  named by "Source changed since it was built" at the next Run or step in a
+  debug session, and so is one you saved under another name.  After Save As
+  the breakpoints in the margin belong to the new file as well; before, they
+  were drawn there and no run stopped on them.
+  Rows: tests/test_built_lines.py.
 * A breakpoint a debug adapter does not take no longer reads "not confirmed:
   pending" (or "failed"): the status row says that the program has no code
   there yet, or that the debugger could not set it.

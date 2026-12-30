@@ -407,7 +407,13 @@ static void e_d_built_note(FENSTER *f);          /* a source shown at a stop */
 static void e_d_built_note_open(ECNT *cn);       /* every open source, at the start */
 static void e_d_say_source_changed(ECNT *cn);    /* the word, once per change */
 static void e_d_built_snap_drop(void);           /* the texts a build took, unused */
+static void e_d_built_owe_word(FENSTER *f);      /* a change the next resume says */
 static void e_d_built_closing_word(FENSTER *f);  /* a saved change closed away */
+static void e_d_brk_say_new(ECNT *cn, int i);    /* a mark on a new line */
+static void e_d_brk_revive_moved(const char *file, int from);
+static int  e_d_brk_lines_added(BUFFER *b, const char *file, const int *rows,
+                                int nrows);
+static int  e_d_brk_route(ECNT *cn);
 static int  e_d_brk_is_new(int i);               /* not in the running program */
 static int  e_d_line_told(const char *file, int line);   /* now -> built */
 static int  e_d_line_said(const char *file, int line);   /* built -> said */
@@ -9427,8 +9433,9 @@ static const WpeBuiltText *e_d_built_find_text(const char *file, char *path,
 /**
  * e_d_line_told - The number the debugger is told for line @line of @file
  * as it stands now.
- * Return: the built line, 0 when the running program has no such line, or
- * @line itself while no session stands or the built text is not known.
+ * Return: the built line, 0 when the running program has no such line or it
+ * is in doubt, or @line itself while no session stands or for a source whose
+ * window was never open: its text is the built one.
  */
 static int e_d_line_told(const char *file, int line)
 {
@@ -9440,7 +9447,9 @@ static int e_d_line_told(const char *file, int line)
   return(line);
  built = wpe_now_to_built(path, e_d_built_find_text(file, path, sizeof path, &t),
                           line);
- return(built == WPE_BUILT_NOT_KNOWN ? line : built);
+ if (built != WPE_BUILT_NOT_KNOWN)
+  return(built);
+ return(wpe_built_has(path) ? 0 : line);   /* taken, but not known: no guess */
 }
 
 /**
@@ -9522,9 +9531,65 @@ int e_d_brk_line_of_text(int i)
  return(now > 0 ? now : e_d_ybrpts[i]);
 }
 
+/* The sentence about a mark on a new line, as it was last said: a block that
+   is moved is a new line for a moment, and then it is taken back. */
+static char e_d_brk_new_said[sizeof E_D_BRK_NEW_FMT + 16];
+
+/**
+ * e_d_brk_say_new - Tell the user that the mark of list entry @i, drawn
+ * hollow, is on a line the running program does not have.
+ */
+static void e_d_brk_say_new(ECNT *cn, int i)
+{
+ (void)WPE_FMT_SHOWN(e_d_brk_new_said, E_D_BRK_NEW_FMT, e_d_brk_line_of_text(i));
+ e_status_say_until_key(cn->f[cn->mxedt], e_d_brk_new_said);
+}
+
+/**
+ * e_d_brk_told_again - The text of @b changed: tell each breakpoint of
+ * @file by the built line its row is now.
+ *
+ * The program's line of a mark stays the same as a rule and nothing is
+ * told.  It is another one when the mark's text was found again (a block
+ * moved with its mark, a line put back), and none when the row holds a new
+ * line now.  So a full mark always stops and a mark that cannot is hollow.
+ * Return: how many are told otherwise than before.
+ */
+static int e_d_brk_told_again(BUFFER *b, const char *file)
+{
+ int i, line, told, changed = 0;
+
+ if (!e_d_built_told || !wpe_built_known(file))
+  return(0);
+ for (i = 0; i < e_d_nbrpts; i++)
+ {
+  if (e_d_brk_is_start_entry(i) || !e_d_brk_is_file(e_d_sbrpts[i], file) ||
+      e_d_ybrpts[i] < 1 || e_d_ybrpts[i] > b->mxlines)
+   continue;
+  line = e_buffer_line_of_row(b, e_d_ybrpts[i] - 1);
+  told = e_d_line_told(file, line);
+  if (told == e_d_lbrpts[i])
+   continue;
+  if (e_d_swtch)
+   e_d_brk_gone_add(i);
+  e_d_lbrpts[i] = told;
+  e_d_nrbrpts[i] = 0;
+  e_d_brk_set_state(i, E_D_BRK_PENDING, NULL);
+  if (told < 1)
+   e_d_brk_say_new(b->f->ed, i);
+  else
+   e_status_take_back(e_d_brk_new_said);
+  changed++;
+ }
+ if (changed && e_d_swtch)
+  e_d_brk_revive_moved(file, 0);
+ return(changed);
+}
+
 /* A change of rows in the window of @b: the built lines follow it, as the
-   marks do. */
-static void e_d_built_lines_moved(BUFFER *b, int y, int n_del, int n_ins)
+   marks do.  Return: 1 when they did; 0 for a text just being read, whose
+   marks have no rows yet (e_d_brk_rows_of_lines gives them). */
+static int e_d_built_lines_moved(BUFFER *b, int y, int n_del, int n_ins)
 {
  char own[WPE_PATH_SIZE];
  const char *path;
@@ -9540,12 +9605,12 @@ static void e_d_built_lines_moved(BUFFER *b, int y, int n_del, int n_ins)
    e_status_say_until_key(b->f, E_D_STOP_GONE_SAY);
  }
  if (!wpe_built_any())
-  return;
+  return(0);
  path = e_d_brk_window_path(b->f, own, sizeof own);
  if (path == NULL || !wpe_built_has(path))
-  return;
+  return(0);
  e_d_built_text(b, &t);
- wpe_built_moved(path, &t, y, n_del, n_ins);
+ return(wpe_built_moved(path, &t, y, n_del, n_ins));
 }
 
 /**
@@ -9565,12 +9630,15 @@ static void e_d_built_opened(FENSTER *f)
  if (wpe_built_has(path))
  {
   wpe_built_rows_lost(path);
+  e_d_built_owe_word(f);           /* another program may have written it */
   return;
  }
  if (stat(path, &st) != 0)
   return;
  e_d_built_text(e_window_text(f), &t);
  wpe_built_add_late(path, &t, &WPE_STAT_MTIM(&st), &e_d_built_start);
+ if (!wpe_built_known(path) && e_d_may_hold_breakpoint(f->datnam))
+  e_d_built_closed_changed = 1;    /* a source written since the build */
 }
 
 /* Take the texts of the open sources as the ones the program is built from.
@@ -9718,10 +9786,7 @@ static int e_d_brk_toggle_on(FENSTER *f, int line)
   return(0);
  if (e_d_brk_is_new(e_d_nbrpts - 1))
  {
-  char say[sizeof E_D_BRK_NEW_FMT + 16];
-
-  (void)WPE_FMT_SHOWN(say, E_D_BRK_NEW_FMT, e_d_brk_file_line(path, line));
-  e_status_say_until_key(f->ed->f[f->ed->mxedt], say);
+  e_d_brk_say_new(f->ed, e_d_nbrpts - 1);
   return(0);
  }
  if (e_d_brk_route_tells())
@@ -9801,7 +9866,7 @@ static void e_d_brk_line_moved(int i, int delta, const int *lineof, int nrows)
   WpeBuiltText t;
 
   e_d_built_find_text(e_d_sbrpts[i], path, sizeof path, &t);
-  if (wpe_built_known(path))
+  if (wpe_built_has(path))
    return;          /* the program's line is the one it was */
  }
  if (line == e_d_lbrpts[i])
@@ -10066,6 +10131,8 @@ static int e_d_brk_list_add_line(const char *file, int line)
 void e_d_brk_rows_of_lines(FENSTER *f)
 {
  BUFFER *b = e_window_text(f);
+ char own[WPE_PATH_SIZE];
+ const char *path;
  int i, line;
 
  if (b == NULL)
@@ -10077,6 +10144,44 @@ void e_d_brk_rows_of_lines(FENSTER *f)
   if (!e_d_brk_is_start_entry(i) && e_d_brk_window_shows(f, e_d_sbrpts[i]) &&
       (line = e_d_line_now(e_d_sbrpts[i], e_d_lbrpts[i])) > 0)
    e_d_ybrpts[i] = e_buffer_row_of_line(b, line) + 1;
+ if ((path = e_d_brk_window_path(f, own, sizeof own)) != NULL &&
+     e_d_brk_told_again(b, path) > 0)
+  e_d_brk_route(f->ed);
+}
+
+/**
+ * e_d_brk_window_renamed - Save As gave window @f another name.
+ * @old_path: the one it had.
+ *
+ * The marks of the old file stay with it, and those in the margin are listed
+ * for the new one, so the next run of either stops where a mark is.  The
+ * running program was built from the old file: the lines of the new one are
+ * new to it, and the next resume says that the source changed.
+ */
+void e_d_brk_window_renamed(FENSTER *f, const char *old_path)
+{
+ char own[WPE_PATH_SIZE];
+ const char *path;
+ SCHIRM *s = e_window_screen(f);
+ WpeBuiltText t;
+ int i, *rows;
+
+ if (!e_window_text(f) || e_window_pane(f) != WPE_PANE_FILE ||
+     (path = e_d_brk_window_path(f, own, sizeof own)) == NULL ||
+     !strcmp(path, old_path))
+  return;
+ e_d_built_text(e_window_text(f), &t);
+ wpe_built_closed(old_path, &t);
+ e_d_built_opened(f);
+ if (s == NULL || s->brp == NULL || s->brp[0] < 1 ||
+     (rows = MALLOC(sizeof(int) * (size_t)s->brp[0])) == NULL)
+  return;
+ for (i = 0; i < s->brp[0]; i++)
+  rows[i] = s->brp[i + 1];      /* a row with no room in the list leaves the margin */
+ (void)e_d_brk_lines_added(e_window_text(f), path, rows, i);
+ FREE(rows);
+ e_window_show_replaced_text(f);       /* the marks may be hollow now */
+ e_d_brk_route(f->ed);
 }
 
 /**
@@ -10173,13 +10278,13 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
 {
  char path[WPE_PATH_SIZE];
  const char *file;
- int changed, touched;
+ int changed, touched, followed;
 
  if (b == NULL || b->f == NULL || e_window_file_name(b->f) == NULL)
   return;
  e_d_keys_lines_moved(&e_d_kept, NULL, e_window_file_name(b->f), y + n_del,
                       n_ins - n_del);
- e_d_built_lines_moved(b, y, n_del, n_ins);
+ followed = e_d_built_lines_moved(b, y, n_del, n_ins);
  if (e_d_nbrpts == 0 && n_added == 0)
   return;
  file = e_d_brk_window_path(b->f, path, sizeof path);
@@ -10188,6 +10293,8 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
                                  n_removed);
  touched += e_d_brk_lines_shifted(file, y, n_del, n_ins - n_del, line_delta);
  touched += e_d_brk_lines_added(b, file, rows_added, n_added);
+ if (followed)
+  touched += e_d_brk_told_again(b, file);
  if (touched == 0 || b->f->ed == NULL)
   return;
  e_d_breakpoints_changed(b->f->ed);
@@ -24375,24 +24482,37 @@ static void e_d_built_note_open(ECNT *cn)
 }
 
 /**
- * e_d_built_closing_word - A source saved with a change since the build is
- * being closed: the next resume has to say so without it.
+ * e_d_built_owe_word - The next resume has to say that window @f's source
+ * changed, when its text is neither the built one nor one told already.
+ *
+ * Read from the text and not from its serial: that counts the changes of one
+ * buffer, and a window opened anew begins to count again.
  */
-static void e_d_built_closing_word(FENSTER *f)
+static void e_d_built_owe_word(FENSTER *f)
 {
  char key[E_D_STOP_PATH_MAX];
  struct BFF *b = e_window_text(f);
  unsigned long now;
  int at;
 
- if (f->save != 0 || !e_d_built_key(f, key, sizeof key) ||
-     (at = e_d_built_find(key)) < 0)
+ if (!e_d_built_key(f, key, sizeof key) || (at = e_d_built_find(key)) < 0)
   return;
  now = e_d_text_hash(b);
+ e_d_built[at].serial = b->text_serial;
  if (now == e_d_built[at].hash || now == e_d_built[at].said)
   return;
  e_d_built[at].said = now;
  e_d_built_closed_changed = 1;
+}
+
+/**
+ * e_d_built_closing_word - A source saved with a change since the build is
+ * being closed: the next resume has to say so without it.
+ */
+static void e_d_built_closing_word(FENSTER *f)
+{
+ if (f->save == 0)
+  e_d_built_owe_word(f);
 }
 
 /**

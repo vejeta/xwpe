@@ -41,9 +41,11 @@ void wpe_built_add(const char *path, const WpeBuiltText *t);
 void wpe_built_add_late(const char *path, const WpeBuiltText *t,
                         const struct timespec *file_time,
                         const struct timespec *start);
-/** Rows @y .. @y+@n_del of @path became @n_ins rows; @t is the text after. */
-void wpe_built_moved(const char *path, const WpeBuiltText *t, int y, int n_del,
-                     int n_ins);
+/** Rows @y .. @y+@n_del of @path became @n_ins rows; @t is the text after.
+    Return: 1 when the lines followed; 0 for a text not seen before the
+    change, or one not known. */
+int wpe_built_moved(const char *path, const WpeBuiltText *t, int y, int n_del,
+                    int n_ins);
 /** The rows of @path changed without notices (its window was opened anew):
     its lines are found again by their text at the next question. */
 void wpe_built_rows_lost(const char *path);

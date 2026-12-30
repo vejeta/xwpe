@@ -567,13 +567,13 @@ static int e_bl_splice(E_BL_SRC *s, const WpeBuiltText *t, int y, int n_del,
  return(ok);
 }
 
-void wpe_built_moved(const char *path, const WpeBuiltText *t, int y, int n_del,
-                     int n_ins)
+int wpe_built_moved(const char *path, const WpeBuiltText *t, int y, int n_del,
+                    int n_ins)
 {
  E_BL_SRC *s = e_bl_find(path);
 
  if (!s || !s->known)
-  return;
+  return(0);
  s->dirty = 1;
  free(s->closed);
  s->closed = NULL;
@@ -582,12 +582,13 @@ void wpe_built_moved(const char *path, const WpeBuiltText *t, int y, int n_del,
  {
   s->nrows = 0;             /* a change nobody told, or another window's text:
                                found again by text */
-  return;
+  return(0);
  }
  if (n_del == n_ins && n_del <= 1)
-  return;                   /* a line changed in its place */
+  return(1);                /* a line changed in its place */
  if (!e_bl_splice(s, t, y, n_del, n_ins))
   s->known = 0;
+ return(s->known);
 }
 
 void wpe_built_rows_lost(const char *path)
@@ -730,6 +731,7 @@ void wpe_built_closed(const char *path, const WpeBuiltText *t)
 
  if (!s || !t)
   return;
+ s->of = NULL;              /* the next text may get this one's address */
  free(s->closed);
  s->closed = e_bl_alloc(NULL, ((size_t)s->nlines + 1) * sizeof *s->closed);
  if (!s->closed)

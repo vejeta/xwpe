@@ -1658,6 +1658,19 @@ static void e_say_nul_read(FENSTER *f, const WpeEolInfo *info)
   e_status_say_until_key(f, line);
 }
 
+#ifdef DEBUGGER
+/** WpeSaveAsTellMarks - The window has a new name: its breakpoints are listed for that file too. */
+static void WpeSaveAsTellMarks(FENSTER *fe, char *old_dir, char *old_name)
+{
+  char *old_path = e_mkfilename(old_dir, old_name);
+
+  if(old_path == NULL)
+    return;
+  e_d_brk_window_renamed(fe, old_path);
+  FREE(old_path);
+}
+#endif
+
 /**
  * WpeSaveAsSettleName - After Save As tried to write the file under its new
  * name, keep the new name only when the file was written.
@@ -1676,6 +1689,9 @@ static void WpeSaveAsSettleName(FENSTER *fe, char *old_dir, char *old_name, int 
        title now */
     e_win_twin_titles_redraw(fe, old_name);
     e_win_twin_titles_redraw(fe, e_window_file_name(fe));
+#ifdef DEBUGGER
+    WpeSaveAsTellMarks(fe, old_dir, old_name);
+#endif
     FREE(old_dir);
     FREE(old_name);
     return;
