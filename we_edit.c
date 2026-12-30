@@ -3039,6 +3039,8 @@ static unsigned long e_paint_layout_serial(void)
 #define E_TEST_DESK_RAISES      5
 #define E_TEST_DESK_DIALOG      6
 #define E_TEST_DESK_FLASH       7
+#define E_TEST_DESK_QUESTION    8
+#define E_TEST_DESK_ASKED_WORDS "Read it anyway?"
 #define E_TEST_FLASH_WORDS      " desk work flash"
 #define E_TEST_SOURCE_WINDOW    1
 
@@ -3111,6 +3113,16 @@ static void e_test_desk_dialog(void *data)
  freeostr(o);
 }
 
+/** e_test_desk_question - Work that asks a Yes/No question the user did not open. */
+static void e_test_desk_question(void *data)
+{
+ int answer;
+
+ (void)data;
+ answer = e_message(1, E_TEST_DESK_ASKED_WORDS, WpeEditor->f[WpeEditor->mxedt]);
+ wpe_ui_trace("test desk question answered %d", answer);
+}
+
 /**
  * e_paint_test_desk_work - The test wrote to the fifo: ask the work its fault
  * names, from the loop's callback.
@@ -3131,6 +3143,8 @@ static void e_paint_test_desk_work(void)
   wpe_paint_at_every_turn(e_test_desk_raises_source, NULL, "test desk work");
  if (what == E_TEST_DESK_DIALOG)
   wpe_paint_at_every_turn(e_test_desk_dialog, NULL, "test desk work");
+ if (what == E_TEST_DESK_QUESTION)
+  wpe_paint_at_every_turn(e_test_desk_question, NULL, "test desk work");
 #ifdef WPE_AI
  /* The one-line flash the assistant puts on the bar, asked straight from this
     callback, as the assistant's own callbacks ask it. */
