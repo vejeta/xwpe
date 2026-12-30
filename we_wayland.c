@@ -1963,6 +1963,8 @@ static void clip_drain_chunk(int fd, void *data)
  char       chunk[CLIP_CHUNK];
  ssize_t    n = read(fd, chunk, sizeof chunk);
 
+ if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+  return;                        /* nothing yet: not the end, and the silence goes on */
  d->progress = 1;
  d->last_ms = wpe_clock_ms();
  if (n <= 0 || clip_drain_room(d, (size_t)n) != 0)
