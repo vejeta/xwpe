@@ -210,6 +210,38 @@ static void test_a_lone_brace_is_not_taken_from_outside_its_gap(void)
  NOW(11, WPE_BUILT_NONE);
 }
 
+/* Braces put back in the other order: only one can be its old self, or a
+   later built line would stand above an earlier one. */
+static void test_braces_put_back_the_other_way_round_do_not_cross(void)
+{
+ Row in[2];
+
+ start("p");
+ in[0] = rows[7];
+ in[1] = rows[5];
+ splice("p", 5, 3, NULL, 0);
+ splice("p", 5, 0, in, 2);
+ BUILT(6, WPE_BUILT_NONE);
+ BUILT(7, 6);
+}
+
+/* A line joined to the one above, in as many rows as before, has no number;
+   its text put in again elsewhere is that line. */
+static void test_a_joined_line_gives_its_number_free(void)
+{
+ Row two;
+
+ start("p");
+ two = rows[4];
+ rows[3].ends = 0;
+ wpe_built_moved("p", &TEXT, 3, 1, 1);
+ NOW(5, WPE_BUILT_NONE);
+ NOW(6, 5);
+ splice("p", 8, 0, &two, 1);
+ NOW(5, 8);
+ NOW(9, 9);
+}
+
 static void test_a_whole_file_replaced_with_three_lines_on_top(void)
 {
  static Row all[NPROG + 3];
@@ -643,6 +675,8 @@ int main(void)
  test_a_block_moved();
  test_a_lone_brace_is_not_taken_from_outside_its_gap();
  test_a_whole_file_replaced_with_three_lines_on_top();
+ test_braces_put_back_the_other_way_round_do_not_cross();
+ test_a_joined_line_gives_its_number_free();
  test_lines_indented_anew_with_one_put_in();
  test_two_windows_on_one_file();
  test_a_wrapped_line_is_one_line();
