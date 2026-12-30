@@ -238,7 +238,6 @@ def test_a_folders_words_are_words_and_nothing_else(tmp_path, debugger):
 
 NEXT_PAGE = "\033[6~"
 PRESSES_MAX = 60
-GDB_WORDS = 400
 LONG = ["word%04d" % i for i in range(700)]       # longer than the longest path
 VERY_LONG = ["word%04d" % i for i in range(3700)]  # over 32 KB
 
@@ -248,8 +247,6 @@ def test_long_arguments_are_shown_and_handed_over_whole(tmp_path, debugger):
     """The last word of a long line is asked about and reaches the program."""
     p = Program(tmp_path, debugger)
     words = LONG
-    if debugger.startswith("gdb"):               # its box holds fewer of them
-        words = LONG[:GDB_WORDS]
     p.folder.xwperc("[Programming]\nArguments : %s\n" % " ".join(words))
     with p.session() as s:
         s.key(CTRL_G, "r", delay=1.0)
@@ -257,7 +254,7 @@ def test_long_arguments_are_shown_and_handed_over_whole(tmp_path, debugger):
         shown = _screen(s)
         page = 2
         for _ in range(PRESSES_MAX):             # Run it is offered on the last page
-            if "Run it" in _screen(s):
+            if "Run it" in _screen(s).replace("Run it comes", ""):     # page 1 says where
                 break
             s.key(NEXT_PAGE, delay=0.4)          # too early a press is asked for again
             if wait_screen(s, "Page %d of" % page, tmo=1):
