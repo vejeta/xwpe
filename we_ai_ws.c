@@ -19948,7 +19948,7 @@ static void ws_attrs_say_refused(FENSTER *f, const WsStage *stage, const char *a
    break;
   }
  if (is == WS_ATTRS_CHANGED)
-  WPE_FMT_SHOWN(line, "[AI] not committed: %s is not as it was before the run. That changed how git stores files: %s is one. "
+  WPE_FMT_SHOWN(line, "[AI] not committed: this run changed how git stores files: %s decides for %s. "
                       "Look at the change, then commit with git yourself.", name, of);
  else
   WPE_FMT_SHOWN(line, "[AI] not committed: %s says how git stores %s, and it is not known whether the run wrote it. "

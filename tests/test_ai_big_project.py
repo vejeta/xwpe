@@ -119,7 +119,7 @@ OF_SRC = "src/.gitattributes"
         "removed", "removed_untracked", "removed_ignored", "moved_there"])
 def test_an_attributes_file_the_run_touched_above_the_file_is_named(tmp_path, before, command):
     ws = _project(tmp_path, **before)
-    _refused(tmp_path, ws, command, OF_SRC + " is not as it was")
+    _refused(tmp_path, ws, command, CHANGED + ": " + OF_SRC)
 
 
 # @scenario SC-ai-big-project-4
