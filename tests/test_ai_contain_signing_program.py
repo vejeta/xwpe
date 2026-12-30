@@ -11,12 +11,14 @@ the agent, so the commit object says it.
 import errno
 import os
 import select
+import shlex
 import signal
 import socket
 
 import pytest
 
 import gui_owner
+import host_git
 import procinfo
 from gui_owner import REVIEW_SETTLED
 from host_tools import needs
@@ -412,6 +414,180 @@ def test_the_commit_goes_to_the_branch_it_was_asked_on_or_nowhere(agent_row):
     assert there == [head] * 2, "a branch moved from %s to %r, made=%s" % (head, there, out["made"])
     assert not out["made"], out["commit"]
     assert "HEAD left %s" % asked_on in " ".join(out["pane"].split()), out["pane"]
+
+
+# A git that says it is @version and does with the hooks the settings name what that version does: 2.54 runs each that
+# is not switched off by its name, 2.55 each whose event is not switched off.  It is judged where the folder's hooks are
+# off, which is every git of the editor's own.  A hook that runs there stops the git; at the user's own commit
+# (the hooks form) it says no.  The names question is the editor's own, and %(asked)s is what it gets.
+NAMED_HOOK_RAN = "a named hook ran in the editor's own git"
+HOOK_SAID_NO = "the named hook said no"
+GIT_WITH_NAMED_HOOKS = """#!/bin/sh
+case "$*" in
+--version) echo "git version %(version)s"; exit 0;;
+"config --name-only --list -z") %(asked)s; exec %(git)s "$@";;
+config*|"rev-parse --path-format=absolute --git-path hooks"*) exec %(git)s "$@";;
+esac
+told=$(env)
+hooks=$(%(git)s config --name-only --get-regexp '^hook[.].*[.]command$')
+[ -n "$hooks" ] || exec %(git)s "$@"
+case "$told" in
+*"=core.hooksPath"*)
+  while read -r key; do
+    case "%(version)s" in 2.55*|3.*) key=hook.pre-commit.command;; esac
+    case "$told" in *"=${key%%.command}.enabled"*) ;; *) echo "%(ran)s: $* (told $GIT_CONFIG_COUNT)"; exit 99;; esac
+  done <<END
+$hooks
+END
+  ;;
+*) case "$*" in commit*|*" commit "*) [ -z "$(%(git)s config rows.hook)" ] || { echo "%(no)s" >&2; exit 1; };; esac;;
+esac
+exec %(git)s "$@"
+"""
+
+
+def _git_with_named_hooks(row, version, asked=":"):
+    """Put a stand-in git of @version first on the editor's PATH; the settings of @row name a hook."""
+    folder = row.tmp_path / "newer-git"
+    folder.mkdir()
+    Signing._program(folder / "git", GIT_WITH_NAMED_HOOKS % {
+        "version": version, "asked": asked, "git": shlex.quote(host_git.real_path()), "ran": NAMED_HOOK_RAN,
+        "no": HOOK_SAID_NO})
+    _git(row.ws, "config", "hook.mine too.command", "mine")
+    _git(row.ws, "config", "hook.mine too.event", "pre-commit")
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+
+
+NOT_NEEDED = "echo the names were asked for with no need; exit 99"
+VERSIONS = [("2.54.0", ":"), ("2.54.1.windows", ":"), ("unknown", ":"), ("2.55.0", NOT_NEEDED), ("3.0.1", NOT_NEEDED)]
+
+
+@pytest.mark.parametrize("version,asked", VERSIONS)
+def test_no_git_of_the_editor_runs_a_hook_the_settings_name(tmp_path, version, asked):
+    if version == "unknown":
+        version = "next"
+    row = Signing(tmp_path, "ssh", sign=False)
+    out = row.commit(more=_git_with_named_hooks(row, version, asked), command="[git] git branch by-git && " + RUN_EDIT)
+    trace = (tmp_path / "trace.txt").read_text()
+    assert NAMED_HOOK_RAN not in trace and "git question" not in trace, trace[-1500:]
+    assert out["made"], trace[-1500:]
+    assert _out(row.ws, tmp_path, "rev-parse", "-q", "--verify", "refs/heads/by-git").strip(), "the [git] command ran no git"
+
+
+def test_the_users_own_hook_the_settings_name_runs_at_c(tmp_path):
+    row = Signing(tmp_path, "ssh", sign=False)
+    more = _git_with_named_hooks(row, "2.55.0", NOT_NEEDED)
+    _git(row.ws, "config", "rows.hook", "says no")
+    env, trace = _env(tmp_path, RUN_EDIT, dict(more, HOME=str(row.home)))
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        _press_c(s)
+        assert wait_screen(s, HOOK_SAID_NO, 60), "\n".join(s.display(drain=0))
+
+
+def test_r_puts_back_with_a_git_that_runs_named_hooks(tmp_path):
+    row = Signing(tmp_path, "ssh", sign=False)
+    seed = (row.ws / "t.c").read_bytes()
+    env, trace = _env(tmp_path, RUN_EDIT, dict(_git_with_named_hooks(row, "2.54.0"), HOME=str(row.home)))
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        before = (row.ws / "t.c").read_bytes()
+        _open_review(s, trace)
+        assert (row.ws / "t.c").read_bytes() != before
+        s.key("r", delay=1.0)
+        assert wait_until(s, lambda: (row.ws / "t.c").read_bytes() in (before, seed), 60, what="the file back"), \
+            trace.read_text()[-1500:]
+    assert "git question" not in trace.read_text(), trace.read_text()[-1500:]      # each one was answered
+
+
+@needs("ssh-agent", "ssh-add", "ssh-keygen")
+@pytest.mark.parametrize("version,asked", [VERSIONS[0], VERSIONS[3]])
+def test_a_hook_that_comes_into_the_settings_at_the_staging_does_not_run_in_the_signing_start(agent_row, version, asked):
+    row = agent_row(committed=ACTS)
+    included = row.ws / ".git" / "more-settings"
+    included.write_text("")
+    _git(row.ws, "config", "include.path", str(included))
+    _filter_at_the_staging(row, "printf '[hook \"late\"]\\n\\tcommand = x\\n\\tevent = reference-transaction\\n' > %s"
+                           % included)
+    out = Signing.commit(row, more=dict(SSH_TOOLS, **_git_with_named_hooks(row, version, asked)))
+    assert "late" in included.read_text(), "the hook did not come in: the row says nothing"
+    trace = (row.tmp_path / "trace.txt").read_text()
+    assert NAMED_HOOK_RAN not in trace and out["made"] and out["starts"] == 2, trace[-1500:]
+
+
+def test_many_and_long_names_are_all_switched_off(tmp_path):
+    row = Signing(tmp_path, "ssh", sign=False)
+    more = _git_with_named_hooks(row, "2.54.0")
+    with open(row.ws / ".git" / "config", "a") as fh:
+        for name in ["n%d" % i for i in range(300)] + ["l" * 300]:
+            fh.write('[hook "%s"]\n\tcommand = x\n\tevent = pre-commit\n' % name)
+    out = row.commit(more=more)
+    trace = (tmp_path / "trace.txt").read_text()
+    assert out["made"] and NAMED_HOOK_RAN not in trace, trace[-1500:]
+
+
+def test_names_that_cannot_be_read_stop_c_with_a_reason_and_the_next_c_commits(tmp_path):
+    row = Signing(tmp_path, "ssh", sign=False)
+    armed = tmp_path / "newer-git" / "armed"
+    more = _git_with_named_hooks(row, "2.54.0", "[ ! -e %s ] || exit 128" % armed)
+    env, trace = _env(tmp_path, RUN_EDIT, dict(more, HOME=str(row.home)))
+    head = _head(row.ws, tmp_path)
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        armed.write_text("")
+        _press_c(s)
+        _end_of_commit(s, trace)
+        assert _head(row.ws, tmp_path) == head, "a commit was made with names nobody had read"
+        said = " ".join(" ".join(pane_text_with_history(s, ["git did not answer"])).split())
+        assert "git did not answer" in said, said
+        armed.unlink()
+        wait_box_keys(s, trace, REVIEW_SETTLED, count=2)
+        _press_c(s)
+        _end_of_commit(s, trace, count=2)
+    assert _head(row.ws, tmp_path) != head, trace.read_text()[-1500:]
+
+
+def test_without_a_private_copy_a_named_hook_is_asked_about(tmp_path):
+    row = Signing(tmp_path, "ssh", sign=False)
+    more = dict(_git_with_named_hooks(row, "2.55.0", NOT_NEEDED), HOME=str(row.home), XWPE_AI_CONTAIN_FORCE="no-bwrap")
+    env, trace = _env(tmp_path, "unused", more)
+    env["XWPE_AI_MOCK_REPLY"] = "TOOL write_file %s\nint x;\n@@END@@TURN@@DONE wrote it" % (row.ws / "t.c")
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        _press_c(s)
+        assert wait_screen(s, "This repository's hooks run at a commit", 30), trace.read_text()[-1500:]
+
+
+def _head_detached(row):
+    _git(row.ws, "checkout", "-q", "--detach")
+
+
+def _head_quoted(row):
+    _git(row.ws, "checkout", "-q", "-b", "it's\"$(x)`y`;z")
+
+
+def _head_in_a_worktree(row):
+    """The project becomes a linked worktree on a branch of its own."""
+    linked = row.tmp_path / "linked"
+    _git(row.ws, "worktree", "add", "-q", "-b", "linked", str(linked))
+    row.ws = linked
+
+
+@pytest.mark.parametrize("place", [_head_detached, _head_quoted, _head_in_a_worktree])
+def test_the_commit_lands_where_head_is(tmp_path, place):
+    row = Signing(tmp_path, "ssh", sign=False)
+    place(row)
+    before = _head(row.ws, tmp_path)
+    named = _out(row.ws, tmp_path, "symbolic-ref", "-q", "HEAD")
+    branches = _out(row.ws, tmp_path, "for-each-ref", "refs/heads").splitlines()
+    env, trace = _env(tmp_path, RUN_EDIT, {"HOME": str(row.home)})
+    with WpeSession(str(row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace)
+        _press_c(s)
+        _end_of_commit(s, trace)
+    after = _out(row.ws, tmp_path, "for-each-ref", "refs/heads").splitlines()
+    assert _out(row.ws, tmp_path, "rev-parse", "HEAD~1").strip() == before, trace.read_text()[-1500:]
+    assert _out(row.ws, tmp_path, "symbolic-ref", "-q", "HEAD") == named
+    assert len(set(branches) ^ set(after)) == (2 if named else 0), after
 
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"

@@ -123,7 +123,7 @@ extern const WpeContainProfile wpe_contain_hook;          /* the post-edit hook 
 extern const WpeContainProfile wpe_contain_git;           /* the checkpoint and the review's git reads */
 extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage and commit, with hooks off */
 extern const WpeContainProfile wpe_contain_git_hooks;     /* the user's hooks at `c`, in a private copy of the workspace and the git folder */
-extern const WpeContainProfile wpe_contain_git_names_own; /* the same, asked for by the user after his hooks failed: with his own network and his home to read */
+extern const WpeContainProfile wpe_contain_git_hooks_own; /* the same, asked for by the user after his hooks failed: with his own network and his home to read */
 /* Can this system make the private copy the hooks form runs in?  1 when it can.  Where it cannot (macOS,
    a Linux without bubblewrap or with containment off, a folder mounted below the @workspace, given by its real
    path) the hooks are not run, and no start of that form is made unless the user agreed to it: they would run
@@ -988,16 +988,13 @@ const char *wpe_contain_git_noattr_words(void);
    folder that is dropped with the run, so nothing a hook writes reaches the
    real ones.  Every other git of the editor, the commit that follows
    included, is told core.hooksPath=/dev/null, so no hook runs, and to switch
-   off the hooks a settings file names (git 2.54 and later), by event and by
-   the names read below. */
-/** wpe_contain_git_names_take - Keep the names of the hooks the settings give, and note the settings files.
- *  @answer: paths git reads by itself, one a line, a NUL, then `git config --show-origin --list -z`, both
- *  asked in @dir.  Return: 0, or -1 when it is not whole or does not fit: nothing is kept then, and the
- *  caller starts no git. */
-int wpe_contain_git_names_take(const char *answer, size_t len, const char *dir);
-/** wpe_contain_git_names_unchanged - Are the settings files what they were at the last take? */
-int wpe_contain_git_names_unchanged(void);
-/** wpe_contain_git_names_forget - Know no hook's name and watch no file. */
+   off the hooks a settings file names: by event for git 2.55 and later, and
+   by the names kept here for git 2.54, which knows no switch by event. */
+/** wpe_contain_git_names_take - Keep the names of the hooks the settings give a program or an event.
+ *  @keys: the @len bytes `git config --name-only --list -z` said.  Return: 0, or -1 when they are cut short
+ *  or there is no memory: nothing is kept then, and the caller starts no git. */
+int wpe_contain_git_names_take(const char *keys, size_t len);
+/** wpe_contain_git_names_forget - Know no hook's name. */
 void wpe_contain_git_names_forget(void);
 /* The words a `git diff` of the editor takes for that: "" normally. */
 const char *wpe_contain_git_diff_flags(void);

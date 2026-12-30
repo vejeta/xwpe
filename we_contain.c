@@ -204,7 +204,7 @@ const WpeContainProfile wpe_contain_git_hooks = {
  .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
  .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
-const WpeContainProfile wpe_contain_git_names_own = {
+const WpeContainProfile wpe_contain_git_hooks_own = {
  .name = "git-hooks-own", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
  .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_USER, .signing = WPE_CONTAIN_SIGN_NONE,
  .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS, .home_read = 1,
@@ -11969,241 +11969,79 @@ int wpe_contain_git_copy_settings(const char *hooks)
 }
 
 /* Hooks that a settings file names (hook.<name>.command, run at every hook.<name>.event): git 2.54 and later
-   run them whatever core.hooksPath says.  2.55 switches them off by the event's name; 2.54 knows the hook's
-   name alone, so both are told.  The events are those a git on the user's side can meet (githooks). */
+   run them whatever core.hooksPath says.  2.55 and later switch them off by the event's name, which every git
+   of the editor is told (an older git passes the words over); 2.54 knows the hook's own name alone, and is told
+   that too.  The events are all of githooks(5): one that is missing here is a program that runs. */
 static const char *const contain_git_events[] = {
  "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg",
- "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-auto-gc",
- "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "post-index-change", "reference-transaction",
+ "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive", "update",
+ "proc-receive", "post-receive", "post-update", "reference-transaction", "push-to-checkout", "pre-auto-gc",
+ "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
+ "p4-post-changelist", "p4-pre-submit", "post-index-change",
 };
 #define CONTAIN_GIT_EVENTS      (sizeof contain_git_events / sizeof contain_git_events[0])
 #define CONTAIN_HOOK_SECTION    "hook."
 #define CONTAIN_HOOK_OFF_KEY    CONTAIN_HOOK_SECTION "%s.enabled"
 #define CONTAIN_HOOK_OFF_VALUE  "false"
-#define CONTAIN_HOOK_NAMES_MAX  256       /* more names than this are not switched off one by one: no git starts */
-#define CONTAIN_HOOK_NAME_MAX   256
-#define CONTAIN_HOOK_FILES_MAX  512       /* settings files watched for a change */
-#define CONTAIN_HOOK_HEAD_MAX   256       /* what HEAD says, which decides "includeIf.onbranch" */
-#define CONTAIN_HOOK_REF        "ref: "
-#define CONTAIN_HOOK_HEAD_LEAF  "/HEAD"
 
-/** A settings file as it was when the names were read. */
-typedef struct {
- char *path;
- int missing;                            /* the errno of a file that could not be looked at, or 0 */
- struct stat st;
- char branch[CONTAIN_HOOK_HEAD_MAX];     /* for HEAD: the branch it names, "" detached */
-} ContainHookFile;
-
-static char *contain_hook_names[CONTAIN_HOOK_NAMES_MAX];
+static char **contain_hook_names;         /* the names read last, for git 2.54 */
 static size_t contain_hook_names_n;
-static ContainHookFile contain_hook_files[CONTAIN_HOOK_FILES_MAX];
-static size_t contain_hook_files_n;
 
 /** wpe_contain_git_names_forget - See we_contain.h. */
 void wpe_contain_git_names_forget(void)
 {
  while (contain_hook_names_n)
   free(contain_hook_names[--contain_hook_names_n]);
- while (contain_hook_files_n)
-  free(contain_hook_files[--contain_hook_files_n].path);
+ free(contain_hook_names);
+ contain_hook_names = NULL;
 }
 
-/** contain_hook_is_head - Is @path the file that says which branch is checked out? */
-static int contain_hook_is_head(const char *path)
-{
- const size_t len = strlen(path), leaf = strlen(CONTAIN_HOOK_HEAD_LEAF);
-
- return len >= leaf && strcmp(path + len - leaf, CONTAIN_HOOK_HEAD_LEAF) == 0;
-}
-
-/** contain_hook_look - What @file is now.  A commit on a detached HEAD writes HEAD and changes no setting. */
-static void contain_hook_look(ContainHookFile *file)
-{
- FILE *head;
-
- file->branch[0] = '\0';
- memset(&file->st, 0, sizeof file->st);
- file->missing = stat(file->path, &file->st) == 0 ? 0 : errno;
- if (file->missing || !contain_hook_is_head(file->path))
-  return;
- memset(&file->st, 0, sizeof file->st);
- head = fopen(file->path, "r");
- if (!head)
-  return;
- if (!fgets(file->branch, sizeof file->branch, head) ||
-     strncmp(file->branch, CONTAIN_HOOK_REF, strlen(CONTAIN_HOOK_REF)) != 0)
-  file->branch[0] = '\0';
- fclose(head);
-}
-
-/** contain_hook_same - Is @a what @b was? */
-static int contain_hook_same(const ContainHookFile *a, const ContainHookFile *b)
-{
- return a->missing == b->missing && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino &&
-        a->st.st_size == b->st.st_size && a->st.st_mtim.tv_sec == b->st.st_mtim.tv_sec &&
-        a->st.st_mtim.tv_nsec == b->st.st_mtim.tv_nsec && a->st.st_ctim.tv_sec == b->st.st_ctim.tv_sec &&
-        a->st.st_ctim.tv_nsec == b->st.st_ctim.tv_nsec && strcmp(a->branch, b->branch) == 0;
-}
-
-/** contain_hook_watch - Note what @path is now; -1 when there is no room or no memory. */
-static int contain_hook_watch(const char *path)
-{
- ContainHookFile *file;
- size_t i;
-
- for (i = 0; i < contain_hook_files_n; i++)
-  if (strcmp(contain_hook_files[i].path, path) == 0)
-   return 0;
- if (contain_hook_files_n == CONTAIN_HOOK_FILES_MAX)
-  return -1;
- file = &contain_hook_files[contain_hook_files_n];
- file->path = strdup(path);
- if (!file->path)
-  return -1;
- contain_hook_files_n++;
- contain_hook_look(file);
- return 0;
-}
-
-/** wpe_contain_git_names_unchanged - See we_contain.h. */
-int wpe_contain_git_names_unchanged(void)
-{
- ContainHookFile now;
- size_t i;
-
- for (i = 0; i < contain_hook_files_n; i++) {
-  now.path = contain_hook_files[i].path;
-  contain_hook_look(&now);
-  if (!contain_hook_same(&now, &contain_hook_files[i]))
-   return 0;
- }
- return 1;
-}
-
-/** contain_hook_name_keep - Keep the @len bytes at @name once; -1 when it does not fit. */
+/** contain_hook_name_keep - Keep the @len bytes at @name once; -1 out of memory. */
 static int contain_hook_name_keep(const char *name, size_t len)
 {
+ char **more;
  size_t i;
 
  for (i = 0; i < contain_hook_names_n; i++)
   if (strlen(contain_hook_names[i]) == len && memcmp(contain_hook_names[i], name, len) == 0)
    return 0;
- if (contain_hook_names_n == CONTAIN_HOOK_NAMES_MAX || len > CONTAIN_HOOK_NAME_MAX)
+ more = realloc(contain_hook_names, (contain_hook_names_n + 1) * sizeof *more);
+ if (!more)
   return -1;
- contain_hook_names[contain_hook_names_n] = strndup(name, len);
- if (!contain_hook_names[contain_hook_names_n])
+ contain_hook_names = more;
+ more[contain_hook_names_n] = strndup(name, len);
+ if (!more[contain_hook_names_n])
   return -1;
  contain_hook_names_n++;
  return 0;
 }
 
-/** contain_hook_name_of - Keep the hook's name when @entry ("key\nvalue") gives one a program or an event. */
-static int contain_hook_name_of(const char *entry)
+/** contain_hook_name_of - Keep the hook's name when the setting @key gives one a program or an event. */
+static int contain_hook_name_of(const char *key)
 {
- const size_t section = strlen(CONTAIN_HOOK_SECTION), key = strcspn(entry, "\n");
- const char *dot;
+ const size_t section = strlen(CONTAIN_HOOK_SECTION);
+ const char *last = strrchr(key, '.');
 
- if (key <= section || strncmp(entry, CONTAIN_HOOK_SECTION, section) != 0)
+ if (strncmp(key, CONTAIN_HOOK_SECTION, section) != 0 || last < key + section ||
+     (strcmp(last, ".command") != 0 && strcmp(last, ".event") != 0))
   return 0;
- for (dot = entry + key - 1; dot > entry + section && *dot != '.'; dot--)
-  ;
- if (dot <= entry + section ||
-     !((entry + key - dot == 8 && memcmp(dot, ".command", 8) == 0) ||
-       (entry + key - dot == 6 && memcmp(dot, ".event", 6) == 0)))
-  return 0;
- return contain_hook_name_keep(entry + section, (size_t)(dot - entry) - section);
-}
-
-/** contain_hook_names_read - The names in the listing `git config --show-origin --list -z`: an origin, then an entry. */
-static int contain_hook_names_read(const char *listing, size_t len)
-{
- const char *at = listing, *end = listing + len, *stop;
- int entry = 0;
-
- for (; at < end; at = stop + 1, entry = !entry) {
-  stop = memchr(at, '\0', (size_t)(end - at));
-  if (!stop)
-   return -1;                           /* cut short */
-  if (entry && contain_hook_name_of(at) != 0)
-   return -1;
- }
- return entry ? -1 : 0;
-}
-
-/** contain_hook_watch_below - Watch @folder joined with @leaf, when a variable gave a folder. */
-static int contain_hook_watch_below(const char *folder, const char *leaf)
-{
- char path[WPE_PATH_SIZE];
-
- if (!folder || !*folder)
-  return 0;
- return WPE_FMT_WHOLE(path, "%s%s", folder, leaf) == WPE_FMT_OK ? contain_hook_watch(path) : -1;
-}
-
-/** contain_hook_watch_usual - The user's settings files, there or not: one made later is a change. */
-static int contain_hook_watch_usual(void)
-{
- const char *home = getenv("HOME"), *xdg = getenv("XDG_CONFIG_HOME");
-
- if (contain_hook_watch("/etc/gitconfig") != 0 || contain_hook_watch_below(home, "/.gitconfig") != 0)
-  return -1;
- return xdg && *xdg ? contain_hook_watch_below(xdg, "/git/config")
-                    : contain_hook_watch_below(home, "/.config/git/config");
-}
-
-/** contain_hook_watch_read - Watch every file git reads or would read for @listing, an include not active here too. */
-static int contain_hook_watch_read(const char *listing, size_t len, const char *dir)
-{
- WpeGitFacts facts;
- const char *path;
- size_t i;
- int rc;
-
- wpe_gitfacts_init(&facts);
- rc = wpe_gitfacts_take_config(&facts, listing, len, dir) != 0 || facts.failed ? -1 : 0;
- for (i = 0; rc == 0 && i < facts.n; i++) {
-  path = wpe_gitfacts_read_file(&facts, i);
-  if (path)
-   rc = contain_hook_watch(path);
- }
- wpe_gitfacts_free(&facts);
- return rc;
-}
-
-/** contain_hook_watch_lines - Watch each path of the @len bytes at @lines, one a line. */
-static int contain_hook_watch_lines(const char *lines, size_t len)
-{
- const char *line, *stop, *end = lines + len;
- char path[WPE_PATH_SIZE];
-
- for (line = lines; line < end; line = stop + 1) {
-  stop = memchr(line, '\n', (size_t)(end - line));
-  if (!stop || WPE_FMT_WHOLE(path, "%.*s", (int)(stop - line), line) != WPE_FMT_OK ||
-      contain_hook_watch(path) != 0)
-   return -1;
- }
- return 0;
+ return contain_hook_name_keep(key + section, (size_t)(last - key) - section);
 }
 
 /** wpe_contain_git_names_take - See we_contain.h. */
-int wpe_contain_git_names_take(const char *answer, size_t len, const char *dir)
+int wpe_contain_git_names_take(const char *keys, size_t len)
 {
- const char *listing;
- size_t lines, rest;
+ const char *at, *end = keys + len;
 
  wpe_contain_git_names_forget();
- listing = answer ? memchr(answer, '\0', len) : NULL;
- if (!listing)
-  return -1;
- lines = (size_t)(listing - answer);
- listing++;
- rest = len - lines - 1;
- if (contain_hook_watch_lines(answer, lines) == 0 && contain_hook_watch_usual() == 0 &&
-     contain_hook_names_read(listing, rest) == 0 && contain_hook_watch_read(listing, rest, dir) == 0)
-  return 0;
- wpe_contain_git_names_forget();
- return -1;
+ if (len && end[-1] != '\0')
+  return -1;                             /* cut short */
+ for (at = keys; at < end; at += strlen(at) + 1)
+  if (contain_hook_name_of(at) != 0) {
+   wpe_contain_git_names_forget();
+   return -1;
+  }
+ return 0;
 }
 
 /** contain_env_append_list - Give every entry of a fixed list, each name once; -1 out of memory. */

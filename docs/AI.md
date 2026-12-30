@@ -1940,10 +1940,16 @@ project that leads out counts as outside) and judges where a path really lands:
   the agent's socket can still reach it.
   The editor's own git runs none of your hooks, the ones your settings name
   (`hook.<name>.command`, git 2.54 and later) included; `c` runs them as
-  your commit hooks. When the settings change while `c` is committing, or
-  the hooks' names cannot be read, git is not asked and nothing is
-  committed. The commit goes to the branch you pressed `c` on: when `HEAD`
-  names another one by then, there is no commit.
+  your commit hooks. Git 2.54 can switch such a hook off only by its name, so
+  with that version the editor reads the names from your settings first; when
+  git cannot say them, no git is started and the pane says git did not
+  answer. A hook that only the settings of a submodule name is not seen
+  there; git 2.55 has no such gap.
+  The commit goes to the branch you pressed `c` on: when `HEAD`
+  names another one by then, there is no commit. Where your hooks run on your
+  own files (no private copy: macOS, BSD), git itself makes the commit, and a
+  clean filter that switches branches while git stages for it can still move
+  the commit to the other branch.
   A command the assistant runs reads your repositories and cannot change them,
   unless the assistant marks it as git work with a leading `[git] `. Git work
   can add, commit, switch, branch and stash, and fetch while the web switch is
