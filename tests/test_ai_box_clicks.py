@@ -14,7 +14,7 @@ import re
 import pytest
 from host_tools import needs
 from build_config import requires
-from gui_owner import QUESTION_QUIET as QUIET, box_settled
+from gui_owner import QUESTION_QUIET as QUIET, box_settled, wait_scale
 from test_ai_changeset import _trace_text
 from test_ai_contain_d185_commit import RUN_EDIT, _press_c, _session
 from test_ai_contain_round13 import _hooks
@@ -30,6 +30,7 @@ NARROW = 40
 CLICK_PACE_S = 0.15
 RACE_PACE_S = 0.3
 HELD_S = 0.8
+SECOND_TICKS = 20                 # of a tenth of a second each: the silence asked for by the row about it
 
 # kind of box: the answers its row names, and the code each one ends the box with
 ANSWERS = {
@@ -105,8 +106,10 @@ def test_a_click_on_an_answer_is_its_key(tmp_path, kind, words):
 
 # @scenario SC-ai-box-click-02
 def test_a_click_in_the_second_answers_nothing_and_the_same_place_answers_after_it(tmp_path):
-    """The words stay under his pointer when the row says "again", so he clicks where he clicked."""
-    r = Run(tmp_path, "write", cols=100)
+    """The words stay under his pointer when the row says "again", so he clicks where he clicked.  The second
+    is as long as the row needs to find the words and click them on this machine."""
+    r = Run(tmp_path, "write", cols=100,
+            more_env={"XWPE_TEST_SEAMS": "1", "XWPE_TEST_FAULT": "ai-answer-quiet:%d" % int(1 + SECOND_TICKS * wait_scale())})
     with r.s as s:
         opened(r)
         at = cell_of(s, "y allow")
