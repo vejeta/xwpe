@@ -197,6 +197,7 @@ int main(void)
  setlocale(LC_ALL, "C.UTF-8");
  state = ROOM_SEED;
  cn.numundo = ROOM_NUMUNDO;
+ cn.tabn = 8;
  win.ed = &cn;
  win.datnam = "t.c";
  e_window_hold_text(&win, &buf, &scr);

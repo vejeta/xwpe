@@ -425,12 +425,8 @@ static inline int wpe_bytes_end_col(const unsigned char *s, int len, int col,
 static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
                                   int tabn, WpeRowUnit *u)
 {
- int len = 0;
- const unsigned char *s = NULL;
-
- if (wpe_row_has(b, y))
-  s = wpe_row_bytes(b, y, &len);
- return wpe_bytes_unit_at(s, len, x, col, tabn, wpe_row_is_latin1_text(b), u);
+ return wpe_bytes_unit_at(wpe_row_from(b, y, 0), wpe_row_len(b, y), x, col,
+                          tabn, wpe_row_is_latin1_text(b), u);
 }
 
 /** wpe_col_behind_blank - The column behind the blank @byte that stands at column @col: the next tab stop

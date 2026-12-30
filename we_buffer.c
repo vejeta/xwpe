@@ -4860,7 +4860,7 @@ WpeRowWidth e_buffer_row_width(const BUFFER *b)
 
  w.cols = b->mx.x;
  w.tabn = E_BUFFER_TABN_DEFAULT;
- if (b->cn != NULL && b->cn->tabn > 0)
+ if (b->cn != NULL)
   w.tabn = b->cn->tabn;
  w.bytes_are_cells = wpe_row_is_latin1_text(b);
  return(w);

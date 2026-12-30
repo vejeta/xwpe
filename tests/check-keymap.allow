@@ -219,7 +219,7 @@ we_prog.c:e_err_go_to_file:WPE_ESC 1 dialog field editing
 we_progn.c:e_p_beautify:* 11 dialog field editing
 we_progn.c:e_program_opt:* 10 dialog field editing
 we_progn.c:e_sh_def:* 1 dialog field editing
-we_rowread.h:wpe_row_unit_at:WPE_TAB 1 dialog field editing
+we_rowread.h:wpe_bytes_unit_at:WPE_TAB 1 dialog field editing
 we_unix.c:e_frb_t_menue:* 7 dialog field editing
 we_wind.c:e_ed_zoom:* 1 dialog field editing
 we_wind.c:e_end_confirm:* 1 dialog field editing

@@ -318,7 +318,7 @@ static void hooks_reset(void)
 
 /* ---- the fixture: a window with a buffer of numbered lines ---- */
 
-static ECNT cn;
+static ECNT cn = {.tabn = E_BUFFER_TABN_DEFAULT};
 static FENSTER win;
 static SCHIRM scr;
 static BUFFER buf;
@@ -346,6 +346,7 @@ static void fixture(int n, int history)
  char name[16];
 
  memset(&cn, 0, sizeof cn);
+ cn.tabn = E_BUFFER_TABN_DEFAULT;
  memset(&win, 0, sizeof win);
  memset(&scr, 0, sizeof scr);
  cn.numundo = NUMUNDO;
@@ -5299,6 +5300,7 @@ static void case_random_changes_keep_the_text(void)
  fflush(stdout);
  random_state = RANDOM_SEED;
  fixture(4, E_BUFFER_HISTORY_FULL);
+ cn.tabn = E_BUFFER_TABN_DEFAULT;
  buf.mx.x = RANDOM_WIDTH;
  text_of_rows(model);
  for (i = 0; i < RANDOM_CHANGES && fails == before_fails; i++) {

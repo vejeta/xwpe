@@ -26,6 +26,10 @@ Bugs fixed in 1.6.x:
   itself.  Both are compiled now.  So is a header that only a macro of yours
   names for a package's header to include, as FreeType's
   FT_CONFIG_OPTIONS_H does.
+* A line with accents, Greek, Chinese or emoji wrapped before the column you
+  set in Max. Columns.  Max. Columns now counts what you see on the screen,
+  so a tab counts as wide as it is drawn: a line with tabs can wrap earlier
+  than it did.  The file you save is the same either way.
 * Save As and Block > Write did nothing, and said nothing, with Messages or
   another read-only window in front.  They write its text to the file you
   name now; the window stays what it was.

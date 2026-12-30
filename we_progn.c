@@ -1959,10 +1959,8 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 /* The column row @y ends at when it starts at column @col. */
 static int e_beauty_row_end(const BUFFER *b, int y, int col)
 {
- int len;
- const unsigned char *s = wpe_row_bytes(b, y, &len);
-
- return(wpe_bytes_end_col(s, len, col, e_buffer_row_width(b).tabn, 0));
+ return(wpe_bytes_end_col(wpe_row_from(b, y, 0), wpe_row_len(b, y), col,
+                          e_buffer_row_width(b).tabn, 0));
 }
 
 /* The cells of the longest line of @b when one of them wraps, else 0. */
