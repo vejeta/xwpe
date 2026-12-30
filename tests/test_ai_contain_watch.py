@@ -369,7 +369,7 @@ def test_a_commit_of_the_users_own_is_not_called_the_assistants(tmp_path):
         (ws / "go").write_text("")
 
     _, said, last, _ = _to_the_review(
-        tmp_path, ws, [COMMIT_TURN, "TOOL run_command mkfifo go; : > waits; cat go"],
+        tmp_path, ws, [COMMIT_TURN, "TOOL run_command : > waits; until test -e go; do :; done"],
         meanwhile=commit_meanwhile)
     assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % mine[0]], said
     assert last == ["[AI] files reverted; the commit %s stays" % mine[0]], last
