@@ -14,10 +14,10 @@ point.  The rows hold two things:
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_place_held.py (as wpe, never we).
 """
 import os
-import subprocess
 
 import pytest
 
+import host_git
 from build_config import requires
 from mode_premise import folder_mode_is_obeyed
 from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
@@ -257,10 +257,9 @@ def test_no_copy_for_a_revert_is_taken_through_a_link(tmp_path):
     sub = _sub(tree)
     # a file git ignores is in no checkpoint: it is copied just before the write
     (tree.ws / ".gitignore").write_text("sub/\n")
-    git = ["git", "-C", str(tree.ws), "-c", "user.name=t", "-c", "user.email=t@example.org",
-           "-c", "commit.gpgsign=false"]
     for args in (["init", "-q"], ["add", ".gitignore", "in.txt"], ["commit", "-q", "-m", "seed"]):
-        subprocess.run(git + args, check=True)
+        host_git.run([*host_git.IDENTITY, "-c", "commit.gpgsign=false", "-C", str(tree.ws), *args],
+                     check=True)
     before = _holding(tree, SECRET)
     env = _swap(sub, tree.out)
     env["XDG_STATE_HOME"] = str(tree.root / "state")     # the copies are kept there
