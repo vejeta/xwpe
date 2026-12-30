@@ -20,5 +20,5 @@ tests/test_ai_contain_path_sockets.py 4 1 the machine has no writable XDG_RUNTIM
 tests/test_terminfo.py 4 1 this host's rmcup has no title-stack pop
 tests/test_procinfo.py 4 1 this system has no /proc/self/mem
 tests/test_rowfind_fold_table.py 4 1 the host's Unicode version differs from the header's
-.github/workflows/linux.yml H5 2the jobs that run rows set the AppArmor user-namespace switch for the mounted-folder rows; it sets the runner up and asks it nothing
+.github/workflows/linux.yml H5 2 the jobs that run rows set the AppArmor user-namespace switch for the mounted-folder rows; it sets the runner up and asks it nothing
 tests/ci-install.sh 1 1 a symlink that gives the CI image's versioned lldb-dap-20 the plain name lldb-dap the rows start; a link keeps the one real binary and lldb-dap is not a multicall program
