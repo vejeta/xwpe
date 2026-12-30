@@ -7542,6 +7542,26 @@ static int e_del_pull_bytes(BUFFER *b, int y, int kept)
 }
 
 /**
+ * e_del_pull_up - Bring the first @n bytes of the row below row @y up, to
+ * column @at of row @y.
+ *
+ * Without the memory for it the words stay below: nothing is lost, the row is
+ * only shorter than it could be, and the status row says so.
+ * Return: the bytes brought up, @n or 0.
+ */
+static int e_del_pull_up(BUFFER *b, int y, int at, int n)
+{
+ if (n <= 0)
+  return(0);
+ if (e_buffer_row_bytes_put(b, y, at, wpe_row_from(b, y + 1, 0), n) != E_BUFFER_OK)
+ {
+  wpe_buffer_say_nomem(b, "the line pulled up");
+  return(0);
+ }
+ return(n);
+}
+
+/**
  * e_del_nchar - Delete @n bytes at (@x, @y), pulling the words of the soft
  * rows below up behind them.
  * @b, @s: the buffer and its screen.
@@ -7599,13 +7619,7 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
   else
    i = e_del_pull_bytes(b, y, len - n);
   if (wpe_row_byte(b, y+1, i) == WPE_WR) i++;
-  /* Without the memory for it the words stay below: nothing is lost, the
-     row is only shorter than it could be. */
-  if (i > 0 && e_buffer_row_bytes_put(b, y, len - n, wpe_row_from(b, y+1, 0), i) != E_BUFFER_OK)
-  {
-   wpe_buffer_say_nomem(b, "the line pulled up");
-   i = 0;
-  }
+  i = e_del_pull_up(b, y, len - n, i);
   if (i > 0)
   {
    /* Row y has its new length before the row below is taken out: the

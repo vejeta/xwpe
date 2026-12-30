@@ -21,6 +21,7 @@
 #include "we_buffer.h"
 #include "we_rowread.h"    /* the one walk of a row: a unit and its cells */
 #include "we_testseam.h"
+#include "we_sanitize.h"
 
 /* tests only: 0, or how many allocations from now the first refusal is */
 static int buffer_fail_from = 0;
@@ -4263,7 +4264,7 @@ int e_buffer_row_reserve(BUFFER *b, int y, int bytes)
    own, which the reserve may move. */
 static void buffer_row_source_is_apart(const STRING *l, const unsigned char *s)
 {
-#if defined(DEBUG) || defined(__SANITIZE_ADDRESS__)
+#if defined(DEBUG) || defined(WPE_BUILT_WITH_ASAN)
  assert((uintptr_t)s < (uintptr_t)l->s || (uintptr_t)s >= (uintptr_t)l->s + (size_t)l->room);
 #else
  (void)l;
