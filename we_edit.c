@@ -2774,21 +2774,34 @@ int e_window_limited(const FENSTER *f)
 #endif
 }
 
+/* The column the first @n bytes of row @y are drawn up to. */
+static int e_ins_column(const BUFFER *b, int y, int n)
+{
+ WpeRowWidth w = e_buffer_row_width(b);
+
+ return(wpe_bytes_end_col(wpe_row_bytes(b, y, NULL), n, 0, w.tabn,
+                          w.bytes_are_cells));
+}
+
 /**
  * e_paste_run_room - How many bytes of pasted text one insert at the cursor may
  * hold: what its row still has room for, and no more than the window shows
  * before its view moves sideways.  A stretch so never makes a row wrap or the
  * view jump: both happen at the character they would happen at if each were
- * typed.  No character is wider on the screen than it is long in bytes.
+ * typed.  No character but a tab is wider on the screen than it is long in
+ * bytes, and the rows are settled again at the paste's end.
  * @f, @b: the window and its text; its column is the one of the last key.
  */
 static int e_paste_run_room(FENSTER *f, const BUFFER *b)
 {
- int room, shown;
+ int room, bytes, shown;
 
  if (!wpe_row_has(b, b->b.y))
   return(0);
- room = E_BUFFER_ROW_TEXT_MAX(b) - wpe_row_len(b, b->b.y);
+ room = b->mx.x - e_ins_column(b, b->b.y, wpe_row_len(b, b->b.y));
+ bytes = E_BUFFER_ROW_TEXT_MAX(b) - wpe_row_len(b, b->b.y);
+ if (room > bytes)
+  room = bytes;
  shown = e_window_screen(f)->c.x + NUM_COLS_ON_SCREEN - 2 - b->cl;
  if (room > shown)
   room = shown;
@@ -7537,7 +7550,7 @@ static int e_del_pull_bytes(BUFFER *b, int y, int kept)
  (void)wpe_row_copy(b, y, 0, joined, kept);
  (void)wpe_row_copy(b, y + 1, 0, joined + kept, below);
  joined[total] = '\0';
- cut = e_buffer_wrap_cut(joined, total, b->mx.x);
+ cut = e_buffer_wrap_cut(joined, total, e_buffer_row_width(b));
  if (cut > kept)
   pulled = cut - kept;
  free(joined);
@@ -7617,10 +7630,7 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
  {
   /* A next row that fits the room left, exactly filling it included, comes
      up whole with its line break; a longer one only up to its last word. */
-  if (b->mx.x+n-len >= wpe_row_len(b, y+1))
-   i = wpe_row_len(b, y+1);
-  else
-   i = e_del_pull_bytes(b, y, len - n);
+  i = e_del_pull_bytes(b, y, len - n);
   if (wpe_row_byte(b, y+1, i) == WPE_WR) i++;
   i = e_del_pull_up(b, y, len - n, i);
   if (i > 0)
@@ -7743,29 +7753,62 @@ static int e_ins_cut_inside_char(const BUFFER *b, int ya, int c)
  return((wpe_row_byte(b, ya, c) & E_INS_UTF8_CONT_MASK) == E_INS_UTF8_CONT);
 }
 
+/* The room on the stack for a row joined with a run. */
+#define E_INS_JOINED_ROOM 512
+
 /**
- * e_ins_wrap_point - Where a row that @n bytes typed at @xa would make
- * wider than Max. Columns is cut.
+ * e_ins_fits - Is the first @upto bytes of row @ya, with the @n bytes of @s
+ * put in at @xa, one row?  Asked of the wrap rule with the bytes joined, as
+ * the reader would see them.
+ * Return: 1 or 0, or -1 when there is no memory to join them.
+ */
+static int e_ins_fits(const BUFFER *b, int ya, int upto, const unsigned char *s,
+                      int xa, int n)
+{
+ unsigned char small[E_INS_JOINED_ROOM], *joined = small;
+ int total = upto + n, fits;
+
+ if (total > E_BUFFER_ROW_TEXT_MAX(b))
+  return(0);
+ if (total > E_INS_JOINED_ROOM && (joined = malloc((size_t)total)) == NULL)
+  return(-1);
+ (void)wpe_row_copy(b, ya, 0, joined, xa);
+ memcpy(joined + xa, s, (size_t)n);
+ (void)wpe_row_copy(b, ya, xa, joined + xa + n, upto - xa);
+ fits = (e_buffer_wrap_cut(joined, total, e_buffer_row_width(b)) == total);
+ if (joined != small)
+  free(joined);
+ return(fits);
+}
+
+/**
+ * e_ins_wrap_point - Where a row that the @n bytes of @s typed at @xa would
+ * make wider than Max. Columns is cut.
  * @b: the buffer; @ya: the row.
  *
  * The owner's rule for every row: after the last blank or dash that leaves
  * room for the run, else at the last character that does, never inside a
- * UTF-8 character.  A word being typed goes down with its start; an
- * unbroken run is never cut before the cursor, it is cut at the cursor and
- * what is typed starts the next row.
+ * character.  A word being typed goes down with its start; an unbroken run
+ * is never cut before the cursor, it is cut at the cursor and what is typed
+ * starts the next row.
  * Return: the column the row keeps up to; the run stays on the row when it
  * starts before it.
  */
-static int e_ins_wrap_point(BUFFER *b, int ya, int xa, int n)
+static int e_ins_wrap_point(BUFFER *b, int ya, const unsigned char *s, int xa,
+                            int n)
 {
- int room = E_BUFFER_ROW_TEXT_MAX(b) - n, c;
+ WpeRowWidth w = e_buffer_row_width(b);
+ int at = e_ins_column(b, ya, xa), c;
 
- if (room < E_INS_ROOM_MIN)
+ w.cols -= wpe_bytes_end_col(s, n, at, w.tabn, w.bytes_are_cells) - at;
+ if (w.cols < E_INS_ROOM_MIN)
   return(xa);
- c = e_buffer_wrap_cut(wpe_row_bytes(b, ya, NULL), wpe_row_len(b, ya), room);
- if (e_ins_cut_at_blank(b, ya, c))
-  return(c);
- if (c <= xa || e_ins_cut_inside_char(b, ya, c))
+ c = e_buffer_wrap_cut(wpe_row_bytes(b, ya, NULL), wpe_row_len(b, ya), w);
+ if (!e_ins_cut_at_blank(b, ya, c) &&
+     (c <= xa || e_ins_cut_inside_char(b, ya, c)))
+  return(xa);
+ /* a tab behind the run may move to a further stop */
+ if (xa < c && e_ins_fits(b, ya, c, s, xa, n) != 1)
   return(xa);
  return(c);
 }
@@ -7820,12 +7863,12 @@ static int e_ins_refused_wide(BUFFER *b, int ya, int n)
 }
 
 /**
- * e_ins_run_is_long - Is a run of @n bytes longer than any row can hold?
- * Then it goes in over several rows (e_ins_long_run).
+ * e_ins_run_is_long - Is the run of the @n bytes of @s longer than any row
+ * can hold?  Then it goes in over several rows (e_ins_long_run).
  */
-static int e_ins_run_is_long(BUFFER *b, int n)
+static int e_ins_run_is_long(BUFFER *b, const unsigned char *s, int n)
 {
- return(n > E_BUFFER_ROW_TEXT_MAX(b));
+ return(e_buffer_wrap_cut(s, n, e_buffer_row_width(b)) < n);
 }
 
 /**
@@ -7837,11 +7880,11 @@ static int e_ins_run_is_long(BUFFER *b, int n)
  * it keeps the rows the run takes, so the replacement goes in under it.
  * Return: 1 when refused (traced, the text unchanged).
  */
-static int e_ins_run_refused(BUFFER *b, int ya, int n)
+static int e_ins_run_refused(BUFFER *b, const unsigned char *s, int ya, int n)
 {
  if (wpe_row_len(b, ya) > E_BUFFER_ROW_TEXT_MAX(b))
   return(e_ins_refused_wide(b, ya, n));
- if (e_ins_run_is_long(b, n) && e_buffer_covered(b) &&
+ if (e_ins_run_is_long(b, s, n) && e_buffer_covered(b) &&
      !e_buffer_covered_by_change_only(b))
   return(e_ins_refused_wide(b, ya, n));
  return(0);
@@ -7945,7 +7988,7 @@ static int e_ins_long_run(BUFFER *b, SCHIRM *sch, const unsigned char *s,
  parts[1].n = n;
  parts[2].s = wpe_row_from(b, ya, xa);
  parts[2].n = wpe_row_len(b, ya) - xa + wpe_row_ends_line(b, ya);
- lines = e_buffer_lines_from_parts(E_BUFFER_ROW_TEXT_MAX(b), parts, E_INS_LONG_PARTS, &k);
+ lines = e_buffer_lines_from_parts(e_buffer_row_width(b), parts, E_INS_LONG_PARTS, &k);
  if (k < 0)
  {
   wpe_buffer_say_nomem(b, "the text put in");
@@ -7967,12 +8010,16 @@ static int e_ins_long_run(BUFFER *b, SCHIRM *sch, const unsigned char *s,
 }
 
 /**
- * e_ins_row_overflows - Would @n more bytes make row @ya wider than Max.
- * Columns?  Then it wraps first.
+ * e_ins_row_overflows - Would the @n bytes of @s put in at @xa make row @ya
+ * wider than Max. Columns?  Then it wraps first.
+ * Return: 1 or 0, or -1 when there is no memory to tell.
  */
-static int e_ins_row_overflows(BUFFER *b, int ya, int n)
+static int e_ins_row_overflows(BUFFER *b, const unsigned char *s, int xa,
+                               int ya, int n)
 {
- return(wpe_row_len(b, ya) + n > E_BUFFER_ROW_TEXT_MAX(b));
+ int fits = e_ins_fits(b, ya, wpe_row_len(b, ya), s, xa, n);
+
+ return(fits < 0 ? fits : !fits);
 }
 
 /**
@@ -7987,7 +8034,7 @@ static int e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
 {
  int r;
 
- if (e_ins_row_overflows(b, ya, n) && e_ins_refused_wide(b, ya, n))
+ if (e_ins_row_overflows(b, s, xa, ya, n) && e_ins_refused_wide(b, ya, n))
   return(E_BUFFER_RANGE);
  if ((r = e_buffer_row_bytes_insert(b, ya, xa, s, n)) != E_BUFFER_OK)
   return(r);
@@ -8014,7 +8061,7 @@ static int e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
 static int e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
                              int xa, int ya, int n)
 {
- int c = e_ins_wrap_point(b, ya, xa, n), r;
+ int c = e_ins_wrap_point(b, ya, s, xa, n), r;
 
  if ((r = e_ins_cut_row(b, sch, ya, c)) != E_BUFFER_OK)
   return(r);
@@ -8031,13 +8078,14 @@ static int e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
  * text there.
  * Return: 1 when refused (nothing written).
  */
-static int e_ins_refused_here(BUFFER *b, int xa, int ya, int n)
+static int e_ins_refused_here(BUFFER *b, const unsigned char *s, int xa,
+                              int ya, int n)
 {
  if (e_char_row_missing(b, ya, n, "the text put back"))
   return(1);
  if (!e_buffer_change_fits(b, ya, xa, 0, "insert"))
   return(1);
- return(e_ins_run_refused(b, ya, n));
+ return(e_ins_run_refused(b, s, ya, n));
 }
 
 /**
@@ -8053,7 +8101,7 @@ static int e_ins_long_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
 
  if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
- if (e_ins_refused_here(b, xa, ya, n))
+ if (e_ins_refused_here(b, s, xa, ya, n))
  {
   e_buffer_change_end(b);
   return(E_CHAR_REFUSED);
@@ -8077,21 +8125,22 @@ static void e_ins_row_shut_again(BUFFER *b, int ya, int was_missing)
 }
 
 /**
- * e_ins_rows_reserved - Do the rows a run of @n bytes into row @ya writes
- * have their room?  Row @ya, and when it must wrap every row below of the
- * same line, which may each take the tail of the one above.
+ * e_ins_rows_reserved - Do the rows the @n bytes of @s put in at @xa of row
+ * @ya write have their room?  Row @ya, and when it must wrap every row below
+ * of the same line, which may each take the tail of the one above.
  *
  * Asked before a byte moves, so when memory runs out the text stays as it
  * was and the status row says so.  Return: 1 when they have.
  */
-static int e_ins_rows_reserved(BUFFER *b, int ya, int n)
+static int e_ins_rows_reserved(BUFFER *b, const unsigned char *s, int xa,
+                               int ya, int n)
 {
  int most = E_BUFFER_ROW_BYTES(E_BUFFER_ROW_TEXT_MAX(b)), y = ya;
- int wraps = e_ins_row_overflows(b, ya, n);
+ int wraps = e_ins_row_overflows(b, s, xa, ya, n);
 
  do
  {
-  if (e_buffer_row_reserve(b, y, most) != E_BUFFER_OK)
+  if (wraps < 0 || e_buffer_row_reserve(b, y, most) != E_BUFFER_OK)
   {
    wpe_buffer_say_nomem(b, "the text put in");
    return(0);
@@ -8112,9 +8161,10 @@ static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
 
  if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
- if (e_ins_refused_here(b, xa, ya, n) || !e_ins_rows_reserved(b, ya, n))
+ if (e_ins_refused_here(b, s, xa, ya, n) ||
+     !e_ins_rows_reserved(b, s, xa, ya, n))
   r = E_BUFFER_RANGE;
- else if (e_ins_row_overflows(b, ya, n))
+ else if (e_ins_row_overflows(b, s, xa, ya, n))
   r = e_ins_wrapped_run(b, sch, s, xa, ya, n);
  else
   r = e_ins_run_here(b, sch, s, xa, ya, n);
@@ -8145,7 +8195,7 @@ int e_ins_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa, int ya,
 {
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
- if (e_ins_run_is_long(b, n))
+ if (e_ins_run_is_long(b, s, n))
   return(e_ins_long_nchar(b, sch, s, xa, ya, n));
  return(e_ins_short_nchar(b, sch, s, xa, ya, n));
 }

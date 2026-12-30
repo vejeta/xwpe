@@ -76,7 +76,7 @@ typedef enum {
                        signature the file was read with */
 } WpeEolFileBytes;
 
-STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy policy,
+STRING *e_eol_lines(const unsigned char *bytes, size_t n, WpeRowWidth w, WpeEolPolicy policy,
                     WpeEolInfo *info, int *count);
 size_t  e_eol_normalize(char *out, const char *in, size_t len);
 int     e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPolicy policy);

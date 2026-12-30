@@ -4297,9 +4297,7 @@ static int e_line_cut_len(const ELinePass *p)
 {
  int rest = e_line_body(p) - p->t.gs;
 
- if (rest > p->b->mx.x)
-  return(e_buffer_wrap_cut(p->t.s + p->t.ge, rest, p->b->mx.x));
- return(rest);
+ return(e_buffer_wrap_cut(p->t.s + p->t.ge, rest, e_buffer_row_width(p->b)));
 }
 
 /** e_line_row_len - The length of the current row: its own where nothing before or in it changed. */

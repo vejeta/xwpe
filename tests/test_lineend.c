@@ -19,8 +19,17 @@
 
 #include "../we_buffer.h"
 #include "../we_lineend.h"
+#include <locale.h>
 
 #define WIDTH   80
+/* A row @n cells wide with tab stops eight apart. */
+#define COLS(n) ((WpeRowWidth){.cols = (n), .tabn = 8})
+
+/* The wrap rule counts the cells a row is drawn in, not its bytes. */
+static int cells_cut(const char *text, int cols)
+{
+ return(e_buffer_wrap_cut((const unsigned char *) text, (int) strlen(text), COLS(cols)));
+}
 #define ROWS_MAX 16
 
 static int fails;
@@ -401,7 +410,7 @@ static void rows_round_trip(const char *what, const char *bytes, size_t n, int w
  int count, y;
 
  tn = e_eol_text(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), E_EOL_LF, 0, &text);
- rows = e_eol_lines((const unsigned char *) text, tn, width, E_EOL_ROWS, NULL, &count);
+ rows = e_eol_lines((const unsigned char *) text, tn, COLS(width), E_EOL_ROWS, NULL, &count);
  chk(what, count, b->mxlines);
  for (y = 0; y < count && y < b->mxlines; y++) {
   if (rows[y].len != b->bf[y].len ||
@@ -436,14 +445,14 @@ static void test_text_the_buffer_made_goes_back_as_it_was(void)
 static void test_the_rows_policy_splits_on_lf_only(void)
 {
  int count;
- STRING *rows = e_eol_lines((const unsigned char *) "a\r\nb\rc", 6, WIDTH, E_EOL_ROWS, NULL,
+ STRING *rows = e_eol_lines((const unsigned char *) "a\r\nb\rc", 6, COLS(WIDTH), E_EOL_ROWS, NULL,
                             &count);
 
  chk("two rows", count, 2);
  chk("row 0 keeps its CR", rows[0].len, 2);
  chk("row 1 keeps its lone CR", rows[1].len, 3);
  e_buffer_lines_free(rows, count);
- rows = e_eol_lines((const unsigned char *) "", 0, WIDTH, E_EOL_ROWS, NULL, &count);
+ rows = e_eol_lines((const unsigned char *) "", 0, COLS(WIDTH), E_EOL_ROWS, NULL, &count);
  chk("empty text has no row", count, 0);
 }
 
@@ -469,7 +478,7 @@ static void test_the_buffer_remembers_the_nul_bytes_the_reader_left_out(void)
 static void test_the_normalize_policy_reads_a_cr_lf_as_one_break(void)
 {
  int count;
- STRING *rows = e_eol_lines((const unsigned char *) "a\r\nb\rc\r\n", 8, WIDTH, E_EOL_NORMALIZE,
+ STRING *rows = e_eol_lines((const unsigned char *) "a\r\nb\rc\r\n", 8, COLS(WIDTH), E_EOL_NORMALIZE,
                             NULL, &count);
  char buf[16];
  size_t n;
@@ -499,7 +508,7 @@ static void test_the_clipboard_policy_keeps_the_last_break_as_an_empty_row(void)
  for (i = 0; i < sizeof cases / sizeof cases[0]; i++)
  {
   int count;
-  STRING *rows = e_eol_lines((const unsigned char *) cases[i].text, strlen(cases[i].text), WIDTH,
+  STRING *rows = e_eol_lines((const unsigned char *) cases[i].text, strlen(cases[i].text), COLS(WIDTH),
                              E_EOL_CLIPBOARD, NULL, &count);
 
   chk(cases[i].text, count, cases[i].rows);
@@ -535,10 +544,10 @@ static void test_a_text_the_buffer_made_is_not_normalized(void)
 
  tn = e_eol_text(b, 0, 0, b->mxlines - 1, E_BUFFER_ROW_END(b), E_EOL_LF, 0, &text);
  chk_bytes("an LF file with carriage returns in two rows", text, tn, LIT("a\r\nb\nc\r\n"));
- rows = e_eol_lines((const unsigned char *) text, tn, WIDTH, E_EOL_NORMALIZE, NULL, &count);
+ rows = e_eol_lines((const unsigned char *) text, tn, COLS(WIDTH), E_EOL_NORMALIZE, NULL, &count);
  chk("normalizing it loses the carriage return of row 0", rows[0].len, 1);
  e_buffer_lines_free(rows, count);
- rows = e_eol_lines((const unsigned char *) text, tn, WIDTH, E_EOL_ROWS, NULL, &count);
+ rows = e_eol_lines((const unsigned char *) text, tn, COLS(WIDTH), E_EOL_ROWS, NULL, &count);
  chk("reading it as the buffer's rows keeps it", rows[0].len, 2);
  e_buffer_lines_free(rows, count);
  free(text);
@@ -904,8 +913,22 @@ static void test_a_tools_text_for_a_file_with_the_mark_is_signed(void)
  free_buffer(none);
 }
 
+static void test_a_row_is_cut_at_its_cells(void)
+{
+ /* e acute, a CJK ideograph, a face: 2, 3 and 4 bytes; 1, 2 and 2 cells */
+ setlocale(LC_CTYPE, "C.UTF-8");
+ chk("accents fill the row", cells_cut("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9", 4), 8);
+ chk("an accented row that fits", cells_cut("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9", 4), 8);
+ chk("wide letters count two", cells_cut("\xe4\xb8\xad\xe4\xb8\xad\xe4\xb8\xad", 5), 6);
+ chk("a letter keeps its mark", cells_cut("abce\xcc\x81x", 4), 6);
+ chk("a wider letter stays whole", cells_cut("\xf0\x9f\x98\x80x", 1), 4);
+ chk("a tab counts as drawn", cells_cut("\tabc", 10), 3);
+ chk("after the last blank", cells_cut("\xc3\xa9 \xc3\xa9\xc3\xa9\xc3\xa9", 4), 3);
+}
+
 int main(void)
 {
+ test_a_row_is_cut_at_its_cells();
  test_a_tools_text_for_a_file_with_the_mark_is_signed();
  test_a_pasted_text_keeps_its_leading_mark();
  test_a_saved_window_follows_its_files_mark();

@@ -3818,6 +3818,30 @@ typedef struct {
  int ended;
 } BufferSettleText;
 
+/* Are the @n bytes at @s all printable ASCII, each drawn in one cell?  Then
+   bytes count cells and no walk of the row is needed. */
+static int buffer_bytes_are_plain(const unsigned char *s, int n)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (s[i] < WPE_SHOWN_BLANK || s[i] >= WPE_SHOWN_DEL)
+   return(0);
+ return(1);
+}
+
+/* The fewest cells row @y is drawn in wherever it stands on a row: a tab
+   counts one. */
+static int buffer_row_least_cells(const BUFFER *b, int y)
+{
+ int len;
+ const unsigned char *s = wpe_row_bytes(b, y, &len);
+
+ if (wpe_row_is_latin1_text(b) || buffer_bytes_are_plain(s, len))
+  return(len);
+ return(wpe_bytes_end_col(s, len, 0, 1, 0));
+}
+
 /* Read rows until two new rows can be cut without reading on, or the line ends. */
 static int buffer_settle_read(const BUFFER *b, BufferSettleText *t)
 {
@@ -3829,7 +3853,7 @@ static int buffer_settle_read(const BUFFER *b, BufferSettleText *t)
   t->fill -= t->from;
   t->from = 0;
  }
- while (!t->ended && t->fill <= 2 * b->mx.x)
+ while (!t->ended && t->fill <= 2 * E_BUFFER_ROW_TEXT_MAX(b))
  {
   l = &b->bf[t->y];
   if (e_buffer_bytes_reserve(&t->s, &t->cap, t->fill + l->len + 1) != E_BUFFER_OK)
@@ -3853,9 +3877,10 @@ static int buffer_settle_top(const BUFFER *b, int y)
 
  if (y <= 0 || wpe_row_ends_line(b, y - 1))
   return(y);
- held = b->bf[--y].len;
- while (y > 0 && !wpe_row_ends_line(b, y - 1) && held + b->bf[y - 1].len <= b->mx.x)
-  held += b->bf[--y].len;
+ held = buffer_row_least_cells(b, --y);
+ while (y > 0 && !wpe_row_ends_line(b, y - 1) &&
+        held + buffer_row_least_cells(b, y - 1) <= b->mx.x)
+  held += buffer_row_least_cells(b, --y);
  return(y);
 }
 
@@ -3881,15 +3906,14 @@ static int buffer_settle_meets(const BUFFER *b, int at, int last, int *old, int 
 static int buffer_settle_cut(BUFFER *b, int last, BufferSettle *w, BufferSettleText *t)
 {
  int seg, whole, at = 0, old = w->y, end = b->bf[w->y].len, meets = -1;
+ WpeRowWidth width = e_buffer_row_width(b);
 
  do
  {
   if (buffer_settle_read(b, t) != E_BUFFER_OK)
    return(E_BUFFER_NOMEM);
-  seg = t->fill - t->from;
-  whole = (seg <= b->mx.x);
-  if (!whole)
-   seg = e_buffer_wrap_cut(t->s + t->from, seg, b->mx.x);
+  seg = e_buffer_wrap_cut(t->s + t->from, t->fill - t->from, width);
+  whole = (seg == t->fill - t->from);
   if (w->n == w->cap)
   {
    STRING *more = buffer_realloc(w->lines, (size_t)(w->cap * 2 + 8) * sizeof(STRING));
@@ -4266,7 +4290,7 @@ int e_buffer_splice_text(BUFFER *b, int y, int n_del, const unsigned char *text,
 
  part.s = text;
  part.n = len;
- lines = e_buffer_lines_from_parts(b->mx.x, &part, 1, &n);
+ lines = e_buffer_lines_from_parts(e_buffer_row_width(b), &part, 1, &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  nbrk = buffer_rows_holding(lines, n, brk_at, nbrk, brk_at);
@@ -4825,42 +4849,100 @@ static int buffer_wrap_cut(const char *str, int len, int maxc)
 }
 
 /**
- * e_buffer_wrap_cut - Where a row that must hold at most @maxc bytes is
- * cut: just after its last blank or dash in reach, else before @maxc, never
- * inside a UTF-8 character.  @row holds @len bytes, more than @maxc, and
- * only those are read.
+ * e_buffer_row_width - What a row of window @b may hold: Max. Columns cells,
+ * drawn at its editor's tab stops.
+ *
+ * A help page counts a byte as a cell: its rows carry marks that take none.
+ */
+WpeRowWidth e_buffer_row_width(const BUFFER *b)
+{
+ WpeRowWidth w;
+
+ w.cols = b->mx.x;
+ w.tabn = E_BUFFER_TABN_DEFAULT;
+ if (b->cn != NULL && b->cn->tabn > 0)
+  w.tabn = b->cn->tabn;
+ w.bytes_are_cells = wpe_row_is_latin1_text(b);
+ return(w);
+}
+
+/* The bytes of the whole units at the start of @row that are drawn within
+   @cols cells and are no more than @most. */
+static int buffer_wrap_fit(const unsigned char *row, int len, int cols,
+                           int tabn, int most)
+{
+ WpeRowUnit u;
+ int at = 0, col = 0;
+
+ while (at < len)
+ {
+  wpe_bytes_unit_at(row, len, at, col, tabn, 0, &u);
+  if (u.cells > cols - col || u.bytes > most - at)
+   break;
+  col += u.cells;
+  at += u.bytes;
+ }
+ return(at);
+}
+
+/* The first unit of @row is wider than the row: it stays whole.  Only one
+   with more bytes than a row may hold is cut, between two characters. */
+static int buffer_wrap_alone(const unsigned char *row, int len, int tabn,
+                             int most)
+{
+ WpeRowUnit u;
+ int bytes = wpe_bytes_unit_at(row, len, 0, 0, tabn, 0, &u);
+
+ if (bytes <= most)
+  return(bytes);
+ return(buffer_wrap_cut((const char *) row, len, most));
+}
+
+/**
+ * e_buffer_wrap_cut - How many of the @len bytes at @row the first row of
+ * them keeps, in a window @w wide.
+ *
+ * All of them when they are drawn within Max. Columns cells.  Else the row is
+ * cut just after its last blank or dash in reach, else behind the last
+ * character in reach: never inside a character, a letter and its marks or an
+ * emoji sequence.  A single character wider than the row stays whole.
  *
  * The one wrap rule: typing past Max. Columns cuts a row where reading,
  * pasting and rewrapping a file cut it, so the user sees the same rows
  * however the text got there.
- * Return: the bytes the row keeps, at least 1 when @maxc is.
+ * Return: the bytes the row keeps, at least 1 when @len is.
  */
-int e_buffer_wrap_cut(const unsigned char *row, int len, int maxc)
+int e_buffer_wrap_cut(const unsigned char *row, int len, WpeRowWidth w)
 {
- return(buffer_wrap_cut((const char *) row, len, maxc));
+ int cols = w.cols < 1 ? 1 : w.cols, most = e_buffer_row_most(cols);
+ int head = len <= cols ? len : cols + 1, fit;
+
+ if (w.bytes_are_cells || buffer_bytes_are_plain(row, head))
+  return(len <= cols ? len : buffer_wrap_cut((const char *) row, len, cols));
+ fit = buffer_wrap_fit(row, len, cols, w.tabn, most);
+ if (fit == len)
+  return(len);
+ if (fit > 0)
+  return(buffer_wrap_cut((const char *) row, len, fit));
+ return(buffer_wrap_alone(row, len, w.tabn, most));
 }
 
 /* Append one logical line to lines[*n], soft-wrapped at Max. Columns: every
    piece but the last ends without a line break, the last with last_term
-   (WPE_WR, or '\0' for a line that goes on in the next).  A piece is at most
-   mx_x bytes, so a line exactly mx_x long is one row with its break. */
-static int buffer_lines_push(STRING **lines, int *n, int *cap, int mx_x,
+   (WPE_WR, or '\0' for a line that goes on in the next).  A line that fits
+   the width to the last cell is one row with its break. */
+static int buffer_lines_push(STRING **lines, int *n, int *cap, WpeRowWidth w,
                              const char *str, int len, int last_term)
 {
- int maxc = mx_x, start = 0;
+ int start = 0;
 
- if (maxc < 1)
-  maxc = 1;
  do
  {
-  int seg = len - start, hard = 1;
+  int seg, hard;
   STRING *l;
 
-  if (seg > maxc)
-  {
-   seg = buffer_wrap_cut(str + start, len - start, maxc);
-   hard = 0;
-  }
+  seg = e_buffer_wrap_cut((const unsigned char *) str + start, len - start, w);
+  hard = (seg == len - start);
   if (*n == *cap)
   {
    STRING *tmp = buffer_realloc(*lines, (size_t)(*cap * 2 + 8) * sizeof(STRING));
@@ -4870,7 +4952,7 @@ static int buffer_lines_push(STRING **lines, int *n, int *cap, int mx_x,
    *cap = *cap * 2 + 8;
   }
   l = &(*lines)[*n];
-  if (buffer_row_alloc(mx_x, seg, l) != E_BUFFER_OK)
+  if (buffer_row_alloc(w.cols, seg, l) != E_BUFFER_OK)
    return(E_BUFFER_NOMEM);
   if (seg > 0)                  /* an empty line may come with no bytes at all */
    memcpy(l->s, str + start, (size_t)seg);
@@ -4885,7 +4967,7 @@ static int buffer_lines_push(STRING **lines, int *n, int *cap, int mx_x,
 
 /**
  * e_buffer_rows_push - Append one line of text to @lines as the rows of a
- * buffer @mx_x wide.
+ * buffer @w wide.
  * @lines, @n, @cap: the rows so far, their count and room, all updated;
  * @str, @len: the line's bytes, without its line break; @term: WPE_WR for
  * a line that ends with a break, '\0' for one that does not.
@@ -4896,14 +4978,14 @@ static int buffer_lines_push(STRING **lines, int *n, int *cap, int mx_x,
  * a UTF-8 character.  Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the rows
  * pushed so far left in @lines for the caller to free.
  */
-int e_buffer_rows_push(STRING **lines, int *n, int *cap, int mx_x,
+int e_buffer_rows_push(STRING **lines, int *n, int *cap, WpeRowWidth w,
                        const unsigned char *str, int len, int term)
 {
- return(buffer_lines_push(lines, n, cap, mx_x, (const char *) str, len, term));
+ return(buffer_lines_push(lines, n, cap, w, (const char *) str, len, term));
 }
 
 /**
- * e_buffer_lines_from_text - Split text into lines of a buffer @mx_x wide.
+ * e_buffer_lines_from_text - Split text into lines of a buffer @w wide.
  * @n: receives the number of lines.
  *
  * Lines split on '\n'; a trailing '\n' only ends the last line; a line wider
@@ -4912,7 +4994,7 @@ int e_buffer_rows_push(STRING **lines, int *n, int *cap, int mx_x,
  * until a splice adopts them (NULL with *n == 0 for empty text or no memory;
  * *n < 0 for no memory).
  */
-STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n)
+STRING *e_buffer_lines_from_text(const char *text, WpeRowWidth w, int *n)
 {
  STRING *lines = NULL;
  int cap = 0;
@@ -4922,7 +5004,7 @@ STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n)
  while (*p)
  {
   nl = strchr(p, '\n');
-  if (buffer_lines_push(&lines, n, &cap, mx_x, p, nl ? (int)(nl - p) : (int)strlen(p),
+  if (buffer_lines_push(&lines, n, &cap, w, p, nl ? (int)(nl - p) : (int)strlen(p),
                         WPE_WR) != E_BUFFER_OK)
   {
    e_buffer_lines_free(lines, *n);
@@ -4938,7 +5020,7 @@ STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n)
 
 /**
  * e_buffer_lines_from_parts - Join runs of bytes into one line of a buffer
- * @mx_x wide, soft-wrapped as the file reader wraps it.
+ * @w wide, soft-wrapped as the file reader wraps it.
  * @parts: the runs, in order; @nparts: how many; @n: receives the number of
  * lines.
  *
@@ -4950,7 +5032,7 @@ STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n)
  * Return: the lines, the caller's until a splice adopts them, or NULL with
  * *n < 0 when memory ran out.
  */
-STRING *e_buffer_lines_from_parts(int mx_x, const WpeBufferPart *parts, int nparts, int *n)
+STRING *e_buffer_lines_from_parts(WpeRowWidth w, const WpeBufferPart *parts, int nparts, int *n)
 {
  STRING *lines = NULL;
  char *joined;
@@ -4976,7 +5058,7 @@ STRING *e_buffer_lines_from_parts(int mx_x, const WpeBufferPart *parts, int npar
   term = WPE_WR;
   used--;
  }
- if (buffer_lines_push(&lines, n, &cap, mx_x, joined, used, term) != E_BUFFER_OK)
+ if (buffer_lines_push(&lines, n, &cap, w, joined, used, term) != E_BUFFER_OK)
  {
   e_buffer_lines_free(lines, *n);
   lines = NULL;
@@ -5002,7 +5084,7 @@ static int buffer_row_bytes(const STRING *row)
 }
 
 /**
- * buffer_rows_rewrapped - @n rows as lines of a buffer @mx_x wide.
+ * buffer_rows_rewrapped - @n rows as lines of a buffer @w wide.
  * @rows: the rows, in order; @has_row: for each, whether it carries a
  * breakpoint (NULL: none do); @n_out: receives the number of lines;
  * @brk: room for @n rows, receives the line each marked line of text
@@ -5016,7 +5098,7 @@ static int buffer_row_bytes(const STRING *row)
  * out.
  */
 static STRING *buffer_rows_rewrapped(const STRING *const *rows, const int *has_row, int n,
-                                     int mx_x, int *n_out, int *brk, int *nbrk)
+                                     WpeRowWidth w, int *n_out, int *brk, int *nbrk)
 {
  STRING *lines = NULL;
  char *joined;
@@ -5044,7 +5126,7 @@ static STRING *buffer_rows_rewrapped(const STRING *const *rows, const int *has_r
   if (buffer_row_ends_line(rows[i]))
    term = WPE_WR;
   first = *n_out;
-  if (buffer_lines_push(&lines, n_out, &cap, mx_x, joined, used, term) != E_BUFFER_OK)
+  if (buffer_lines_push(&lines, n_out, &cap, w, joined, used, term) != E_BUFFER_OK)
   {
    e_buffer_lines_free(lines, *n_out);
    free(joined);
@@ -5082,11 +5164,12 @@ static STRING *buffer_lines_copy_as_they_are(BUFFER *src, int from, int n, BUFFE
  return(out);
 }
 
-/* Does a row hold at most @width bytes of text, ended by its line break or
-   by the zero of a row whose line goes on below? */
-static int buffer_row_within(const STRING *row, int width)
+/* Is a row one the wrap rule would leave whole in a window @w wide, ended by
+   its line break or by the zero of a row whose line goes on below? */
+static int buffer_row_within(const STRING *row, WpeRowWidth w)
 {
- if (row->s == NULL || row->len < 0 || row->len > width)
+ if (row->s == NULL || row->len < 0 || row->len > e_buffer_row_most(w.cols) ||
+     e_buffer_wrap_cut(row->s, row->len, w) != row->len)
   return(0);
  return(row->s[row->len] == WPE_WR || row->s[row->len] == '\0');
 }
@@ -5102,7 +5185,7 @@ static int buffer_rows_copy_whole(BUFFER *src, int from, int n, BUFFER *dst)
  if (src->mx.x != dst->mx.x)
   return(0);
  for (i = 0; i < n; i++)
-  if (!buffer_row_within(&src->bf[from + i], dst->mx.x))
+  if (!buffer_row_within(&src->bf[from + i], e_buffer_row_width(dst)))
    return(0);
  return(1);
 }
@@ -5142,7 +5225,7 @@ STRING *e_buffer_lines_copy(BUFFER *src, int from, int n, BUFFER *dst, int *n_ou
   return(NULL);
  for (i = 0; i < n; i++)
   rows[i] = &src->bf[from + i];
- out = buffer_rows_rewrapped(rows, NULL, n, dst->mx.x, n_out, NULL, NULL);
+ out = buffer_rows_rewrapped(rows, NULL, n, e_buffer_row_width(dst), n_out, NULL, NULL);
  free((void *) rows);
  if (*n_out < 0)
   *n_out = 0;
@@ -5456,7 +5539,7 @@ int e_buffer_txn_splice_parts(WpeBufferTxn *t, BUFFER *b, int y, int n_del,
 
  if (t->refused != E_BUFFER_OK)
   return(t->refused);
- lines = e_buffer_lines_from_parts(b->mx.x, parts, nparts, &n);
+ lines = e_buffer_lines_from_parts(e_buffer_row_width(b), parts, nparts, &n);
  if (n < 0)
   return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
  r = e_buffer_txn_splice(t, b, y, n_del, lines, n, step);
@@ -5605,8 +5688,8 @@ static int buffer_txn_view(WpeBufferTxn *t, BUFFER *b, int y, const STRING **lin
    again as lines mx_x wide, with the line each breakpoint goes to in brk
    (room for n).  Return: the lines, or NULL with *n_out < 0 for no memory
    and *n_out == 0 for a row the view cannot read. */
-static STRING *buffer_txn_rows_rebuilt(WpeBufferTxn *t, BUFFER *b, int y, int n, int mx_x,
-                                       int *n_out, int *brk, int *nbrk)
+static STRING *buffer_txn_rows_rebuilt(WpeBufferTxn *t, BUFFER *b, int y, int n,
+                                       WpeRowWidth w, int *n_out, int *brk, int *nbrk)
 {
  const STRING **rows = buffer_array(n, sizeof(STRING *));
  int *has_row = buffer_array(n, sizeof(int));
@@ -5621,7 +5704,7 @@ static STRING *buffer_txn_rows_rebuilt(WpeBufferTxn *t, BUFFER *b, int y, int n,
     break;
   *n_out = 0;
   if (i == n)
-   lines = buffer_rows_rewrapped(rows, has_row, n, mx_x, n_out, brk, nbrk);
+   lines = buffer_rows_rewrapped(rows, has_row, n, w, n_out, brk, nbrk);
  }
  free((void *) rows);
  free(has_row);
@@ -5653,7 +5736,7 @@ static int buffer_txn_move_rebuilt(WpeBufferTxn *t, WpeBufferTxnBuffer *ef, BUFF
 
  if ((brk = buffer_array(n, sizeof(int))) == NULL)
   return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
- lines = buffer_txn_rows_rebuilt(t, from, y_from, n, to->mx.x, &k, brk, &nbrk);
+ lines = buffer_txn_rows_rebuilt(t, from, y_from, n, e_buffer_row_width(to), &k, brk, &nbrk);
  if (lines == NULL)
  {
   free(brk);
@@ -7965,7 +8048,7 @@ int e_buffer_replace_all(BUFFER *b, const char *text, WpeBufferStep step)
  STRING *lines;
  int n;
 
- lines = e_buffer_lines_from_text(text, b->mx.x, &n);
+ lines = e_buffer_lines_from_text(text, e_buffer_row_width(b), &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_replace_rows(b, lines, n, step));
@@ -8467,7 +8550,7 @@ int e_buffer_append_text(BUFFER *b, const char *text, int skip_blank)
  STRING *lines;
  int n;
 
- lines = e_buffer_lines_from_text(text, b->mx.x, &n);
+ lines = e_buffer_lines_from_text(text, e_buffer_row_width(b), &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_append_lines(b, lines, n, skip_blank));

@@ -44,7 +44,7 @@ typedef struct
  STRING *line;           /* the rows made so far */
  int n, cap;
  BUFFER *b;              /* the buffer the rows go to (NULL for plain text) */
- int mx_x;               /* Max. Columns: how wide a row is */
+ WpeRowWidth width;      /* what a row of that window may hold */
  unsigned char *cur;     /* the bytes of the line being read */
  int cur_n, cur_cap;
 } EolRows;
@@ -96,7 +96,7 @@ static int eol_put(EolRows *rl, unsigned char c)
  */
 static int eol_line_end(EolRows *rl, int term)
 {
- int r = e_buffer_rows_push(&rl->line, &rl->n, &rl->cap, rl->mx_x, rl->cur, rl->cur_n, term);
+ int r = e_buffer_rows_push(&rl->line, &rl->n, &rl->cap, rl->width, rl->cur, rl->cur_n, term);
 
  rl->cur_n = 0;
  return(r);
@@ -383,7 +383,7 @@ static int eol_head_line(EolRows *rl, int y, int x)
  */
 static int eol_tail_line(EolRows *rl, int y, int x)
 {
- return(e_buffer_rows_push(&rl->line, &rl->n, &rl->cap, rl->mx_x,
+ return(e_buffer_rows_push(&rl->line, &rl->n, &rl->cap, rl->width,
                            wpe_row_from(rl->b, y, x),
                            wpe_row_len(rl->b, y) - x,
                            wpe_row_byte(rl->b, y, wpe_row_len(rl->b, y))));
@@ -497,7 +497,7 @@ int e_eol_read_bytes_into(const unsigned char *bytes, size_t n, BUFFER *b, int x
   info = &mine;
  memset(&rl, 0, sizeof(rl));
  rl.b = b;
- rl.mx_x = b->mx.x;
+ rl.width = e_buffer_row_width(b);
  if (x > wpe_row_len(b, y))
   x = wpe_row_len(b, y);
  eol_take_file_bytes(&bytes, &n, info);
@@ -555,7 +555,7 @@ size_t e_eol_normalize(char *out, const char *in, size_t len)
 
 /**
  * eol_rows_from_text - The lines of some text, split on LF only.
- * @bytes, @n: the text; @mx_x: Max. Columns; @normalize: leave out the CR of
+ * @bytes, @n: the text; @w: what a row may hold; @normalize: leave out the CR of
  * each CR LF first (E_EOL_NORMALIZE); @block: a line break that ends the
  * text is kept as an empty last row (E_EOL_CLIPBOARD); @count: receives the
  * number of lines.
@@ -563,7 +563,7 @@ size_t e_eol_normalize(char *out, const char *in, size_t len)
  * The first NUL ends the text, as it ends a row.  Return: as
  * e_buffer_lines_from_text.
  */
-static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x, int normalize,
+static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, WpeRowWidth w, int normalize,
                                   int block, int *count)
 {
  STRING *lines;
@@ -580,11 +580,11 @@ static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x
  else
   memcpy(text, bytes, n);
  text[n] = '\0';
- lines = e_buffer_lines_from_text(text, mx_x, count);
+ lines = e_buffer_lines_from_text(text, w, count);
  if (block && *count > 0 && strlen(text) > 0 && text[strlen(text) - 1] == '\n')
  {
   cap = *count;
-  if (e_buffer_rows_push(&lines, count, &cap, mx_x, (const unsigned char *) "", 0, WPE_WR) != E_BUFFER_OK)
+  if (e_buffer_rows_push(&lines, count, &cap, w, (const unsigned char *) "", 0, WPE_WR) != E_BUFFER_OK)
   {
    e_buffer_lines_free(lines, *count);
    lines = NULL;
@@ -597,7 +597,7 @@ static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x
 
 /**
  * e_eol_lines - Make the rows of some bytes.
- * @bytes, @n: the bytes; @mx_x: Max. Columns, how wide a row is; @policy: how
+ * @bytes, @n: the bytes; @w: what a row may hold; @policy: how
  * the bytes were made (E_EOL_KEEP for a file's bytes, E_EOL_ROWS for text
  * the buffer's rows made, E_EOL_NORMALIZE for text from outside,
  * E_EOL_CLIPBOARD for text another program copied that is going to be
@@ -612,7 +612,7 @@ static STRING *eol_rows_from_text(const unsigned char *bytes, size_t n, int mx_x
  * Return: rows the caller owns until a splice adopts them (NULL with
  * *count == 0 for empty text; *count < 0 for no memory).
  */
-STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy policy,
+STRING *e_eol_lines(const unsigned char *bytes, size_t n, WpeRowWidth w, WpeEolPolicy policy,
                     WpeEolInfo *info, int *count)
 {
  EolRows rl;
@@ -621,15 +621,15 @@ STRING *e_eol_lines(const unsigned char *bytes, size_t n, int mx_x, WpeEolPolicy
 
  *count = 0;
  if (policy == E_EOL_ROWS)
-  return(eol_rows_from_text(bytes, n, mx_x, 0, 0, count));
+  return(eol_rows_from_text(bytes, n, w, 0, 0, count));
  if (policy == E_EOL_NORMALIZE)
-  return(eol_rows_from_text(bytes, n, mx_x, 1, 0, count));
+  return(eol_rows_from_text(bytes, n, w, 1, 0, count));
  if (policy == E_EOL_CLIPBOARD)
-  return(eol_rows_from_text(bytes, n, mx_x, 1, 1, count));
+  return(eol_rows_from_text(bytes, n, w, 1, 1, count));
  if (info == NULL)
   info = &mine;
  memset(&rl, 0, sizeof(rl));
- rl.mx_x = mx_x;
+ rl.width = w;
  eol_take_file_bytes(&bytes, &n, info);
  src.p = bytes;
  src.n = n;
@@ -668,7 +668,8 @@ int e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPol
 
  if (text == NULL)
   text = "";
- lines = e_eol_lines((const unsigned char *) text, strlen(text), b->mx.x, policy, NULL, &n);
+ lines = e_eol_lines((const unsigned char *) text, strlen(text), e_buffer_row_width(b), policy,
+                     NULL, &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_replace_rows(b, lines, n, step));
@@ -734,7 +735,7 @@ int e_eol_append_text(BUFFER *b, const char *text, int skip_blank, WpeEolPolicy 
  int n;
 
  lines = e_eol_lines((const unsigned char *) (text ? text : ""), text ? strlen(text) : 0,
-                     b->mx.x, policy, NULL, &n);
+                     e_buffer_row_width(b), policy, NULL, &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_append_lines(b, lines, n, skip_blank));

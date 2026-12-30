@@ -316,25 +316,26 @@ static inline int wpe_row_is_latin1_text(const BUFFER *b)
 }
 
 /**
- * wpe_row_unit_at - The unit of a row that starts at byte @x and stands at
- * display column @col.
- * @tabn: the columns a tab stop is apart; @u: receives the unit.
+ * wpe_bytes_unit_at - The unit of the @len bytes at @s that starts at byte
+ * @x and stands at display column @col.
+ * @tabn: the columns a tab stop is apart; @latin1: the bytes are a help
+ * page's Latin-1 text; @u: receives the unit.
  *
- * The one walk of a text row: the two painters, the cursor and the owner of
- * the text's positions all ask it, so a drawn cell, a cursor column, a
- * clicked cell and a key step count the same cells for the same bytes.  What
- * a tab, a control, a character or a byte that is no character takes comes
- * from here, so no walk does that arithmetic of its own.  A character is the
- * cluster owner's answer (e_utf8_cluster_at): a letter and the accents typed
- * after it are one unit in one cell, as the terminal draws them, so a name
- * a Mac stored as a letter and an accent is not a column wider than it
- * looks.  A place the row's text does not have is
- * WPE_UNIT_END: one byte, one cell, no character, and no read outside the
- * row.
+ * The one walk of a text row, on the bytes: the painters and the cursor ask
+ * it through wpe_row_unit_at and the wrap rule asks it directly, so a row is
+ * cut at the cells it is drawn in.  What a tab, a control, a character or a
+ * byte that is no character takes comes from here, so no walk does that
+ * arithmetic of its own.  A character is the cluster owner's answer
+ * (e_utf8_cluster_at): a letter and the accents typed after it are one unit
+ * in one cell, as the terminal draws them, so a name a Mac stored as a letter
+ * and an accent is not a column wider than it looks.  A place the bytes do
+ * not have is WPE_UNIT_END: one byte, one cell, no character, and no read
+ * outside them.
  * Return: the bytes of the unit, 1 or more.
  */
-static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
-                                  int tabn, WpeRowUnit *u)
+static inline int wpe_bytes_unit_at(const unsigned char *s, int len, int x,
+                                    int col, int tabn, int latin1,
+                                    WpeRowUnit *u)
 {
  int ch;
 
@@ -346,9 +347,9 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
  u->cluster.cols = 1;
  u->cluster.base = 0;
  u->cluster.nmarks = 0;
- if (!wpe_row_has(b, y) || x < 0 || x >= wpe_row_len(b, y))
+ if (x < 0 || x >= len)
   return 1;
- ch = wpe_row_byte(b, y, x);
+ ch = s[x];
  if (ch == WPE_TAB)
  {
   u->kind = WPE_UNIT_TAB;
@@ -362,9 +363,9 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
   u->ch = ch;
   return 1;
  }
- if (ch >= WPE_SHOWN_DEL && !wpe_row_is_latin1_text(b))
+ if (ch >= WPE_SHOWN_DEL && !latin1)
  {
-  u->shown = wpe_shown_unit(wpe_row_from(b, y, x), wpe_row_len(b, y) - x);
+  u->shown = wpe_shown_unit(s + x, len - x);
   if (u->shown.kind == WPE_SHOWN_ESCAPE)
   {
    u->kind = WPE_UNIT_ESCAPE;
@@ -374,15 +375,14 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
   }
  }
  if (!e_utf8_is_lead((unsigned char)ch) &&
-     !(ch < WPE_SHOWN_ASCII_END && x + 1 < wpe_row_len(b, y) &&
-       wpe_row_byte(b, y, x + 1) >= WPE_SHOWN_ASCII_END))
+     !(ch < WPE_SHOWN_ASCII_END && x + 1 < len &&
+       s[x + 1] >= WPE_SHOWN_ASCII_END))
  {                                /* a plain byte: no accent can follow it */
   u->kind = WPE_UNIT_BYTE;
   u->ch = ch;
   return 1;
  }
- u->bytes = e_utf8_cluster_at(wpe_row_from(b, y, x), wpe_row_len(b, y) - x,
-                              &u->cluster);
+ u->bytes = e_utf8_cluster_at(s + x, len - x, &u->cluster);
  if (u->cluster.base == 0)
  {
   u->kind = WPE_UNIT_BROKEN;
@@ -399,6 +399,38 @@ static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
  u->kind = WPE_UNIT_CLUSTER;
  u->cells = u->cluster.cols;
  return u->bytes;
+}
+
+/**
+ * wpe_bytes_end_col - The column the @len bytes at @s end at when the first
+ * of them is drawn at column @col.
+ * @tabn: the columns a tab stop is apart; @latin1: a help page's bytes.
+ */
+static inline int wpe_bytes_end_col(const unsigned char *s, int len, int col,
+                                    int tabn, int latin1)
+{
+ WpeRowUnit u;
+ int at;
+
+ for (at = 0; at < len; at += u.bytes)
+ {
+  wpe_bytes_unit_at(s, len, at, col, tabn, latin1, &u);
+  col += u.cells;
+ }
+ return col;
+}
+
+/** wpe_row_unit_at - wpe_bytes_unit_at for row @y of @b; a row the text does
+    not have is WPE_UNIT_END. */
+static inline int wpe_row_unit_at(const BUFFER *b, int y, int x, int col,
+                                  int tabn, WpeRowUnit *u)
+{
+ int len = 0;
+ const unsigned char *s = NULL;
+
+ if (wpe_row_has(b, y))
+  s = wpe_row_bytes(b, y, &len);
+ return wpe_bytes_unit_at(s, len, x, col, tabn, wpe_row_is_latin1_text(b), u);
 }
 
 /** wpe_col_behind_blank - The column behind the blank @byte that stands at column @col: the next tab stop

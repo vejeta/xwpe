@@ -39,8 +39,30 @@
 /* The room of a row of a buffer W wide: W bytes of text, the line break,
    the terminating zero.  Every row the owner makes has it. */
 #define E_BUFFER_ROW_BYTES(w)   ((w) + 2)
-/* The most bytes of text a row of a file holds: Max. Columns. */
-#define E_BUFFER_ROW_TEXT_MAX(b) ((b)->mx.x)
+/* What a row of a file may hold is two numbers.  Max. Columns counts the
+   cells it is drawn in, and only the wrap rule (e_buffer_wrap_cut) asks for
+   it.  Its bytes are at most four a column and some over, which only a row of
+   letters with several marks each reaches. */
+#define E_BUFFER_ROW_MOST_PER_CELL 4
+#define E_BUFFER_ROW_MOST_OVER     256
+#define E_BUFFER_ROW_TEXT_MAX(b) (e_buffer_row_most((b)->mx.x))
+
+static inline int e_buffer_row_most(int cols)
+{
+ if (cols > (INT_MAX / 2 - E_BUFFER_ROW_MOST_OVER) / E_BUFFER_ROW_MOST_PER_CELL)
+  return(INT_MAX / 2);
+ return(cols * E_BUFFER_ROW_MOST_PER_CELL + E_BUFFER_ROW_MOST_OVER);
+}
+
+/* What the wrap rule needs to know of the window a row belongs to. */
+typedef struct {
+ int cols;              /* Max. Columns: the cells a row may be drawn in */
+ int tabn;              /* the columns a tab stop is apart */
+ int bytes_are_cells;   /* a help page: its marks take no cell */
+} WpeRowWidth;
+
+/* The tab stops of a buffer that belongs to no editor. */
+#define E_BUFFER_TABN_DEFAULT 8
 /* "To the end of the row": a whole-text write passes it as its end column.
    A row ends where its text ends, whatever Max. Columns is now, so no row is
    too long to be written with its line break. */
@@ -150,11 +172,12 @@ int    e_buffer_set_line(BUFFER *b, int y, const char *text, int n);
 int    e_buffer_set_line_ended(BUFFER *b, int y, const char *text, int n, int term);
 int    e_buffer_eol_set(BUFFER *b, int eol, int fold_cr);
 char  *e_buffer_to_text(BUFFER *b);
-STRING *e_buffer_lines_from_text(const char *text, int mx_x, int *n);
+WpeRowWidth e_buffer_row_width(const BUFFER *b);
+STRING *e_buffer_lines_from_text(const char *text, WpeRowWidth w, int *n);
 void   e_buffer_lines_free(STRING *lines, int n);
-int    e_buffer_rows_push(STRING **lines, int *n, int *cap, int mx_x,
+int    e_buffer_rows_push(STRING **lines, int *n, int *cap, WpeRowWidth w,
                           const unsigned char *str, int len, int term);
-int    e_buffer_wrap_cut(const unsigned char *row, int len, int maxc);
+int    e_buffer_wrap_cut(const unsigned char *row, int len, WpeRowWidth w);
 int    e_wrap_settle(BUFFER *b, int first, int last);
 int    e_buffer_bytes_reserve(unsigned char **bytes, int *cap, int need);
 int    e_buffer_line_copy(BUFFER *b, const STRING *src, STRING *out);
@@ -453,7 +476,7 @@ int    e_buffer_txn_line(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line,
 Undo  *e_buffer_txn_record(WpeBufferTxn *t, int kind);
 int    e_buffer_txn_commit(WpeBufferTxn *t);
 void   e_buffer_txn_abort(WpeBufferTxn *t);
-STRING *e_buffer_lines_from_parts(int mx_x, const WpeBufferPart *parts, int nparts, int *n);
+STRING *e_buffer_lines_from_parts(WpeRowWidth w,const WpeBufferPart *parts, int nparts, int *n);
 STRING *e_buffer_lines_copy(BUFFER *src, int from, int n, BUFFER *dst, int *n_out);
 
 /* ---- a shell: a private buffer the owner makes ----

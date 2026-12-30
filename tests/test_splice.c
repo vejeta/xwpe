@@ -17,8 +17,11 @@
 #include <stdarg.h>
 
 #include "../we_buffer.h"
+#include "../we_rowread.h"
 
 #define WIDTH          80
+/* A row @n cells wide with tab stops eight apart. */
+#define COLS(n)        ((WpeRowWidth){.cols = (n), .tabn = 8})
 #define NUMUNDO        10
 #define MANY_APPENDS   10000
 #define STEP_PIECES    20000   /* the records one action pushes over a long file */
@@ -1679,24 +1682,24 @@ static void case_lines_from_parts(void)
 
  parts[0] = part_of("abc");
  parts[1] = part_of("def\n");
- joined = e_buffer_lines_from_parts(WIDTH, parts, 2, &nj);
+ joined = e_buffer_lines_from_parts(COLS(WIDTH), parts, 2, &nj);
  chk("26 one line", nj, 1);
  chk_str("26 ends with the second run's line break", (char *) joined[0].s, "abc" "def\n");
  chk("26 measured", joined[0].len * 10 + joined[0].nrc, 6 * 10 + 7);
  e_buffer_lines_free(joined, nj);
  parts[1] = part_of("def");
- joined = e_buffer_lines_from_parts(WIDTH, parts, 2, &nj);
+ joined = e_buffer_lines_from_parts(COLS(WIDTH), parts, 2, &nj);
  chk_str("26 a run with no line break leaves the line open", (char *) joined[0].s, "abcdef");
  chk("26 ... measured", joined[0].len * 10 + joined[0].nrc, 6 * 10 + 6);
  e_buffer_lines_free(joined, nj);
- joined = e_buffer_lines_from_parts(WIDTH, parts, 0, &nj);
+ joined = e_buffer_lines_from_parts(COLS(WIDTH), parts, 0, &nj);
  chk("26 no runs make one empty line", nj == 1 && joined[0].len == 0, 1);
  e_buffer_lines_free(joined, nj);
  snprintf(head, sizeof head, "%.70s", long_text);
  parts[0] = part_of(head);
  parts[1] = part_of(long_text + 70);
- joined = e_buffer_lines_from_parts(WIDTH, parts, 2, &nj);
- whole = e_buffer_lines_from_text(long_text, WIDTH, &nw);
+ joined = e_buffer_lines_from_parts(COLS(WIDTH), parts, 2, &nj);
+ whole = e_buffer_lines_from_text(long_text, COLS(WIDTH), &nw);
  chk("26 a wide join wraps into as many lines as the reader's split", nj, nw);
  for (i = 0; i < nj && i < nw; i++)
   if (strcmp((char *) joined[i].s, (char *) whole[i].s) != 0 && i < nw - 1)
@@ -3069,7 +3072,7 @@ static int row_obeys(const BUFFER *b, const STRING *l)
 {
  int hard;
 
- if (l->s == NULL || l->len < 0 || l->len > b->mx.x)
+ if (l->s == NULL || l->len < 0 || l->len > E_BUFFER_ROW_TEXT_MAX(b))
   return(0);
  if (l->s[l->len] == WPE_WR)
   hard = 1;
@@ -3088,7 +3091,8 @@ static int rows_fit(BUFFER *b)
  int y;
 
  for (y = 0; y < b->mxlines; y++)
-  if (!row_obeys(b, &b->bf[y]))
+  if (!row_obeys(b, &b->bf[y]) ||
+      wpe_bytes_end_col(b->bf[y].s, b->bf[y].len, 0, 8, 0) > b->mx.x)
    return(0);
  return(1);
 }
@@ -3510,9 +3514,10 @@ static void case_text_cut_into_rows_fits_the_width(void)
                repeated('a', WIDTH - 10, " bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 2);
  chk("41 ... cut after the blank", buf.bf[0].len, WIDTH - 9);
  memset(astride, 'x', WIDTH - 1);
- snprintf(astride + WIDTH - 1, sizeof astride - (WIDTH - 1), "\xc3\xa9y\n");
- chk_text_rows("41 a two-byte character astride the margin", astride, 2);
- chk("41 ... the character whole on the second row", buf.bf[1].s[0], 0xc3);
+ snprintf(astride + WIDTH - 1, sizeof astride - (WIDTH - 1), "\xe4\xb8\xady\n");
+ setlocale(LC_CTYPE, "C.UTF-8");     /* so the ideograph is two cells wide */
+ chk_text_rows("41 a two-cell character astride the margin", astride, 2);
+ chk("41 ... the character whole on the second row", buf.bf[1].s[0], 0xe4);
  fixture_free();
 }
 
@@ -3532,7 +3537,7 @@ static void case_every_row_a_maker_makes_fits_the_width(void)
  parts[0].n = HALF_WIDTH;
  parts[1].s = (const unsigned char *) joined + HALF_WIDTH;
  parts[1].n = WIDTH - HALF_WIDTH + 1;
- lines = e_buffer_lines_from_parts(WIDTH, parts, 2, &n);
+ lines = e_buffer_lines_from_parts(COLS(WIDTH), parts, 2, &n);
  chk("42 parts joined to exactly Max. Columns are one row", n, 1);
  if (n == 1) {
   chk("42 ... of Max. Columns", lines[0].len, WIDTH);
@@ -3581,8 +3586,9 @@ static void case_every_row_a_maker_makes_fits_the_width(void)
  e_buffer_txn_abort(&t);
  chk("42 ... every row fits", rows_fit(other), 1);
  e_buffer_shell_free(other);
- chk("42 a row one byte too wide is refused",
-     e_buffer_set_line_ended(&buf, 0, repeated('w', WIDTH + 1, ""), WIDTH + 1, WPE_WR),
+ chk("42 a row one byte too long is refused",
+     e_buffer_set_line_ended(&buf, 0, repeated('w', E_BUFFER_ROW_TEXT_MAX(&buf) + 1, ""),
+                             E_BUFFER_ROW_TEXT_MAX(&buf) + 1, WPE_WR),
      E_BUFFER_RANGE);
  chk_str("42 ... the text unchanged", text_of(), repeated('c', WIDTH, "\n"));
  e_buffer_mark_view(&buf);
@@ -3696,9 +3702,10 @@ static void case_the_owners_check_agrees_with_the_rule(void)
  chk("46 a good buffer: the rule", rows_fit(&buf), 1);
  chk("46 a good buffer: the owner", e_buffer_rows_check(&buf), -1);
  memset(buf.bf[1].s, 'z', WIDTH + 1);
- buf.bf[1].s[WIDTH + 1] = '\0';
- buf.bf[1].len = WIDTH + 1;
- buf.bf[1].nrc = WIDTH + 1;
+ e_buffer_row_reserve(&buf, 1, E_BUFFER_ROW_TEXT_MAX(&buf) + 2);
+ memset(buf.bf[1].s, 'w', (size_t) E_BUFFER_ROW_TEXT_MAX(&buf) + 1);
+ buf.bf[1].len = E_BUFFER_ROW_TEXT_MAX(&buf) + 1;
+ buf.bf[1].nrc = buf.bf[1].len;
  chk("46 a row past the width: the rule", row_obeys(&buf, &buf.bf[1]), 0);
  chk("46 a row past the width: the owner", e_buffer_rows_check(&buf), 1);
  buf.bf[1].s[2] = WPE_WR;
@@ -4306,21 +4313,21 @@ static void case_the_wrap_cut_reads_only_the_row(void)
  len = (int) sizeof TEXT - 1;
  row = malloc((size_t) len);
  memcpy(row, TEXT, (size_t) len);
- chk("68 a cut before the letter that has the accent", e_buffer_wrap_cut(row, len, 9), 8);
+ chk("68 a cut before the letter that has the accent", e_buffer_wrap_cut(row, len, COLS(8)), 8);
  free(row);
  len = (int) sizeof FLAG_TEXT - 1;
  row = malloc((size_t) len);
  memcpy(row, FLAG_TEXT, (size_t) len);
- chk("68 a cut before a flag, not inside it", e_buffer_wrap_cut(row, len, 8), 3);
+ chk("68 a cut before a flag, not inside it", e_buffer_wrap_cut(row, len, COLS(4)), 3);
  free(row);
  row = malloc(4);
  memcpy(row, "abcd", 4);
- chk("68 a plain row of exactly its length", e_buffer_wrap_cut(row, 4, 3), 3);
+ chk("68 a plain row of exactly its length", e_buffer_wrap_cut(row, 4, COLS(3)), 3);
  free(row);
  /* a dash with its accent starts the row: the cut goes after the place */
  row = malloc(13);
  memcpy(row, "-\xCC\x81" "abcdefghij", 13);
- chk("68 a dash and its accent are not parted", e_buffer_wrap_cut(row, 13, 6), 3);
+ chk("68 a dash and its accent are not parted", e_buffer_wrap_cut(row, 13, COLS(6)), 3);
  free(row);
  places_locale_off();
 }
@@ -5273,8 +5280,11 @@ static void random_tighten(int y)
   return;
  memcpy(text, buf.bf[y].s, (size_t) len);
  text[len] = '\0';
- lines = e_buffer_lines_from_text(text, RANDOM_TIGHT, &n);
+ lines = e_buffer_lines_from_text(text, COLS(RANDOM_TIGHT), &n);
  chk("R tight rows made", lines != NULL && n > 0, 1);
+ for (len = 0; len < n; len++)
+  chk("R a tight row is within its cells",
+      wpe_bytes_end_col(lines[len].s, lines[len].len, 0, 8, 0) <= RANDOM_TIGHT, 1);
  chk("R tight rows in", e_buffer_splice(&buf, y, 1, lines, n, NULL, 0, E_BUFFER_STEP_NEW),
      E_BUFFER_OK);
  free(lines);
@@ -5334,7 +5344,7 @@ static void case_a_row_is_never_cut_short(void)
  int n;
 
  fixture(1, E_BUFFER_HISTORY_FULL);
- lines = e_buffer_lines_from_text("abcdefgh", 8, &n);
+ lines = e_buffer_lines_from_text("abcdefgh", COLS(8), &n);
  e_buffer_splice(&buf, 0, 1, lines, n, NULL, 0, E_BUFFER_STEP_NEW);
  free(lines);
  buf.mx.x = RANDOM_WIDTH;
@@ -5343,10 +5353,12 @@ static void case_a_row_is_never_cut_short(void)
      (const unsigned char *) "more", 4), E_BUFFER_NOMEM);
  e_buffer_test_fail_allocs(0);
  chk_str("R no memory, the row as it was", (char *) buf.bf[0].s, "abcdefgh\n");
- buf.mx.x = 4;
- chk("R a split too wide is refused",
-     e_buffer_split_line(&buf, 0, 6, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR), E_BUFFER_RANGE);
- chk_str("R refused, the row as it was", (char *) buf.bf[0].s, "abcdefgh\n");
+ chk("R a long row is made",
+     e_buffer_set_line_ended(&buf, 0, repeated('s', 300, ""), 300, WPE_WR), E_BUFFER_OK);
+ buf.mx.x = 4;                   /* at most 272 bytes a row */
+ chk("R a split too long is refused",
+     e_buffer_split_line(&buf, 0, 280, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR), E_BUFFER_RANGE);
+ chk_str("R refused, the row as it was", (char *) buf.bf[0].s, repeated('s', 300, "\n"));
  chk("R refused, no row added", buf.mxlines, 1);
  buf.mx.x = RANDOM_WIDTH;
  fixture_free();

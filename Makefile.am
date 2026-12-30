@@ -2773,6 +2773,7 @@ EXTRA_DIST = \
   tests/README.md \
   tests/run-tests.sh \
   tests/test_rowroom.c \
+  tests/test_max_columns_cells.py \
   tests/check-one-owner.sh \
   tests/one-owner.allow \
   tests/check-maintainability.sh \

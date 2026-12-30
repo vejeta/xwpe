@@ -365,7 +365,7 @@ static int load_text(Slot *sl, const char *text)
  STRING *lines;
  int n = 0, rc;
 
- lines = e_buffer_lines_from_text(text, sl->buf.mx.x, &n);
+ lines = e_buffer_lines_from_text(text, e_buffer_row_width(&sl->buf), &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  if (n == 0)
@@ -382,7 +382,7 @@ static int do_splice(int y, int n_del, const char *text)
  STRING *lines;
  int n = 0;
 
- lines = e_buffer_lines_from_text(text, first.buf.mx.x, &n);
+ lines = e_buffer_lines_from_text(text, e_buffer_row_width(&first.buf), &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  if (n == 0)

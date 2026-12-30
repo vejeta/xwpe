@@ -1956,14 +1956,23 @@ static void e_mk_beauty_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
    on Max. Columns. */
 #define E_BEAUTY_COPY_MAX (64 * 1024 * 1024)
 
-/* The bytes of the longest line of @b when one of them wraps, else 0. */
+/* The column row @y ends at when it starts at column @col. */
+static int e_beauty_row_end(const BUFFER *b, int y, int col)
+{
+ int len;
+ const unsigned char *s = wpe_row_bytes(b, y, &len);
+
+ return(wpe_bytes_end_col(s, len, col, e_buffer_row_width(b).tabn, 0));
+}
+
+/* The cells of the longest line of @b when one of them wraps, else 0. */
 static int e_beauty_longest_line(const BUFFER *b)
 {
  int y, len = 0, longest = 0, wraps = 0;
 
  for (y = 0; y < b->mxlines; y++)
  {
-  len += wpe_row_len(b, y);
+  len = e_beauty_row_end(b, y, len);
   if (longest < len)
    longest = len;
   if (wpe_row_ends_line(b, y))

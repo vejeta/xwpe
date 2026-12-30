@@ -86,7 +86,8 @@ static int rows_in_their_room(void)
  for (y = 0; y < buf.mxlines; y++) {
   STRING *l = &buf.bf[y];
 
-  if (l->nrc >= l->room || l->s[l->room - 1] != '\0' || l->s[l->nrc] != '\0' || l->len > ROOM_WIDTH ||
+  if (l->nrc >= l->room || l->s[l->room - 1] != '\0' || l->s[l->nrc] != '\0' ||
+      e_buffer_wrap_cut(l->s, l->len, e_buffer_row_width(&buf)) != l->len ||
       l->nrc != l->len + (l->s[l->len] == WPE_WR))
    return(0);
  }
