@@ -733,12 +733,13 @@ def test_no_reset_is_offered_when_head_can_no_longer_be_read(tmp_path):
 
 
 GIT_LIMIT_S = 4                    # AIToolTimeout: a git that never answers is ended after it
+ESC_LIMIT_S = 120                  # and where he ends the wait himself: never before his key
 
 
-def _slow_git(tmp_path):
+def _slow_git(tmp_path, limit=GIT_LIMIT_S):
     """(a git that can be held at the questions about the run's commits, the environment that uses it)."""
     git = GitStandin(tmp_path)
-    return git, {**git.env(), **gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", GIT_LIMIT_S)}
+    return git, {**git.env(), **gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", limit)}
 
 
 # @scenario SC-ai-contain-history-unanswered
@@ -748,7 +749,7 @@ def test_no_reset_is_offered_when_git_does_not_answer_at_r(tmp_path, how):
     wait, the file is back, and the last line says that the commit stays and names no command."""
     ws = tmp_path / "ws"
     _named_repo(ws)
-    git, env = _slow_git(tmp_path)
+    git, env = _slow_git(tmp_path, ESC_LIMIT_S if how == "esc" else GIT_LIMIT_S)
 
     def stop(s):
         assert wait_until(s, git.held_pids, RUN_TIMEOUT_S, what="git to be held"), read_text(git.trace_path)[-800:]
