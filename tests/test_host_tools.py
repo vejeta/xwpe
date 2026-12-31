@@ -968,7 +968,7 @@ def test_the_stub_host_hides_the_run_folder_of_the_machine(tmp_path, monkeypatch
 
 
 # @scenario SC-platform-host-tools-06
-@needs("pasta", "fact:open-network")
+@needs("pasta", "fact:open-network", "fact:stub-host")
 @pytest.mark.parametrize("kind", ["stub", "network"])
 def test_the_network_wrapper_makes_a_network_on_a_host_the_rows_make(tmp_path, kind):
     """Where a user of the machine gets a network from pasta, the made hosts give one too, also where the
@@ -977,10 +977,7 @@ def test_the_network_wrapper_makes_a_network_on_a_host_the_rows_make(tmp_path, k
     import host_tools
     import stub_net
     import gui_owner
-    why = host_tools.fact_reason("stub-host")
-    if why:
-        pytest.skip(why)
-    make = host_tools.stub_host if kind == "stub" else stub_net.net_host
+    make =host_tools.stub_host if kind == "stub" else stub_net.net_host
     program = tmp_path / "make-one.sh"
     program.write_text("#!/bin/sh\nexec /usr/bin/pasta --config-net --quiet -- /bin/echo made\n")
     program.chmod(0o755)
