@@ -100,6 +100,13 @@ int e_x_conn_usable(const char *what)
 	return !WpeXInfo.lost;
 }
 
+/* No key is decoded here; WeXterm.c, which reads the keyboard map, is not linked. */
+KeySym e_x_key_sym(KeyCode code, int layout)
+{
+	(void)code; (void)layout;
+	return NoSymbol;
+}
+
 int e_x_conn_step_usable(void)
 {
 	return !WpeXInfo.lost;
