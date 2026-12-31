@@ -36,8 +36,9 @@ Bugs fixed in 1.6.x:
   about the folders your gdb settings trust start egdb, not the system's gdb 6.3.
 * The File-Manager's folder tree opens on the folder you are in, also when it
   lies deeper than the tree has rows. Before, the tree showed the rows next to
-  Root and your folder was out of view. Every arrow key there ends the search
-  for the letters typed so far; Left and Right did not when they rolled it.
+  Root and your folder was out of view. Every key there
+  that moves ends the search for the letters typed so far; End did not, nor
+  Left and Right when they rolled the tree.
 * A paste over a slow line stays a paste when the line pauses right behind the
   first byte of its start mark. Before, "[200~" and the text were typed as
   keys, and a line break in the text was a command. A "[" typed within a

@@ -43,13 +43,13 @@ def test_a_letter_that_begins_no_name_is_said_until_the_next_key(tmp_path, size)
 
 
 ALT_T = "\033t"                       # to the folder tree
-ARROWS = {"up": "\033[A", "left": "\033[D", "right": "\033[C"}
+MOVES = {"up": "\033[A", "left": "\033[D", "right": "\033[C", "end": "\033[F"}
 ENTER = "\r"
 
 
 # @scenario SC-fm-keyrow-02
-@pytest.mark.parametrize("arrow", list(ARROWS))
-def test_the_tree_finds_a_name_above_the_selection_before_it_says_none_begins_so(tmp_path, arrow):
+@pytest.mark.parametrize("move", list(MOVES))
+def test_the_tree_finds_a_name_above_the_selection_before_it_says_none_begins_so(tmp_path, move):
     for name in ("alpha", "beta", "gamma"):
         (tmp_path / name).mkdir()
     with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=24, wait=1.5) as s:
@@ -57,7 +57,7 @@ def test_the_tree_finds_a_name_above_the_selection_before_it_says_none_begins_so
         assert wait_screen(s, "Directory:", tmo=10), _screen(s)
         s.key(ALT_T, delay=0.5)
         s.key("g", delay=0.5)               # the selection stands on gamma
-        s.key(ARROWS[arrow], delay=0.5)     # an arrow ends the search for "g", also one that rolls the tree sideways
+        s.key(MOVES[move], delay=0.5)       # a key that moves ends the search for "g", also one that only rolls
         s.key("a", delay=0.5)               # alpha is above it
         assert SAYS not in _screen(s), "alpha is there, and the row says none begins with a:\n" + _screen(s)
         s.key(ENTER, delay=0.8)

@@ -439,34 +439,29 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
       /* Empty list: there is nothing to navigate, but still hand the key
          back so commands like Add (AltA) work on a new, empty project. */
       if(fw->df->anz <= 0) return(c ? c : WPE_ESC);
+      /* In the tree every key but a letter ends the search for the letters typed so far, and so does a click. */
+      if(fw->srcha < 0 && (c < 32 || c >= 127)) nsu = 0;
       if (c == CUP || c == CtrlP)
       {  if(fw->nf <= 0)  return(c);
 	 else  fw->nf--;
-	 if(fw->srcha < 0) nsu = 0;
       }
       else if ((c == CDO || c == CtrlN) && fw->nf < fw->df->anz-1)
-      {  fw->nf++;
-	 if(fw->srcha < 0) nsu = 0;
-      }
+	 fw->nf++;
       else if (c == CLE || c == CtrlB)
       {  if(fw->ja <= 0)  return(c);
 	 else  fw->ja--;
-	 if(fw->srcha < 0) nsu = 0;
       }
       else if (c == CRI || c == CtrlF)
       {  if(fw->ja > len-2)  return(c);
 	 else  fw->ja++;
-	 if(fw->srcha < 0) nsu = 0;
       }
       else if (c == BUP)
       {  if(fw->nf <= 0)  return(c);
 	 if((fw->nf -= (fw->ye-fw->ya-1)) < 0) fw->nf = 0;
-	 if(fw->srcha < 0) nsu = 0;
       }
       else if (c == BDO)
       {  if((fw->nf += (fw->ye-fw->ya-1)) > fw->df->anz-1)
 	 fw->nf = fw->df->anz-1;
-	 if(fw->srcha < 0) nsu = 0;
       }
       else if (c == POS1 || c == CtrlA || c == CBUP)
       {  fw->nf = 0; nsu = 0;  fw->ja = fw->srcha > 0 ? fw->srcha : 0;  }
@@ -481,7 +476,6 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
       else if (c == CCLE) return(c);
       else if (c == CCRI) return(c);
       else if(c) {  nsu = 0;  return(c);  }
-      else if(fw->srcha < 0) nsu = 0;
       if(fw->nf > fw->df->anz-1) fw->nf = fw->df->anz-1;
       len = e_fl_sel_len(fw);
       if(fw->ja >= len) fw->ja = !len ? len : len-1;
