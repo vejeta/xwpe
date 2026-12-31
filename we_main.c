@@ -551,6 +551,33 @@ static void main_files_are_open(ECNT *cn)
 #endif
 }
 
+/** main_names_option_file - Is this argument -sf, whose value is the argument behind it? */
+static int main_names_option_file(const char *arg)
+{
+ return strncmp(arg, "-sf", strlen("-sf")) == 0;
+}
+
+/**
+ * main_option_file_args - Take from the command line which option file this run reads.
+ *
+ * What the user gets: -so starts with the built-in settings, -sf FILE with those of FILE.
+ * An -sf that is the last word names no file and changes nothing.
+ */
+static void main_option_file_args(ECNT *cn, int argc, char **argv, int *so, int *sd)
+{
+ int i;
+
+ for (i = 1; i < argc; i++)
+ {
+  if (strncmp(argv[i], "-so", strlen("-so")) == 0) *so = 1;
+  else if (main_names_option_file(argv[i]) && i + 1 < argc)
+  {
+   *sd = 0;
+   cn->optfile = WpeStrdup(argv[i+1]);
+  }
+ }
+}
+
 int main(int argc, char **argv)
 {
  FARBE *fb;
@@ -611,7 +638,12 @@ int main(int argc, char **argv)
   fprintf(stderr, "%s: unknown key style '%s' (borland or modern)\n", argv[0], bad_keys);
   return 2;
  }
- new_profile = e_profile_is_new();   /* before anything makes the configuration folder */
+ if (main_names_option_file(argv[argc - 1]))
+ {
+  fprintf(stderr, "%s: -sf needs the name of an option file behind it\n", argv[0]);
+  return 2;
+ }
+ new_profile = e_profile_is_new();  /* before anything makes the configuration folder */
  e_fit_home_start();
 
  if ((cn = (ECNT *)MALLOC(sizeof(ECNT))) == NULL) {
@@ -648,19 +680,7 @@ int main(int argc, char **argv)
  wpe_ai_checkpoint_folders_sweep();   /* the copies an earlier editor left: removed when nothing waits for the user */
 #endif
 
- for (i = 1; i < argc; i++)
- {
-  if (*argv[i] == '-')
-  {
-   if (*(argv[i]+1) == 's' && *(argv[i]+2) == 'o') so = 1;
-   else if (*(argv[i]+1) == 's' && *(argv[i]+2) == 'f')
-   {
-    sd = 0;
-    cn->optfile = MALLOC((strlen(argv[i+1])+1)*sizeof(char));
-    strcpy(cn->optfile, argv[i+1]);
-   }
-  }
- }
+ main_option_file_args(cn, argc, argv, &so, &sd);
 #ifdef PROG
  e_ini_prog(cn);
 #endif

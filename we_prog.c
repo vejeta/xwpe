@@ -12428,6 +12428,25 @@ static void e_prj_keep_setting(char **setting, char *name)
 }
 
 /**
+ * e_prj_setup_words - Put a variable's words behind both the link and the compile command.
+ * @df: the words; the first word of an empty command is its slot 0, and slot 1 is left for the option
+ * behind the compiler. @arg, @argc: the compile command; the link command is e_arg.
+ */
+static void e_prj_setup_words(struct dirfile *df, char ***arg, int *argc)
+{
+ int j, k;
+
+ for (k = 0; k < df->anz; k++, e_argc++, (*argc)++)
+ {
+  j = e_argc == 1 ? 1 : 0;
+  e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
+  e_arg[e_argc-j] = WpeStrdup(df->name[k]);
+  *arg = REALLOC(*arg, (*argc+2)*sizeof(char *));
+  (*arg)[*argc-j] = WpeStrdup(df->name[k]);
+ }
+}
+
+/**
  * e_prj_setup - Read the project and prepare its compile command.
  * @f: the window the key was pressed in.
  * Return: 0, or the result of a project that cannot be built (said in a box).
@@ -12437,7 +12456,7 @@ static int e_prj_setup(FENSTER *f)
  ECNT *cn = f->ed;
  struct dirfile *df = NULL;
  char **arg;
- int i, j, k, argc, ret;
+ int i, k, argc, ret;
  char ofile[WPE_PATH_SIZE];
  WpeReadOutcome why;
 
@@ -12480,16 +12499,7 @@ static int e_prj_setup(FENSTER *f)
   e_free_arg(arg, argc);  e_free_arg(e_arg, e_argc);
   return(-1);
  }
- for (k = 0; k < df->anz; k++, e_argc++, argc++)
- {
-  j = e_argc == 1 ? 1 : 0;
-  e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
-  e_arg[e_argc-j] = MALLOC(strlen(df->name[k]) + 1);
-  strcpy(e_arg[e_argc-j], df->name[k]);
-  arg = REALLOC(arg, (argc+2)*sizeof(char *));
-  arg[argc-j] = MALLOC(strlen(df->name[k]) + 1);
-  strcpy(arg[argc-j], df->name[k]);
- }
+ e_prj_setup_words(df, &arg, &argc);
  freedf(df);
  arg[1] = MALLOC(3);
  strcpy(arg[1], "-c");
@@ -12498,16 +12508,7 @@ static int e_prj_setup(FENSTER *f)
  df = e_prj_var(E_PRJ_VAR_CMPFLAGS);
  if (df)
  {
-  for (k = 0; k < df->anz; k++, e_argc++, argc++)
-  {
-   j = e_argc == 1 ? 1 : 0;
-   e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
-   e_arg[e_argc-j] = MALLOC(strlen(df->name[k]) + 1);
-   strcpy(e_arg[e_argc-j], df->name[k]);
-   arg = REALLOC(arg, (argc+2)*sizeof(char *));
-   arg[argc-j] = MALLOC(strlen(df->name[k]) + 1);
-   strcpy(arg[argc-j], df->name[k]);
-  }
+  e_prj_setup_words(df, &arg, &argc);
   freedf(df);
  }
  df = e_p_get_var("EXENAME");
