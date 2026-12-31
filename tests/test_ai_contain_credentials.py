@@ -493,8 +493,10 @@ def test_the_users_own_config_can_allow_the_folder_an_engine_sits_in(tmp_path):
 
 # ------------------------------------- the commit that needs the agent --
 
+# The checkpoint commits too, under the editor's own name; where no sandbox holds its git, that one could write here.
 GIT_STUB = """#!/bin/sh
-case " $* " in
+case "$GIT_AUTHOR_NAME $* " in
+  "xwpe "*) ;;
   *" commit "*|*" commit-tree "*) env > %s; exec /usr/bin/git -c commit.gpgsign=false "$@" ;;
 esac
 exec /usr/bin/git "$@"
@@ -546,6 +548,7 @@ def _commit_env_of_review(tmp_path, sign_lines):
         s.key(ALT.AI); s.key("g")
         s.key("write a file"); s.key("\r", delay=1.0)
         wait_box_keys(s, trace, REVIEW_SETTLED, 60)
+        assert not _read(seen), "a commit of the checkpoint was taken for his:\n" + _read(seen)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
         assert _wait_file(s, seen, 30), "the git stand-in never ran"
