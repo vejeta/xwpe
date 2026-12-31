@@ -8,6 +8,7 @@
  * the folder is passed by after a few looks, and the project is not given up.
  */
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -96,7 +97,7 @@ static size_t names_after(int ms)
 int main(void)
 {
  const char *tmp = getenv("TMPDIR");
- char base[PATH_ROOM], made[PATH_ROOM], table[PATH_ROOM + 16], line[PATH_ROOM + 64], name[64];
+ char base[PATH_MAX], made[PATH_ROOM], table[PATH_MAX + 16], line[PATH_MAX + 64], name[64];
  int i;
  FILE *f;
 

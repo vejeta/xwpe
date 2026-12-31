@@ -970,12 +970,62 @@ def _uncut_comm(pid, comm):
     return first if first.startswith(comm) else comm
 
 
+FSTAT_TEXT = "text"               # the row of fstat(1) for the file a process runs
+
+
+def _text_identity(listing):
+    """(mount point, inode) of the program file in @listing, what OpenBSD's fstat(1) writes of one process
+    (USER CMD PID FD MOUNT INUM ...), or None.  A name with a blank shifts the row, so it is read from the word
+    "text" on."""
+    for line in (listing or "").splitlines():
+        words = line.split()
+        if FSTAT_TEXT in words[3:]:
+            mount, inode = (words[words.index(FSTAT_TEXT, 3) + 1:] + ["", ""])[:2]
+            if os.path.isabs(mount) and inode.isdigit():
+                return mount, int(inode)
+    return None
+
+
+def _is_file_of(path, identity):
+    """True when @path is the file @identity (mount point, inode) names."""
+    try:
+        st = os.stat(path)
+        return (st.st_dev, st.st_ino) == (os.stat(identity[0]).st_dev, identity[1])
+    except OSError:
+        return False
+
+
+def _confirmed_exe(argv0, cwd, identity):
+    """The real path of the program started as @argv0 in the folder @cwd, when that file, or one of its name on
+    the PATH, is the file @identity names; else None."""
+    if not argv0 or identity is None:
+        return None
+    if "/" in argv0:
+        folders = [cwd or ""]
+    else:
+        folders = os.environ.get("PATH", "").split(os.pathsep)
+    for folder in folders:
+        path = os.path.join(folder, argv0)
+        if os.path.isabs(path) and _is_file_of(path, identity):
+            return os.path.realpath(path)
+    return None
+
+
+def _openbsd_exe(pid):
+    """The executable of pid on OpenBSD, whose kernel keeps no path of it: fstat(1) names the file by its inode,
+    and the word it was started with says where to look for it."""
+    if not sys.platform.startswith("openbsd"):
+        return None
+    identity = _text_identity(_tool_output(["fstat", "-p", str(pid)]))
+    return _confirmed_exe((_argv_of(pid) or [""])[0], _cwd_of_pid(pid), identity)
+
+
 def _exe_of_pid(pid):
     """The real path of the executable of pid, or None when this system
     cannot say.  Linux reads it from /proc, FreeBSD and NetBSD from their
     kernel; elsewhere ps(1)'s command column when it is an absolute path (macOS
-    prints the executable there), else the program file lsof(8) lists.  Never
-    the environment."""
+    prints the executable there), else the program file lsof(8) lists, on
+    OpenBSD the one fstat(1) confirms.  Never the environment."""
     if has_procfs():
         try:
             link = os.readlink(os.path.join(PROC_ROOT, str(pid), "exe"))
@@ -990,7 +1040,7 @@ def _exe_of_pid(pid):
     comm = _ps_field(pid, "comm")
     if comm and os.path.isabs(comm):
         return os.path.realpath(_uncut_comm(pid, comm))
-    found = _lsof_name(pid, "txt")
+    found = _openbsd_exe(pid) or _lsof_name(pid, "txt")
     return os.path.realpath(found) if found else None
 
 
