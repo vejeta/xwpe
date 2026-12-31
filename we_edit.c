@@ -573,10 +573,9 @@ BUFFER *e_p_w_buffer = NULL;
  */
 void e_line_make_hard_empty(BUFFER *b, int y)
 {
- b->bf[y].s[0] = WPE_WR;
- b->bf[y].s[1] = '\0';
- b->bf[y].len = 0;
- b->bf[y].nrc = 1;
+ static const unsigned char line_break = WPE_WR;
+
+ e_buffer_row_bytes_put(b, y, 0, &line_break, 1);
 }
 
 /**
@@ -7518,16 +7517,6 @@ static int e_del_line(int yd, BUFFER *b, SCHIRM *s)
 static Undo *e_char_record(int sw, BUFFER *b, int x, int y, int n);
 
 /**
- * e_row_remeasure - Count the bytes and the characters of row @y again,
- * after its bytes were moved in place.
- */
-static void e_row_remeasure(BUFFER *b, int y)
-{
- b->bf[y].len = e_str_len(wpe_row_bytes(b, y, NULL));
- b->bf[y].nrc = e_str_nrc(wpe_row_text(b, y, 0));
-}
-
-/**
  * e_del_pull_bytes - How many bytes of the soft row below row @y come up into row @y after a deletion left it
  * @kept bytes.
  * @b: the buffer; @y: the row, which goes on in the row below.
@@ -7587,7 +7576,7 @@ static int e_del_pull_up(BUFFER *b, int y, int at, int n)
  */
 int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
 {
- int len, i, j, ended_line, hands;
+ int len, i, ended_line, hands;
 
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
@@ -7600,10 +7589,7 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
  if (ended_line) len++;
  hands = (len <= n && !ended_line && e_buffer_row_has_breakpoint(b, y) &&
           (y == 0 || wpe_row_ends_line(b, y - 1)));
- for (j = x; j <= len - n; ++j) *(b->bf[y].s+j) = wpe_row_byte(b, y, j+n)
-  ;
- if (len > n)
-  e_row_remeasure(b, y);
+ e_buffer_row_bytes_drop(b, y, x, n);   /* a count past the row moves nothing */
  e_buffer_text_removed(b, y, x, n);
 
  if (len <= n)
@@ -7645,10 +7631,7 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
    e_buffer_row_became_continuation(b, y + 1);
  }
  if (y < b->mxlines)
- {
-  e_row_remeasure(b, y);
   e_buffer_row_positions_snap(b, y);
- }
  e_char_change_close(b, n);
  sc_txt_4(y, b, 0);
  return(x+n);
@@ -7720,8 +7703,7 @@ static int e_ins_cut_row(BUFFER *b, SCHIRM *sch, int ya, int c)
   if (e_ins_nchar(b, sch, (unsigned char *)wpe_row_from(b, ya, c), 0, ya + 1, tail) == E_CHAR_REFUSED)
    return(E_BUFFER_RANGE);
  }
- b->bf[ya].s[c] = '\0';
- e_row_remeasure(b, ya);
+ e_buffer_row_bytes_put(b, ya, c, (const unsigned char *)"", 0);   /* the row ends at the cut */
  e_buffer_row_cut(b, ya, c);
  return(E_BUFFER_OK);
 }
@@ -8310,7 +8292,7 @@ static int e_put_char_over_byte(BUFFER *b, unsigned char cc)
 
  if (r != E_BUFFER_OK)
   return(r);
- b->bf[b->b.y].s[b->b.x] = cc;
+ e_buffer_row_byte_over(b, b->b.y, b->b.x, cc);
  e_buffer_cursor_step(b, 1);
  e_char_change_close(b, 1);
  return(E_BUFFER_OK);
@@ -9078,7 +9060,7 @@ static void e_rudo_replace_back(BUFFER *b, SCHIRM *s, Undo *rec)
 static void e_overwrite_back(BUFFER *b, const Undo *rec)
 {
  e_add_undo('p', b, rec->b.x, rec->b.y, 1);
- b->bf[rec->b.y].s[rec->b.x] = rec->u.c;
+ e_buffer_row_byte_over(b, rec->b.y, rec->b.x, rec->u.c);
 }
 
 /**

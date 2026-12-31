@@ -153,6 +153,10 @@ int    e_buffer_row_reserve(BUFFER *b, int y, int bytes);
 void   e_buffer_row_trim(BUFFER *b, int y);
 int    e_buffer_row_bytes_insert(BUFFER *b, int y, int x, const unsigned char *s, int n);
 int    e_buffer_row_bytes_put(BUFFER *b, int y, int at, const unsigned char *s, int n);
+/* writes that make a row no longer, inside it only */
+int    e_buffer_row_byte_over(BUFFER *b, int y, int x, int c);
+int    e_buffer_row_bytes_drop(BUFFER *b, int y, int x, int n);
+void   e_buffer_rows_free(BUFFER *b);
 int    e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step);
 int    e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferStep step);
 void   e_buffer_markers_copied(BUFFER *b, int y, int n);

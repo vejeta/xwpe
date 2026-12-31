@@ -4447,6 +4447,55 @@ int e_buffer_row_bytes_put(BUFFER *b, int y, int at, const unsigned char *s, int
 }
 
 /**
+ * e_buffer_row_byte_over - Write @c over the byte at column @x of row @y.
+ *
+ * What the user gets: a letter typed over another, and the old one back with
+ * Undo.  No undo record is made here; the caller keeps one.
+ * Return: E_BUFFER_OK, or E_BUFFER_RANGE with nothing written when the text
+ * has no byte at that place (the line break of a row is one of its bytes).
+ */
+int e_buffer_row_byte_over(BUFFER *b, int y, int x, int c)
+{
+ if (y < 0 || y >= b->mxlines || x < 0 || x >= b->bf[y].nrc)
+  return(E_BUFFER_RANGE);
+ b->bf[y].s[x] = (unsigned char)c;
+ buffer_line_measure(&b->bf[y]);
+ return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_row_bytes_drop - Take the @n bytes at column @x out of row @y: the
+ * rest of the row, its line break and its zero move left.
+ *
+ * What the user gets: Delete inside a row.  No undo record is made here, and
+ * the marks are the caller's to move.
+ * Return: E_BUFFER_OK, or E_BUFFER_RANGE with the row as it was when the
+ * bytes are not all in it.
+ */
+int e_buffer_row_bytes_drop(BUFFER *b, int y, int x, int n)
+{
+ STRING *l;
+
+ if (y < 0 || y >= b->mxlines)
+  return(E_BUFFER_RANGE);
+ l = &b->bf[y];
+ if (x < 0 || n < 0 || x > l->nrc || n > l->nrc - x)
+  return(E_BUFFER_RANGE);
+ memmove(l->s + x, l->s + x + n, (size_t)(l->nrc - x - n + 1));
+ buffer_line_measure(l);
+ return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_rows_free - Give back the rows of a buffer that is being closed.
+ */
+void e_buffer_rows_free(BUFFER *b)
+{
+ e_buffer_lines_free(b->bf, b->mxlines);
+ b->bf = NULL;
+}
+
+/**
  * e_buffer_delete_lines - Take n lines away from y (to the end at most).
  * Return: as e_buffer_splice.
  */

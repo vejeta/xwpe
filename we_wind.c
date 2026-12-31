@@ -4736,21 +4736,10 @@ PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw)
 /*    delete buffer     */
 int e_close_buffer(BUFFER *b)
 {
- int i;
-
  if (b != NULL)
  {
   e_buffer_history_drop(b);
-  if (wpe_rows_exist(b))
-  {
-   for (i = 0; i < b->mxlines; i++)
-   {
-    if (wpe_row_stored(b, i))
-     FREE( b->bf[i].s );
-    b->bf[i].s = NULL;
-   }
-   FREE(b->bf);
-  }
+  e_buffer_rows_free(b);
   FREE(b);
  }
  return(0);

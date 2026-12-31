@@ -37,7 +37,6 @@ we_e_aus.c e_schreib_zif 110
 we_edit.c WpeFilenameToPathFile 70
 we_edit.c e_ctrl_k 94
 we_edit.c e_ctrl_o 61
-we_edit.c e_del_nchar 66
 we_edit.c e_edit_open 287
 we_edit.c e_edit_place_window 63
 we_edit.c e_eingabe 172

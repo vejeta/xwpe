@@ -429,6 +429,40 @@ static POINT pnt(int x, int y)
 /* ---- the cases ---- */
 
 /* @scenario SC-buffer-03 */
+/* Row y as text, with its length and its count: "bytes len nrc". */
+static void chk_row(const char *what, int y, const char *want)
+{
+ char got[64];
+
+ snprintf(got, sizeof got, "%s %d %d", (const char *)buf.bf[y].s, buf.bf[y].len, buf.bf[y].nrc);
+ chk_str(what, got, want);
+}
+
+/* The writes inside one row keep its length and count, and write nothing at a
+   place the text does not have. */
+static void case_a_row_is_written_only_inside_itself(void)
+{
+ fixture(2, E_BUFFER_HISTORY_FULL);
+ chk("row: byte over", e_buffer_row_byte_over(&buf, 0, 1, 'x'), E_BUFFER_OK);
+ chk_row("row: byte over gives", 0, "Lx\n 2 3");
+ chk("row: the line break is a byte", e_buffer_row_byte_over(&buf, 0, 2, '\n'), E_BUFFER_OK);
+ chk("row: byte past the row", e_buffer_row_byte_over(&buf, 0, 3, 'y'), E_BUFFER_RANGE);
+ chk("row: byte before the row", e_buffer_row_byte_over(&buf, 0, -1, 'y'), E_BUFFER_RANGE);
+ chk("row: byte above the text", e_buffer_row_byte_over(&buf, -1, 0, 'y'), E_BUFFER_RANGE);
+ chk("row: byte below the text", e_buffer_row_byte_over(&buf, buf.mxlines, 0, 'y'), E_BUFFER_RANGE);
+ chk_row("row: refused bytes wrote nothing", 0, "Lx\n 2 3");
+ chk("row: drop past the row", e_buffer_row_bytes_drop(&buf, 0, 2, 2), E_BUFFER_RANGE);
+ chk("row: drop before the row", e_buffer_row_bytes_drop(&buf, 0, -1, 1), E_BUFFER_RANGE);
+ chk("row: drop a negative count", e_buffer_row_bytes_drop(&buf, 0, 1, -1), E_BUFFER_RANGE);
+ chk("row: drop below the text", e_buffer_row_bytes_drop(&buf, buf.mxlines, 0, 0), E_BUFFER_RANGE);
+ chk_row("row: refused drops moved nothing", 0, "Lx\n 2 3");
+ chk("row: drop inside", e_buffer_row_bytes_drop(&buf, 0, 0, 1), E_BUFFER_OK);
+ chk_row("row: the rest moved left", 0, "x\n 1 2");
+ chk("row: drop all", e_buffer_row_bytes_drop(&buf, 0, 0, 2), E_BUFFER_OK);
+ chk_row("row: nothing left", 0, " 0 0");
+ fixture_free();
+}
+
 static void case_insert_above_a_mark(void)
 {
  STRING two[2];
@@ -5400,6 +5434,7 @@ int main(void)
  case_a_glyph_merge_resnaps_the_cursor();
  case_a_splice_keeps_the_cursor_inside_its_row();
  case_the_named_positions_are_places();
+ case_a_row_is_written_only_inside_itself();
  case_insert_above_a_mark();
  case_delete_above();
  case_delete_across_a_mark();

@@ -63,7 +63,10 @@
 #  name in a body.  A line that writes a row in place and reads one on the
 #  right-hand side of that write is a read as well, and the write does not
 #  cover it: that read is an entry of the row array, the array's address as an
-#  operand, or a name declared STRING *.
+#  operand, or a name declared STRING *.  A write (W) is red by itself: the
+#  allow file cannot list it, so a row's bytes, length, count and memory are
+#  written by the row owner only.  For the same reason no reader's answer is
+#  the destination of strcpy or strcat.
 #
 # A function starts at the "{" that follows the last IDENT( of the code at
 # file level and ends where the braces balance, so a body written on one line
@@ -80,10 +83,10 @@
 #
 # A a line through a STRING * that holds the lines built for a call of the row
 # owner (an array named "lines", or a member of a struct that keeps them): the
-# owner's input; W a line that writes a row in place (the row owner's concern,
-# not moved here); D the declaration of the row array.  A line that reads a
-# row (R) or reaches one through a STRING * that is not the owner's input (S)
-# is not allowed at all: it is moved onto the readers.  "count" is the number
+# owner's input; D the declaration of the row array.  A line that reads a row
+# (R) or reaches one through a STRING * that is not the owner's input (S) is
+# not allowed at all: it is moved onto the readers.  A line that writes a row
+# in place (W) is not allowed either: it calls the row owner.  "count" is the number
 # of lines the scan finds in that function, and a line that does not match is
 # stale: the count falls when a function moves, never rises.
 #
@@ -279,6 +282,7 @@ AWK_SCAN='
       tail = after_close(rest, 1)
       outer = outer_call(before)
       if (tail ~ /^[ \t]*[-+\[]/) return 0
+      if (before ~ /(^|[^A-Za-z0-9_])(strcpy|strcat)[ \t]*\([ \t]*(\([^()]*\)[ \t]*)?$/) return 0
       if (escapes_through(outer, tail)) return 0
       if (result_kept(outer, before, tail)) return 0
       if (copied_past_the_row(outer)) return 0
@@ -579,7 +583,7 @@ compare_allow() {
         if (line ~ /^[ \t]*(#|$)/) continue
         split(line, a, "|")
         want[a[1] "|" a[2] "|" a[3]] = a[4]
-        if (a[1] !~ /^[AWD]$/) { print "kind not allowed in " allow ": " line; badkind = 1 }
+        if (a[1] !~ /^[AD]$/) { print "kind not allowed in " allow ": " line; badkind = 1 }
       }
     }
     { key = $1 "|" $2 "|" $3; have[key] = $4 }
@@ -743,6 +747,17 @@ plant_generic() {
     # function belong to the function, not to "(file scope)".
     printf 'static int planted_struct_param(struct { int n; } mark, BUFFER *b)\n{\n'
     printf ' return b->bf[mark.n].len;\n}\n'
+    # A row written in place, in each shape the editor once had: one byte, a
+    # byte reached by arithmetic, the length, the memory let go; and a row
+    # that a reader hands out made the destination of a copy.
+    printf 'static void planted_byte_put(BUFFER *b, int y, int x)\n{\n b->bf[y].s[x] = 1;\n}\n'
+    printf 'static void planted_byte_star(BUFFER *b, int y, int j)\n{\n *(b->bf[y].s + j) = 1;\n}\n'
+    printf 'static void planted_len_put(BUFFER *b, int y)\n{\n b->bf[y].len = 0;\n}\n'
+    printf 'static void planted_row_free(BUFFER *b, int i)\n{\n FREE( b->bf[i].s );\n}\n'
+    printf 'static void planted_strcpy_into(BUFFER *b, int y)\n{\n'
+    printf ' strcpy((char *) wpe_row_text(b, y, 0), "x");\n}\n'
+    printf 'static void planted_strcat_into(BUFFER *b, int y)\n{\n'
+    printf ' strcat((char *)wpe_row_from(b, y, 1), "x");\n}\n'
     # The shapes the rules above must let through.
     printf 'static int planted_next(BUFFER *b)\n{\n return 0;\n}\n'
     printf 'static WpeBufferPart planted_part_from_reader(BUFFER *b, int y, int from)\n{\n'
@@ -840,7 +855,7 @@ selftest() {
   scan generic "$WORK/generic.c" |
     awk -F'\t' '{ print $4 "\t" $4 ": " $5 " (" $1 ")" }' > "$WORK/generic.txt"
   plant_keepers "$WORK/keep"
-  scan generic "$WORK/keep/we_prog.c" "$WORK/keep/we_debug.c" "$WORK/keep/we_edit.c" |
+  scan generic "$WORK/keep/we_prog.c" "$WORK/keep/we_edit.c" |
     awk -F'\t' '{ print $4 "\t" $4 ": " $5 " (" $1 ")" }' > "$WORK/keepers.txt"
   # The typedef names come from the folder the way the tree's do.
   plant_alias_tree "$WORK/alias"
@@ -894,7 +909,18 @@ selftest() {
     "planted_write_reads_addr: bf (W)" "planted_write_reads_addr: bf (R)" \
     "planted_write_reads_string: bf (W)" \
     "planted_write_reads_string: string-name (S)" \
-    "planted_struct_param: bf (R)" || bad=1
+    "planted_struct_param: bf (R)" \
+    "planted_byte_put: bf (W)" "planted_byte_star: bf (W)" \
+    "planted_len_put: bf (W)" "planted_row_free: bf (W)" \
+    "planted_strcpy_into: row-call (R)" "planted_strcat_into: row-call (R)" || bad=1
+  # A write is red by itself: an allow line written for it does not pass, even
+  # with the right count.
+  printf 'W|planted.c|planted_byte_put|1|let through\n' > "$WORK/w.allow"
+  printf 'W|planted.c|planted_byte_put|1\n' > "$WORK/w.counts"
+  if (ALLOW="$WORK/w.allow"; compare_allow "$WORK/w.counts" "$WORK/w.keys" > /dev/null); then
+    echo "check-brk-bounds: SELFTEST FAILED, the allow file may list a write of a row"
+    bad=1
+  fi
   expect_named "$WORK/aliases.txt" \
     "planted_hdr_alias_cast: string-cast (S)" "planted_hdr_alias_decl: string-decl (S)" \
     "planted_hdr_alias_decl: string-name (S)" "planted_hdr_alias_ptr: string-name (S)" \
