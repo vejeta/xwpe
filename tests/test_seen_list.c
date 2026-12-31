@@ -4,6 +4,7 @@
  */
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +19,7 @@
 #define FAR_NAME   "far"
 
 static int fails, asked_far;
-static char base[PATH_ROOM], table_file[PATH_ROOM];
+static char base[PATH_MAX], table_file[PATH_MAX];
 
 /** note_look - Count a look at a name whose last part is the silent mount's. */
 static void note_look(const char *path)
