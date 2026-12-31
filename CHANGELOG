@@ -40,7 +40,8 @@ Bugs fixed in 1.6.x:
   subpixel smoothing. Each character now stays inside its own cell.
 * On an X server with no font package installed, and no font for Xft either, the
   window was drawn with holes: the letters had one width and the cells another.
-  It now takes the font every X server brings, and the cells of that font.
+  It now takes the font every X server brings, and the cells of that font. When
+  your resources name a font that is not there, the terminal says so.
 * Under Wayland, when the program you copied from stopped sending half way, the
   part that had come was pasted as if it were all of it. Now nothing is pasted and
   the status row says how much came. Esc stops a paste that takes too long.
