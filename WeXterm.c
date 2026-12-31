@@ -1991,6 +1991,10 @@ void WpeXInit(int *argc, char **argv)
     XDisplayName(display_name));
   exit(-1);
  }
+ /* What the editor starts (the xterm of File > Shell, the user's own program)
+    opens its windows beside the editor's, on the server -display named. */
+ if (display_name)
+  (void)setenv("DISPLAY", display_name, 1);
  x_ask_detectable_repeat();
  XSetIOErrorHandler(e_x_io_error);
 #ifdef HAVE_XSETIOERROREXITHANDLER

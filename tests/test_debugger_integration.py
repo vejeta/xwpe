@@ -78,6 +78,7 @@ GDB_STAND_IN_ROWS = frozenset((
     "test_gdb_f8_f8_typed_during_the_watches_steps_twice",
     "test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once",
     "test_gdb_keys_reach_the_editor_while_it_answers",
+    "test_the_waiting_line_leaves_the_row_when_he_ends_the_session",
     "test_gdb_keys_typed_during_the_start_are_kept_or_refused",
     "test_gdb_refusal_read_with_its_prompt_says_why_while_running",
     "test_gdb_stalled_answer_ends_with_a_message_and_quit_works",
@@ -7876,6 +7877,28 @@ def _window_mark_line(w, name):
     return None
 
 
+def test_the_driver_reads_the_mark_line_of_a_cascaded_window(tmp_path):
+    """The rows that ask where a stop is shown ask WpeSession.mark_line(); in
+    a window cascaded below the first it still answers the source line."""
+    _need("python3")
+    (tmp_path / "m.py").write_text(TWO_FILE_MODULE)
+    with WpeSession(str(tmp_path), TWO_FILE_MAIN, filename="p.py",
+                    wait=1.5) as w:
+        _go_to_line(w, 2)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == 2, START_TIMEOUT_S), \
+            _screen(w)
+        assert _step(w, F8, 3), _screen(w)
+        w.key(F7, delay=0.5)
+        # pdb stops on the "def" line, line 1 of m.py.
+        assert _wait_for(w, lambda: _window_mark_line(w, "m.py") == 1,
+                         STEP_TIMEOUT_S), \
+            "F7 should mark line 1 of m.py:\n%s" % _screen(w)
+        assert w.mark_line() == 1, \
+            "mark_line() says %r:\n%s" % (w.mark_line(), _screen(w))
+
+
 # @scenario SC-debug-02
 def test_a_file_opened_during_a_session_gets_the_debugger_bar(tmp_path):
     """F7 into a function of another file opens that file with the
@@ -9189,6 +9212,21 @@ def test_a_gdb_that_goes_silent_at_the_signal_question_still_shows_the_stop(
                          STEP_TIMEOUT_S), \
             "the mark should be on the user's line %d (mark on %s):\n%s" \
             % (RUST_ABORTS_LINE, _mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-49
+def test_the_waiting_line_leaves_the_row_when_he_ends_an_adapters_session(tmp_path):
+    """The same end as under gdb's own interfaces, while an adapter owes the answer."""
+    _need("rustc", "gdb")
+    env = {"XWPE_DAP_ADAPTER": "gdb", "PATH": SILENT_GDB_DIR + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_ABORTS_START_LINE, RUST_START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)             # into the signal, and the question nobody answers
+        assert _status_row_says(w, WAITING_FOR_GDB, STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "q", delay=0.5)
+        assert _wait_for(w, lambda: "F2 Save" in _bottom_bar(w), STEP_TIMEOUT_S), \
+            "the row should name the keys once the session is over:\n%s" % _screen(w)
 
 
 # A Go program that panics: dlv's stop says "panic" with the panic's text, and
@@ -11909,23 +11947,29 @@ def test_pause_while_the_program_compiles_is_kept_for_its_start(tmp_path):
             "the program should stand at its start:\n%s" % _screen(w)
 
 
-# Prints which of SIGINT and SIGPIPE its signal mask says are ignored, then
-# sleeps.  A program started from a shell ignores neither.
+# Prints which of SIGINT and SIGPIPE it has blocked and which it ignores, then
+# sleeps.  A program started from a shell has neither.  It asks by calls every
+# system has, not by /proc, which macOS and the BSDs lack.
 SIGMASK_C_PROG = (
+    "#include <signal.h>\n"
     "#include <stdio.h>\n"
     "#include <stdlib.h>\n"
     "#include <string.h>\n"
     "#include <unistd.h>\n"
+    "static int ignored(int number)\n"
+    "{\n"
+    "  struct sigaction now;\n"
+    "  return sigaction(number, NULL, &now) != 0 || now.sa_handler == SIG_IGN;\n"
+    "}\n"
     "int main(void)\n"
     "{\n"
-    "  char row[256];\n"
-    "  unsigned long ign = 0;\n"
-    "  FILE *f = fopen(\"/proc/self/status\", \"r\");\n"
-    "  while (f && fgets(row, sizeof row, f))\n"
-    "    if (!strncmp(row, \"SigIgn:\", 7))\n"
-    "      ign = strtoul(row + 7, NULL, 16);\n"
-    "  printf(\"SIGINT_IGNORED=%d\\n\", (int)((ign >> 1) & 1));\n"
-    "  printf(\"SIGPIPE_IGNORED=%d\\n\", (int)((ign >> 12) & 1));\n"
+    "  sigset_t set;\n"
+    "  sigfillset(&set);\n"
+    "  sigprocmask(SIG_BLOCK, NULL, &set);\n"
+    "  printf(\"SIGINT_BLOCKED=%d SIGPIPE_BLOCKED=%d\\n\",\n"
+    "         sigismember(&set, SIGINT), sigismember(&set, SIGPIPE));\n"
+    "  printf(\"SIGINT_IGNORED=%d\\n\", ignored(SIGINT));\n"
+    "  printf(\"SIGPIPE_IGNORED=%d\\n\", ignored(SIGPIPE));\n"
     "  fflush(stdout);\n"
     + program_gate.STAY_MARKER + "\n"
     "  return 0;\n"
@@ -11936,8 +11980,9 @@ SIGMASK_C_PROG = (
 # @scenario SC-debug-45
 def test_the_program_under_gdb_does_not_inherit_ignored_signals(tmp_path):
     """The editor ignores SIGINT and SIGPIPE; the program under gdb must not
-    inherit that, or Pause's SIGINT cannot reach it and a program relying on
-    SIGPIPE behaves differently than outside the editor."""
+    inherit that, nor have either blocked, or Pause's SIGINT cannot reach it
+    and a program relying on SIGPIPE behaves differently than outside the
+    editor."""
     _need("gcc", "gdb")
     gate = program_gate.ProgramGate(tmp_path)
     with WpeSession(str(tmp_path), _gated_program(gate, SIGMASK_C_PROG, "c"),
@@ -11950,6 +11995,10 @@ def test_the_program_under_gdb_does_not_inherit_ignored_signals(tmp_path):
         assert _wait_for(w, lambda: _messages_hold(w, "SIGPIPE_IGNORED="),
                          START_TIMEOUT_S), \
             "the program should print its signal mask:\n%s" % _screen(w)
+        # with the program's text: we_debug.c e_d_program_wrote
+        assert _messages_hold(w, "SIGINT_BLOCKED=0 SIGPIPE_BLOCKED=0"), \
+            "the program must not start with SIGINT or SIGPIPE blocked:\n%s" \
+            % _screen(w)
         # with the program's text: we_debug.c e_d_program_wrote
         assert _messages_hold(w, "SIGINT_IGNORED=0"), \
             "the program must not inherit an ignored SIGINT:\n%s" \
@@ -12009,14 +12058,16 @@ def test_the_script_under_pdb_does_not_inherit_ignored_sigint(tmp_path):
             % (mask_file.read_text(), _screen(w))
 
 
-# The programs under a debug adapter ask the system which of SIGINT and SIGPIPE
-# are ignored, write it to a file, and then wait at a stay line the row never
-# opens (tests/program_gate.py), so they are alive at the line the row breaks
-# on.  They ask by a call every system has, not by /proc, which macOS and the
-# BSDs lack.  signal() answers what stood before, and 1 is SIG_IGN.  Go and
-# Rust leave SIGINT alone unless it was ignored when they started; Rust's runtime ignores SIGPIPE itself, so that signal is only
-# asked of the Go program.  The Go program imports what the gate's own line
-# uses ("fmt", "os" and "time"); Rust's line needs no import.
+# The programs under a debug adapter ask the system whether SIGINT is ignored,
+# write it to a file, and then wait at a stay line the row never opens
+# (tests/program_gate.py), so they are alive at the line the row breaks on.
+# They ask by a call every system has, not by /proc, which macOS and the BSDs
+# lack.  signal() answers what stood before, and 1 is SIG_IGN.  Go and Rust
+# leave SIGINT alone unless it was ignored when they started.  SIGPIPE is not
+# asked: Go's runtime takes it over and Rust's ignores it, whatever they were
+# started with, and both give their children the default.  The Go program
+# imports what the gate's own line uses ("fmt", "os" and "time"); Rust's line
+# needs no import.
 GO_SIGMASK_PROG = (
     "package main\n\n"
     "import (\"fmt\"; \"os\"; \"os/signal\"; \"syscall\"; \"time\")\n\n"
@@ -12027,8 +12078,7 @@ GO_SIGMASK_PROG = (
     "\treturn 0\n"
     "}\n\n"
     "func main() {\n"
-    "\ttext := fmt.Sprint(\"SIGINT_IGNORED=\", ignored(syscall.SIGINT),\n"
-    "\t\t\" SIGPIPE_IGNORED=\", ignored(syscall.SIGPIPE))\n"
+    "\ttext := fmt.Sprint(\"SIGINT_IGNORED=\", ignored(syscall.SIGINT))\n"
     "\tos.WriteFile(%(path)s, []byte(text), 0644)\n"
     "\t" + program_gate.STAY_MARKER + "\n"
     "}\n"
@@ -12050,8 +12100,10 @@ SIGMASK_ADAPTER_PROGS = {"go": GO_SIGMASK_PROG, "rust": RUST_SIGMASK_PROG}
 def test_the_program_under_an_adapter_does_not_inherit_ignored_signals(
         tmp_path, adapter):
     """The adapter and the program it starts get the signals a shell gives
-    them: SIGINT (and SIGPIPE, for the Go program) is not ignored, or Pause's
-    interrupt could not reach the program."""
+    them: SIGINT is not ignored, or Pause's interrupt could not reach the
+    program.  SIGPIPE cannot be read from a Go or Rust program (see above);
+    the gdb row asks it of a C program, and every debugger is started by the
+    same code of the editor."""
     case = DAP_CASES[adapter]
     _need(*case["need"])
     if case["lang"] == "go":
@@ -12075,9 +12127,6 @@ def test_the_program_under_an_adapter_does_not_inherit_ignored_signals(
         got = mask_file.read_text()
         assert "SIGINT_IGNORED=0" in got, \
             "the program must not inherit an ignored SIGINT (%s)" % got
-        if case["lang"] == "go":
-            assert "SIGPIPE_IGNORED=0" in got, \
-                "the program must not inherit an ignored SIGPIPE (%s)" % got
 
 
 # ---- Ctrl-C typed in the terminal editor during a debug session ------------
@@ -14804,6 +14853,20 @@ def test_gdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert _mark_line(w) == GDB_GLOBAL_BREAK_LINE, \
             "once gdb answers the stop should be marked (mark on %s):\n%s" \
             % (_mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-49
+def test_the_waiting_line_leaves_the_row_when_he_ends_the_session(tmp_path):
+    """gdb has not answered `where` and he ends the session: the row names
+    the keys again, not a debugger that is gone."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), GDB_GLOBAL_PROG, filename="p.c",
+                    wait=1.5, env_extra=_gdb_stub_env("where")) as w:
+        _where_held_at_the_first_stop(w, tmp_path)
+        assert _status_row_says(w, WAITING_FOR_GDB, STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "q", delay=0.5)
+        assert _wait_for(w, lambda: "F2 Save" in _bottom_bar(w), STEP_TIMEOUT_S), \
+            "the row should name the keys once the session is over:\n%s" % _screen(w)
 
 
 # ---- a breakpoint below a line the user adds moves in the debugger too ----

@@ -2560,14 +2560,15 @@ def _check_extra_displays(owner, extra_env):
     make, a Wayland socket named by a path (which ignores the runtime
     folder) or handed down as an open connection, or the machine's home.
     A bare socket name stays allowed: it resolves inside the owner's
-    runtime folder, as a row that names a missing compositor needs."""
+    runtime folder, as a row that names a missing compositor needs.  No
+    display at all (None) is a desktop without an X server."""
     extra_env = extra_env or {}
     if "WAYLAND_SOCKET" in extra_env:
         raise OwnerRefused("WAYLAND_SOCKET hands down a compositor connection "
                            "the owner did not open")
     if "HOME" in extra_env:
         _check_home(extra_env["HOME"], extra_env)
-    if "DISPLAY" in extra_env:
+    if extra_env.get("DISPLAY") is not None:
         owner.x_display(extra_env["DISPLAY"])
     if "XDG_RUNTIME_DIR" in extra_env \
             and extra_env["XDG_RUNTIME_DIR"] not in owner.runtime_dirs():

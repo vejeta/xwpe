@@ -3639,20 +3639,30 @@ static int e_x_system_script(char *file, size_t sz)
 #define E_X_NO_TERMINAL_FMT \
   "%s was not found: the command runs in its window. Install %s."
 
+/* ... and when it is there and has no X server to open its window on.  A box
+   of one row is cut at the screen's width less 6: whole at 80 columns. */
+#define E_X_TERMINAL_NO_DISPLAY_FMT \
+  "%s needs an X server and DISPLAY is not set. Install Xwayland."
+
 /**
- * e_x_terminal_missing - Say when the terminal program is not installed.
+ * e_x_terminal_missing - Say when the terminal program cannot open its window.
  *
- * What the user gets: a box that names it, instead of a File > Shell or a
- * Run that does nothing at all.
- * Return: 1 when it is missing and was said, else 0.
+ * What the user gets: a box that names what is missing, instead of a File >
+ * Shell or a Run that does nothing at all.  The native Wayland window needs
+ * no X server and the terminal does, so a desktop without Xwayland is told.
+ * Return: 1 when it cannot and that was said, else 0.
  */
 static int e_x_terminal_missing(void)
 {
  char found[WPE_PATH_SIZE], text[WPE_PATH_MSG_MAX];
+ const char *display = getenv("DISPLAY");
 
- if (wpe_path_search(XTERM_CMD, found, sizeof found) == 0)
+ if (wpe_path_search(XTERM_CMD, found, sizeof found) != 0)
+  WPE_FMT_SHOWN(text, E_X_NO_TERMINAL_FMT, XTERM_CMD, XTERM_CMD);
+ else if (!display || !*display)
+  WPE_FMT_SHOWN(text, E_X_TERMINAL_NO_DISPLAY_FMT, XTERM_CMD);
+ else
   return(0);
- WPE_FMT_SHOWN(text, E_X_NO_TERMINAL_FMT, XTERM_CMD, XTERM_CMD);
  if (WpeEditor && WpeEditor->mxedt >= 0)
   e_error(text, 0, WpeEditor->f[WpeEditor->mxedt]->fb);
  return(1);

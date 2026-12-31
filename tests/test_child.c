@@ -2500,6 +2500,8 @@ static void test_the_question_about_last_words_is_answered_by_the_system(void)
 		chk("Linux keeps them", answer, 1);
 	if (strcmp(u.sysname, "FreeBSD") == 0)
 		chk("FreeBSD loses them", answer, 0);
+	if (strcmp(u.sysname, "Darwin") == 0)
+		chk("macOS holds the program until they are read", answer, 1);
 	chk("it left nothing open", open_fds(), before);
 }
 

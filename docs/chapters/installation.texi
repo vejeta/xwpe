@@ -33,7 +33,8 @@ X11 client library (optional).  Needed for the X11 binaries
 @item xterm
 Needed at run time by the graphical editors (optional).  File > Shell,
 Execute and the run of a script open their window with it.  Where it is not
-installed, a box says so.
+installed, a box says so.  It opens on an X server: on a Wayland desktop that is
+Xwayland, and a box says when there is none.
 
 @item libwayland-dev, wayland-protocols, libxkbcommon-dev
 Wayland client libraries and protocol data (optional).  Enable the native

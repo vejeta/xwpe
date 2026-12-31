@@ -3821,8 +3821,14 @@ static void test_the_sync_owner_syncs_once_and_only_when_owed(void)
  chk_int("plain, not durable: no fdatasync", fdatasync_calls, 0);
  fsync_reset();
  chk_int("plain, durable: ok", wpe_write_sync_before_bits(fd, 0644, 1), 0);
+#if defined(__APPLE__)
+ /* No data sync there: the one full sync asks the drive to write as well. */
+ chk_int("plain, durable: one fsync", fsync_calls, 1);
+ chk_int("plain, durable: no fdatasync", fdatasync_calls, 0);
+#else
  chk_int("plain, durable: no fsync", fsync_calls, 0);
  chk_int("plain, durable: one fdatasync", fdatasync_calls, 1);
+#endif
  fsync_reset();
  chk_int("special, not durable: ok", wpe_write_sync_before_bits(fd, 02755, 0), 0);
  chk_int("special, not durable: one fsync", fsync_calls, 1);

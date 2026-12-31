@@ -228,6 +228,20 @@ static inline int wpe_platform_fsync(int fd)
 #endif
 
 /**
+ * WPE_PLATFORM_HOLDS_LAST_WORDS - Does a program that leads its terminal's
+ * session stay until the text it wrote last has been read?
+ *
+ * macOS lets the leader end only when its terminal is drained, or after some
+ * seconds: no text is lost there, and a program that is run to find that out,
+ * with nobody reading, does not end in time.
+ */
+#if defined(__APPLE__)
+# define WPE_PLATFORM_HOLDS_LAST_WORDS 1
+#else
+# define WPE_PLATFORM_HOLDS_LAST_WORDS 0
+#endif
+
+/**
  * WPE_PLATFORM_STATX_BTIME - Does the system have statx with a birth time?
  * WPE_PLATFORM_STAT_BIRTH - Which member of struct stat carries a birth time.
  *
