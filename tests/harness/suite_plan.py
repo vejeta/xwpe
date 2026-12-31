@@ -1177,17 +1177,31 @@ COLLECT_OK_EXITS = (0, 5)
 COLLECT_ERROR_LINES = 40
 
 
+def collect_only(arguments, extra_env=None):
+    """(the finished pytest, the node ids it printed) of a collection of
+    @arguments, made by the suite's own interpreter from the tree's top.
+
+    The collection has a base folder of its own.  Without one pytest takes the
+    folder all sessions of the user share, tries to remove what they left there
+    and prints a warning with the path of each folder it could not remove: a
+    path with "::" in it was then read as a row."""
+    with tempfile.TemporaryDirectory(prefix="collect.") as scratch:
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q",
+             "-p", "no:cacheprovider", "--basetemp", os.path.join(scratch, "base")]
+            + list(arguments),
+            cwd=TOP, env=dict(os.environ, **(extra_env or {})),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            timeout=CAPTURE_TIMEOUT_S)
+    return done, [line.strip() for line in done.stdout.splitlines() if "::" in line]
+
+
 def run_collect(arguments):
-    """The node ids pytest collects for @arguments (the suite's own
-    interpreter, from the tree's top).  A collection that ended in anything but
-    0 or 5 raises CollectionError with pytest's own words: a file that fails to
-    import drops all its rows from the plan, and the plan would look smaller
-    and green."""
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q",
-         "-p", "no:cacheprovider"] + list(arguments),
-        cwd=TOP, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        timeout=CAPTURE_TIMEOUT_S)
+    """The node ids pytest collects for @arguments.  A collection that ended
+    in anything but 0 or 5 raises CollectionError with pytest's own words: a
+    file that fails to import drops all its rows from the plan, and the plan
+    would look smaller and green."""
+    done, node_ids = collect_only(arguments)
     if done.returncode not in COLLECT_OK_EXITS:
         said = [line for line in (done.stdout + done.stderr).splitlines()
                 if "::" not in line or "ERROR" in line]
@@ -1195,7 +1209,7 @@ def run_collect(arguments):
             "pytest --collect-only ended with exit %d; the rows of a file that "
             "does not collect are missing:\n%s"
             % (done.returncode, "\n".join(said[-COLLECT_ERROR_LINES:])))
-    return [line.strip() for line in done.stdout.splitlines() if "::" in line]
+    return node_ids
 
 
 def import_harness():

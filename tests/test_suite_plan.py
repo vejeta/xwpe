@@ -6,6 +6,7 @@ fails a build when the suite stops fitting.  These rows pin each of those
 with made-up records and ids, so they need no collection of the real suite
 and no CI; the commands run as the workflow runs them, as child processes.
 """
+import getpass
 import importlib.util
 import json
 import os
@@ -498,6 +499,24 @@ def test_a_collection_with_no_match_is_empty_and_a_good_one_lists_its_rows(tmp_p
     files = {"test_good.py": "def test_a():\n    pass\n"}
     assert collect_in(tmp_path, monkeypatch, files) == ["test_good.py::test_a"]
     assert collect_in(tmp_path, monkeypatch, {}, ".", "-k", "no_row_has_this_name") == []
+
+
+def test_what_other_sessions_left_in_the_shared_folder_is_no_row(tmp_path, monkeypatch):
+    """pytest prints the path of a left folder it cannot remove; one with "::" in it read as a row."""
+    shared = tmp_path / "shared"
+    left = shared / ("pytest-of-" + getpass.getuser()) / "garbage-1" / "a::b" / "closed"
+    left.mkdir(parents=True)
+    left.parents[2].chmod(0o700)
+    (left / "f").write_text("x")
+    left.chmod(0)
+    (tmp_path / "tree").mkdir()
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(shared))
+    try:
+        found = collect_in(tmp_path / "tree", monkeypatch, {"test_good.py": "def test_a():\n    pass\n"})
+    finally:
+        for closed in shared.glob("*/garbage-*/a::b/closed"):
+            closed.chmod(0o700)
+    assert found == ["test_good.py::test_a"]
 
 
 def test_the_collect_command_exits_1_naming_the_error_when_a_file_does_not_collect(tmp_path, monkeypatch):

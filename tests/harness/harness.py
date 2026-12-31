@@ -135,7 +135,6 @@ import functools
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -154,8 +153,6 @@ PYTHON_LAYERS = ("ncurses", "x11", "wayland", "asan", "config-file", "live")
 # The file tests/conftest.py writes the host tools of every collected row to
 # when this variable names one (see collect_suite).
 NEEDS_DUMP_VARIABLE = "XWPE_NEEDS_DUMP"
-# The most one collection-only run of a suite takes.
-COLLECT_ONLY_S = 600
 # The host tools the job installed (tests/ci-tools.txt keeps it equal to the
 # workflow's apt-get list); a declared tool of the list that skips is a FAIL.
 EXPECTED_VARIABLE = "XWPE_TEST_TOOLS_EXPECTED"
@@ -314,11 +311,7 @@ def shard_of(node_ids, rows, index, count):
 
 def cmd_layer_nodes(layer, index, count):
     """Print the rows of share @index of @count of every file of @layer, one node id per line."""
-    files = layer_test_files(layer)
-    out = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"] + files,
-                         cwd=TOP, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                         timeout=COLLECT_ONLY_S).stdout
-    node_ids = [line.strip() for line in out.splitlines() if "::" in line]
+    _done, node_ids = suite_plan.collect_only(layer_test_files(layer))
     with open(TIMINGS_RECORD, encoding="utf-8") as fh:
         rows = json.load(fh)["rows"]
     print("\n".join(shard_of(node_ids, rows, index, count)))
@@ -710,19 +703,12 @@ def collect_suite(suite):
     """
     with tempfile.TemporaryDirectory(prefix="needs-dump.") as scratch:
         dump = os.path.join(scratch, "needs.json")
-        env = dict(os.environ, **{NEEDS_DUMP_VARIABLE: dump})
-        out = subprocess.run(
-            [sys.executable, "-m", "pytest", "--collect-only", "-q", suite,
-             "-p", "no:cacheprovider"],
-            cwd=TOP, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, timeout=COLLECT_ONLY_S,
-        ).stdout
-        ids = {line.strip() for line in out.splitlines() if "::" in line}
+        _done, node_ids = suite_plan.collect_only([suite], {NEEDS_DUMP_VARIABLE: dump})
         needs = {}
         if os.path.exists(dump):
             with open(dump, encoding="utf-8") as fh:
                 needs = json.load(fh)
-    return ids, needs
+    return set(node_ids), needs
 
 
 def collected_items():
