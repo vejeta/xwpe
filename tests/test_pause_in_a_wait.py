@@ -515,7 +515,7 @@ def _path_with(tmp_path, tool, script):
 # promises no stop any more, and the next Run, pressed alone, goes to the breakpoint.
 # @scenario SC-debug-172
 @pytest.mark.parametrize("debugger,held", [("gdb", "gcc"), ("gdb", "gdb"), ("jdb", "jdb"), ("dlv", "dlv"),
-                                           ("a68g", "a68g")])
+                                           ("a68g", "a68g"), ("pdb", "python3")])
 def test_esc_in_the_start_forgets_the_pause(tmp_path, debugger, held):
     filename, source, _, count = _counting_program(tmp_path, debugger)
     free, gate = tmp_path / "free", tmp_path / "gate"
@@ -597,6 +597,89 @@ def test_a_pause_behind_a_refused_start_is_forgotten(tmp_path, debugger):
         w.key("\033", delay=0.5)                  # the box that names the refusal, where there is one
         free.write_text("")
         w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+
+
+# What a start needs beside the debugger, for a PATH that holds nothing else.
+BESIDE = {"gdb": ["sh", "gcc", "as", "ld"], "jdb": ["sh", "javac", "java"], "dlv": ["sh", "go"], "a68g": ["sh"],
+          "pdb": ["sh"]}
+
+
+# A debugger that is not installed: the Pause behind that Run goes with the refusal, and once the debugger is
+# there the next Run, pressed alone, goes to the breakpoint.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_a_pause_behind_a_run_with_no_debugger_is_forgotten(tmp_path, debugger):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    tool = "python3" if debugger == "pdb" else debugger
+    # the box of a debugger, or the line in Messages of one that also checks the source before the start
+    refusals = ("'%s' not in P" % tool, "Error at Command:  %s" % tool)
+    only = tmp_path / "only"
+    only.mkdir()
+    for name in BESIDE[debugger]:
+        os.symlink(shutil.which(name), str(only / name))
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5, env_extra={"PATH": str(only)}) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
+        assert wait_until(w, lambda: any(words in _text(w) for words in refusals)
+                          and PAUSE_PROMISE not in w.display()[-1], PAUSE_START_S,
+                          what="the refusal that names the debugger"), _text(w)
+        assert w.mark_line() is None, _text(w)
+        w.key("\033", delay=0.5)
+        os.symlink(shutil.which(tool), str(only / tool))
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+
+
+# Run pressed twice at once: the program starts one time and stands at the breakpoint, nothing is refused.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_a_second_run_at_once_does_not_disturb_the_first(tmp_path, debugger):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_G + "r", delay=0.5)
+        _runs_to_the_count(w, count)
+        w._drain(QUIET_AFTER_THE_STOP_S)
+        assert w.mark_line() == count, _text(w)
+
+
+# Java's program leads the terminal the editor gave it: Pause stops it there, Quit ends it, and Run pressed
+# behind the Quit starts it again.
+# @scenario SC-debug-172
+def test_quit_ends_a_java_program_that_was_paused_and_run_starts_it_again(tmp_path):
+    filename, source, _, count = _counting_program(tmp_path, "jdb")
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G, "r", delay=0.5)
+        _runs_to_the_count(w, count)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the program running"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        assert wait_until(w, lambda: "Paused" in w.display()[-1], PAUSE_STOP_S, what="the Pause"), _text(w)
+        assert w.running_beside("java", "jdb"), _text(w)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_F2, delay=1.5)
+        w.key("y", delay=0.1)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in (4, 5) and "Paused" not in w.display()[-1], PAUSE_START_S,
+                          what="the breakpoint of the new session"), _text(w)
+        assert len(w.running_beside("java", "jdb")) == 1, _text(w)
+        w.key(CTRL_F2, delay=1.5)
+        w.key("y", delay=0.5)
+        assert wait_until(w, lambda: not w.running_beside("java", "jdb"), PAUSE_STOP_S, what="the end of the program"), _text(w)
+
+
+# Quit in a start and Run behind it, at the pace of a hand: the program is started again.
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debugger", list(COUNTS))
+def test_run_behind_a_quit_in_the_start_starts_again(tmp_path, debugger):
+    filename, source, _, count = _counting_program(tmp_path, debugger)
+    with WpeSession(str(tmp_path), source, filename=filename, wait=1.5) as w:
+        _breakpoint_on(w, count)
+        w.key(CTRL_G + "r" + CTRL_F2, delay=0.3)
+        w.key(CTRL_G, "r", delay=0.3)
         _runs_to_the_count(w, count)
 
 
