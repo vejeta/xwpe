@@ -691,7 +691,8 @@ QUIET = {
     "git tag -l --format='%(nonsense)'": 128,
     "git commit -h": (0, 129),          # by the version of git
     "git --no-such-option commit": 129,
-    "git init -q /tmp/own && git -C /tmp/own commit -qm x": 1,
+    # with a name of its own: where git can guess none it ends with 128 before it looks for a change
+    "git init -q /tmp/own && git -C /tmp/own -c user.name=q -c user.email=q@x commit -qm x": 1,
 }
 # Commands that change the repository and fail because it is read-only, however they are spelled.
 SPOKEN = {COMMIT: 128, "git -C . " + COMMIT[4:]: 128, "git -c user.name=q " + COMMIT[4:]: 128,
