@@ -2249,7 +2249,10 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   return ws_strdup("");
  }
  if ((ready = ws_git_hooks_ready(q, kind)) != WS_GIT_YES) {
-  *status = ready == WS_GIT_REFUSED ? WPE_FACE_EXIT_REFUSED : WS_GIT_ROOM_REFUSED;
+  /* As the question about the hooks ended: the sentence tells a git that is missing from one that gave no answer. */
+  if (ready == WS_GIT_REFUSED) *status = WPE_FACE_EXIT_REFUSED;
+  else if (ws_git_last_silent) *status = WS_GIT_EXIT_SILENT;
+  else if (!ws_git_last_never_ran) *status = WS_GIT_EXIT_NEITHER;
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }
