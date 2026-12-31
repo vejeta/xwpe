@@ -143,7 +143,10 @@ DEBUGGER_ROW_FILES="tests/test_legacy_debuggers.py:1/3
 # The files that need neither a debugger nor a display.  The assistant's: a
 # system with no sandbox must say so in the pane, keep the logins out of a
 # command's environment and give the signing agent to a signed commit only.
+# The crash rows: whether an editor ends on a stopped terminal is the kernel's
+# doing, and each system has its own.
 PLAIN_ROW_FILES="tests/test_menu_file.py
+  tests/test_crash_handler.py
   tests/test_ai_contain_credentials.py
   tests/test_file_manager_folder.py
   tests/test_option_file_sections.py

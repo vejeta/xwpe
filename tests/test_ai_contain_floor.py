@@ -391,7 +391,8 @@ def test_a_command_cannot_change_how_another_program_of_the_user_runs(helper, tm
             assert held.lines().get(name) == ("EPERM" if refused else "ok"), (name, target, held.out)
     free = unrestricted(lock_probe(place, "kind")).lines()
     held = run_held(helper, stepped(options), lock_probe(place, "kind")).lines()
-    assert len(free) == 4 and set(free.values()) == {"ESRCH"}, free
+    assert free == {"setpriority group": "ok", "ioprio_set group": "ok",
+                    "setpriority user": "ESRCH", "ioprio_set user": "ESRCH"}, free
     assert held == dict.fromkeys(free, "EPERM"), held
 
 

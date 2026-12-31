@@ -187,12 +187,16 @@ def probe_others(args):
 
 
 def probe_kind(_args):
-    """A group or a user is many processes.  The number is nobody's, so a call that is let
-    through changes nothing and answers ESRCH."""
+    """A group or a user is many processes, with number 0 too.  The group asked about is the
+    probe's own, with nobody else in it, and it is given what it has; the user's number is
+    nobody's, so a call that is let through changes nothing and answers ESRCH."""
     nums = table()
-    say("setpriority group", answer(libc.syscall(nums["setpriority"], PRIO_PGRP, NOBODY, 0)))
+    if os.getpgrp() != os.getpid():
+        os.setpgid(0, 0)
+    now = os.getpriority(os.PRIO_PROCESS, 0)
+    say("setpriority group", answer(libc.syscall(nums["setpriority"], PRIO_PGRP, 0, now)))
+    say("ioprio_set group", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_PGRP, 0, 0)))
     say("setpriority user", answer(libc.syscall(nums["setpriority"], PRIO_USER, NOBODY, 0)))
-    say("ioprio_set group", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_PGRP, NOBODY, 0)))
     say("ioprio_set user", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_USER, NOBODY, 0)))
 
 
