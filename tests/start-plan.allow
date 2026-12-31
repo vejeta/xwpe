@@ -19,6 +19,7 @@
 # there (e_p_link_operands, among others, is no listed function).
 
 # --- the F9 path: compile, link, project build (converted) ---
+we_prog.c|e_build_source_silent|1|plan|asks whether the program's folder answers, before any build is planned; starts nothing
 we_prog.c|e_comp_start|5|plan|the compile's words through e_exec_planned, its stale object through e_build_remove_stale
 we_prog.c|e_comp_source_words|2|plan|the source of e_comp_start's command and the words before it, started through e_exec_planned
 we_prog.c|e_p_make_link|5|plan|the link's words through e_exec_planned
