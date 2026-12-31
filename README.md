@@ -53,7 +53,7 @@ fixes, and a 15-chapter Texinfo manual.
 | **FreeBSD** | yes | X11 | 15.1 |
 | **OpenBSD** | yes | X11 | 8.0 |
 | **NetBSD** | yes | X11 | 11.1 |
-| **AIX** | yes, also with AIX's own `dbx` | not tried | 7.3 |
+| **AIX** | yes, also with AIX's own `dbx` | X11, with the X server's own font | 7.3 |
 
 The sandbox for the AI assistant's commands exists on Linux only; elsewhere the
 assistant says `UNCONTAINED`.
@@ -76,7 +76,7 @@ until a package reaches your distro, the from-source build works everywhere.
 | **macOS** | Homebrew tap &mdash; see guide | [docs/install/macos.md](docs/install/macos.md) |
 | **Gentoo** | [GURU](https://wiki.gentoo.org/wiki/Project:GURU) repository, once enabled: `emerge app-editors/xwpe` | [BUILDING.md](BUILDING.md) |
 | **FreeBSD / OpenBSD / NetBSD** | in the ports: `devel/xwpe`, `editors/xwpe`, pkgsrc `editors/xwpe` | [docs/install/bsd.md](docs/install/bsd.md) |
-| **AIX** | build from source (terminal only) | [docs/install/aix.md](docs/install/aix.md) |
+| **AIX** | build from source | [docs/install/aix.md](docs/install/aix.md) |
 | **Any UNIX, from source** | `autoreconf -fi && ./configure && make && sudo make install` | [BUILDING.md](BUILDING.md) |
 
 **Fast path on Debian/Ubuntu** (a complete editor in four lines):
