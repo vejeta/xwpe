@@ -140,16 +140,18 @@ static int progrow_reserve(void)
 }
 
 /**
- * progrow_limit - The most bytes the program's row may hold in @b.
- * Return: the width of a row of Messages less its margin, at least one.
+ * progrow_width - How wide the program's rows in @b are.
+ * Return: the width of the rows of Messages, its cells less the margin and at
+ * least one.
  */
-static int progrow_limit(const BUFFER *b)
+static WpeRowWidth progrow_width(const BUFFER *b)
 {
- int limit = b->mx.x - PROGROW_ROW_MARGIN;
+ WpeRowWidth w = e_buffer_row_width(b);
 
- if (limit < PROGROW_ROW_MIN)
-  return(PROGROW_ROW_MIN);
- return(limit);
+ w.cols -= PROGROW_ROW_MARGIN;
+ if (w.cols < PROGROW_ROW_MIN)
+  w.cols = PROGROW_ROW_MIN;
+ return(w);
 }
 
 /**
@@ -295,16 +297,8 @@ static void progrow_erase_char(void)
  */
 static int progrow_column(void)
 {
- const unsigned char *text = (const unsigned char *)g_progrow.text;
- EUtf8Cluster letter;
- int at = 0, col = 0;
-
- while (at < g_progrow.len)
- {
-  at += e_utf8_cluster_at(text + at, g_progrow.len - at, &letter);
-  col += letter.cols;
- }
- return(col);
+ return(wpe_bytes_end_col((const unsigned char *)g_progrow.text, g_progrow.len,
+                          0, PROGROW_TAB_STOP, 0));
 }
 
 /**
@@ -346,47 +340,26 @@ static int progrow_open_at(void)
 }
 
 /**
- * progrow_cut_at - Where a line that passed the width is cut in two rows.
- * @limit: the most bytes a row holds.
+ * progrow_wrap - Take what passed the width of the row to the next rows.
+ * @b: the Messages text; @upto: the bytes of the line to judge, the whole
+ * line or only its whole characters; @dirty: set when the rows changed.
  *
- * What the user gets: a letter and the accents typed after it stay on one
- * row.  While the bytes of the last character are still coming it may be an
- * accent, so the letter before it goes with it.  A letter with more accents
- * than a row holds is cut between two of its characters.
- * Return: the bytes the row keeps, 0 when its one character has no smaller
- * piece.
- */
-static int progrow_cut_at(int limit)
-{
- const unsigned char *text = (const unsigned char *)g_progrow.text;
- int open_at = progrow_open_at();
- int cut;
-
- if (open_at < g_progrow.len && open_at <= limit)
-  cut = e_utf8_cluster_before(text, open_at, open_at);
- else
-  cut = e_utf8_place_floor(text, g_progrow.len, limit);
- if (cut <= 0)
-  cut = progrow_last_char_at();
- return(cut);
-}
-
-/**
- * progrow_wrap - Take what passed the width of the row to the next row.
- * @b: the Messages text; @dirty: set when the rows changed.
+ * What the user gets: the program's lines are cut where the lines of a file
+ * are cut, by the cells they are drawn in, after a blank where there is one
+ * and never inside a letter and its accents.
  * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
  */
-static int progrow_wrap(BUFFER *b, int *dirty)
+static int progrow_wrap(BUFFER *b, int upto, int *dirty)
 {
- int limit = progrow_limit(b);
+ WpeRowWidth w = progrow_width(b);
  int cut, rest, r;
 
- while (g_progrow.len > limit)
+ while (upto > 0)
  {
-  cut = progrow_cut_at(limit);
-  rest = g_progrow.len - cut;
-  if (cut <= 0 || rest <= 0)
+  cut = e_buffer_wrap_cut((const unsigned char *)g_progrow.text, upto, w);
+  if (cut >= upto)
    break;
+  rest = g_progrow.len - cut;
   g_progrow.len = cut;
   *dirty = 1;
   r = progrow_finish_row(b, dirty);
@@ -396,8 +369,15 @@ static int progrow_wrap(BUFFER *b, int *dirty)
   g_progrow.len = rest;
   g_progrow.tail_empty = 0;
   *dirty = 1;
+  upto -= cut;
  }
  return(E_BUFFER_OK);
+}
+
+/** progrow_wrap_whole - progrow_wrap for the characters that have all come. */
+static int progrow_wrap_whole(BUFFER *b, int *dirty)
+{
+ return(progrow_wrap(b, progrow_open_at(), dirty));
 }
 
 /**
@@ -410,7 +390,7 @@ static int progrow_wrap(BUFFER *b, int *dirty)
  */
 static int progrow_end_line(BUFFER *b, int *dirty)
 {
- int r = progrow_wrap(b, dirty);
+ int r = progrow_wrap(b, g_progrow.len, dirty);
 
  if (r != E_BUFFER_OK)
   return(r);
@@ -424,8 +404,9 @@ static int progrow_end_line(BUFFER *b, int *dirty)
  *
  * What the user gets: a long line is shown whole, in rows, and nothing the
  * program printed is cut off at the width of the window.  The width is asked
- * when the character is whole, as only then it is known to be an accent of
- * the letter before it.
+ * when the line ends, at the end of the piece that came, or here when the
+ * line has more bytes than a row may hold, so a program that prints much
+ * does not wait for a walk of its line at every byte.
  */
 static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
 {
@@ -434,9 +415,11 @@ static int progrow_type_byte(BUFFER *b, unsigned char c, int *dirty)
  g_progrow.text[g_progrow.len++] = (char)c;
  g_progrow.tail_empty = 0;
  *dirty = 1;
- if (g_progrow.len <= progrow_limit(b) || progrow_open_at() < g_progrow.len)
+ /* No row may hold fewer bytes than this: the width need not be asked at every byte. */
+ if (g_progrow.len <= E_BUFFER_ROW_MOST_OVER ||
+     g_progrow.len <= e_buffer_row_most(progrow_width(b).cols))
   return(E_BUFFER_OK);
- return(progrow_wrap(b, dirty));
+ return(progrow_wrap_whole(b, dirty));
 }
 
 /**
@@ -605,7 +588,7 @@ static int progrow_skip_escape(unsigned char c)
 static int progrow_tab_room(const BUFFER *b)
 {
  int stop = PROGROW_TAB_STOP - (progrow_column() % PROGROW_TAB_STOP);
- int room = progrow_limit(b) - g_progrow.len;
+ int room = progrow_width(b).cols - progrow_column();
 
  if (room < 0)
   return(0);
@@ -625,15 +608,38 @@ static int progrow_tab_room(const BUFFER *b)
  */
 static int progrow_type_tab(BUFFER *b, int *dirty)
 {
- int spaces = progrow_tab_room(b);
- int r = E_BUFFER_OK;
+ int r = progrow_wrap_whole(b, dirty);
+ int spaces;
 
+ if (r != E_BUFFER_OK)
+  return(r);
+ spaces = progrow_tab_room(b);
  while (spaces > 0 && r == E_BUFFER_OK)
  {
   r = progrow_type_byte(b, ' ', dirty);
   spaces--;
  }
  return(r);
+}
+
+/**
+ * progrow_type_erase - Apply a backspace to the row the line has come to.
+ * @b: the Messages text; @dirty: set when the row changed.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM.
+ *
+ * What the user gets: a backspace takes a character of the last row only, as
+ * if the line had been cut at every byte.
+ */
+static int progrow_type_erase(BUFFER *b, int *dirty)
+{
+ int r = progrow_wrap_whole(b, dirty);
+
+ if (r != E_BUFFER_OK)
+  return(r);
+ if (progrow_erase_changes_row())
+  *dirty = 1;
+ progrow_erase_char();
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -658,12 +664,7 @@ static int progrow_apply_byte(BUFFER *b, unsigned char c, int *dirty)
  if (c == '\t')
   return(progrow_type_tab(b, dirty));
  if (c == '\b' || c == PROGROW_DEL)
- {
-  if (progrow_erase_changes_row())
-   *dirty = 1;
-  progrow_erase_char();
-  return(E_BUFFER_OK);
- }
+  return(progrow_type_erase(b, dirty));
  if (c < PROGROW_FIRST_PRINTABLE)
   return(E_BUFFER_OK);
  return(progrow_type_byte(b, c, dirty));
@@ -712,7 +713,7 @@ static int progrow_apply_bytes(BUFFER *b, const char *bytes, int n)
   if (r != E_BUFFER_OK)
    return(r);
  }
- r = progrow_wrap(b, &dirty);
+ r = progrow_wrap_whole(b, &dirty);
  if (r != E_BUFFER_OK)
   return(r);
  if (!dirty || g_progrow.aside)

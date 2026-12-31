@@ -522,59 +522,61 @@ static void test_a_character_is_not_cut_between_rows(void)
  char line[ROW_LIMIT + 4];
 
  memset(line, 'x', ROW_LIMIT - 1);
- memcpy(line + ROW_LIMIT - 1, "\xc3\xa9z", 3);
- line[ROW_LIMIT + 2] = '\0';
+ memcpy(line + ROW_LIMIT - 1, "\xe4\xb8\xadz", 4);
+ line[ROW_LIMIT + 3] = '\0';
  prog(b, line);
  chk("the first row stops before the character", b->bf[0].len, ROW_LIMIT - 1);
- chk_bytes("the character starts the next row", b, 1, "\xc3\xa9z", 3);
+ chk_bytes("the character starts the next row", b, 1, "\xe4\xb8\xadz", 4);
  free_buffer(b);
 }
 
-/* Prints a row full to its last byte that ends in @letter, then @marks in the
-   pieces @cut makes of them, then "z"; the letter goes on with its marks. */
-static void letter_at_the_edge(const char *name, const char *letter,
+/* Prints a row full to its last cell that ends in @letter of @cells cells,
+   then @marks in the pieces @cut makes of them, then "z"; the marks join the
+   letter on its row. */
+static void letter_at_the_edge(const char *name, const char *letter, int cells,
                                const char *marks, int cut)
 {
  BUFFER *b = fresh_messages();
- char line[ROW_LIMIT + 1], want[ROW_LIMIT + 1];
- int before = ROW_LIMIT - (int)strlen(letter);
+ char line[ROW_LIMIT + 8], want[ROW_LIMIT + 16];
+ int before = ROW_LIMIT - cells;
 
+ setlocale(LC_CTYPE, "C.UTF-8");
  memset(line, 'x', (size_t)before);
  strcpy(line + before, letter);
  prog(b, line);
  chk_row(name, b, 0, line);
  wpe_progrow_write(b, marks, cut);
- chk("no row passes the width", b->bf[0].len <= ROW_LIMIT, 1);
  prog(b, marks + cut);
  prog(b, "z\n");
- line[before] = '\0';
- chk_row(name, b, 0, line);
- strcpy(want, letter);
+ strcpy(want, line);
  strcat(want, marks);
- strcat(want, "z");
- chk_row(name, b, 1, want);
+ chk_row(name, b, 0, want);
+ chk_row(name, b, 1, "z");
  free_buffer(b);
 }
 
-/* An accent that falls just past the width takes its letter with it to the
-   next row, however the program cuts its writes. */
+/* An accent takes no cell: it stays with its letter at the edge, and a letter
+   past the edge takes its accent with it, however the program cuts its
+   writes. */
 static void test_an_accent_past_the_width_keeps_its_letter(void)
 {
  BUFFER *b = fresh_messages();
  char line[ROW_LIMIT + 8];
 
  setlocale(LC_CTYPE, "C.UTF-8");
- memset(line, 'x', ROW_LIMIT - 1);
- strcpy(line + ROW_LIMIT - 1, "e\xcc\x81z\n");
+ memset(line, 'x', ROW_LIMIT);
+ strcpy(line + ROW_LIMIT, "e");
  prog(b, line);
- line[ROW_LIMIT - 1] = '\0';
- chk_row("one write: the row ends before the letter", b, 0, line);
- chk_row("one write: the letter and its accent", b, 1, "e\xcc\x81z");
+ prog(b, "\xcc");
+ prog(b, "\x81z\n");
+ line[ROW_LIMIT] = '\0';
+ chk_row("the full row", b, 0, line);
+ chk_row("the letter and its accent", b, 1, "e\xcc\x81z");
  free_buffer(b);
- letter_at_the_edge("the accent whole", "e", "\xcc\x81", 0);
- letter_at_the_edge("the accent in two pieces", "e", "\xcc\x81", 1);
- letter_at_the_edge("two accents", "e", "\xcc\x81\xcc\xa3", 2);
- letter_at_the_edge("a wide letter", "\xe4\xb8\xad", "\xcc\x81", 1);
+ letter_at_the_edge("the accent whole", "e", 1, "\xcc\x81", 0);
+ letter_at_the_edge("the accent in two pieces", "e", 1, "\xcc\x81", 1);
+ letter_at_the_edge("two accents", "e", 1, "\xcc\x81\xcc\xa3", 2);
+ letter_at_the_edge("a wide letter", "\xe4\xb8\xad", 2, "\xcc\x81", 1);
 }
 
 /* A letter with more accents than a row holds is cut between two of them,
@@ -582,20 +584,114 @@ static void test_an_accent_past_the_width_keeps_its_letter(void)
 static void test_a_letter_longer_than_a_row_is_cut_between_accents(void)
 {
  BUFFER *b = fresh_messages();
+ int most = e_buffer_row_most(ROW_LIMIT);
  int i, total = 0;
 
  setlocale(LC_CTYPE, "C.UTF-8");
  prog(b, "e");
- for (i = 0; i < 2 * ROW_LIMIT; i++)
+ for (i = 0; i < most; i++)
   prog(b, "\xcc\x81");
+ prog(b, "\n");
+ chk("it took more than one row", b->mxlines > 2, 1);
  for (i = 0; i < b->mxlines; i++)
  {
   total += b->bf[i].len;
-  chk("no row passes the width", b->bf[i].len <= ROW_LIMIT, 1);
-  chk("a row starts with a whole character",
-      (b->bf[i].s[0] & 0xC0) == 0x80, 0);
+  chk("no row passes what a row may hold", b->bf[i].len <= most, 1);
+  if (b->bf[i].len > 0)
+   chk("a row starts with a whole character",
+       (b->bf[i].s[0] & 0xC0) == 0x80, 0);
  }
- chk("every byte is kept", total, 1 + 4 * ROW_LIMIT);
+ chk("every byte is kept", total, 1 + 2 * most);
+ free_buffer(b);
+}
+
+/* Appends @unit @n times to @line. */
+static void repeat(char *line, const char *unit, int n)
+{
+ while (n-- > 0)
+  strcat(line, unit);
+}
+
+/* Prints @line whole into one text and byte by byte into another; both must
+   hold the same rows. */
+static void same_rows_however_printed(const char *line)
+{
+ BUFFER *whole, *bytes;
+ int i, rows, same = 1;
+ char *kept[8];
+ int len[8];
+
+ whole = fresh_messages();
+ prog(whole, line);
+ rows = whole->mxlines < 8 ? whole->mxlines : 8;
+ for (i = 0; i < rows; i++)
+ {
+  len[i] = whole->bf[i].len;
+  kept[i] = malloc((size_t)len[i] + 1);
+  memcpy(kept[i], whole->bf[i].s, (size_t)len[i]);
+ }
+ free_buffer(whole);
+ bytes = fresh_messages();
+ for (i = 0; line[i]; i++)
+  wpe_progrow_write(bytes, line + i, 1);
+ chk("byte by byte: as many rows", bytes->mxlines < 8 ? bytes->mxlines : 8, rows);
+ for (i = 0; i < rows && i < bytes->mxlines; i++)
+  same &= bytes->bf[i].len == len[i] && !memcmp(bytes->bf[i].s, kept[i], (size_t)len[i]);
+ chk("byte by byte: the same rows", same, 1);
+ for (i = 0; i < rows; i++)
+  free(kept[i]);
+ free_buffer(bytes);
+}
+
+/* Max. Columns counts cells in the program's output too, and its rows are cut
+   where the text of a file is cut: after a blank where there is one. */
+static void test_the_output_is_cut_by_cells_and_after_a_blank(void)
+{
+ BUFFER *b = fresh_messages();
+ char line[8 * WIDTH] = "", want[4 * WIDTH] = "";
+
+ setlocale(LC_CTYPE, "C.UTF-8");
+ repeat(line, "\xc3\xa9", 2 * ROW_LIMIT);
+ strcat(line, "200\n");
+ prog(b, line);
+ repeat(want, "\xc3\xa9", ROW_LIMIT);
+ chk_row("accents: the first row is full in cells", b, 0, want);
+ chk_row("accents: and the second", b, 1, want);
+ chk_row("accents: the count comes last", b, 2, "200");
+ free_buffer(b);
+ same_rows_however_printed(line);
+
+ b = fresh_messages();
+ line[0] = want[0] = '\0';
+ repeat(line, "word ", 15);
+ repeat(line, "longer", 2);
+ strcat(line, "\n");
+ prog(b, line);
+ repeat(want, "word ", 15);
+ chk_row("a word is not cut in two", b, 0, want);
+ chk_row("it starts the next row", b, 1, "longerlonger");
+ free_buffer(b);
+ same_rows_however_printed(line);
+
+ b = fresh_messages();
+ line[0] = want[0] = '\0';
+ repeat(line, "\xc3\xa9", ROW_LIMIT - 3);
+ strcpy(want, line);
+ strcat(want, "   ");
+ strcat(line, "\tb\n");
+ prog(b, line);
+ chk_row("a tab behind accents fills the cells left", b, 0, want);
+ chk_row("the text after it starts the next row", b, 1, "b");
+ free_buffer(b);
+
+ b = fresh_messages();
+ line[0] = want[0] = '\0';
+ repeat(line, "x", ROW_LIMIT + 1);
+ strcat(line, "\b\b");
+ prog(b, line);
+ repeat(want, "x", ROW_LIMIT);
+ chk_row("backspace in one write: the full row stays", b, 0, want);
+ chk_row("backspace in one write: only the next row is taken", b, 1, "");
  free_buffer(b);
 }
 
@@ -717,6 +813,7 @@ int main(void)
  test_a_character_is_not_cut_between_rows();
  test_an_accent_past_the_width_keeps_its_letter();
  test_a_letter_longer_than_a_row_is_cut_between_accents();
+ test_the_output_is_cut_by_cells_and_after_a_blank();
  test_latin1_bytes_at_the_width_are_kept();
  test_carriage_return_ends_no_line();
  test_the_row_comes_back_exactly();

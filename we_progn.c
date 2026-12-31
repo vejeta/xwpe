@@ -1981,7 +1981,7 @@ static int e_beauty_longest_line(const BUFFER *b)
  return(wraps ? longest : 0);
 }
 
-/* How wide the copy of @b is whose longest line has @longest bytes. */
+/* How wide the copy of @b is whose longest line has @longest cells. */
 static int e_beauty_copy_width(const BUFFER *b, int longest)
 {
  int lines = e_buffer_line_of_row(b, b->mxlines - 1) + 1, width = longest + E_BEAUTY_ROOM;
