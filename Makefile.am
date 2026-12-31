@@ -4409,6 +4409,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_redo_of_an_overwrite.py \
   tests/test_replace_selected_text.py \
   tests/test_replace_long_line.py \
+  tests/test_replace_one_by_one.py \
   tests/test_replace_groups.py \
   tests/test_search_backward_same_hits.py \
   tests/test_replace_back_from_cursor.py \

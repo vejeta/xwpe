@@ -4443,7 +4443,8 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
  int c, found_y, hit_x, made;
 
  e_buffer_step_begin(b);
- while (e_search_on(f) && ((ret == AltA) || (!r->found)))   /* a replacement may have emptied the block */
+ /* OK is over after its one hit and stays there: the next Replace starts from it.  Only Change All looks on. */
+ while (((ret == AltA) || (!r->found)) && e_search_on(f))   /* a replacement may have emptied the block */
  {
   r->found++;
   e_replace_show_hit(f, s->fa.y);

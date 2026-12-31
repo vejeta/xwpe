@@ -36,6 +36,8 @@ Bugs fixed in 1.6.x:
   a+ on "aaaa" found the last a. Replace with Back from Cursor and a prompt then
   asked once and stopped. Going back now finds the same places as going forward,
   the last one first, and Replace asks about each of them once.
+* Replace with OK changed one occurrence and moved on to the next, so another
+  Replace passed that one over. It now stays at the place it changed.
 * Find Previous after Find, or Find Next after it, stayed where it was once when
   the hit was an empty one (^, $, \b). It now goes to the next hit at once.
 * New: the New Text of Replace takes the groups of a regular expression. $1 to $9
