@@ -24,7 +24,7 @@ import pytest
 
 import gui_owner
 import test_legacy_debuggers as legacy
-from host_tools import require
+from host_tools import gdb_program, gdb_running, require
 from wpe_driver import WpeSession, wait_until
 
 CTRL_G = "\x07"
@@ -91,12 +91,13 @@ def _tee_debugger(tmp_path, tool):
     editor sends through to the real @tool and writes each line to a log, so
     a row can read what the debugger was sent.  Returns the environment to
     add, with the log's path under "LOG"."""
-    real = shutil.which(tool)
+    program = gdb_program() if tool == "gdb" else tool
+    real = shutil.which(program)
     bindir = tmp_path / "teebin"
     bindir.mkdir(exist_ok=True)
     log = tmp_path / (tool + ".sent")
     log.write_text("")
-    stand_in = bindir / tool
+    stand_in = bindir / program
     stand_in.write_text(
         "#!/bin/sh\ntee -a '%s' | exec '%s' \"$@\"\n" % (log, real))
     stand_in.chmod(0o755)
@@ -244,7 +245,7 @@ def test_go_to_cursor_in_a_name_gdb_cannot_be_told_leaves_the_program_stopped(
         assert w.mark_line() == C_BREAK_LINE, \
             "the program must stay stopped on line %d (mark on %s):\n%s" \
             % (C_BREAK_LINE, w.mark_line(), _screen(w))
-        assert w.running("gdb"), "gdb should still run the session"
+        assert gdb_running(w), "gdb should still run the session"
         w.key(ALT_X, delay=0.5)
 
 

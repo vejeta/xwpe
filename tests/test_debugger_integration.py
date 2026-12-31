@@ -32,7 +32,7 @@ import procinfo
 import test_gui_owner as owner_rows
 import test_typed_before_the_program as typed_rows
 import wpe_driver
-from host_tools import require, require_absent, stand_in_head
+from host_tools import gdb_program, gdb_running, gdb_stub_path, require, require_absent, stand_in_head
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until, wait_trace,
                         stop_waits_behind_notice, ui_trace_tail,
@@ -359,7 +359,10 @@ def _wait_failed(w, what):
 def _children(w, name):
     """PIDs of the editor's direct children that run the program the
     editor's execvp finds for the command `name` (the session says which
-    file it looked for when a row finds none)."""
+    file it looked for when a row finds none).  "gdb" is asked by every name
+    the editor starts it by."""
+    if name == "gdb":
+        return gdb_running(w)
     return w.running(name)
 
 
@@ -677,12 +680,12 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
     program was built from.  gdb is held by a gate the row opens after the
     edit."""
     _need("gcc", "gdb")
-    gdb = shutil.which("gdb")
+    gdb = shutil.which(gdb_program())
     bindir = tmp_path / "bin"
     bindir.mkdir()
     gate = tmp_path / "go"
     os.mkfifo(str(gate))                       # a read on it blocks until the row writes
-    held = bindir / "gdb"
+    held = bindir / gdb_program()
     held.write_text('#!/bin/sh\ncase "$*" in %s < "%s";; esac\n'
                     'exec "%s" "$@"\n' % (held_calls, gate, gdb))
     held.chmod(0o755)
@@ -1138,7 +1141,7 @@ def _silent_gdb_env(tmp_path, timeout_s):
     writes, so the start never gets an answer; plus the start deadline."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    fake = bindir / "gdb"
+    fake = bindir / gdb_program()
     fake.write_text("#!/bin/sh\nexec cat > %s\n"
                     % (tmp_path / SILENT_DEBUGGER_LOG))
     fake.chmod(0o755)
@@ -5230,10 +5233,10 @@ os.write(1, held)
 def _gdb_whose_thread_stacks_end(tmp_path, env, stack_end):
     """@env with the stand-in above as gdb, in the folder it puts first."""
     env["XWPE_STACK_END"] = THREAD_STACK_ENDS[stack_end]
-    stub = tmp_path / "bin" / "gdb"
+    stub = tmp_path / "bin" / gdb_program()
     stub.write_text("#!%s\n%s" % (sys.executable, THREAD_STACK_END_GDB))
     stub.chmod(0o755)
-    env["XWPE_REAL_GDB"] = shutil.which("gdb")
+    env["XWPE_REAL_GDB"] = shutil.which(gdb_program())
     return env
 
 
@@ -13478,11 +13481,11 @@ def _gdb_stand_in(tmp_path, mode):
     it logs the commands it is given in stand-in.log."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    stub = bindir / "gdb"
+    stub = bindir / gdb_program()
     stub.write_text(stand_in_head() + GDB_STAND_IN_SOURCE)
     stub.chmod(0o755)
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
-            "XWPE_REAL_GDB": shutil.which("gdb"),
+            "XWPE_REAL_GDB": shutil.which(gdb_program()),
             "XWPE_STAND_IN_MODE": mode,
             "XWPE_STAND_IN_LOG": str(tmp_path / "stand-in.log")}
 
@@ -14641,8 +14644,8 @@ def _gdb_stub_env(stall, nth=1, extra=None):
     job) skips the row by the tool declaration, naming gdb, instead of
     starting an editor whose debugger ends with "gdb ended unexpectedly"."""
     _need("gdb")
-    env = {"PATH": STUBS_DIR + ":" + os.environ.get("PATH", ""),
-           "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
+    env = {"PATH": gdb_stub_path(STUBS_DIR) + ":" + os.environ.get("PATH", ""),
+           "XWPE_STUB_REAL_GDB": shutil.which(gdb_program()) or "",
            "XWPE_STUB_STALL": stall,
            "XWPE_STUB_STALL_NTH": str(nth)}
     if extra:
@@ -18110,8 +18113,8 @@ def test_mi_selector_falls_back_to_the_line_interface_for_an_old_gdb(
     row says the session uses gdb's line interface and why, and the session
     the user started goes on with it, stopped on the breakpoint."""
     _need("gcc", "gdb")
-    env = {"PATH": OLD_GDB_STUB_DIR + ":" + os.environ.get("PATH", ""),
-           "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
+    env = {"PATH": gdb_stub_path(OLD_GDB_STUB_DIR) + ":" + os.environ.get("PATH", ""),
+           "XWPE_STUB_REAL_GDB": shutil.which(gdb_program()) or "",
            "XWPE_STUB_GDB_BANNER": OLD_GDB_BANNER,
            GDB_INTERFACE_ENV: "mi"}
     with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
@@ -18192,8 +18195,8 @@ def _long_record_env(cmd, nbytes, key="", nth=1, stop_bytes=0,
     record of @nbytes bytes (lengthening the field @key), and its stops with
     a record of @stop_bytes, over gdb's machine interface.  @elsewhere puts
     every stop in a file that is not there."""
-    env = {"PATH": LONG_RECORD_STUB_DIR + ":" + os.environ.get("PATH", ""),
-           "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
+    env = {"PATH": gdb_stub_path(LONG_RECORD_STUB_DIR) + ":" + os.environ.get("PATH", ""),
+           "XWPE_STUB_REAL_GDB": shutil.which(gdb_program()) or "",
            "XWPE_STUB_LONG_CMD": cmd,
            "XWPE_STUB_LONG_BYTES": str(nbytes),
            "XWPE_STUB_LONG_NTH": str(nth),

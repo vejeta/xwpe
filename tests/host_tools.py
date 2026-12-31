@@ -36,7 +36,9 @@ has it, the tool farm gives it to the rows (a layer that ran where the farm
 denies its tool would error every row at setup) and it runs, and a layer
 conftest never calls `which` itself.
 """
+import atexit
 import collections
+import functools
 import ipaddress
 import os
 import pwd
@@ -996,6 +998,27 @@ def gdb_program():
 
 
 STUBS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stubs")
+
+
+@functools.lru_cache(maxsize=None)
+def gdb_stub_path(stub_dir):
+    """What goes in front of PATH so that the stand-in @stub_dir/gdb is the gdb the editor starts.
+
+    Where gdb goes by another name it is linked under that name in a folder of its own, which comes first;
+    @stub_dir stays behind it, for the debug adapter, which is started as plain gdb everywhere."""
+    name = gdb_program()
+    if name == "gdb":
+        return stub_dir
+    folder = tempfile.mkdtemp(prefix="xwpe-gdb-stub-")
+    atexit.register(shutil.rmtree, folder, True)
+    os.symlink(os.path.join(stub_dir, "gdb"), os.path.join(folder, name))
+    return folder + os.pathsep + stub_dir
+
+
+def gdb_running(session):
+    """PIDs of the editor's direct children that are a gdb it started: by the name gdb goes by here (the
+    debugger), or as plain gdb (the debug adapter)."""
+    return [pid for name in dict.fromkeys((gdb_program(), "gdb")) for pid in session.running(name)]
 
 
 def stand_in_head():

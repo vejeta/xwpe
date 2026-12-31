@@ -12,7 +12,7 @@ import os
 import shutil
 
 import pytest
-from host_tools import needs
+from host_tools import gdb_program, gdb_stub_path, needs
 
 from test_debug_answer_wait import (
     MIN_BAR_PIXELS, STOP_GREEN, STOP_TIMEOUT_S, _count, _go_to_line, _wait)
@@ -44,8 +44,8 @@ PROG = (
 def _env(nbytes):
     return {
         "XWPE_GDB_INTERFACE": "mi",
-        "PATH": STUB_DIR + ":" + os.environ.get("PATH", ""),
-        "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
+        "PATH": gdb_stub_path(STUB_DIR) + ":" + os.environ.get("PATH", ""),
+        "XWPE_STUB_REAL_GDB": shutil.which(gdb_program()) or "",
         "XWPE_STUB_LONG_CMD": "-stack-list-frames",
         "XWPE_STUB_LONG_BYTES": str(nbytes),
         "XWPE_TEST_SOURCE": PROG,
