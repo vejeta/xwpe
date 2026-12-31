@@ -19,6 +19,7 @@
 #include "we_startcmd.h"
 #include "we_startplan.h"
 #include "we_testdump.h"
+#include "we_testseam.h"
 #include "we_waitline.h"
 #include "we_progrow.h"
 #include "we_pmsg.h"
