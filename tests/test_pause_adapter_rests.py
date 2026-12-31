@@ -51,15 +51,14 @@ def _runs(w):
     return w.mark_line() is None and "Pause" in w.display()[-1]
 
 
-def _run_free(w, line, lower=0):
+def _run_free(w, line):
     """The program running in his loop with no breakpoint left: stopped on one
-    at @line first, which is then removed.  @lower: the rows a window on top of
-    another stands below the first one's (the mark is counted from there)."""
+    at @line first, which is then removed."""
     for _ in range(line - 1):
         w.key(DOWN, delay=0.2)
     w.key(CTRL_G, "b", delay=0.4)
     w.key(CTRL_G, "r", delay=1.0)
-    assert wait_until(w, lambda: w.mark_line() == line + lower, START_S, what="the first stop"), _text(w)
+    assert wait_until(w, lambda: w.mark_line() == line, START_S, what="the first stop"), _text(w)
     w.key(CTRL_G, "b", delay=0.6)
     w.key(CTRL_G, "r", delay=1.0)
     assert wait_until(w, lambda: _runs(w), STOP_S, what="the program running"), _text(w)
@@ -133,7 +132,7 @@ def test_a_second_program_after_the_first_is_paused_on_its_own_line(tmp_path, ad
         w.key(second, delay=0.6)
         w.key("\r", delay=1.5)
         assert "the second" in _text(w), _text(w)
-        _run_free(w, CASES[adapter][2] + 2, lower=1)     # two lines were put in front
+        _run_free(w, CASES[adapter][2] + 2)              # two lines were put in front
         w.key(CTRL_G, "i", delay=0.5)
-        _paused_on_his_line(w, range(lines.start + 3, lines.stop + 3))
+        _paused_on_his_line(w, range(lines.start + 2, lines.stop + 2))
         assert "the second" in _text(w), _text(w)
