@@ -175,8 +175,7 @@ def test_the_recovery_copy_holds_the_wide_text(tmp_path):
     try:
         session.key("z")
         os.kill(session.proc.pid, signal.SIGTERM)
-        assert wait_until(session, lambda: session.proc.poll() is not None,
-                          END_WAIT_S, what="the editor to end")
+        session.ended_within(END_WAIT_S)
     finally:
         session.close()
     assert (tmp_path / "t.txt.ESV").read_bytes() == ("z" + mixed()).encode()

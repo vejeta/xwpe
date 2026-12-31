@@ -4380,6 +4380,8 @@ void e_buffer_row_trim(BUFFER *b, int y)
   keep = l->nrc + 1;
  if (l->room <= keep || (s = buffer_realloc(l->s, (size_t)keep)) == NULL)
   return;
+ /* what a wrap moved down is still behind the row's end: a row is zero there */
+ memset(s + l->nrc, 0, (size_t)(keep - l->nrc));
  l->s = s;
  l->room = keep;
 }

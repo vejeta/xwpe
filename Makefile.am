@@ -3601,6 +3601,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_clipboard_slow_peer.py \
   tests/wayland/test_block_marking.py \
   tests/wayland/test_markers.py \
+  tests/wayland/test_max_columns_cells.py \
   tests/wayland/test_menu_search.py \
   tests/wayland/test_menu_file.py \
   tests/wayland/test_menu_window.py \
@@ -3617,6 +3618,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_number_fields.py \
   tests/x11/test_block_marking.py \
   tests/x11/test_markers.py \
+  tests/x11/test_max_columns_cells.py \
   tests/x11/incr_asker.py \
   tests/x11/incr_owner.py \
   tests/x11/incr_reader.py \
