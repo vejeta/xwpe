@@ -618,7 +618,7 @@ def test_a_project_with_a_part_on_a_dead_mount(tmp_path, monkeypatch, work, lies
 @needs("gcc")
 @pytest.mark.parametrize("name", ["b.c", "my b.c"], ids=["plain", "with_a_blank"])
 def test_add_a_file_of_a_dead_mount_to_a_project(tmp_path, monkeypatch, name):
-    """The name typed in the box of Add Item: the look for a file of that name slept."""
+    """The name typed in the box of Add Item is added or refused, and typing goes on."""
     flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/b.c",), "int b;")
     folder = _project_over(tmp_path, "a.c")
     with _project_session(folder) as w:

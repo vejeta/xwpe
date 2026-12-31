@@ -14471,10 +14471,9 @@ static int e_prj_file_there(const char *name)
  struct stat st;
 
  if (name[0] == DIRC)
-  return(!wpe_read_path_silent(name) && stat(name, &st) == 0);
+  return(stat(name, &st) == 0);
  e_prj_folder(folder, sizeof folder);
- return(!wpe_path_join(path, sizeof path, folder, name) && !wpe_read_path_silent(path) &&
-        stat(path, &st) == 0);
+ return(!wpe_path_join(path, sizeof path, folder, name) && stat(path, &st) == 0);
 }
 
 /**

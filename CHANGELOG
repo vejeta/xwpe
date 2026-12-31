@@ -757,8 +757,7 @@ Bugs fixed in 1.6.x:
 * A project on your own disk with one source, its library or the folder of its
   program on a network mount that stopped answering hung the editor at F9,
   Compile, Run, Install and the debugger.  The file or folder is now named and
-  you go on typing.  Typing the name of such a file in Add Item no longer
-  hangs either.  Rows: tests/test_dead_mount_work.py.
+  you go on typing.  Rows: tests/test_dead_mount_work.py.
 * When the folder of a source stops answering while the compiler reads it, Esc
   now ends the build after about three seconds and Messages says that the
   compiler did not end.  The build went on counting its seconds, and F9 was
