@@ -18,7 +18,7 @@ import procinfo
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import wait_command_at_work
-from test_ai_open_run_dated import (A_HOOK, COMES_BACK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill,
+from test_ai_open_run_dated import (A_HOOK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill,
                                     _let_it_act, _lines, _offered, _r_at_the_next_start, _stopped_at_work, _texts, _wait_said, _ws,
                                     _written)
 from host_tools import needs
@@ -341,8 +341,8 @@ def test_a_git_folder_he_made_a_second_after_the_kill(tmp_path, hook):
         ws.opens()
         if hook:
             assert not (ws.dir / ".git").exists(), shown(s)
-            said = " ".join(pane_text_with_history(s, [COMES_BACK]))
-            assert COMES_BACK in said, said
+            said = " ".join(pane_text_with_history(s, ["and a in it ends it"]))
+            assert "and a in it ends it" in said, said
         else:
             assert (ws.dir / ".git").exists() and (ws.dir / ".git").stat().st_ino == his, shown(s)
 
