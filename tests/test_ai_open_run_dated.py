@@ -543,7 +543,8 @@ class GitOff:
 
     AT_A_QUESTION = 'case " $* " in *" --version "*) ;; *) %s ;; esac'
     ENDS = {"missing": "exit 127", "cannot run": "exit 126", "broken config": AT_A_QUESTION % "exit 128",
-            "killed": AT_A_QUESTION % "kill -9 $$"}
+            "killed": AT_A_QUESTION % "kill -9 $$",
+            "broken at its version too": "exit 128", "killed at its version too": "kill -9 $$"}
 
     def __init__(self, tmp_path, ws):
         self.dir = tmp_path.parent / (tmp_path.name + ".goff")
@@ -584,7 +585,8 @@ def _offered(ws, s):
 @pytest.mark.parametrize("how, why, answer", [
     ("missing", "git did not start", "r"), ("missing", "git did not start", "a"),
     ("missing", "git did not start", "f"), ("cannot run", "git did not start", "r"),
-    ("broken config", "git did not answer", "r"), ("killed", "git did not answer", "r")])
+    ("broken config", "git did not answer", "r"), ("killed", "git did not answer", "r"),
+    ("broken at its version too", "git did not answer", "r"), ("killed at its version too", "git did not answer", "r")])
 def test_a_git_that_is_not_there_at_the_next_start_costs_no_review(tmp_path, how, why, answer):
     """Only a command wrote, so nobody but git knows what: the review waits in the session, over another start, and is
     answered as after any kill once git is back."""
