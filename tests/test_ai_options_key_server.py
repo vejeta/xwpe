@@ -915,7 +915,7 @@ def test_a_refused_key_file_changes_nothing(tmp_path, server, button):
     assert server.hostport not in again and server.sent == [], (again, server.sent)
 
 
-# @scenario SC-ai-options-key-server
+# @scenario SC-ai-options-key-not-replaced
 @needs("fact:bind-mount", "unshare")
 def test_a_key_file_that_cannot_be_replaced_is_said_after_the_settings_were_saved(tmp_path, monkeypatch):
     """The key file is a mount of its own, as in a container that is handed its secrets: it takes no other file in
