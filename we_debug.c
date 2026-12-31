@@ -9817,8 +9817,9 @@ static void e_d_built_take(ECNT *cn)
   }
 }
 
-/* The session starts: from now on the debugger is told the built lines. */
-static void e_d_built_tell(void)
+/* The session starts: from now on the debugger is told the built lines.  A
+   mark on a line put in while the build ran turns hollow, and that is said. */
+static void e_d_built_tell(ECNT *cn)
 {
  int i;
 
@@ -9826,8 +9827,13 @@ static void e_d_built_tell(void)
   return;
  e_d_built_told = 1;
  for (i = 0; i < e_d_nbrpts; i++)
-  if (!e_d_brk_is_start_entry(i))
-   e_d_lbrpts[i] = e_d_line_told(e_d_sbrpts[i], e_d_lbrpts[i]);
+ {
+  if (e_d_brk_is_start_entry(i))
+   continue;
+  e_d_lbrpts[i] = e_d_line_told(e_d_sbrpts[i], e_d_lbrpts[i]);
+  if (e_d_brk_is_new(i))
+   e_d_brk_say_new(cn, i);
+ }
 }
 
 /* The session is over: the list holds the lines of the text again. */
@@ -24723,7 +24729,7 @@ static void e_d_built_note_open(ECNT *cn)
  if (!wpe_built_any())
   clock_gettime(CLOCK_REALTIME, &e_d_built_start);
  e_d_built_take(cn);
- e_d_built_tell();
+ e_d_built_tell(cn);
 }
 
 /**
