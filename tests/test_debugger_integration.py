@@ -7273,8 +7273,9 @@ def _the_kept_stack_opens(w):
 
 def _waiting_head(words):
     """The part of the waiting line @words that stays whole when the kept
-    keys end the line: up to the command's opening quote."""
-    return words.split("`")[0] + "`"
+    keys end the line: up to the debugger's name.  The command is cut to make
+    room, and left out once the seconds have two digits."""
+    return words.split(" to answer")[0] + " "
 
 
 def _sgr(button, col, row, press=True):
@@ -17344,6 +17345,36 @@ def test_a68g_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         assert w.text() == A68G_STEPS_PROG, \
             "a key typed while a68g started landed in the file:\n%s" \
             % _screen(w)
+
+
+# Narrow enough that not even the shortest cut of the command fits beside the
+# kept keys, in the first second as in the tenth.
+WAITING_LINE_NARROW_COLS = 74
+
+
+# @scenario SC-debug-49
+def test_the_waiting_line_leaves_the_command_out_before_it_loses_its_first_words(tmp_path):
+    """With two keys kept and no room for the command, the row still begins
+    with who is waited for, and says how to leave and which keys wait."""
+    _need("a68g")
+    with WpeSession(str(tmp_path), A68G_STEPS_PROG, filename="p.a68", wait=1.5,
+                    cols=WAITING_LINE_NARROW_COLS,
+                    env_extra=_a68g_stub_env(A68G_BREAK_ASKED)) as w:
+        _go_to_line(w, A68G_STEPS_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        _a68g_stub_holds(w, tmp_path, A68G_BREAK_ASKED)
+        w.key(F8, delay=0.3)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert _status_row_says(w, KEPT_STACK_TAIL + " (+1)", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept keys:\n%s" % _screen(w)
+        row = _bottom_bar(w)
+        assert row.lstrip().startswith("waiting for a68g ") and "(Esc cancels)" in row, \
+            "the waiting line lost its first words: %r" % row
+        _a68g_stub_release(tmp_path)
+        assert _wait_for(w, lambda: _mark_line(w) == A68G_STEPS_NEXT_LINE,
+                         START_TIMEOUT_S), \
+            "the kept F8 should step (mark on %s):\n%s" % (_mark_line(w), _screen(w))
 
 
 # A line passed three times, so a breakpoint a68g still has there after its

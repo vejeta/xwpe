@@ -26841,6 +26841,7 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GA_NO_TIMER     (-1)
 #define E_D_GA_WAIT_FMT \
  " waiting for %s to answer `%s` ... %lds  (Esc cancels)"
+#define E_D_GA_WAIT_SHORT_FMT " waiting for %s ... %lds  (Esc cancels)"
 #define E_D_GDB_PROMPT      "(gdb) "
 #define E_D_GDB_SETTLE_ECHO "echo " E_D_GDB_SETTLE_MARK "\\n"
 #define E_D_GDB_FRAME_SELECT_FMT "frame %d"
@@ -27365,8 +27366,9 @@ static void e_d_ga_arm_timer(int which, long ms, void *io)
  *
  * The user sees which keys will run when the debugger is ready, newest
  * named.  The line is one row: when the tail does not fit beside the whole
- * command, the command is cut (and marked) so the words that say what is
- * waited for and how to leave stay in view.
+ * command, the command is cut (and marked), and left out when even its
+ * shortest cut does not fit, so the words that say who is waited for and
+ * how to leave stay in view.
  */
 static void e_d_waiting_compose(char *line, size_t n, const char *name,
                                 const char *cmd, long secs)
@@ -27390,6 +27392,9 @@ static void e_d_waiting_compose(char *line, size_t n, const char *name,
   if (wpe_fmt_whole(line, n, E_D_GA_WAIT_FMT, name, cut, secs) != WPE_FMT_OK)
    return;
  }
+ if (tail[0] && strlen(line) + strlen(tail) > width &&
+     wpe_fmt_whole(line, n, E_D_GA_WAIT_SHORT_FMT, name, secs) != WPE_FMT_OK)
+  return;
  wpe_fmt_resume_shown(&text, line, n);
  wpe_fmt_add(&text, "%s", tail);
 }
