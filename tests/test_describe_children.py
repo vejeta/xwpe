@@ -104,21 +104,28 @@ def test_the_listing_says_why_a_child_is_not_the_asked_program(tmp_path):
         _child_line(listing, child.pid), listing
 
 
+def _commands_started(monkeypatch):
+    """The list every command line started from now on is added to, whichever
+    call of subprocess starts it."""
+    seen = []
+
+    class RecordingPopen(subprocess.Popen):
+        def __init__(self, argv, *args, **kwargs):
+            seen.append(list(argv))
+            super().__init__(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", RecordingPopen)
+    return seen
+
+
 def test_the_listing_reads_no_environment(monkeypatch):
     """The environment of a process is never read: no ps argv built while
     listing carries an option that prints it, and no owner function names
     one."""
-    seen = []
-    real_run = subprocess.run
-
-    def recording_run(argv, *args, **kwargs):
-        seen.append(list(argv))
-        return real_run(argv, *args, **kwargs)
-
-    monkeypatch.setattr(procinfo.subprocess, "run", recording_run)
     monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
     asked = procinfo.program("sleep")
     child = _sleep_child(_secret_env())
+    seen = _commands_started(monkeypatch)
     try:
         listing = procinfo.describe_children(os.getpid(), asked)
         procinfo.children_running(os.getpid(), asked)
@@ -158,22 +165,15 @@ def test_an_ended_child_is_not_asked_which_program_it_runs(monkeypatch):
     """Where there is no /proc, asking which children run a program reads
     the table once and asks ps(1) and lsof(8) about live children only: a
     worker that holds hundreds of zombies took a minute per question."""
-    seen = []
-    real_run = subprocess.run
-
-    def recording_run(argv, *args, **kwargs):
-        seen.append(list(argv))
-        return real_run(argv, *args, **kwargs)
-
     monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
     ended = _ended_children(ENDED_CHILDREN)
+    seen = _commands_started(monkeypatch)
     try:
-        monkeypatch.setattr(procinfo.subprocess, "run", recording_run)
         procinfo.children_running(os.getpid(), procinfo.program("sleep"))
     finally:
-        monkeypatch.setattr(procinfo.subprocess, "run", real_run)
         for child in ended:
             child.wait()
+    assert seen, "no table was read: this row proves nothing"
     asked = [argv for argv in seen
              if any(str(child.pid) in argv for child in ended)]
     assert asked == [], "an ended child was asked about: %r" % asked
