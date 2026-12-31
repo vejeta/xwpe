@@ -140,15 +140,15 @@ QUESTION = "Replace this occurrence"
 ASKS_AT_MOST = 40
 
 # At once, the hits are those of the line as it stood, from its start to its end.
-# Asking, each search reads the text the user sees by then, the way it was told to go.
+# Asking, going back takes those same hits; going forward each search reads the text the user sees by then.
 # name: (line, find, replacement, options, the line at once, the line asking)
 ONE_ROW_OR_MANY = {
     "back, the longest match": ("abc ddddddddd ac", "a.*c", "x", [REGEX, BACKWARD],
-                                "x", "x ddddddddd x"),
+                                "x", "x"),
     "back, a run of blanks": ("ab  cc ddddd ddd", " +", "-", [REGEX, BACKWARD],
-                              "ab-cc-ddddd-ddd", "ab--cc-ddddd-ddd"),
+                              "ab-cc-ddddd-ddd", "ab-cc-ddddd-ddd"),
     "back, a run of letters": ("xaaay ddddd ddd", "a+", "b", [REGEX, BACKWARD],
-                               "xby ddddd ddd", "xbbby ddddd ddd"),
+                               "xby ddddd ddd", "xby ddddd ddd"),
     "where a word begins": ("ddddd abab dddd", r"\bab", "", [REGEX, GLOBAL],
                             "ddddd ab dddd", "ddddd  dddd"),
     "whole words next to each other": ("ddddd a     a dddd", " ", "x", [WHOLE_WORDS, GLOBAL],

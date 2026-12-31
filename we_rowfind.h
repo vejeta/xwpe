@@ -67,7 +67,6 @@ int wpe_letter_change(unsigned char *s, int avail, int up);
 #define WPE_ROW_ENDS_LINE    2u   /* the row ends with a line break, or is the last row */
 
 /* How the search runs. */
-#define WPE_ROWFIND_BACKWARD   4u /* the hit that starts last, with eo <= to */
 #define WPE_ROWFIND_AFTER_HIT  8u /* the search goes on from a hit: no zero-width hit where it starts */
 /* @row and @row_len are those of the last call and no byte of them changed
    since: the call then costs what it scans and not the row's length, so a
@@ -92,9 +91,8 @@ int wpe_letter_change(unsigned char *s, int avail, int up);
  * @kind: WPE_ROW_STARTS_LINE and WPE_ROW_ENDS_LINE as they hold for this row.
  * @from, @to: the byte columns a hit must lie in (the cursor and the block's
  * edges); a hit starts at or after @from and ends at or before @to.
- * @how: WPE_ROWFIND_BACKWARD for the hit that starts last, and
- * WPE_ROWFIND_AFTER_HIT when the search goes on from a hit.
- * @hit: receives the columns of the hit.
+ * @how: WPE_ROWFIND_AFTER_HIT when the search goes on from a hit.
+ * @hit: receives the columns of the first hit.
  *
  * Return: 1 a hit, 0 none on this row, -1 the search cannot be done:
  * the Find text is no expression, or the row needs more work or memory than
@@ -104,6 +102,27 @@ int wpe_letter_change(unsigned char *s, int avail, int up);
 int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
                     unsigned kind, int from, int to, unsigned how,
                     WpeRowHit *hit);
+
+/**
+ * wpe_rowfind_row_back - Find the Find text of @fd on one row, going back.
+ * @scope: the columns the search is held to: the row, or the block on it.
+ * @to: the column the search goes back from.
+ * @how: WPE_ROWFIND_AFTER_HIT when it goes on from a hit at @to.
+ * @hit: receives the columns of the hit.
+ *
+ * The hits are the ones Change All takes in @scope: looked for from its start,
+ * left to right, none over another.  The answer is the last of them that ends
+ * at or before @to; one that @to is in the middle of is passed over whole.
+ *
+ * Return: as wpe_rowfind_row.
+ */
+int wpe_rowfind_row_back(const FIND *fd, const unsigned char *row, int row_len,
+                         unsigned kind, const WpeRowHit *scope, int to, unsigned how,
+                         WpeRowHit *hit);
+
+/** wpe_rowfind_hit_follows - Was the last hit looked for behind another one,
+ * where the line's start is passed and ^ is no more?  Return: 1 or 0. */
+int wpe_rowfind_hit_follows(void);
 
 /* The groups a New Text may name, `$1` to `$9`. */
 #define WPE_ROWFIND_GROUPS 9

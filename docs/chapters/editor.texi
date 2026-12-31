@@ -569,8 +569,15 @@ anything but a digit.
 
 The hit is the text the expression matched, with or without a group: the
 cursor stands behind it (in front of it searching backward), and Replace
-changes only that text.  Searching backward finds the match that starts
-last before the cursor.
+changes only that text.
+
+Searching backward finds the same matches as searching forward from the
+start of the line, the last one first: @code{a+} finds the whole run of
+@samp{aaaa} either way, and @samp{aa} on @samp{aaaaa} finds the third and
+fourth letter and then the first two.  A match the cursor stands in the
+middle of is passed over whole.  Replace with Back from Cursor asks about
+the matches the line had when the first of them was replaced, so what goes
+in never hides the next one.
 
 @cindex groups, in the New Text of Replace
 @cindex Replace, groups of the expression
@@ -721,8 +728,8 @@ sentence that names the Case Sensitive option.
 A word boundary sees the character before the place where the search
 starts.  Search from the middle of @samp{xab} for @code{\ba} and Find says
 the text is not found, because the @samp{x} stands before the @samp{a}; the
-same holds at the cursor, after a hit that was rejected, and at each window
-of a backward search, so the answer does not depend on where Find began to
+same holds at the cursor, after a hit that was rejected, and in a
+backward search, so the answer does not depend on where Find began to
 look.  The engine looks at the text before the start itself, on every
 system.  A start at the first column of a row that continues a wrapped line
 still cannot see the end of the row before it.

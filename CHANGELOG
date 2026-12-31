@@ -26,6 +26,10 @@ Bugs fixed in 1.6.x:
   says that they may have been pushed.
 * On the BSDs and macOS, looking whether a name is a mount point no longer waits
   for a network folder that stopped answering when the name lies on it.
+* Find Previous, and Find with Backward, took one letter where Find takes a run:
+  a+ on "aaaa" found the last a. Replace with Back from Cursor and a prompt then
+  asked once and stopped. Going back now finds the same places as going forward,
+  the last one first, and Replace asks about each of them once.
 * New: the New Text of Replace takes the groups of a regular expression. $1 to $9
   (or \1 to \9) is what that group found, $0 the whole hit and $$ a dollar, so
   (\w+)=(\w+) replaced by $2=$1 changes the two sides over. Before, "$1" was

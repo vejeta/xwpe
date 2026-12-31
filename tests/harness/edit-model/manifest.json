@@ -565,6 +565,48 @@
    "status": "new"
   },
   {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_find_backward_takes_the_hits_of_a_look_forward",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_find_previous_goes_back_over_the_hits_find_showed",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_find_previous_in_a_selection_takes_the_hits_inside_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-91",
+   "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_change_all_backward_takes_every_hit_once",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-91",
+   "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_an_occurrence_left_alone_does_not_stop_the_rest",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-91",
+   "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_a_hit_the_cursor_stands_in_is_not_taken_in_part",
+   "status": "new"
+  },
+  {
    "id": "SC-edit-model-53",
    "requirement": "Every text primitive refuses a start or an end between the bytes of a character, and traces why",
    "layer": "c-unit",

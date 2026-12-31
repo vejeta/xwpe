@@ -37,8 +37,10 @@
  * The differential: for every character start p of a random row PCRE2 is
  * run by hand from p and the match taken only if it starts at p; the filters
  * (scope, whole characters, words, empty hits, the row's kind) are applied in
- * plain code below.  The owner, which walks and doubles a window, must give
- * the same first (forward) or last (backward) hit.  With Case sensitive off
+ * plain code below.  Backward the reference takes the hits of a look forward
+ * from the scope's start, each behind the one before it, and keeps the last
+ * that ends at or before the place the search goes back from.  The owner,
+ * which starts near that place when it knows the row, must give the same hit.  With Case sensitive off
  * the reference runs the engine case-sensitively over the owner's own
  * pattern (wpe_rowfind_engine_pattern, which has rows of its own) and a row
  * it folds itself with the table, keeping its own map of columns by
@@ -81,12 +83,26 @@
 #define SW_CASE   128
 #define SW_WORD    64
 #define SW_REGEX   32
-#define BWD  WPE_ROWFIND_BACKWARD
+#define BWD  0x1000u   /* the test's own: search backward (row_search) */
 #define AFT  WPE_ROWFIND_AFTER_HIT
 #define KIND_BOTH (WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE)
 
 static int fails, checks;
 static const char *pass_name = "";
+
+/** row_search - Ask the owner: wpe_rowfind_row, or with BWD in @how
+ *  wpe_rowfind_row_back from @to in the scope from @from to the row's end. */
+static int row_search(const FIND *fd, const unsigned char *row, int len, unsigned kind, int from,
+                      int to, unsigned how, WpeRowHit *hit)
+{
+ WpeRowHit scope;
+
+ if (!(how & BWD))
+  return(wpe_rowfind_row(fd, row, len, kind, from, to, how, hit));
+ scope.so = from;
+ scope.eo = len;
+ return(wpe_rowfind_row_back(fd, row, len, kind, &scope, to, how & ~BWD, hit));
+}
 
 static void fail(const char *what)
 {
@@ -437,7 +453,8 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
  pcre2_code *code;
  pcre2_match_data *md;
  RefText pt, rt;
- int p, found = 0, f, t, unknown = 0;
+ int p, found = 0, f, t, unknown = 0, limit;
+ int back = (how & BWD) != 0, after = !back && (how & AFT);
 
  if (fd->search[0] == '\0')
   return(0);
@@ -459,14 +476,15 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
  while (f < len && !ref_is_start(row, len, f))
   f++;
  t = (to < 0) ? -1 : e_utf8_place_floor(row, len, to);
- for (p = f; p <= t; p++)
+ limit = (back && f <= t) ? len : t;
+ for (p = f; p <= limit; p++)
  {
   PCRE2_SIZE m[2];
   int flags = 0, so, eo, got;
 
   if (!ref_is_code_point(row, len, p))
    continue;
-  if (p > 0 || !(kind & WPE_ROW_STARTS_LINE) || ((how & AFT) && !(how & BWD)))
+  if (p > 0 || !(kind & WPE_ROW_STARTS_LINE) || after)
    flags |= REF_NOTBOL;
   if (!(kind & WPE_ROW_ENDS_LINE))
    flags |= REF_NOTEOL;
@@ -490,22 +508,25 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
    if (!ref_is_start(row, len, eo))
     eo = e_utf8_place_end(row, e_utf8_place_floor(row, len, eo), len);
   }
-  if (so < f || eo > t || !ref_is_start(row, len, so) || !ref_is_start(row, len, eo))
+  if (so < f || eo > limit || !ref_is_start(row, len, so) || !ref_is_start(row, len, eo))
    continue;
   if (so == eo)
   {
    if (so == 0 && !(kind & WPE_ROW_STARTS_LINE))
     continue;
-   if ((how & AFT) && !(how & BWD) && so == f)
-    continue;
-   if ((how & AFT) && (how & BWD) && so == t)
+   if (after && so == f)
     continue;
   }
+  if (back && (eo > t || (so == t && (how & AFT))))
+   break;
   hit->so = so;
   hit->eo = eo;
   found = 1;
-  if (!(how & BWD))
+  if (!back)
    break;
+  after = 1;
+  f = eo;
+  p = eo - 1;   /* the next look starts behind the hit */
  }
  pcre2_match_data_free(md);
  pcre2_code_free(code);
@@ -708,7 +729,7 @@ static int run_bytes(const char *text, unsigned sw, const char *row, int len, un
  TestRow r;
 
  row_make(&r, row, len);
- rc = wpe_rowfind_row(fd_for(text, sw), r.bytes, len, kind, from, to < 0 ? len : to, how, &h);
+ rc = row_search(fd_for(text, sw), r.bytes, len, kind, from, to < 0 ? len : to, how, &h);
  row_drop(&r);
  if (so != NULL)
   *so = h.so;
@@ -843,13 +864,12 @@ static void context_progress_rows(void)
  expect("b boundary at the block's end", "b\\b", SW_REGEX | SW_CASE, "abc", KIND_BOTH, 1, 2, 0, 0, 0, 0);
 }
 
-/** context_window_rows - A backward search starts a window at a column inside
- * the row, and a word letter just before it must still count.
+/** context_window_rows - A backward search goes on from a column inside the
+ * row, and a word letter just before it must still count.
  *
- * The row is longer than the first window, all letters: the only word start is
- * column 0.  A window that begins at 16 and takes its start for a word start
- * would give 16 (and the answer would change with the width of the window). */
-#define TEST_LONG_WORD 40   /* more than twice the owner's first backward window (16 bytes) */
+ * The row is all letters: the only word start is column 0.  A look that takes
+ * the place behind a hit for a word start would give another. */
+#define TEST_LONG_WORD 40
 
 static void context_window_rows(void)
 {
@@ -1176,8 +1196,12 @@ static void named_rows(void)
  expect("backward b", "b", SW_CASE, "abab", KIND_BOTH, 0, 4, BWD, 1, 3, 4);
  expect("backward b to 3", "b", SW_CASE, "abab", KIND_BOTH, 0, 3, BWD, 1, 1, 2);
  expect("backward none", "b", SW_CASE, "abab", KIND_BOTH, 0, 1, BWD, 0, 0, 0);
- expect("backward ab overlaps", "aba", SW_CASE, "ababa", KIND_BOTH, 0, 5, BWD, 1, 2, 5);
- expect("backward longest at the last start", "b+", SW_CASE | SW_REGEX, "abbb", KIND_BOTH, 0, 4, BWD, 1, 3, 4);
+ expect("backward aba, none over another", "aba", SW_CASE, "ababa", KIND_BOTH, 0, 5, BWD, 1, 0, 3);
+ expect("backward aa counts from the start", "aa", SW_CASE, "aaaaa", KIND_BOTH, 0, 5, BWD, 1, 2, 4);
+ expect("backward aa counts from the scope's start", "aa", SW_CASE, "aaaaa", KIND_BOTH, 1, 5, BWD, 1, 3, 5);
+ expect("backward takes a run whole", "b+", SW_CASE | SW_REGEX, "abbb", KIND_BOTH, 0, 4, BWD, 1, 1, 4);
+ expect("backward passes a hit it starts in", "b+", SW_CASE | SW_REGEX, "bb abbb", KIND_BOTH, 0, 6, BWD, 1, 0, 2);
+ expect("backward, a letter behind an empty hit", "^|a", SW_CASE | SW_REGEX, "ab", KIND_BOTH, 0, 2, BWD, 1, 0, 1);
  /* the range */
  expect("from > to", "a", SW_CASE, "aaa", KIND_BOTH, 2, 1, 0, 0, 0, 0);
  expect("from > to backward", "a", SW_CASE, "aaa", KIND_BOTH, 2, 1, BWD, 0, 0, 0);
@@ -1327,7 +1351,7 @@ static void compare_case(const char *text, unsigned sw, const unsigned char *tmp
  row = placed.bytes;
  before = row_copy(tmp, len);
  fd = fd_for(text, sw);
- rc_own = wpe_rowfind_row(fd, row, len, kind, from, to, how, &own);
+ rc_own = row_search(fd, row, len, kind, from, to, how, &own);
  rc_ref = ref_find(fd, row, len, kind, from, to, how, &ref);
  checks++;
  snprintf(label, sizeof label, "differential: Find \"%s\" sw %u kind %u [%d,%d] how %u on %d bytes (it %d)",
@@ -2411,7 +2435,7 @@ static int model_find(const Model *m, const FIND *fd, int backward, int y, int x
   model_place(m, j, to, &py, &px);
   if (wpe_rowfind_resumes_at(py, px, 1))
    how |= AFT;
-  rc = wpe_rowfind_row(fd, copy, r->len, r->kind, 0, to, how, h);
+  rc = row_search(fd, copy, r->len, r->kind, 0, to, how, h);
   free(copy);
   if (rc == 1)
   {
@@ -2613,7 +2637,7 @@ static int exhaust_backward(const FIND *fd, const unsigned char *row, int len, i
  for (;;)
  {
   WpeRowHit h;
-  int rc = wpe_rowfind_row(fd, row, len, KIND_BOTH, 0, to, how, &h);
+  int rc = row_search(fd, row, len, KIND_BOTH, 0, to, how, &h);
 
   (*calls)++;
   if (rc != 1)
@@ -3259,7 +3283,7 @@ typedef struct {
  int want_eo;
  const char *sentence;
  unsigned long long cost;
- unsigned how;   /* WPE_ROWFIND_BACKWARD for a backward search; 0 is forward */
+ unsigned how;   /* BWD for a backward search; 0 is forward */
  unsigned sw;    /* switches added to the expression and Case sensitive: SW_WORD */
 } BoundRow;
 
@@ -3279,21 +3303,19 @@ static const BoundRow bound_table[] = {
  { "(x+x+)+y is stopped", "(x+x+)+y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031750ULL },
  { "(x|xx)+y is stopped", "(x|xx)+y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031762ULL },
  { "(x*)*\\1y is stopped", "(x*)*\\1y", "x", 60, "zy", -1, 0, 0, WPE_DIALECT_S1, 1000031800ULL },
- /* One budget covers the whole row: every window of a backward search adds to
-    it, so 1200 bytes that one forward call answers (no hit) are refused when
-    searched backward, and a refusal stays -1 through the backward search. */
+ /* A backward search looks at the row from its start as a forward one does,
+    so with no hit it costs the same, and a refusal stays -1 through it. */
  { "a+a+b forward on 1200 a's answers", "a+a+b", "a", 1200, "cb", 0, 0, 0, NULL, 715794800ULL, 0 },
- { "a+a+b backward on 1200 a's: the windows share one budget", "a+a+b", "a", 1200, "cb", -1, 0, 0,
-   WPE_DIALECT_S1, 1000615515ULL, WPE_ROWFIND_BACKWARD },
+ { "a+a+b backward on 1200 a's answers too", "a+a+b", "a", 1200, "cb", 0, 0, 0, NULL, 715794800ULL, BWD },
  { "a+a+b backward on 9999 bytes is -1, not no hit", "a+a+b", "a", 9997, "cb", -1, 0, 0, WPE_DIALECT_S1,
-   1005120034ULL, WPE_ROWFIND_BACKWARD },
+   1005127861ULL, BWD },
  /* Whole Words is decided inside the one search, so a long run of one letter
     before the word that is found costs the run once and not once for each of
     its letters (a Grep line of 60 000 letters was refused). */
  { "a+ Whole Words over a run of 60000 a's and a word", "a+", "a", 60000, "b a", 1, 60002, 60003, NULL, 4020193ULL, 0,
    SW_WORD },
- { "a+ Whole Words over a run of 60000 a's, backward", "a+", "a", 60000, "b a", 1, 60002, 60003, NULL, 144ULL,
-   WPE_ROWFIND_BACKWARD, SW_WORD }
+ { "a+ Whole Words over a run of 60000 a's, backward", "a+", "a", 60000, "b a", 1, 60002, 60003, NULL, 4020193ULL,
+   BWD, SW_WORD }
 };
 
 /* The steps a refused text may go past its bound: the callouts of the match that was running when the
@@ -3310,8 +3332,7 @@ static void bound_row(const BoundRow *b)
  const char *err;
  char msg[400];
 
- rc = wpe_rowfind_row(fd_for(b->text, SW_REGEX | SW_CASE | b->sw), row, len, KIND_BOTH, 0, len, b->how,
-                      &h);
+ rc = row_search(fd_for(b->text, SW_REGEX | SW_CASE | b->sw), row, len, KIND_BOTH, 0, len, b->how, &h);
  err = wpe_rowfind_error();
  checks++;
  if (rc != b->want_rc || (rc == 1 && (h.so != b->want_so || h.eo != b->want_eo)) ||
@@ -3806,7 +3827,7 @@ static void group_find(const char *text, unsigned sw, const char *row, unsigned 
  WpeRowHit hit;
 
  checks++;
- if (wpe_rowfind_row(fd_for(text, sw), (const unsigned char *)row, len, KIND_BOTH, 0, len, how, &hit) == 1)
+ if (row_search(fd_for(text, sw), (const unsigned char *)row, len, KIND_BOTH, 0, len, how, &hit) == 1)
   return;
  printf("FAIL [groups]: '%s' is not found in '%s'\n", text, row);
  fails++;
@@ -3830,7 +3851,7 @@ static void group_rows(void)
  group_is("folded, second", 2, 4, 5);
  group_find("(x)(.)", FIND_REGULAR | SW_CASE, "xe\xCC\x81z", 0);
  group_is("a letter with its accent", 2, 1, 4);
- group_find("([a-z])([0-9])", FIND_REGULAR | SW_CASE, "a1 b2 ", WPE_ROWFIND_BACKWARD);
+ group_find("([a-z])([0-9])", FIND_REGULAR | SW_CASE, "a1 b2 ", BWD);
  group_is("the last hit, first", 1, 3, 4);
  group_is("the last hit, second", 2, 4, 5);
  group_find("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", FIND_REGULAR | SW_CASE, "abcdefghij", 0);

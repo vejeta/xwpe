@@ -93,6 +93,7 @@ wpe_child_start we_child.o we_startplan.o we_contain.o
 wpe_child_capture|wpe_child_probe|wpe_child_run_to_file|wpe_child_capture_plan|wpe_child_probe_plan|wpe_child_run_to_file_plan we_child.o we_startplan.o
 regcomp|regexec|regfree|regerror
 wpe_rowfind_row we_block.o we_fl_unix.o
+wpe_rowfind_row_back we_block.o
 setlocale we_unix.o
 e_strstr|e_ustrstr|e_rstrstr|e_urstrstr
 towlower|towupper|towctrans|towlower_l|towupper_l|towctrans_l
