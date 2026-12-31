@@ -1041,6 +1041,21 @@ def test_a_held_file_is_seen_where_there_is_no_proc(monkeypatch, tmp_path):
     assert not wpe_driver.editor_holds_open(os.getpid(), str(path))
 
 
+def test_an_lsof_that_says_nothing_has_not_said_that_the_file_is_closed(monkeypatch, tmp_path):
+    """Without /proc, an lsof that printed no line about a living editor: the
+    save has not landed, or the row reads a file that is cut and not written yet."""
+    monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    monkeypatch.setattr(procinfo, "_tool_output", lambda argv: "")
+    monkeypatch.setattr(procinfo, "run_state", lambda pid: "S")
+    path = tmp_path / "t.c"
+    path.write_text("one\n")
+    before = wpe_driver.file_identity(str(path))
+    path.write_text("")
+    assert not wpe_driver.save_is_done(os.getpid(), before, str(path))
+    monkeypatch.setattr(procinfo, "run_state", lambda pid: procinfo.GONE)
+    assert wpe_driver.save_is_done(os.getpid(), before, str(path)), "an editor that ended holds nothing"
+
+
 # @scenario SC-rows-observe-c5-3
 def test_a_save_that_landed_returns_at_once(tmp_path):
     path = tmp_path / "t.c"

@@ -825,9 +825,12 @@ def editor_holds_open(pid, path):
     changed but is still held is a save half done.  Read from the editor's
     own descriptor table (its pid, nothing of another process): /proc on
     Linux, lsof(8) on macOS.  A system with neither answers False: there the
-    identity alone is the signal."""
+    identity alone is the signal.  An lsof that said nothing about the living
+    editor has not said that the file is closed: True, and the wait looks again."""
     try:
         held = procinfo.descriptor_targets(pid)
+    except procinfo.ToolSilent:
+        return True
     except procinfo.Unanswerable:
         return False
     return os.path.realpath(path) in (held or [])

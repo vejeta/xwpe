@@ -1599,6 +1599,12 @@ class Unanswerable(RuntimeError):
     would hide it."""
 
 
+class ToolSilent(Unanswerable):
+    """The tool is there and said nothing about a living process this time.
+    That is no answer, and not the answer "it holds nothing": who waits for a
+    file to be let go of asks again."""
+
+
 LSOF_NAME_FIELD = "n"       # lsof -F n: the file's name, or "local->remote"
 LSOF_PROTOCOL_FIELD = "P"   # lsof -F P: TCP or UDP
 
@@ -1636,10 +1642,16 @@ def _lsof_descriptor_targets(pid):
     """The names of the files behind the numbered descriptors of pid, from
     lsof(8): an "f" line starts a descriptor, the "n" line after it names it.
     The working folder, the program and the mapped files have no number and
-    are left out."""
+    are left out.  None once the process is gone; ToolSilent when it lives and
+    lsof printed no line for it (every process it finds has a "p" line)."""
     targets = []
     numbered = False
-    for line in _lsof_lines(pid, "-F", LSOF_NUMBER_FIELD + LSOF_NAME_FIELD):
+    lines = _lsof_lines(pid, "-F", LSOF_NUMBER_FIELD + LSOF_NAME_FIELD)
+    if not any(line.startswith(LSOF_PROCESS_FIELD) for line in lines):
+        if run_state(pid) in (GONE, ZOMBIE):
+            return None
+        raise ToolSilent("lsof printed nothing about pid %d, which is alive: %r" % (pid, lines))
+    for line in lines:
         if line.startswith(LSOF_NUMBER_FIELD):
             numbered = line[1:].isdigit()
         elif line.startswith(LSOF_NAME_FIELD) and numbered:

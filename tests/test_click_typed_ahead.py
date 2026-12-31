@@ -13,6 +13,8 @@ ROWS, COLS = 44, 120
 TEXT = "".join("L%02d %s\n" % (i, "a" * 90) for i in range(60))
 SLOW_TEXT = "".join("L%04d %s\n" % (i, "a" * 60) for i in range(1000))
 SLOW_SAVE = {"XWPE_TEST_FAULT": "save-slow:300"}
+SLOW_SAVE_S = 6.0              # longer than such a save of SLOW_TEXT takes
+TRACE, TRACE_TAIL = "ui.trace", 60
 SGR, X10 = "SGR reports", "old reports"
 DOWN = "\033OB"
 DRAG = "\033[<%d;%d;%d%s"      # button, column, row (1-based), M or m
@@ -49,12 +51,35 @@ def _find(s, needle):
     return shown[row].index(needle), row
 
 
-def _marks(s):
-    """Type a letter and say at which cells of the screen the letters stand."""
+def _typed_and_saved(s):
+    """Type a letter, save, and return the file."""
     s.key("Q", delay=SETTLE)
     s.save()
+    return s.text()
+
+
+def _marks_in(text):
+    """At which cells of the screen the typed letters of a file's text stand."""
     return [(line.index("Q") + 1, i + 2)
-            for i, line in enumerate(s.text().split("\n")) if "Q" in line]
+            for i, line in enumerate(text.split("\n")) if "Q" in line]
+
+
+def _marks(s):
+    """Type a letter and say at which cells of the screen the letters stand."""
+    return _marks_in(_typed_and_saved(s))
+
+
+def _account(s, tmp_path, read, before):
+    """What a lost click looks like: whether the letter went elsewhere, nowhere,
+    or the file was read before the editor had written it (@read, against what
+    it holds once a slow save is over), the screen @before the letter, the
+    screen now and what the editor's trace says of each click."""
+    now = "\n".join(s.display(drain=SLOW_SAVE_S))
+    whole = s.text()
+    trace = (tmp_path / TRACE).read_text(errors="replace").split("\n")
+    return ("the click was lost: %d bytes read, the letter at %s; %d bytes after the save, the letter at %s\n"
+            "--- before the letter\n%s\n--- now\n%s\n--- trace\n%s"
+            % (len(read), _marks_in(read), len(whole), _marks_in(whole), before, now, "\n".join(trace[-TRACE_TAIL:])))
 
 
 @each_report
@@ -72,7 +97,7 @@ def test_a_click_on_a_menu_acts_after_arrows_typed_ahead(tmp_path, report):
 def test_a_click_where_a_menu_was_acts_after_what_was_typed_with_save(tmp_path, report, ahead):
     """Something waits behind the click on Save while the file is written; a
     click under it, made after the menu had gone, acts."""
-    with _session(tmp_path, report, SLOW_TEXT, **SLOW_SAVE) as s:
+    with _session(tmp_path, report, SLOW_TEXT, XWPE_UI_TRACE=str(tmp_path / TRACE), **SLOW_SAVE) as s:
         s.key("x", delay=SETTLE)
         s.key("\033f", delay=SETTLE)
         col, row = _find(s, "Save")
@@ -80,7 +105,9 @@ def test_a_click_where_a_menu_was_acts_after_what_was_typed_with_save(tmp_path, 
         s.key(save + (DOWN * 10 if ahead == "arrows" else save), delay=1.5)
         at = (col + 3, row + 4)
         s.key(_click(*at, report), delay=6.0)
-        assert _marks(s) == [at], "the click was lost"
+        before = _shown(s)
+        text = _typed_and_saved(s)
+        assert _marks_in(text) == [at], _account(s, tmp_path, text, before)
 
 
 @pytest.mark.parametrize("cut", [3, 5])
