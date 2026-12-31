@@ -817,6 +817,8 @@ static void headers_say(WpeHeadersKnown *known, HeadersSaying *saying, const cha
  *
  * The file counts as a header of the command, so its own change compiles
  * again.  One that cannot be read whole, within the bounds, leaves a doubt.
+ * Its mount is asked now: one that died in the second since it last answered
+ * would hold the editor.
  * Return: 0 when there is none: the word stays as written.
  */
 static int headers_response(WpeHeadersKnown *known, HeadersSaying *saying, const char *path, int depth)
@@ -831,6 +833,7 @@ static int headers_response(WpeHeadersKnown *known, HeadersSaying *saying, const
 
  if ((edge.name = headers_name(known, path)) != HEADERS_NONE)
   headers_edge_add(known, saying->edges, edge);
+ (void)wpe_read_path_silent_asked(path);      /* the looks behind it take this answer */
  if ((what = headers_look_at(known, path, &file)) == HEADERS_NOTHING)
   return 0;
  if (what == HEADERS_SOMETHING && depth < HEADERS_SAID_DEPTH)

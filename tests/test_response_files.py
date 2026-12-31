@@ -23,6 +23,7 @@ RUN_IT = "r"
 BUILD_WAIT = 40
 DONE = "Success"
 CURRENT = "nothing to build"
+TRUSTED_S = 0.5                      # within the second in which a folder's last answer is taken for good
 ASKED = "replaced on disk"
 SOURCE = ("#ifndef K\n#define K 1\n#endif\n#ifndef J\n#define J 1\n#endif\n"
           "int main(void) { return 10 * J + K; }\n")
@@ -188,6 +189,10 @@ def test_the_options_on_a_folder_that_does_not_answer(tmp_path, monkeypatch, cas
         assert _returns(tmp_path) == 12, _screen(s)
         if before:
             _typed_in_window_1(s, "-DJ=3 ")
+        else:                                # the folder answered an F9 a moment before it dies
+            s.key(F9, delay=0)
+            assert wait_screen(s, CURRENT, tmo=BUILD_WAIT), _screen(s)
+            s._read_for(TRUSTED_S, 0)        # the product's own second, not to be stretched
         flag.touch()
         s.key(F9, delay=0.8)
         _refusal_read_and_closed(s)
