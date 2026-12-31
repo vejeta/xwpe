@@ -729,12 +729,17 @@ static inline int e_utf8_is_regional(int cp)
  return(cp >= E_PLACE_REGIONAL_FIRST && cp <= E_PLACE_REGIONAL_LAST);
 }
 
+/** e_utf8_is_tone - A skin tone, which has cells of its own. */
+static inline int e_utf8_is_tone(int cp)
+{
+ return(cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST);
+}
+
 /** e_utf8_is_extend_emoji - A skin tone or a tag character: what an emoji
     takes after it (UAX #29 Extend). */
 static inline int e_utf8_is_extend_emoji(int cp)
 {
- return((cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST) ||
-        (cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST));
+ return(e_utf8_is_tone(cp) || (cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST));
 }
 
 /** e_utf8_unit_base - The code point a cluster that starts at @p is based on. */

@@ -21,10 +21,11 @@ Cannot reproduce:
 
 Bugs fixed in 1.6.x:
 * In a terminal that draws a family or an emoji with a skin tone as one picture
-  (foot), the text behind it stood to the left of the cursor, so a letter
-  went in beside the place you saw. The terminal is now asked to draw the pieces
-  while xwpe has the screen, and gets its own way back for a program you start,
-  after Ctrl-Z and at the end. Kitty cannot be asked: there it is as it was.
+  (kitty, Konsole and tmux among them), the text behind it stood to the left of
+  the cursor, so a letter went in beside the place you saw. xwpe now draws the
+  pieces one by one in every terminal: a family as its members, a skin tone as
+  a square of about its colour, half a flag as its letter. A whole flag stays a
+  flag, and the file keeps the bytes it has.
 * Ctrl-Z in a program started from the editor, then fg, no longer paints the
   editor's screen over that program or switches its mouse reports on.
 * With a subfolder of a repository open, the assistant is no longer told that
