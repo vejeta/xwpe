@@ -3115,6 +3115,10 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         front, counted from the first line the window shows."""
         return y - self.source_rows().start + 1
 
+    def row_of_source_line(self, line):
+        """The screen row source line @line is drawn on: source_line_of, back."""
+        return self.source_rows().start + line - 1
+
     def hang_up(self):
         """Close the terminal's master side, as a closed terminal window does.
 

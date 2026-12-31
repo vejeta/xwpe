@@ -6858,13 +6858,20 @@ def _messages_rows(w):
     return rows
 
 
+def _run_switches_to_jdb(w):
+    """Ctrl-G R on a Java file: the status row says that jdb takes over.  The
+    line gives way as soon as the program prints or stops, so it is looked for
+    from the key on: a pause stretched by the wait scale comes too late."""
+    w.key_at_his_pace(CTRL_G, "r")
+    assert _status_row_says(w, "switching to jdb", STEP_TIMEOUT_S), _screen(w)
+
+
 def _start_java_session(w):
     """Breakpoint on JAVA_BREAK_LINE, Ctrl-G R; the Java file switches the
     backend to jdb and says so on the status row, then wait for the stop."""
     _move_down(w, JAVA_BREAK_LINE - 1)
     w.key(CTRL_G, "b", delay=0.4)
-    w.key(CTRL_G, "r", delay=1.0)
-    assert _status_row_says(w, "switching to jdb", STEP_TIMEOUT_S)
+    _run_switches_to_jdb(w)
     assert _wait_for(w, lambda: _children(w, "jdb"), START_TIMEOUT_S), \
         "jdb should be running:\n%s\n%s" % (_screen(w), w.process_report())
     assert _wait_for(w, lambda: _mark_line(w) == JAVA_BREAK_LINE,
@@ -7130,8 +7137,7 @@ def _java_package_session(tmp_path, break_line, with_source=True):
     try:
         _move_down(w, break_line - 1)
         w.key(CTRL_G, "b", delay=0.4)
-        w.key(CTRL_G, "r", delay=1.0)
-        assert _status_row_says(w, "switching to jdb", STEP_TIMEOUT_S)
+        _run_switches_to_jdb(w)
         assert _wait_for(w, lambda: _mark_line(w) == break_line,
                          JDB_START_TIMEOUT_S), _screen(w)
     except BaseException:
@@ -11432,7 +11438,7 @@ def test_a_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file(tmp
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
             "the program should stop on the breakpoint:\n%s" % _screen(w)
-        marked = w.display()[_mark_line(w) + 1]
+        marked = w.display()[w.row_of_source_line(_mark_line(w))]
         assert "return a;" in marked, \
             "the stop should be on the breakpoint's line:\n%s" % _screen(w)
 
@@ -11447,7 +11453,7 @@ def test_a_pdb_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
             "the script should stop on the breakpoint:\n%s" % _screen(w)
-        marked = w.display()[_mark_line(w) + 1]
+        marked = w.display()[w.row_of_source_line(_mark_line(w))]
         assert "b = 2" in marked, \
             "the stop should be on the breakpoint's line:\n%s" % _screen(w)
 
@@ -11496,7 +11502,7 @@ def _stops_on_text(w, text, timeout_s):
     """Wait for a stop, and say whether the marked row holds @text."""
     assert _wait_for(w, lambda: _mark_line(w) is not None, timeout_s), \
         "the program should stop on the breakpoint:\n%s" % _screen(w)
-    return text in w.display()[_mark_line(w) + 1]
+    return text in w.display()[w.row_of_source_line(_mark_line(w))]
 
 
 # @scenario SC-debug-07
@@ -11507,8 +11513,7 @@ def test_a_jdb_breakpoint_below_a_wrapped_line_stops_on_its_own_line_of_the_file
     with _wrapped_session_of(tmp_path, WRAPPED_COMMENT + JAVA_PROG, "P.java") as w:
         _go_to_line(w, JAVA_BREAK_LINE + 1)
         w.key(CTRL_G, "b", delay=0.4)
-        w.key(CTRL_G, "r", delay=1.0)
-        assert _status_row_says(w, "switching to jdb", STEP_TIMEOUT_S)
+        _run_switches_to_jdb(w)
         assert _stops_on_text(w, "int x = 3;", JDB_START_TIMEOUT_S), \
             "the stop should be on the breakpoint's line:\n%s" % _screen(w)
 
@@ -11570,7 +11575,7 @@ def test_the_mark_of_a_stop_is_on_the_file_line_the_debugger_names(tmp_path):
         w.key(CTRL_G, "r", delay=1.0)
         assert _wait_for(w, lambda: _mark_line(w) is not None, START_TIMEOUT_S), \
             _screen(w)
-        marked = w.display()[_mark_line(w) + 1]
+        marked = w.display()[w.row_of_source_line(_mark_line(w))]
         assert "int a = 1;" in marked, \
             "the stop should mark the row of the file's line %d:\n%s" \
             % (FILE_LINE_A, _screen(w))
@@ -12455,7 +12460,7 @@ def _hollow_texts(w):
     second file opens in a window of its own, so the rows, not the line
     numbers of the first window, say which line it is."""
     rows = w.display(drain=0)
-    return [rows[line + 1] for line in _unconfirmed_lines(w)]
+    return [rows[w.row_of_source_line(line)] for line in _unconfirmed_lines(w)]
 
 
 def _assert_says_why_it_is_hollow(w, text, words):
@@ -13865,7 +13870,7 @@ def _write_xwperc(home, text):
 
 def _hollow_cell(w, line):
     """(fg, bold, bg) of the first text cell of the hollow @line."""
-    row = w.screen.buffer[line + 1]
+    row = w.screen.buffer[w.row_of_source_line(line)]
     for x in range(1, w.screen.columns - 1):
         if row[x].data.strip():
             return (row[x].fg, row[x].bold, row[x].bg)
