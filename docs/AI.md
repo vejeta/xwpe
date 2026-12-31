@@ -875,8 +875,8 @@ or a changeset to review, a web or hosted-engine permission) opens by itself onl
 when no key and no mouse button was pressed since the request or the answer
 before it. If the user went on typing, the step waits, the status row says
 `The assistant asks: Alt-A O to answer`, and that key is never the answer. The review
-of what a run changed waits for `Alt-A O` in every window, and the status row names the
-key as the run ends. Only the `Esc` that ends a session shows the review at once; it takes
+of what a run changed waits for `Alt-A O` in every window, and the status row says
+`The review waits: Alt-A O to open it` as the run ends. Only the `Esc` that ends a session shows the review at once; it takes
 no plain key there either until `Alt-A O`, and the bottom row says so. A question in the pane waits in the
 same way whenever another window is in front, however long he had pressed nothing: a line of code that begins
 with `y` never runs a command. `Alt-A O` takes him to the question and the answer

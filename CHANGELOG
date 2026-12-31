@@ -60,6 +60,9 @@ Bugs fixed in 1.6.x:
 * When the folder for the editor's own records cannot be written, every F9 builds
   everything. The word about it was gone when the build ended; Messages says it
   now beside the count, with the folder.
+* When a run of the assistant is over and its changes wait to be looked at, the
+  bottom row says "The review waits: Alt-A O to open it". It said that the
+  assistant asks a question, as in the middle of a run.
 * When git cannot save your files for the assistant's checkpoint, the pane now
   says what git said, for instance which filter failed on which file.
 * With an include.path among the git settings exported in your shell, the review's

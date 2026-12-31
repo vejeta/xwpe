@@ -168,7 +168,8 @@ open: the run stands still, the status row says
 @samp{The assistant asks: Alt-A O to answer}, and a @kbd{y} or @key{Enter}
 you typed for your text answers nothing.  A run ends at a moment you do not
 choose, so the review of what it changed waits for @kbd{Alt-A o} in every window,
-and the status row names the key as the run ends.  Only the @key{Esc} that ends a
+and the status row says @samp{The review waits: Alt-A O to open it} as the run
+ends.  Only the @key{Esc} that ends a
 session shows the review at once; it takes no plain key there either until
 @kbd{Alt-A o}, and the bottom row says so.  A question shown in the pane waits in the same way whenever another
 window is in front, however long you had pressed nothing: a key you type in your file is

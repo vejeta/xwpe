@@ -1046,6 +1046,9 @@ def wait_settled_screen(session, needle, tmo=12):
 
 
 WAITING_QUESTION ="a question waits for you"
+WAITING_REVIEW = "the review waits for you"
+ASKS_ROW = "The assistant asks: "        # the bottom row while a question waits
+REVIEW_ROW = "The review waits: "        # and while what a run changed waits to be seen
 
 
 def open_the_waiting_question(session, tmo=6):
@@ -1059,7 +1062,8 @@ def open_the_waiting_question(session, tmo=6):
     """
     def line_is_up():
         shown = "\n".join(session.display(drain=0.2))
-        return session.went_to_question or WAITING_QUESTION in shown or "to answer" in shown
+        return (session.went_to_question or WAITING_QUESTION in shown or WAITING_REVIEW in shown
+                or "to answer" in shown or REVIEW_ROW in shown)
 
     if not wait_until(session, line_is_up, tmo, what="the line of a waiting question"):
         raise AssertionError("no question waits for the user:\n" + "\n".join(session.display(drain=0)))
@@ -2769,8 +2773,10 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         row = self.screen.display[-1]
         # A review that stands where he asked for something else has words of its own there and is never opened
         # here: the row says that the user opens it (wait_box_keys, he_opens_it).
-        if row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer"):
-            self.open_question_by_key()
+        for starts, ends in ((ASKS_ROW, " to answer"), (REVIEW_ROW, " to open it")):
+            if row.strip().startswith(starts) and row.rstrip().endswith(ends):
+                self.open_question_by_key()
+                return
 
     def key(self, *keys, delay=0.45):
         """Send raw key strings, draining wpe output after each. Every key is
