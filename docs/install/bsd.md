@@ -42,9 +42,11 @@ OpenBSD's base gdb is 6.3 and cannot take that setting, so the start stops and
 says the gdb is too old. `pkg_add gdb` installs the newer one as `egdb`, and the
 editor starts `egdb` before `gdb` on OpenBSD whenever it is there.
 
-On FreeBSD the last text of a program that prints and ends at once can be
-missing under gdb; stop it with a breakpoint on its last line to read it all.
-And a Pause there while your program waits in a call (`read`, `sleep`, `open`)
+On FreeBSD the system drops the last text of a program that prints and ends at
+once under gdb. The editor holds the program at its end until that text is
+read. This needs a gdb with Python, which the package `gdb` has; with another,
+stop at a breakpoint on the program's last line to read it all.
+A Pause on FreeBSD while your program waits in a call (`read`, `sleep`, `open`)
 ends that call with "Interrupted system call" (`EINTR`) when the program goes on.
 On NetBSD only a `sleep` ends so; on Linux every call goes on waiting. gdb alone
 does the same.

@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On FreeBSD the last text of a program that printed and ended at once was
+  mostly missing from Messages under gdb. The program is now held at its end
+  until its text is read. gdb needs Python for it.
 * Debugger: "Source changed since it was built" was not said for a source when
   32 others had been opened before it.
 * Every debug session with gdb's own adapter (gdb --interpreter=dap) ended
