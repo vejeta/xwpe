@@ -4628,11 +4628,14 @@ static int e_p_pump_fd(int fd, char **acc, int *acclen, BUFFER *b)
 #define E_BUILD_SUCCESS_LINE "Success"
 #define E_BUILD_BUSY_LINE " A build is running: Esc cancels it"
 #define E_BUILD_NO_FD (-1)
+#define E_BUILD_SIGNAL_BASE 128     /* a shell's status of a child a signal ended */
 /* e_make_error_list's verdict for output that is not a compiler's (a linker
    or a command that could not start): no row to jump to. */
 #define E_LIST_NO_JUMP (-2)
 /* Its verdict for a failed build whose rows may still be walked. */
 #define E_LIST_COMPILER_FAILED (-1)
+/* What Execute Make starts. */
+#define E_MAKE_PROGRAM "make"
 
 /* The one build step that may run at a time. */
 typedef struct {
@@ -5387,13 +5390,23 @@ static void e_build_flush_fragments(BUFFER *b)
  *
  * The child's watch reports its status (e_build_child_ended), so a build
  * that failed is reported as failed even when its last command printed
- * nothing the error parser knows.
+ * nothing the error parser knows.  A child a signal ended has the number a
+ * shell gives it, 128 and the signal.
  */
 static int e_build_exit_code(void)
 {
  if (g_build.pid > 0 && WIFEXITED(g_build.status))
   return(WEXITSTATUS(g_build.status));
+ if (g_build.pid > 0 && WIFSIGNALED(g_build.status))
+  return(E_BUILD_SIGNAL_BASE + WTERMSIG(g_build.status));
  return(0);
+}
+
+/** e_build_ended_well - Did the step's child run and end with exit status 0? */
+static int e_build_ended_well(void)
+{
+ return(g_build.pid > 0 && WIFEXITED(g_build.status) &&
+        WEXITSTATUS(g_build.status) == 0);
 }
 
 /**
@@ -5475,6 +5488,9 @@ static int e_build_step_verdict(FENSTER *mf, int ret)
   e_view_append(b, E_BUILD_RUNAWAY_LINE);
  if (e_view_output_rows(b) - g_build.is > 2)
   list = e_make_error_list_from(mf, g_build_first_row);
+ /* A linker's warning is a row of the linker too. */
+ if (list == E_LIST_NO_JUMP && e_build_ended_well())
+  list = 0;
  g_build_chain_list = list;
  g_build_chain_exit = ret;
  if (ret || list)
@@ -6858,6 +6874,8 @@ static int e_p_row_starts_with(const char *row, const char *word)
  * rows the pattern did make are still walked, starting with the first.
  * A row from the assembler or the linker names no source line, so the
  * build failed with nothing to jump to.
+ * Make also speaks when all is well ("make: Nothing to be done for 'all'."),
+ * in the user's language; whether it failed is told by its exit status.
  * Return: 0 for an ordinary row, E_LIST_COMPILER_FAILED or E_LIST_NO_JUMP.
  */
 static int e_p_unmatched_row_verdict(const char *row)
@@ -6868,7 +6886,7 @@ static int e_p_unmatched_row_verdict(const char *row)
 
  name[strcspn(name, " \t")] = '\0';
  if (e_p_row_starts_with(row, name))
-  verdict = E_LIST_COMPILER_FAILED;
+  verdict = strcmp(name, E_MAKE_PROGRAM) ? E_LIST_COMPILER_FAILED : 0;
  else if (e_p_row_starts_with(row, "ld") || e_p_row_starts_with(row, "as"))
   verdict = E_LIST_NO_JUMP;
  FREE(name);
@@ -10567,8 +10585,7 @@ int e_messages_return(FENSTER *f)
  return(1);
 }
 
-/* What Execute Make starts, and what its plan and question call it. */
-#define E_MAKE_PROGRAM    "make"
+/* What the plan and the question of Execute Make call it. */
 #define E_MAKE_WHAT_ASKED "make arguments"
 #define E_MAKE_SAY_FOLDER "-w"
 

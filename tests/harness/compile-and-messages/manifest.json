@@ -2,6 +2,9 @@
  "capability": "compile-and-messages",
  "scenarios": [
   {"id": "SC-start-whole-01", "requirement": "A start question offers Run it only when the end of what runs was read, whatever hides it", "layer": "ncurses", "test": "tests/test_start_whole.py::test_run_it_is_offered_only_when_the_end_was_read", "status": "new", "needs": ["gcc", "gdb", "make"]},
+  {"id": "SC-compile-64", "requirement": "A build says it failed when its program failed, and only then", "layer": "ncurses", "test": "tests/test_make_output.py::test_a_make_with_nothing_to_do_did_not_fail", "status": "new", "needs": ["make"]},
+  {"id": "SC-compile-64", "requirement": "A build says it failed when its program failed, and only then", "layer": "ncurses", "test": "tests/test_make_output.py::test_a_linker_that_only_warns_did_not_fail", "status": "new", "needs": ["make"]},
+  {"id": "SC-compile-64", "requirement": "A build says it failed when its program failed, and only then", "layer": "ncurses", "test": "tests/test_make_output.py::test_a_compiler_a_signal_ends_has_failed", "status": "new"},
   {"id": "SC-start-whole-02", "requirement": "Alt-R before the last page of a start question starts nothing, and on it does", "layer": "ncurses", "test": "tests/test_start_whole.py::test_alt_r_before_the_last_page_starts_nothing", "status": "new", "needs": ["gcc", "gdb"]},
   {"id": "SC-start-whole-03", "requirement": "The pages of a start question skip nothing and repeat nothing", "layer": "ncurses", "test": "tests/test_start_whole.py::test_the_words_of_the_pages_are_the_command", "status": "new", "needs": ["gcc"]},
   {"id": "SC-start-whole-04", "requirement": "The debugger is named in its question whatever the memory held", "layer": "ncurses", "test": "tests/test_start_whole.py::test_the_debugger_is_named_whatever_the_memory_held", "status": "new", "needs": ["gcc", "gdb"]},

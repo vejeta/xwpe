@@ -5,9 +5,66 @@ capture lost make's block-buffered stdout, so Messages showed only the echoed
 "make" command.  We now drain stdout+stderr with poll() while make runs, so its
 output appears.  A unique marker printed by the Makefile makes the assert exact.
 """
-from wpe_driver import WpeSession
+import pytest
+
+from host_tools import make_speaks, needs
+from test_startplan import Folder
+from wpe_driver import WpeSession, wait_screen, wait_until
 
 ALT_K = "\033k"   # Execute Make (programming mode)
+F9 = "\033[20~"
+END_WAIT = 30
+COUNTED = " warnings"          # the line every build ends with
+FAILED = "the build failed"
+
+
+def _ended(tmp_path, key, env=None):
+    """The screen once the build @key starts in tmp_path/ws has ended."""
+    folder = Folder(tmp_path)
+    with folder.session(seed="int t;\n", env=env) as s:
+        s.key(key, delay=0.5)
+        assert wait_screen(s, COUNTED, tmo=END_WAIT), "\n".join(s.display())
+        s._drain(0.5)
+        return "\n".join(s.display())
+
+
+def _makefile(tmp_path, recipe):
+    ws = Folder(tmp_path).ws
+    (ws / "Makefile").write_text("all:\n" + "".join("\t%s\n" % r for r in recipe))
+
+
+# @scenario SC-compile-64
+@needs("make")
+@pytest.mark.parametrize("locale", [None, "es_ES.utf8", "de_DE.utf8"],
+                         ids=["english", "spanish", "german"])
+def test_a_make_with_nothing_to_do_did_not_fail(tmp_path, locale):
+    _makefile(tmp_path, [])
+    screen = _ended(tmp_path, ALT_K, make_speaks(locale) if locale else None)
+    assert "make: " in screen, screen
+    assert "Success" in screen and FAILED not in screen, screen
+
+
+# @scenario SC-compile-64
+@needs("make")
+@pytest.mark.parametrize("program", ["ld", "/usr/bin/ld"])
+@pytest.mark.parametrize("fails", [False, True], ids=["warns", "fails"])
+def test_a_linker_that_only_warns_did_not_fail(tmp_path, program, fails):
+    said = "cannot find -lnone" if fails else "warning: t.o: missing .note.GNU-stack section"
+    _makefile(tmp_path, ["@echo '%s: %s'" % (program, said)] + ["@exit 1"] * fails)
+    screen = _ended(tmp_path, ALT_K)
+    assert said[:20] in screen, screen
+    assert (FAILED in screen) == fails, screen
+
+
+# @scenario SC-compile-64
+def test_a_compiler_a_signal_ends_has_failed(tmp_path):
+    folder = Folder(tmp_path)
+    cc = tmp_path / "dying-cc"
+    cc.write_text("#!/bin/sh\nkill -SEGV $$\n")
+    cc.chmod(0o755)
+    folder.own_config("[Language C]\nCompiler : %s\n" % cc)
+    screen = _ended(tmp_path, F9)
+    assert "the build failed (exit status 139)" in screen, screen
 
 
 def test_execute_make_shows_stdout(tmp_path):
