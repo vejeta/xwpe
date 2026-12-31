@@ -3129,8 +3129,8 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         while self.proc.poll() is None:
             if time.time() >= end:
                 raise gui_owner.OwnerTimeout(
-                    "waited %.1f s (scale %.1f) for %s; the editor is still running"
-                    % (tmo * WAIT_SCALE, WAIT_SCALE, what))
+                    "waited %.1f s (scale %.1f) for %s; the editor is still running: %s"
+                    % (tmo * WAIT_SCALE, WAIT_SCALE, what, procinfo.where_it_stands(self.proc.pid)))
             started = time.time()
             self._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
             gui_owner.read_waited_sources()

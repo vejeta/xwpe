@@ -1781,6 +1781,34 @@ def waits_in(pid):
     return word if word and word not in ("0", "-") else None
 
 
+SAMPLE_S = 1             # seconds sample(1) of macOS looks at a process
+SAMPLE_LINES = 60        # of its answer: the call graph comes first
+
+
+def _sampled_calls(pid):
+    """The calls the threads of pid stand in, from sample(1) of macOS; empty
+    where there is none or it cannot look (a process in the kernel's part of
+    its end has no calls left)."""
+    sample = shutil.which("sample") if IS_MACOS else None
+    if not sample:
+        return ""
+    said = _tool_output([sample, str(pid), str(SAMPLE_S), "-file", "/dev/stdout"])
+    if not said:
+        return ", sample(1) says nothing"
+    graph = said.find("Call graph")
+    return "\n" + "\n".join(said[max(graph, 0):].splitlines()[:SAMPLE_LINES])
+
+
+def where_it_stands(pid):
+    """Where pid stands, for the message of a row whose program did not end:
+    its state, what it waits in, and on macOS the calls of its threads.
+
+    The state is the whole word of ps(1) where there is no /proc: an E in it
+    is a process the kernel is already ending, which no signal reaches."""
+    state = run_state(pid) if has_procfs() else _ps_field(pid, "stat")
+    return "state %s, waits in %s%s" % (state or GONE, waits_in(pid) or "nothing named", _sampled_calls(pid))
+
+
 def machine_load():
     """The machine in one line for the message of a wait that ran out: its load
     and, where /proc says them, the memory and swap that are free and how long

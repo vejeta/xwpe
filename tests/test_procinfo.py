@@ -949,6 +949,20 @@ def test_end_group_refuses_a_real_group_of_another_tree(sent, monkeypatch, procf
     assert sent == []
 
 
+@pytest.mark.parametrize("procfs", [True, False], ids=["as the host has it", "without a procfs"])
+def test_where_it_stands_says_a_sleeper_sleeps(monkeypatch, procfs):
+    """The message of a program that did not end names the state it is in, also from ps(1)."""
+    if not procfs:
+        monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    child = _sleeper()
+    try:
+        gui_owner.wait_for(lambda: procinfo.where_it_stands(child.pid).startswith(("state S", "state I")),
+                           "the sleeper to sleep", 5)
+    finally:
+        child.kill()
+        child.wait()
+
+
 def test_the_ps_table_names_a_child_by_its_parent(monkeypatch):
     """The table read from ps(1), the way macOS and the BSDs get it (the procfs switched off), holds
     a child of this process with this process as its parent.  FreeBSD's ps reads a comma list after
