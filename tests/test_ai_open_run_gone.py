@@ -18,10 +18,11 @@ import procinfo
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import wait_command_at_work
-from test_ai_open_run_dated import (A_HOOK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill, _let_it_act,
-                                    _lines, _offered, _r_at_the_next_start, _stopped_at_work, _texts, _wait_said, _ws,
+from test_ai_open_run_dated import (A_HOOK, COMES_BACK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill,
+                                    _let_it_act, _lines, _offered, _r_at_the_next_start, _stopped_at_work, _texts, _wait_said, _ws,
                                     _written)
-from wpe_driver import ALT, no_sandbox_here, wait_pane_words, wait_trace, wait_until
+from host_tools import needs
+from wpe_driver import ALT, no_sandbox_here, pane_text_with_history, wait_trace, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -311,7 +312,8 @@ def test_a_command_has_no_way_to_the_keepers_file(tmp_path):
 
 
 # @scenario SC-ai-open-run-56
-@pytest.mark.parametrize("hook", [False, True], ids=["harmless", "a hook"])
+@pytest.mark.parametrize("hook", [pytest.param(False, id="harmless", marks=needs("fact:namespaces")),
+                                  pytest.param(True, id="a hook")])
 def test_a_git_folder_he_made_a_second_after_the_kill(tmp_path, hook):
     """The command was over when he made it, and the keeper said so: it stays.  One with a hook in it is set aside also
     then: the keeper saw the sandbox end, and not each program in it, so the date alone is no proof."""
@@ -339,7 +341,8 @@ def test_a_git_folder_he_made_a_second_after_the_kill(tmp_path, hook):
         ws.opens()
         if hook:
             assert not (ws.dir / ".git").exists(), shown(s)
-            assert wait_pane_words(s, "a in it ends it", 20), shown(s)
+            said = " ".join(pane_text_with_history(s, [COMES_BACK]))
+            assert COMES_BACK in said, said
         else:
             assert (ws.dir / ".git").exists() and (ws.dir / ".git").stat().st_ino == his, shown(s)
 
