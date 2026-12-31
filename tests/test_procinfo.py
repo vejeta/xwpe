@@ -912,24 +912,18 @@ def test_end_pid_refuses_a_process_that_is_not_below_this_one(sent, monkeypatch)
 
 
 def test_an_orphan_is_vouched_for_by_the_session_it_was_started_in(sent, monkeypatch):
-    """A child ends and leaves a process behind, which the system's first
-    process takes (as macOS does): refused by its number alone, ended when it is
-    in the session of that child, refused again with another session."""
-    leader = subprocess.Popen(["sh", "-c", "sleep %d >/dev/null & echo $!" % SLEEP_S],
-                              stdout=subprocess.PIPE, text=True, start_new_session=True)
-    orphan = int(leader.communicate(timeout=10)[0])
-    try:
-        monkeypatch.setattr(procinfo, "process_table", lambda: {orphan: (1, "S")})
+    """A process whose parent ended is a child of the system's first process
+    (as on macOS): refused by its number alone and with another session, ended
+    with the session it is in."""
+    orphan, session = 4243, 4200
+    _fake_group(monkeypatch, 4242, orphan, 1)
+    monkeypatch.setattr(procinfo.os, "getsid", lambda pid: session)
+    for vouched in ((), procinfo.in_session(orphan, session + 1), procinfo.in_session(orphan, None)):
         with pytest.raises(procinfo.RefusedEnd, match="the row"):
-            procinfo.end_pid(orphan, why="the row")
-        with pytest.raises(procinfo.RefusedEnd, match="the row"):
-            procinfo.end_pid(orphan, why="the row", vouched=procinfo.in_session(orphan, os.getsid(0)))
-        assert sent == []
-        assert procinfo.end_pid(orphan, why="the row", vouched=procinfo.in_session(orphan, leader.pid)) is True
-        assert sent == [("kill", orphan, signal.SIGKILL)]
-    finally:
-        monkeypatch.undo()
-        os.kill(orphan, signal.SIGKILL)
+            procinfo.end_pid(orphan, why="the row", vouched=vouched)
+    assert sent == []
+    assert procinfo.end_pid(orphan, why="the row", vouched=procinfo.in_session(orphan, session)) is True
+    assert sent == [("kill", orphan, signal.SIGKILL)]
 
 
 @pytest.mark.parametrize("procfs", [True, False], ids=["procfs", "ps"])
