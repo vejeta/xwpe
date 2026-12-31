@@ -218,9 +218,13 @@ Bugs fixed in 1.6.x:
   with your logins beside them stay hidden.  This needs bubblewrap 0.11 or
   later; with an older one the caches are read-only and the pane says so.
 * "mvn install" works in a command of the assistant: Maven can write in its
-  repository, and your own ~/.m2/repository does not change.  What a command
-  installs or downloads is gone when that command ends, so ask for the steps
-  that need it in the same command.
+  repository, and your own ~/.m2/repository does not change.
+* What a command of the assistant downloads or installs into those caches is
+  there for the next command until you quit the editor, then it is gone.  Your
+  own caches stay as they are.  The downloads are kept in memory: the pane
+  tells you when they are dropped, because they grew past their bound or
+  because the folders a command may use changed.  Where they cannot be kept,
+  a command still runs, and what it downloads goes when it ends.
 * The assistant's sandbox: a toolchain folder under your home that is a link
   (~/.cargo or ~/.m2/repository kept on another disk) is found by its name in
   a command.  A link that leads to your keys or to another folder of your
