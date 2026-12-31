@@ -141,13 +141,25 @@ def _columns_with_ink(image, row):
             if len({image.getpixel((x, top + y)) for y in range(CELL_H)}) > 1}
 
 
+def _name_font(folder, name):
+    """The user's resources name the font."""
+    (folder / ".Xdefaults").write_text("xwpe.altMask: mod1\nxwpe.font: %s\n" % name)
+
+
+NOT_THERE = "no-such-font"
+NOT_FIXED_WIDTH = "cursor"      # the other font every X server brings: pictures of many widths
+
+
+@pytest.mark.parametrize("named", [None, "fixed", NOT_THERE, NOT_FIXED_WIDTH])
 def test_a_server_without_fonts_shows_each_letter_in_its_own_cell(
-        gui_owner, tmp_path, request):
+        gui_owner, tmp_path, request, named):
     """No Xft font and no font package: the letters are drawn with the font
-    the server brings, in cells of that font.  Red while the cells keep the
-    width of the font that is not there: each stretch of text then ends before
-    its cells do, and the window has holes."""
+    the server brings, in cells of that font, whatever font the user names.
+    Red while the cells keep the width of the font that is not there: each
+    stretch of text then ends before its cells do, and the window has holes."""
     display = _bare_server(gui_owner, tmp_path, request)
+    if named:
+        _name_font(tmp_path, named)
     source = tmp_path / "t.txt"
     source.write_text("first\n" + "M" * WIDE_LETTERS + "\n")
     editor = owner_api.Editor.start(
@@ -166,3 +178,31 @@ def test_a_server_without_fonts_shows_each_letter_in_its_own_cell(
              state_fn=lambda: "columns with ink %s; %s" % (
                  sorted(inked())[:2 * BUILT_IN_CELL_W], editor.log_text()))
     assert editor.running(), "the editor ended: %s" % editor.log_text()
+    if named == NOT_THERE:
+        assert named in editor.log_text(), "nothing says that the font named is not there"
+
+
+NAMED_FONT, NAMED_CELL_W, NAMED_CELL_H = "9x15", 9, 15
+NAMED_LETTERS = 20
+
+
+@pytest.mark.parametrize("xwpe", [dict(
+    NO_FONT_ENV, XWPE_TEST_FILE="t.txt", XWPE_TEST_SOURCE="first\n" + "M" * NAMED_LETTERS + "\n",
+    XWPE_TEST_ENV_FOR=lambda folder: _name_font(folder, NAMED_FONT) or {})], indirect=True)
+def test_a_font_the_user_names_draws_in_its_own_cells(xwpe):
+    """The font of the user's resources stays, and the cells are its cells:
+    each M of the second line looks like the first."""
+    listed = xtool(["xlsfonts", "-fn", NAMED_FONT])
+    assert listed.stdout.strip() or listed.returncode == NO_SUCH_TOOL, \
+        "the X server has no font %s (Debian: xfonts-base)" % NAMED_FONT
+
+    def letters():
+        image = xwpe.screenshot().convert("RGB")
+        top, left = (TEXT_ROW + 1) * NAMED_CELL_H, TEXT_COL * NAMED_CELL_W
+        return [image.crop((left + i * NAMED_CELL_W, top, left + (i + 1) * NAMED_CELL_W,
+                            top + NAMED_CELL_H)) for i in range(NAMED_LETTERS)]
+
+    def one_letter():
+        cells = letters()
+        return len(cells[0].getcolors()) > 1 and len({c.tobytes() for c in cells}) == 1
+    wait_for(one_letter, "twenty equal letters in cells of 9x15", WINDOW_S)

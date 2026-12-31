@@ -248,10 +248,13 @@ static void e_x_core_font_cell(void)
 
 /**
  * e_x_core_font_draws - Settle the font of a window the core font draws.
- * @user_named: the user's resources name the font, which stays if it is open.
+ * @user_named: the user's resources name the font, which stays if it is open;
+ * one that is not there is said, and the window gets the usual one.
  */
 static void e_x_core_font_draws(int user_named)
 {
+ if (user_named && !WpeXInfo.font)
+  fprintf(stderr, "Xwpe: no fixed-width font \"%s\", using another\n", wpe_font_name);
  if (!user_named || !WpeXInfo.font)
   e_x_core_font_unicode();
  if (!WpeXInfo.font)
@@ -321,7 +324,7 @@ void WpeXFontGet(XrmDatabase xresdb, XrmQuark *name_list,
  /* No Xft: the core font IS the renderer, so a fixed-width one is required. */
  if (WpeXInfo.font && !e_x_font_is_fixed_width(WpeXInfo.font))
  {
-  fprintf(stderr, "Xwpe: Font \"%s\" not fixed width, using \"8x13\"\n",
+  fprintf(stderr, "Xwpe: Font \"%s\" not fixed width, using another\n",
     font_name);
   XFreeFont(WpeXInfo.display, WpeXInfo.font);
   WpeXInfo.font = XLoadQueryFont(WpeXInfo.display, "8x13");
