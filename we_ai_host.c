@@ -132,6 +132,7 @@ struct wpe_host {
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
  long            last_output_ms;        /* wpe_http_now_ms() at the last byte of the engine, or the turn's start */
+ int64_t         said_from_ms;          /* while its stream is read: the lines read were written no earlier (wpe_clock_ms); else 0 */
  char           *held;                  /* the line of a request that waits for the user, or NULL */
  int             letting_go;            /* HOST_GO_*: the held line is being handled now */
  char            errors_line[HOST_ERRORS_LINE_MAX];  /* the error words read so far of a line not yet ended */
@@ -2723,6 +2724,7 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
  if (hup) *hup = 0;
  if (!h || h->out_fd < 0) { if (hup) *hup = 1; return; }
 
+ h->said_from_ms = wpe_fd_quiet_ms();
  for (;;) {
   ssize_t rd = read(h->out_fd, buf, sizeof buf);
   if (rd > 0) {
@@ -2738,6 +2740,13 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
   }
  }
  host_handle_lines(h, ev, ud, turn_done);
+ h->said_from_ms = 0;
+}
+
+/** wpe_host_said_ago_ms - See we_ai_host.h. */
+long wpe_host_said_ago_ms(const wpe_host *h)
+{
+ return h && h->said_from_ms ? (long)(wpe_clock_ms() - h->said_from_ms) : 0;
 }
 
 /* The statuses a shell leaves for a command it could not run. */

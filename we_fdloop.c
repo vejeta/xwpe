@@ -66,10 +66,12 @@ typedef struct {
  int active;
  short pending;          /* revents poll() reported, not served yet           */
  int busy;               /* its callback is running                           */
+ int64_t quiet_ms;       /* what waits on it unread came no earlier           */
 } wpe_fd_entry;
 
 static wpe_fd_entry fd_table[WPE_FD_MAX];
 static int fd_count = 0;
+static int64_t fd_quiet_ms;     /* the quiet_ms of the descriptor whose callback runs; 0 outside one */
 
 /* Run before and after every callback served; NULL until the screen's owner
    sets them. */
@@ -255,6 +257,7 @@ int wpe_fd_add(int fd, int events, wpe_fd_callback cb, void *data)
  e->active = 1;
  e->pending = 0;
  e->busy = 0;
+ e->quiet_ms = wpe_clock_ms();
  if (e == &fd_table[fd_count])
   fd_count++;
  return 0;
@@ -356,11 +359,16 @@ void wpe_fd_refusal(const char *what, int fd, char *line, size_t sz)
  */
 static void wpe_fd_run_callback(wpe_fd_entry *e)
 {
+ int64_t outer = fd_quiet_ms;           /* of the callback that polled again, if one did */
+
+ fd_quiet_ms = e->quiet_ms;
+ e->quiet_ms = wpe_clock_ms();          /* the callback reads all there is */
  e->pending = 0;
  e->busy = 1;
  wpe_loop_work++;
  wpe_loop_before();
  e->callback(e->fd, e->data);
+ fd_quiet_ms = outer;
  /* The slot may hold another registration now; it is not running (its
     callback could only have run inside this one, and has returned). */
  e->busy = 0;
@@ -1650,6 +1658,64 @@ static void wpe_fd_note_ready(const struct pollfd *pfd, const int *map, int n)
   fd_table[map[i]].pending = pfd[i].revents;
 }
 
+/* The longest a sleeping loop takes to be woken and run, on a busy machine. */
+#define WPE_FD_WAKE_LAG_MS 100
+
+/* What one wait tells of the descriptors. */
+typedef struct {
+ int64_t quiet_ms;      /* nothing was there yet */
+ int slept;             /* that holds for those it reported too; else they were ready before it */
+} wpe_fd_round;
+
+/** wpe_fd_quiet_ms - See we_fdloop.h. */
+int64_t wpe_fd_quiet_ms(void)
+{
+ return fd_quiet_ms;
+}
+
+/**
+ * wpe_fd_sleep - poll(), and tell since when what it reports can have been there.
+ * @pfd, @n: the set; @bound: the longest wait, as poll() takes it; @r: receives what the wait tells.
+ *
+ * What is there at once came while the loop was at other work.  What ended a sleep came just before the loop ran
+ * again.
+ * Return: as poll().
+ */
+static int wpe_fd_sleep(struct pollfd *pfd, int n, int bound, wpe_fd_round *r)
+{
+ int64_t woke;
+ int ready;
+
+ r->quiet_ms = wpe_clock_ms();
+ r->slept = 0;
+ ready = poll(pfd, n, WPE_POLL_NOW);
+ if (ready != 0 || bound == WPE_POLL_NOW)
+  return ready;
+ ready = poll(pfd, n, bound);
+ woke = wpe_clock_ms() - WPE_FD_WAKE_LAG_MS;
+ if (woke > r->quiet_ms)
+  r->quiet_ms = woke;
+ r->slept = 1;
+ return ready;
+}
+
+/**
+ * wpe_fd_note_quiet - Keep for each descriptor since when what is unread on it can have been there.
+ * @r: what the wait told.
+ *
+ * One that was ready before the wait keeps its moment, however many nested waits report it again before it is
+ * served.  One that is not watched (its callback opened a box, or it is muted) moves on with every wait: what comes
+ * while a question is up is dated from its end, so that what the user saves meanwhile stays his.
+ */
+static void wpe_fd_note_quiet(const wpe_fd_round *r)
+{
+ int i;
+
+ for (i = 0; i < fd_count; i++)
+  if (fd_table[i].active && (r->slept || !fd_table[i].pending))
+   fd_table[i].quiet_ms = r->quiet_ms;
+}
+
 /**
  * wpe_fd_serve - Act on what poll() reported for one fd.
  * @e: the entry; @re: its report.
@@ -1843,16 +1909,18 @@ int wpe_fd_poll(int timeout_ms)
  int map[WPE_FD_MAX];
  int wmap[WPE_FD_WRITERS_MAX];
  int n, nw, ns, ready;
+ wpe_fd_round round;
 
  n = wpe_fd_collect(pfd, map);
  nw = wpe_fd_collect_writers(pfd, n, wmap);
  if (n + nw == 0 && !wpe_timer_pending() && !wpe_loop_owed_pending())
   return 0;
  ns = wpe_signal_collect(pfd, n + nw);
- ready = poll(pfd, n + nw + ns, wpe_fd_poll_bound(timeout_ms));
+ ready = wpe_fd_sleep(pfd, n + nw + ns, wpe_fd_poll_bound(timeout_ms), &round);
  if (ready < 0)
   return ready;
  wpe_fd_note_ready(pfd, map, n);
+ wpe_fd_note_quiet(&round);
  if (ns && pfd[n + nw].revents)
   wpe_signal_serve();
  if (ready > 0)

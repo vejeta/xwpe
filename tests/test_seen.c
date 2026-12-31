@@ -716,6 +716,12 @@ static void table_dates_before(void)
  file.seen_birth.tv_sec = old;
  wpe_seen_moment_of_birth(&none, &file);
  chk_int("a birth its owner can set is a moment", wpe_seen_moment_known(&none), 1);
+ none.moment_at.tv_sec = 100;
+ none.moment_at.tv_nsec = 200000000L;
+ wpe_seen_moment_back(&none, 1300);
+ chk_int("a moment back over a second", none.moment_at.tv_sec == 98 && none.moment_at.tv_nsec == 900000000L, 1);
+ wpe_seen_moment_back(&none, 900);
+ chk_int("and to a whole one", none.moment_at.tv_sec == 98 && none.moment_at.tv_nsec == 0, 1);
 }
 
 /** Row 1: every line of the judge, with no file system involved. */

@@ -3403,17 +3403,24 @@ static void ws_work_clock(WpeOpenRunClock *c, WpeOpenRunWork work)
  if (ws_work_lines > 0 && wpe_test_fault_count(WPE_TEST_FAULT_OPEN_CLOCK_SET) != 0) c->off_ms -= WS_WORK_SEAM_SET_MS;
 }
 
-/** ws_work_say - Add the line that says @work now. */
-static void ws_work_say(WpeOpenRunWork work)
+/** ws_work_say_ago - Add the line that says @work, as of @ago_ms milliseconds before now. */
+static void ws_work_say_ago(WpeOpenRunWork work, long ago_ms)
 {
  WpeOpenRunClock c;
 
  ws_work_clock(&c, work);
+ wpe_seen_moment_back(&c.at, ago_ms);
  (void)wpe_openrun_work_note(&ws_live, work, &c);      /* also with no file to say it in */
  if (!ws_open_stands) return;
  ws_work_lines++;
  ws_open_add(wpe_openrun_line_work(work, &c), WS_OPEN_LATER);
  wpe_ai_trace("open run work %c", (char)work);
+}
+
+/** ws_work_say - Add the line that says @work now. */
+static void ws_work_say(WpeOpenRunWork work)
+{
+ ws_work_say_ago(work, 0);
 }
 
 /**
@@ -3464,13 +3471,23 @@ static void ws_work_still(void *data)
  ws_work_say(WPE_OPENRUN_WORKS);
 }
 
+/** wpe_ai_checkpoint_work_told - See we_ai.h. */
+void wpe_ai_checkpoint_work_told(long ago_ms)
+{
+ int others = ws_work_n++;
+
+ if (others > 0 && ago_ms <= 0) return;
+ ws_work_say_ago(WPE_OPENRUN_BEGINS, ago_ms);         /* beside others: it may have begun before them */
+ if (ago_ms > 0) ws_work_say(WPE_OPENRUN_WORKS);      /* killed before the timer's first line, it was at work until now all the same */
+ if (others > 0) return;
+ ws_work_timer = wpe_timer_add(WS_WORK_SAY_MS, 1, ws_work_still, NULL);
+}
+
 /** wpe_ai_checkpoint_work - See we_ai.h. */
 void wpe_ai_checkpoint_work(int begins)
 {
  if (begins) {
-  if (ws_work_n++ > 0) return;
-  ws_work_say(WPE_OPENRUN_BEGINS);
-  ws_work_timer = wpe_timer_add(WS_WORK_SAY_MS, 1, ws_work_still, NULL);
+  wpe_ai_checkpoint_work_told(0);
   return;
  }
  if (ws_work_n == 0 || --ws_work_n > 0) return;

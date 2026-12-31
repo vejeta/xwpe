@@ -89,7 +89,8 @@ def test_save_as_of_messages_keeps_a_row_longer_than_max_columns(tmp_path):
         lines = _written(w, out).split("\n")
     errors = [i for i, line in enumerate(lines) if "error: " in line and name in line]
     assert errors, lines
-    assert lines[errors[0]].endswith("in this function)"), lines
+    ends = ("in this function)", "use of undeclared identifier '%s'" % name)      # gcc's words, and clang's
+    assert lines[errors[0]].endswith(ends), lines
     assert any(line.startswith("    1 | int main") for line in lines), lines
 
 

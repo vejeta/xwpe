@@ -218,6 +218,10 @@ int wpe_openrun_work_note(WpeOpenRun *o, WpeOpenRunWork work, const WpeOpenRunCl
   o->undated = 1;
  if (work == WPE_OPENRUN_BEGINS && !o->at_work) return openrun_span_new(o, &c->at);
  if (!o->at_work) return 0;              /* a line of a time whose beginning was never written dates nothing */
+ if (work == WPE_OPENRUN_BEGINS && openrun_later(&o->span[o->spans - 1].from, &c->at)) {
+  o->span[o->spans - 1].from = c->at;    /* a second tool, told late: it began before the one at work */
+  return 0;
+ }
  o->span[o->spans - 1].to = c->at;
  if (work == WPE_OPENRUN_ENDS) o->at_work = 0;
  return 0;

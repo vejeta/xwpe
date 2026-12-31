@@ -1219,6 +1219,9 @@ void  wpe_ai_checkpoint_engine(long pid);
 /* A command or tool of the run begins (@begins 1) or one of them is over (0).  While any is at work, the file of
    the open run says so once a second: a change made in such a time is the run's also when nobody looked. */
 void  wpe_ai_checkpoint_work(int begins);
+/* A tool begins, told by an engine that did not wait for the editor to read it: it may have begun, and changed a file,
+   up to @ago_ms milliseconds before now. */
+void  wpe_ai_checkpoint_work_told(long ago_ms);
 /* What a hosted engine's turn says of itself.  A turn that reports no tool is one time of work as a whole, so
    that r takes back what such an engine wrote. */
 typedef enum { WPE_AI_TURN_BEGINS, WPE_AI_TURN_REPORTS, WPE_AI_TURN_OVER } WpeAiTurn;

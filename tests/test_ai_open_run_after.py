@@ -33,6 +33,11 @@ while sys.stdin.readline():
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "only words"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
 '''
+# Where the stand-in tells of its command, and a request for another one that it puts before it.
+TOLD = '    emit({"type": "assistant", "message": {"content": [ran]}})\n'
+ASKS_FOR_ANOTHER = '''    emit({"type": "control_request", "request_id": "other", "request": {"subtype": "can_use_tool",
+          "tool_name": "Bash", "input": {"command": "sleep 1"}, "tool_use_id": "other"}})
+'''
 FILES = ("open", "base", "steer")
 LONG_AGO = (1000000000, 1000000000)
 
@@ -408,6 +413,48 @@ def test_after_a_turn_the_review_is_that_turns_and_in_the_next_one_the_runs(tmp_
         assert not (ws.dir / "second.txt").exists()
         assert (ws.dir / "late.txt").read_text() == "after the look\n"
         ws.nothing_left()
+
+
+# @scenario SC-ai-open-run-11
+@requires("enable-ai-agent-host")
+@pytest.mark.parametrize("beside", ["alone", "another-just-allowed"])
+def test_a_command_that_is_over_before_the_editor_reads_of_it_is_the_runs(tmp_path, beside):
+    """The editor is at other work while the engine tells of a command and the command ends: its files are dated from
+    the moment the word can have come, so r takes them back and asks nothing.  So too when the editor has just let
+    another command start, which is at work from then on only."""
+    ws = Cut(tmp_path, "hosted", then=TURN_ENDS + READS_ON, reports=True, XWPE_AI_BACKEND="mock")   # its hold
+    if beside == "another-just-allowed":
+        engine = ws.dir / "engine.py"
+        engine.write_text(engine.read_text().replace(TOLD, ASKS_FOR_ANOTHER + TOLD))
+        assert ASKS_FOR_ANOTHER in engine.read_text()
+        ws.commit("engine.py")
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "engine-says=%s" % fifo
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: "mock hold engine-says" in ws.trace(), 60, what="the busy editor"), ws.trace()[-800:]
+        assert wait_until(s, (ws.dir / "began").exists, 60, what="the command"), ws.now()
+        written = (ws.dir / "cmd.txt").stat().st_mtime_ns
+        assert wait_until(s, lambda: _stamp_now(tmp_path / "clock") > written, 10, what="a later stamp")
+        fifo.write_text("\n")
+        assert wait_until(s, lambda: "\nq 1\n" in ws.open_file().read_text(), 60, what="the look at the turn's end"), \
+            ws.trace()[-800:]
+        assert "ba" in "".join(re.findall(r"^d (\w) ", ws.open_file().read_text(), re.M)), \
+            "a kill now would end the command's time where it began:\n" + ws.open_file().read_text()
+        ws.end("SIGKILL")
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 20), shown(s)
+        ws.open_it()
+        _reverts(ws, *HIS, "made.txt")
+        ws.nothing_left()
+
+
+def _stamp_now(path):
+    """The stamp a file gets that is written now."""
+    path.write_text("now\n")
+    return path.stat().st_mtime_ns
 
 
 # @scenario SC-ai-open-run-16

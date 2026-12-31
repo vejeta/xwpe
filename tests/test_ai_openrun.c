@@ -410,6 +410,17 @@ static void row_times_of_work(void)
  chk("work: two times of it", o.spans == 2 && o.span[0].from.moment_at.tv_sec == 100 && o.span[0].to.moment_at.tv_sec == 102 &&
      o.span[1].to.moment_at.tv_sec == 200 && !o.undated);
  wpe_openrun_free(&o);
+ c[3] = clock_at(101, 5000, "boot");             /* told late: it may have begun before the one before it was over */
+ chk("work: a time that begins inside the one before", read_work(&o, kind, c, 4) == WPE_OPENRUN_READ && o.spans == 2 &&
+     o.span[0].to.moment_at.tv_sec == 102 && o.span[1].from.moment_at.tv_sec == 101 && !o.undated);
+ wpe_openrun_free(&o);
+ kind[2] = WPE_OPENRUN_BEGINS;                   /* a second tool, told late, while the first is at work */
+ c[2] = clock_at(98, 5000, "boot");
+ chk("work: a second tool began before the first", read_work(&o, kind, c, 3) == WPE_OPENRUN_READ && o.spans == 1 &&
+     o.span[0].from.moment_at.tv_sec == 98 && o.span[0].to.moment_at.tv_sec == 101 && o.at_work);
+ wpe_openrun_free(&o);
+ kind[2] = WPE_OPENRUN_ENDS;
+ c[2] = clock_at(102, 5000, "boot");
  chk("work: a line with no beginning dates nothing", read_work(&o, kind + 1, c + 1, 2) == WPE_OPENRUN_READ && o.spans == 0);
  wpe_openrun_free(&o);
  c[1] = clock_at(101, 5000, "other");

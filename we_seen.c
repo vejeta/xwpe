@@ -1474,6 +1474,18 @@ void wpe_seen_moment_now(WpeSeenMoment *m)
  if (clock_gettime(CLOCK_REALTIME, &m->moment_at) != 0) memset(m, 0, sizeof *m);
 }
 
+#define SEEN_MS_PER_S  1000L
+#define SEEN_NS_PER_MS 1000000L
+
+/** wpe_seen_moment_back - The moment @ms milliseconds before it.  (we_seen.h) */
+void wpe_seen_moment_back(WpeSeenMoment *m, long ms)
+{
+ long ns = m->moment_at.tv_nsec - ms % SEEN_MS_PER_S * SEEN_NS_PER_MS;
+
+ m->moment_at.tv_sec -= ms / SEEN_MS_PER_S + (ns < 0);
+ m->moment_at.tv_nsec = ns < 0 ? ns + SEEN_MS_PER_S * SEEN_NS_PER_MS : ns;
+}
+
 void wpe_seen_moment_of_birth(WpeSeenMoment *m, const WpeSeen *s)
 {
  memset(m, 0, sizeof *m);
