@@ -40,7 +40,8 @@ The debugger needs gdb 7.5 or later: the editor tells gdb which folders it may
 load scripts from, and a folder's own gdb scripts never run behind your back.
 OpenBSD's base gdb is 6.3 and cannot take that setting, so the start stops and
 says the gdb is too old. `pkg_add gdb` installs the newer one as `egdb`, and the
-editor starts `egdb` before `gdb` on OpenBSD whenever it is there.
+editor starts `egdb` before `gdb` on OpenBSD whenever it is there: as the
+debugger, as the debug adapter and to ask which folders you trust.
 
 On FreeBSD the system drops the last text of a program that prints and ends at
 once under gdb. The editor holds the program at its end until that text is

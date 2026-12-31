@@ -13395,8 +13395,11 @@ static int e_d_may_hold_breakpoint(char *datnam)
 static char *const *e_d_dap_choose_argv(const e_d_dap_lang *lang)
 {
  const char *pref = getenv("XWPE_DAP_ADAPTER");
- int primary_ok = (e_test_command(lang->argv[0]) == 0);
- int alt_ok = (lang->argv_alt && e_test_command(lang->argv_alt[0]) == 0);
+ int primary_ok, alt_ok;
+
+ wpe_startplan_gdb_dap_name();
+ primary_ok = (e_test_command(lang->argv[0]) == 0);
+ alt_ok = (lang->argv_alt && e_test_command(lang->argv_alt[0]) == 0);
 
  /* Preference order: $XWPE_DAP_ADAPTER (env, for CI/scripts) wins, else the
     saved dialog choice e_dap_adapter, else auto-detect (first in PATH).  Both
@@ -14627,8 +14630,8 @@ static int e_d_dap_plan_cancelled;
 /**
  * e_d_dap_tool - The tool whose start-up files an adapter reads.
  * @program: the adapter's program.
- * Return: "gdb" for gdb speaking DAP, "lldb" for lldb-dap, else the
- * program's own name (dlv reads nothing from its folder).
+ * Return: "gdb" for gdb speaking DAP by any of its names, "lldb" for
+ * lldb-dap, else the program's own name (dlv reads nothing from its folder).
  */
 static const char *e_d_dap_tool(const char *program)
 {
@@ -14637,6 +14640,8 @@ static const char *e_d_dap_tool(const char *program)
  base = base ? base + 1 : program;
  if (strncmp(base, "lldb", 4) == 0)
   return(E_D_DAP_LLDB_TOOL);
+ if (wpe_startplan_program_is_gdb(base))
+  return(E_D_DAP_GDB_NAME);
  return(base);
 }
 
@@ -14675,6 +14680,8 @@ static const char *e_d_dap_row_program(const char *program)
  base = base ? base + 1 : program;
  if (strncmp(base, "lldb", 4) == 0)
   return("lldb-dap");
+ if (wpe_startplan_program_is_gdb(base))
+  return(E_D_DAP_GDB_NAME);
  return(base);
 }
 
@@ -15877,7 +15884,7 @@ static int e_d_dap_start(FENSTER *f)
  e_d_dap_add_start_cursor();
  e_d_dap_take_type();
  snprintf(g_dap_adapter_name, sizeof(g_dap_adapter_name), "%s", adapter[0]);
- if (!strcmp(adapter[0], E_D_DAP_GDB_NAME))
+ if (!strcmp(e_d_dap_tool(adapter[0]), E_D_DAP_GDB_NAME))
   e_dap_set_exit_query(g_dap, E_D_DAP_GDB_EXITSIGNAL);
  e_d_dr_begin();
  return(e_d_dap_start_watch(f));      /* the handshake runs on the fd loop */
@@ -19012,33 +19019,6 @@ static E_D_DEBUGGER_PROGRAM e_d_debugger_programs[] = {
 };                                     /* pdb and gdb are found on the machine (e_d_select_debugger) */
 #define E_D_DEBUGGER_PROGRAMS \
  ((int)(sizeof e_d_debugger_programs / sizeof e_d_debugger_programs[0]))
-#define E_D_GDB_PROGRAM "gdb"
-#define E_D_GDB_FIRST_NAME WPE_PLATFORM_GDB_FIRST
-
-/**
- * e_d_gdb_program - The program that is gdb on this system.
- *
- * What the user gets: where the system's newer gdb goes by another name (OpenBSD: base gdb is 6.3
- * and the package installs egdb) that one is started when it is there, as the user who installed
- * it means; else gdb.
- * Return: the name.
- */
-static char *e_d_gdb_program(void)
-{
- static char first[] = E_D_GDB_FIRST_NAME;
-
- if (first[0] && e_test_command(first) == 0)
-  return(first);
- return(E_D_GDB_PROGRAM);
-}
-
-/** e_d_program_is_gdb - Is @program one of the names gdb goes by here? */
-static int e_d_program_is_gdb(const char *program)
-{
- return(strcmp(program, E_D_GDB_PROGRAM) == 0 ||
-        (E_D_GDB_FIRST_NAME[0] && strcmp(program, E_D_GDB_FIRST_NAME) == 0));
-}
-
 /**
  * e_d_select_debugger - Make @type the debugger this start plans.
  * @type: an e_deb_type value.
@@ -19068,7 +19048,7 @@ static void e_d_select_debugger(int type)
   e_deb_swtch = NULL;
   return;
  }
- e_debugger = e_d_gdb_program();
+ e_debugger = wpe_startplan_gdb_program();
  e_deb_swtch = e_d_gdbmi_wanted();
 }
 
@@ -19082,7 +19062,7 @@ static void e_d_select_debugger(int type)
  */
 static void e_d_debugger_commit(void)
 {
- if (e_d_program_is_gdb(e_debugger))
+ if (wpe_startplan_program_is_gdb(e_debugger))
   e_deb_swtch = e_d_gdbmi_pick();
 }
 

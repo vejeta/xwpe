@@ -684,12 +684,11 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
     bindir.mkdir()
     gate = tmp_path / "go"
     os.mkfifo(str(gate))                       # a read on it blocks until the row writes
-    # The debugger starts under gdb's name here, the folders are asked of plain gdb.
-    for name in dict.fromkeys((gdb_program(), "gdb")):
-        held = bindir / name
-        held.write_text('#!/bin/sh\ncase "$*" in %s < "%s";; esac\n'
-                        'exec "%s" "$@"\n' % (held_calls, gate, shutil.which(name)))
-        held.chmod(0o755)
+    # The debugger starts, and the folders are asked, under gdb's name here.
+    held = bindir / gdb_program()
+    held.write_text('#!/bin/sh\ncase "$*" in %s < "%s";; esac\n'
+                    'exec "%s" "$@"\n' % (held_calls, gate, shutil.which(gdb_program())))
+    held.chmod(0o755)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
                     env_extra=env) as w:
@@ -4118,7 +4117,7 @@ def _fake_gdb_session(tmp_path, mode, pty=False):
     stand-in's words are the adapter's own."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    _write_script(bindir / "gdb", FAKE_GDB_DAP % {
+    _write_script(bindir / gdb_program(), FAKE_GDB_DAP % {
         "python": sys.executable, "mode": mode})
     _write_script(bindir / "rustc", FAKE_RUSTC)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),

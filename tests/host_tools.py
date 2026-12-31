@@ -1037,7 +1037,7 @@ def gdb_stub_path(stub_dir):
     """What goes in front of PATH so that the stand-in @stub_dir/gdb is the gdb the editor starts.
 
     Where gdb goes by another name it is linked under that name in a folder of its own, which comes first;
-    @stub_dir stays behind it, for the debug adapter, which is started as plain gdb everywhere."""
+    @stub_dir stays behind it, for whatever else it holds."""
     name = gdb_program()
     if name == "gdb":
         return stub_dir
@@ -1048,9 +1048,9 @@ def gdb_stub_path(stub_dir):
 
 
 def gdb_running(session):
-    """PIDs of the editor's direct children that are a gdb it started: by the name gdb goes by here (the
-    debugger), or as plain gdb (the debug adapter)."""
-    return [pid for name in dict.fromkeys((gdb_program(), "gdb")) for pid in session.running(name)]
+    """PIDs of the editor's direct children that are a gdb it started, debugger or debug adapter, by the
+    name gdb goes by here."""
+    return list(session.running(gdb_program()))
 
 
 def stand_in_head():

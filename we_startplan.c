@@ -16,6 +16,8 @@
 #include "we_read.h"
 #include "we_testseam.h"
 #include "we_utf8.h"
+#include "we_path.h"
+#include "we_platform.h"
 
 /* The nouns of a refusal; the plan says nothing of one, it reads less. */
 #define STARTPLAN_STARTUP_WHAT "start-up file"
@@ -4706,10 +4708,45 @@ int wpe_startplan_is_gdb_pin(const char *line)
    come and go, are not the program's. */
 #define STARTPLAN_GDB_QUIET_CHILDREN "set print inferior-events off"
 #define STARTPLAN_GDB_QUIET_THREADS  "set print thread-events off"
-char *const wpe_startplan_gdb_dap_argv[] =
-{ "gdb", "--interpreter=dap", STARTPLAN_IEX, STARTPLAN_GDB_READ_ANY_BYTE,
+#define STARTPLAN_GDB_FIRST         WPE_PLATFORM_GDB_FIRST
+
+/**
+ * wpe_startplan_gdb_program - The program that is gdb on this system.
+ *
+ * What the user gets: where the system's newer gdb goes by another name (OpenBSD: base gdb is 6.3
+ * and the package installs egdb) every start of gdb takes that one when it is there, as the user
+ * who installed it means; else gdb.
+ * Return: the name.
+ */
+char *wpe_startplan_gdb_program(void)
+{
+ static char first[] = STARTPLAN_GDB_FIRST;
+ static char plain[] = STARTPLAN_GDB;
+ char found[WPE_PATH_SIZE];
+
+ if (first[0] && wpe_path_search(first, found, sizeof found) == 0)
+  return first;
+ return plain;
+}
+
+/** wpe_startplan_program_is_gdb - Is @program one of the names gdb goes by here? */
+int wpe_startplan_program_is_gdb(const char *program)
+{
+ static const char first[] = STARTPLAN_GDB_FIRST;
+
+ return strcmp(program, STARTPLAN_GDB) == 0 || (first[0] && strcmp(program, first) == 0);
+}
+
+char *wpe_startplan_gdb_dap_argv[] =
+{ STARTPLAN_GDB, "--interpreter=dap", STARTPLAN_IEX, STARTPLAN_GDB_READ_ANY_BYTE,
   STARTPLAN_IEX, STARTPLAN_GDB_QUIET_CHILDREN,
   STARTPLAN_IEX, STARTPLAN_GDB_QUIET_THREADS, NULL };
+
+/** wpe_startplan_gdb_dap_name - Put this system's gdb at the head of the adapter's words. */
+void wpe_startplan_gdb_dap_name(void)
+{
+ wpe_startplan_gdb_dap_argv[0] = wpe_startplan_gdb_program();
+}
 #define STARTPLAN_GDBINIT           ".gdbinit"
 #define STARTPLAN_LLDBINIT          ".lldbinit"
 #define STARTPLAN_PDBRC_COMMENT     '#'
@@ -6012,6 +6049,7 @@ int wpe_startplan_ask_gdb_trust(char *out, size_t max, long limit_ms, int *statu
                          STARTPLAN_GDB_LOCAL_INIT_OFF, "-ex",
                          "interpreter-exec mi \"-gdb-show auto-load safe-path\"", NULL };
 
+ argv[0] = wpe_startplan_gdb_program();
  return wpe_startplan_question("gdb's trusted folders", argv, out, max, limit_ms, status);
 }
 

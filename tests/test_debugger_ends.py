@@ -24,6 +24,7 @@ import pytest
 import gui_owner
 import procinfo
 import program_gate
+from host_tools import gdb_program
 from wpe_driver import ALT, WpeSession, WAIT_SCALE
 from test_debugger_integration import (
     A68_PRINT_FIRST_LINE, A68_PRINT_PROG, A68_PRINT_STOP_LINE, JAVA_PROG,
@@ -354,12 +355,12 @@ WINDOW_MENU_ITEM = "Size/Move"     # the Window menu's first item
 
 def _slow_rustc_env(tmp_path, gate=None):
     """A stand-in rustc that holds at the gate, and a stand-in adapter called
-    gdb.  When @gate is None a new one is created (for test_esc_owner.py)."""
+    as gdb is here.  When @gate is None a new one is created (for test_esc_owner.py)."""
     if gate is None:
         gate = program_gate.ProgramGate(tmp_path)
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    adapter = bindir / "gdb"
+    adapter = bindir / gdb_program()
     adapter.write_text(NEVER_STOPPING_ADAPTER % str(tmp_path / ADAPTER_LOG))
     adapter.chmod(0o755)
     rustc = bindir / "rustc"

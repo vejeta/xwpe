@@ -14,12 +14,13 @@ directly: it must run both, or the row is skipped naming the broken probe.
 The rows run for gdb's console, for MI and for gdb as a debug adapter (Rust).
 """
 import os
+import shutil
 import subprocess
 
 import pytest
 
 from gui_owner import NO_PASSWD_HOME_FAULT, TEST_FAULT_VARIABLE
-from host_tools import needs
+from host_tools import gdb_program, needs
 from wpe_driver import WpeSession
 from test_startplan_debug import (CTRL_G, USE_MINE, SETTLE, Folder, _debug_box, _screen, _wait)
 
@@ -375,3 +376,34 @@ def test_a_gdb_that_does_not_say_what_it_trusts_is_told_in_one_line(tmp_path, ro
     assert told == 1, screen
     assert not folder.own_ran.exists() and not folder.theirs_ran.exists(), \
         "a script ran though gdb did not say what the user trusts"
+
+
+# What tells the two starts apart among the words gdb is given.
+TRUST_QUESTION = "-gdb-show auto-load safe-path"
+ADAPTER_SWITCH = "--interpreter=dap"
+# A gdb under this system's name for it, which notes each start and goes on as gdb.
+NOTING_GDB = "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexec '%s' \"$@\"\n"
+
+
+# @scenario SC-debug-115
+@pytest.mark.parametrize("route", ROUTES)
+def test_every_start_of_gdb_takes_the_name_gdb_has_here(tmp_path, route):
+    """Where the system's gdb goes by another name (OpenBSD: egdb) the debugger,
+    the adapter and the question about the trusted folders all start that one."""
+    folder = TrustFolder(tmp_path, route)
+    seed = folder.seed()
+    noted = tmp_path / "noted"
+    wrappers = tmp_path / "wrappers"
+    wrappers.mkdir()
+    real = shutil.which(gdb_program()) or shutil.which("gdb")
+    noting = wrappers / gdb_program()
+    noting.write_text(NOTING_GDB % (noted, real))
+    noting.chmod(0o755)
+    path = str(wrappers) + os.pathsep + os.environ.get("PATH", "")
+    with folder.session(seed, PATH=path) as s:
+        _start_and_run(s, folder)
+        screen = _screen(s)
+    starts = noted.read_text() if noted.exists() else ""
+    assert TRUST_QUESTION in starts, "the question went to another gdb:\n%s\n%s" % (starts, screen)
+    if route == "dap":
+        assert ADAPTER_SWITCH in starts, "the adapter was another gdb:\n%s\n%s" % (starts, screen)
