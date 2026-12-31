@@ -208,6 +208,37 @@ def resident_kb(pid):
     return int(text)
 
 
+class MacUsage(ctypes.Structure):
+    """struct rusage_info_v0 of macOS's <sys/resource.h>, sizes in bytes."""
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [
+        (name, ctypes.c_uint64) for name in (
+            "user_time", "system_time", "package_idle_wakeups", "interrupt_wakeups", "pageins",
+            "wired_size", "resident_size", "phys_footprint", "start_abstime", "exit_abstime")]
+
+
+MAC_USAGE_V0 = 0            # RUSAGE_INFO_V0: the flavor that fills a MacUsage
+
+
+def _mac_footprint_kb(pid):
+    """The physical footprint of @pid in kB as macOS keeps it, or None once it is gone."""
+    usage = MacUsage()
+    if ctypes.CDLL(None).proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(MAC_USAGE_V0), ctypes.byref(usage)) != 0:
+        return None
+    return usage.phys_footprint // 1024
+
+
+def held_kb(pid):
+    """The memory pid holds for itself in kB, or None once pid is gone.
+
+    A test needs it to say what the editor still holds after it gave memory
+    back.  The resident size says that on Linux and the BSDs.  macOS leaves the
+    pages of a freed block resident until something else wants them, so there
+    the footprint is asked, the figure its Activity Monitor calls Memory."""
+    if IS_MACOS:
+        return _mac_footprint_kb(pid)
+    return resident_kb(pid)
+
+
 def peak_resident_kb(pid):
     """The most resident memory pid ever had, in kB, or None where the system does not say (only /proc does) or pid is
     gone.

@@ -29,9 +29,9 @@ MEGABYTE = 1024 * 1024
 LIMIT_TIMES = 4
 
 
-def resident_kb(session):
-    """The editor's resident memory in kB."""
-    kb = procinfo.resident_kb(session.proc.pid)
+def held_kb(session):
+    """The memory the editor holds in kB, without the pages it gave back."""
+    kb = procinfo.held_kb(session.proc.pid)
     assert kb is not None, "the editor is gone"
     return kb
 
@@ -44,28 +44,29 @@ def test_a_paste_holds_a_few_times_its_size_through_undo_and_redo(tmp_path):
     megabytes = float(os.environ.get("XWPE_PASTE_MEMORY_MB", "1"))
     text = LINE * (int(megabytes * MEGABYTE) // len(LINE))
     with WpeSession(str(tmp_path), "", filename="empty.txt") as s:
-        empty = resident_kb(s)
+        empty = held_kb(s)
     with WpeSession(str(tmp_path), text, filename="opened.txt") as s:
-        opening = resident_kb(s) - empty
+        opening = held_kb(s) - empty
     with WpeSession(str(tmp_path), "", filename="t.txt") as s:
-        before = resident_kb(s)
+        before = held_kb(s)
         s.paste_all(PASTE_BEG + text + PASTE_END)
         s.save()
         assert s.text().startswith(text), "the file lacks pasted bytes"
-        after_paste = resident_kb(s)
+        after_paste = held_kb(s)
         s.key(CTRL_U, delay=1.0)
         s.save()
         assert s.text().strip() == "", "Ctrl-U left text behind"
-        after_undo = resident_kb(s)
+        after_undo = held_kb(s)
         s.key(CTRL_R, delay=1.0)
         s.save()
         assert s.text().startswith(text), "Ctrl-R did not give the whole paste back"
-        after_redo = resident_kb(s)
+        after_redo = held_kb(s)
+        resident = procinfo.resident_kb(s.proc.pid)
     limit = max(LIMIT_TIMES * len(text) // 1024, opening * 11 // 10)
     print("paste %d kB, opening the same text costs %d kB: over its start after the paste %d, "
-          "Ctrl-U %d, Ctrl-R %d kB (limit %d)" % (
+          "Ctrl-U %d, Ctrl-R %d kB (limit %d); at the end it holds %d kB, %d kB resident" % (
               len(text) // 1024, opening, after_paste - before, after_undo - before,
-              after_redo - before, limit))
+              after_redo - before, limit, after_redo, resident))
     for name, now in (("the paste", after_paste), ("Ctrl-U", after_undo), ("Ctrl-R", after_redo)):
         assert now - before <= limit, "after %s the editor holds %d kB over its start, limit %d kB" % (
             name, now - before, limit)

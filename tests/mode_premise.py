@@ -13,10 +13,13 @@ Run both before the first chmod of the row:
     workdir_in_my_group(wd)
     special_bits_settable(wd, stat.S_ISGID)
 """
+import errno
 import os
 import stat
 
 import pytest
+
+import premise
 
 UNPRIVILEGED_ENV = "WPE_TEST_UNPRIVILEGED"
 PROBE_NAME = "probe_bits"
@@ -140,6 +143,29 @@ def file_mode_is_obeyed(path, mode, flags):
         return
     _premise_unmet("this user can open a %04o file with flags %d in %s "
                    "(root, or a capability that overrides file modes)" % (mode, flags, path))
+
+
+def name_is_taken(path, name):
+    """True when the file system of @path takes the bytes @name as a file's
+    name.  A Unix name is any bytes, but APFS (and a ZFS set to utf8only)
+    refuses one that is not UTF-8 with EILSEQ; any other error is the row's."""
+    probe = os.path.join(os.fsencode(path), name)
+    try:
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except OSError as err:
+        if err.errno == errno.EILSEQ:
+            return False
+        raise
+    os.unlink(probe)
+    return True
+
+
+def names_may_be_any_bytes(path, name):
+    """Skip by name when the file system of @path refuses the bytes @name as a
+    file's name: no user there has such a file, and the row cannot make it.
+    Call it before the row makes the file or folder."""
+    premise.skip_unless(name_is_taken(path, name),
+                        "the file system of %s refuses the name %r: not UTF-8" % (path, name))
 
 
 def _folder_refuses(path, mode, create):

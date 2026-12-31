@@ -18,6 +18,7 @@ import unicodedata
 
 import pytest
 
+from mode_premise import name_is_taken, names_may_be_any_bytes
 from wpe_driver import WpeSession, wait_until
 
 DROP_WAIT_S = 10
@@ -81,11 +82,12 @@ def _size_column(cells):
 
 
 def _populate(folder, names, bad=True):
-    """The folder the rows list: @names, and one that is not UTF-8."""
+    """The folder the rows list: @names, and one that is not UTF-8 where the
+    file system takes such a name."""
     for name in names:
         with open(os.path.join(folder, name), "w") as fh:
             fh.write("x\n")
-    if bad:
+    if bad and name_is_taken(folder, BAD_NAME):
         fd = os.open(os.path.join(os.fsencode(folder), BAD_NAME),
                      os.O_CREAT | os.O_WRONLY)
         os.close(fd)
@@ -391,6 +393,7 @@ def test_alt_r_says_deleted_only_when_the_file_is_gone(tmp_path, answer, gone):
 def test_a_name_that_is_not_utf8_is_drawn_by_the_dialogs_rule(tmp_path):
     """A name with a Latin-1 byte shows that byte as \\xe9, whole, as every
     dialog shows it, and the other names are listed as they are."""
+    names_may_be_any_bytes(str(tmp_path), BAD_NAME)
     text, cells = _file_manager(tmp_path)
     # The terminal emulator reads a letter and its mark as the one precomposed
     # letter, so both spellings are looked for in that form.
