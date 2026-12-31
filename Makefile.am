@@ -3918,6 +3918,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_contain_git_escapes.py \
   tests/test_ai_contain_git.py \
   tests/test_ai_contain_home.py \
+  tests/test_ai_contain_ways_out.py \
+  tests/ways_out_probe.py \
   tests/test_ai_home_workspace.py \
   tests/test_ai_home_engine.py \
   tests/test_ai_contain_host_services.py \

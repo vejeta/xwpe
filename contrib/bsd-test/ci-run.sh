@@ -140,8 +140,11 @@ DEBUGGER_ROW_FILES="tests/test_legacy_debuggers.py:1/3
   tests/test_debugger_command_length.py
   tests/test_debugger_chain_outcome.py"
 
-# The files that need neither a debugger nor a display.
+# The files that need neither a debugger nor a display.  The assistant's: a
+# system with no sandbox must say so in the pane, keep the logins out of a
+# command's environment and give the signing agent to a signed commit only.
 PLAIN_ROW_FILES="tests/test_menu_file.py
+  tests/test_ai_contain_credentials.py
   tests/test_file_manager_folder.py
   tests/test_option_file_sections.py
   tests/test_harness_tmp.py"

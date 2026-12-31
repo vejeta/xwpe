@@ -19,6 +19,7 @@ the commands wrote, never what is under HOME.
 """
 import os
 import re
+import shutil
 import subprocess
 import textwrap
 
@@ -497,9 +498,9 @@ def test_the_users_own_config_can_allow_the_folder_an_engine_sits_in(tmp_path):
 GIT_STUB = """#!/bin/sh
 case "$GIT_AUTHOR_NAME $* " in
   "xwpe "*) ;;
-  *" commit "*|*" commit-tree "*) env > %s; exec /usr/bin/git -c commit.gpgsign=false "$@" ;;
+  *" commit "*|*" commit-tree "*) env > %s; exec %s -c commit.gpgsign=false "$@" ;;
 esac
-exec /usr/bin/git "$@"
+exec %s "$@"
 """
 
 
@@ -527,7 +528,8 @@ def _commit_env_of_review(tmp_path, sign_lines):
     seen = tmp_path / ".git" / "FETCH_HEAD"
     gbin = tmp_path.parent / (tmp_path.name + ".gbin")
     gbin.mkdir()
-    (gbin / "git").write_text(GIT_STUB % seen)
+    real_git = shutil.which("git")           # /usr/local/bin on FreeBSD, /usr/pkg/bin on NetBSD
+    (gbin / "git").write_text(GIT_STUB % (seen, real_git, real_git))
     (gbin / "git").chmod(0o755)
     # A signing repository makes the real git of a system with no sandbox call gpg, and the row never
     # needs a signature: a gpg that refuses is first on PATH, so the host's own is not reached.
