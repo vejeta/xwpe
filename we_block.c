@@ -3556,8 +3556,10 @@ static int e_find_goes_on(BUFFER *b, const FIND *fd)
  * searching back).  When the next search goes the other way, from there it
  * would find the same hit again, so the cursor first goes to the hit's other
  * end.  This is what makes Find next after Find previous (and the reverse)
- * reach the next match at once.  Nothing happens when the last hit was found
- * in the same direction, or when the cursor was moved since the hit.
+ * reach the next match at once.  An empty hit (`^`, `$`) has both ends in one
+ * place, so the search is told that it goes on from a hit there and passes it.
+ * Nothing happens when the last hit was found in the same direction, or when
+ * the cursor was moved since the hit.
  */
 static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd)
 {
@@ -3575,6 +3577,7 @@ static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd)
   return;
  e_buffer_line_point(b, line, going_back ? off - fd->sn : off + fd->sn, &at);
  e_buffer_cursor_set(b, at.y, at.x);
+ e_find_note_resume(b, going_back);
 }
 
 /**

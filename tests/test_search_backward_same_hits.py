@@ -65,6 +65,31 @@ def test_find_previous_goes_back_over_the_hits_find_showed(tmp_path):
         assert back == [6, 0]
 
 
+# name: (the lines, Text to Find, where the hits start, where they end); an empty hit has one place for both
+TURNS = {
+    "the start of a line": ("ab\ncd\nef\n", "^", [(0, 0), (1, 0), (2, 0)], [(0, 0), (1, 0), (2, 0)]),
+    "the end of a line": ("ab\ncd\nef\n", "$", [(0, 2), (1, 2), (2, 2)], [(0, 2), (1, 2), (2, 2)]),
+    "the edges of words": ("ab cd\n", r"\b", [(0, 0), (0, 2), (0, 3), (0, 5)], [(0, 0), (0, 2), (0, 3), (0, 5)]),
+    "a letter at the end of its line": ("ab\ncb\nb\n", "b|$", [(0, 1), (1, 1), (2, 0)], [(0, 2), (1, 2), (2, 1)]),
+}
+
+
+# @scenario SC-edit-model-90
+@pytest.mark.parametrize("name", sorted(TURNS))
+def test_a_search_that_turns_round_leaves_the_hit_it_stands_on(tmp_path, name):
+    """Find to the last hit, Find Previous to the first and Find Next to the last again:
+    each key goes to another hit, also where the hit has no letters in it."""
+    text, find, starts, ends = TURNS[name]
+    with EditSession(str(tmp_path), text, xwperc=MODERN) as s:
+        there = [s.send([ctrl("f")] + list(find) + [REGEX, ENTER]).win.cursor]
+        there += [s.send([F3]).win.cursor for _ in ends[1:]]
+        back = [s.send([FIND_PREVIOUS]).win.cursor for _ in starts[1:]]
+        again = [s.send([F3]).win.cursor for _ in ends[1:]]
+        assert there == ends
+        assert back == starts[-2::-1]
+        assert again == ends[1:]
+
+
 # @scenario SC-edit-model-90
 def test_find_previous_in_a_selection_takes_the_hits_inside_it(tmp_path):
     """`cababX` reaches out of the block, so it is no hit in either direction and

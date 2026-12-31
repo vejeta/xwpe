@@ -586,6 +586,27 @@
    "status": "new"
   },
   {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_a_search_that_turns_round_leaves_the_hit_it_stands_on",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "x11",
+   "test": "tests/x11/test_search_backward_same_hits.py::test_find_previous_goes_to_the_hit_before",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "wayland",
+   "test": "tests/wayland/test_search_backward_same_hits.py::test_find_previous_goes_to_the_hit_before_under_x11",
+   "status": "new"
+  },
+  {
    "id": "SC-edit-model-91",
    "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
    "layer": "ncurses",
