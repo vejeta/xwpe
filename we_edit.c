@@ -1144,15 +1144,13 @@ static int e_edit_names_of(const WpeWindowAsk *ask, char **path, char **file)
 }
 
 /**
- * e_window_row_size - The bytes one row of a window's text may hold.
+ * e_window_row_size - The cells a row of a window's text may be drawn in.
  * @cn: the editor; @pane: the kind of window.
  *
  * Max. Columns for every window, but the assistant's pane writes its own
- * rows, wrapped by display columns: a full row of the widest characters
- * (four bytes each) must fit one buffer row, or the buffer cuts the row
- * again, with no mark that its pieces belong together, and text in a script
- * with long characters is broken narrower than the pane.
- * Return: the row size.
+ * rows, wrapped by display columns: a small Max. Columns must not make the
+ * pane narrower than its own measure.
+ * Return: the row width.
  */
 static int e_window_row_size(const ECNT *cn, WpePane pane)
 {

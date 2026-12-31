@@ -1054,8 +1054,11 @@ static void ai_pane_put_continuation(FENSTER *f, const char *seg, int role)
  */
 static int ai_pane_row_bytes(FENSTER *wf)
 {
- if (!wf) return AI_PANE_MAX_COLS * E_UTF8_MAX_BYTES;
- return e_window_text(wf)->mx.x - 1;
+ int most = AI_WRAP_SEG_MAX - 1;
+
+ if (wf && E_BUFFER_ROW_TEXT_MAX(e_window_text(wf)) < most)
+  return E_BUFFER_ROW_TEXT_MAX(e_window_text(wf));
+ return most;
 }
 
 /* The tab width the pane is drawn with when no editor settings are loaded yet. */
