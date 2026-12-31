@@ -538,9 +538,12 @@ def test_a_folder_mounted_over_one_of_the_project_is_left(tmp_path, git, mounts,
 
 
 class GitOff:
-    """The real git behind a name of the row's own: while off(how) stands it ends as @how says and asks nothing."""
+    """The real git behind a name of the row's own: while off(how) stands it ends as @how says and asks nothing.  One
+    that runs, but ends at every question about the project, still says its version."""
 
-    ENDS = {"missing": "exit 127", "cannot run": "exit 126", "broken config": "exit 128", "killed": "kill -9 $$"}
+    AT_A_QUESTION = 'case " $* " in *" --version "*) ;; *) %s ;; esac'
+    ENDS = {"missing": "exit 127", "cannot run": "exit 126", "broken config": AT_A_QUESTION % "exit 128",
+            "killed": AT_A_QUESTION % "kill -9 $$"}
 
     def __init__(self, tmp_path, ws):
         self.dir = tmp_path.parent / (tmp_path.name + ".goff")
