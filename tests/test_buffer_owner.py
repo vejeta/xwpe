@@ -22,6 +22,7 @@ from host_tools import require
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, sweep_cuts, wait_box_keys,
                         wait_until)
+from edit_model import blocks
 from edit_model.oracle import EditSession
 import test_ai_edit_hook_contracts as hook_contracts
 import test_debugger_integration as dbg
@@ -1970,12 +1971,14 @@ NARROW_RC = "[General]\nMaxColumn : 20\n"
 NARROW = 20
 ROWS_FIT = -1                            # the dump's rows=: no row past the width
 E_ACUTE = "é"                       # two bytes in UTF-8
+WIDE_LETTER = "中"                   # three bytes, drawn in two cells
 
 
 def _assert_rows_fit(w, what):
-    """Every row of window @w holds at most Max. Columns bytes, and the
+    """Every row of window @w is drawn within Max. Columns cells, and the
     editor's own check after the key agrees."""
-    wide = [(end, len(data)) for end, data in w.lines if len(data) > w.mx]
+    wide = [(end, data) for end, data in w.lines
+            if blocks.wrap_cut(data, w.mx) != len(data)]
     assert not wide, "%s left rows wider than %d: %r" % (what, w.mx, wide)
     assert w.rows == ROWS_FIT, "%s: the editor found row %d past the width" % (what, w.rows)
 
@@ -2027,14 +2030,16 @@ def test_a_line_one_byte_over_max_columns_wraps_its_last_byte(tmp_path):
 
 # @scenario SC-buffer-09
 def test_a_multibyte_character_at_the_margin_is_not_split(tmp_path):
-    """At Max. Columns 20 a line whose last two-byte character would straddle
+    """At Max. Columns 20 a line whose last two-cell character would straddle
     the margin is cut before that character: every row is valid UTF-8, and
     the file is saved as it was."""
-    seed = ("a" + E_ACUTE * 10 + "\n").encode("utf-8")
+    seed = ("a" + WIDE_LETTER * 10 + "\n").encode("utf-8")
     with EditSession(str(tmp_path), seed, filename="t.txt", xwperc=NARROW_RC) as s:
         w = s.last.win
         for end, data in w.lines:
             data.decode("utf-8")           # raises on a split character
+        assert w.lines == [("S", ("a" + WIDE_LETTER * 9).encode("utf-8")),
+                           ("H", WIDE_LETTER.encode("utf-8"))], w.lines
         _assert_rows_fit(w, "reading the file")
         s.send([F2])
         assert s.disk() == seed, "saved as %r" % s.disk()
@@ -2221,8 +2226,8 @@ LEAVE_ESC_MAX = 4
 
 
 def _long_text(width, n, wide):
-    """@n bytes of `x`, with the character @wide (or none) straddling the
-    margin of a row @width wide."""
+    """@n bytes of `x`, with the character @wide (or none) behind the first
+    @width - 1 of them: at the margin of a row @width wide."""
     if not wide:
         return "x" * n
     rest = n - (width - 1) - len(wide.encode("utf-8"))
