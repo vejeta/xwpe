@@ -83,8 +83,9 @@ def _many(tmp_path, git, command):
                          ids=["none-made", "some-made"])
 def test_a_kill_right_after_a_big_run_loses_no_old_text(tmp_path, copies, stops_at):
     """The list of what the run changed is on disk, the old texts are still git's: r at the next start needs no copy.
-    The copying is held at the text of one file, in the first of its steps or in a later one."""
-    ws, names = _many(tmp_path, True, "for f in m*.txt; do echo run > $f; done; rm m000.txt")
+    The copying is held at the text of one file, in the first of its steps or in a later one.  The run removes a file of
+    the first step and one of the last: only the list says that git has the text of a file that is gone."""
+    ws, names = _many(tmp_path, True, "for f in m*.txt; do echo run > $f; done; rm m000.txt m399.txt")
     held = GitAtText(tmp_path)
     ws.standin = held
     ws.env.update(held.env())
