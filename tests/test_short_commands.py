@@ -176,9 +176,11 @@ def test_exit_removes_the_temp_folder_and_not_what_a_link_points_at(tmp_path):
         "what the link pointed at must be left alone"
 
 
-# The editor's own test seam: it makes the one openpty of the editor fail, so
-# the machine has no terminal to give the program.  The same on every system.
-NO_PTY_ENV = {"XWPE_TEST_FAULT": "openpty:1"}
+# The editor's own test seam: it makes every openpty of the editor fail (Run
+# opens one of its own first, to see whether the system keeps a program's last
+# words), so the machine has no terminal to give the program.  The same on
+# every system.
+NO_PTY_ENV = {"XWPE_TEST_FAULT": "openpty:9"}
 # The variable the seam used to be read from.  Nothing reads it any more: a
 # copy of it in a user's shell, with the guard or without, changes nothing.
 STRAY_STEP_WORD = "XWPE_TEST_FAIL"
