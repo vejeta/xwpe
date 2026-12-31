@@ -1693,7 +1693,10 @@ project that leads out counts as outside) and judges where a path really lands:
     next command, until you quit the editor; then it is gone.  It is kept in
     memory (`/dev/shm`), up to a quarter of that file system, 4 GB and 150000
     files.  Past that, or when the folders a command may read or write change,
-    it is dropped and the pane says so.  A command keeps nothing, and its
+    it is dropped and the pane says so.  It is dropped too, with a line in the
+    pane, when a command left something where a key or login must stay hidden
+    from the next one, or when a command cannot be started with it: that
+    command is then started once more without it.  A command keeps nothing, and its
     downloads go when it ends, while less than 2 GB are free there, while an
     earlier command still runs, or where the system refuses to take the layer
     again.  It still runs.  A package a command put there is run by later
