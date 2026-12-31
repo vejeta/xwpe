@@ -2556,8 +2556,8 @@ static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
    unresolved.  Where the linker takes no absent weak function at all the
    names are null here, so nothing refers to them. */
 #ifdef NO_X11_SHIM_HOOKS
-#define libx11CompatRegisterLiveResizeReflow ((void (*)(void (*)(int, int)))NULL)
-#define libx11CompatSetOptionAsMeta          ((void (*)(int))NULL)
+static void (*const libx11CompatRegisterLiveResizeReflow)(void (*)(int, int)) = NULL;
+static void (*const libx11CompatSetOptionAsMeta)(int) = NULL;
 #else
 extern void libx11CompatRegisterLiveResizeReflow(void (*)(int, int))
  __attribute__((weak));

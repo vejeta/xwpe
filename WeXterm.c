@@ -1404,10 +1404,13 @@ static const char *x_alt_mask_name(unsigned int mask)
  * What the user gets is that Ctrl-S is Save on a keyboard whose current
  * layout has no Latin letters.  Built without XKBlib.h it reads the core
  * keyboard map, which has the first two layouts.
- * Return: the symbol, or NoSymbol when the key has none in that layout.
+ * Return: the symbol, or NoSymbol when the key has none in that layout or the
+ * X server is gone (the map may have to be asked for).
  */
 KeySym e_x_key_sym(KeyCode code, int layout)
 {
+ if (!e_x_conn_step_usable())
+  return NoSymbol;
 #ifdef HAVE_X11_XKBLIB_H
  return XkbKeycodeToKeysym(WpeXInfo.display, code, layout, 0);
 #else
