@@ -120,7 +120,7 @@ def held_output(tmp_path_factory):
 
 
 # @scenario SC-platform-crash-end-09
-@needs("cc", "fact:ld-preload")
+@needs("fact:ld-preload")        # measured by building one, so it answers for the compiler too
 @pytest.mark.skipif(gui_owner.is_sanitizer_build(WPE_BIN), reason="a sanitizer wants to be the first library")
 @pytest.mark.parametrize("sig", [CRASHES[KIND_STOPPED][0], signal.SIGTERM, signal.SIGHUP],
                          ids=["crash", "term", "hangup"])
