@@ -4489,15 +4489,16 @@ def test_the_file_manager_leaves_nothing_drawn_over_messages_after_a_stop(
 
 
 # The mark on a terminal of eight colours: the colour the driver names for
-# the 256-colour terminals (CURRENT_LINE_BG) does not exist there.
-CURRENT_LINE_BG_EIGHT_COLOURS = "black"
+# the 256-colour terminals (CURRENT_LINE_BG) does not exist there, so the
+# mark takes the plain colour of the same hue.
+CURRENT_LINE_BG_EIGHT_COLOURS = "green"
 
 
 # @scenario SC-debug-01
 def test_the_stop_is_marked_on_a_terminal_of_eight_colours(tmp_path):
     """On TERM=xterm (eight colours) the stop is still marked on its line,
-    in black on the blue text; the driver's bright green is the 256-colour
-    mark and never appears there."""
+    in plain green; the driver's bright green is the 256-colour mark and
+    never appears there."""
     _need("gcc", "gdb")
     with _c_session(tmp_path, env_extra={"TERM": "xterm"}) as w:
         _move_down(w, C_BREAK_LINE - 1)
