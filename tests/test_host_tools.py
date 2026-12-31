@@ -246,7 +246,7 @@ FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "landlock-6", "landl
               "bind-mount", "fuse-mount",
               "address-space-limit", "ld-preload", "glibc", "sanitizers", "long-program-name", "stub-host",
               "port-rules", "make-names-its-line", "gdb-kill-is-the-end", "gdb-safe-path", "gdb-python",
-              "gdb-gets-the-interrupt", "qsort-nests", "file-holders",
+              "gdb-gets-the-interrupt", "qsort-nests", "python-xlib", "file-holders",
               "read-count", "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "git-named-hooks",
               "bubblewrap"]
@@ -408,6 +408,18 @@ GDB_REFUSES = '#!/bin/sh\necho "No symbol table is loaded." >&2\n'
 def test_a_gdb_that_refuses_a_command_and_ends_well_is_told(owner, monkeypatch, tmp_path, name, text, taken):
     only_on_path(monkeypatch, plant_program(tmp_path / "bin", "gdb", text))
     assert (owner.fact(name) == "yes") == taken, owner.fact(name)
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.parametrize("text,said", [
+    ("#!/bin/sh\nexit 0\n", "yes"),
+    ("#!/bin/sh\necho \"ModuleNotFoundError: No module named 'Xlib'\" >&2\nexit 1\n",
+     "no: ModuleNotFoundError: No module named 'Xlib'"),
+], ids=["has-it", "has-none"])
+def test_a_system_python_without_python_xlib_is_told_with_its_own_words(owner, monkeypatch, tmp_path, text, said):
+    planted = plant_program(tmp_path / "bin", "python3", text)
+    monkeypatch.setattr(owner, "SYSTEM_PYTHON", os.path.join(str(planted), "python3"))
+    assert owner.fact("python-xlib") == said
 
 
 # @scenario SC-platform-host-tools-05
