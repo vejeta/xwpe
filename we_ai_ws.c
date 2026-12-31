@@ -2216,6 +2216,19 @@ static WsGitReply ws_git_hooks_ready(WsGitQ q, int kind)
  return ws_git_hook_names_read(here);
 }
 
+/**
+ * ws_git_unready_status - The status of a question not asked since the one about the hooks got no answer: how that one ended.
+ * @ready: what ws_git_hooks_ready said.
+ *
+ * What the user gets: the pane tells a git that is missing from one that started and gave no answer.
+ */
+static int ws_git_unready_status(WsGitReply ready)
+{
+ if (ready == WS_GIT_REFUSED) return WPE_FACE_EXIT_REFUSED;
+ if (ws_git_last_silent) return WS_GIT_EXIT_SILENT;
+ return ws_git_last_never_ran ? WS_GIT_ROOM_REFUSED : WS_GIT_EXIT_NEITHER;
+}
+
 static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, int signing, WsGitRoom *use)
 {
  WpeContainRoom room;
@@ -2249,10 +2262,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   return ws_strdup("");
  }
  if ((ready = ws_git_hooks_ready(q, kind)) != WS_GIT_YES) {
-  /* As the question about the hooks ended: the sentence tells a git that is missing from one that gave no answer. */
-  if (ready == WS_GIT_REFUSED) *status = WPE_FACE_EXIT_REFUSED;
-  else if (ws_git_last_silent) *status = WS_GIT_EXIT_SILENT;
-  else if (!ws_git_last_never_ran) *status = WS_GIT_EXIT_NEITHER;
+  *status = ws_git_unready_status(ready);
   ws_git_trace_reply(q, *status, NULL);
   return ws_strdup("");
  }

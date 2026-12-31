@@ -19,9 +19,10 @@
 #      (ws_line_value, ws_output_reason, ws_changes_from_gitdiff, ws_parse_nul_list), which start
 #      nothing.
 #  G3  The numbers of a start's end are the owner's.  WPE_FACE_EXIT_REFUSED, WS_GIT_ROOM_REFUSED and
-#      WS_GIT_EXIT_NEITHER are named only in ws_git_reply_of, ws_git_run_with and ws_git_seam_status
-#      (and no #define makes another name of them); no function outside those three compares a
-#      status with 0, 1, 3, 69 or 127, and no function of the file outside those three compares
+#      WS_GIT_EXIT_NEITHER are named only in ws_git_reply_of, ws_git_run_with, ws_git_unready_status
+#      and ws_git_seam_status
+#      (and no #define makes another name of them); no function outside those four compares a
+#      status with 0, 1, 3, 69 or 127, and no function of the file outside those four compares
 #      anything with ==/!= against a literal 69 or 127; a line's own named exits (WS_STORE_DAMAGED, WS_COMMIT_EXIT_*)
 #      are none of 0, 1, 3, 69 and are below 126.
 #  G4  A start's status is classified.  A function that calls ws_git_run or ws_git_run_with (but
@@ -170,7 +171,7 @@ SCAN_LIB='
   function violation(rule, key, msg) { printf "%s\t%s\t%s\n", rule, key, msg }
 '
 
-OWNERS=' ws_git_reply_of ws_git_run_with ws_git_seam_status '
+OWNERS=' ws_git_reply_of ws_git_run_with ws_git_unready_status ws_git_seam_status '
 BANNED='strncmp strcmp strstr strchr strrchr strspn strcspn memcmp strpbrk strncasecmp strcasecmp'
 EXIT_TOKENS='WPE_FACE_EXIT_REFUSED WS_GIT_ROOM_REFUSED WS_GIT_EXIT_NEITHER'
 NAMED_EXITS='WS_STORE_DAMAGED WS_COMMIT_EXIT_NOLIST WS_COMMIT_EXIT_NOTHING WS_COMMIT_EXIT_REF WS_COMMIT_EXIT_INDEX_LOST'
