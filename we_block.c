@@ -4070,7 +4070,7 @@ static void e_replace_show_last(FENSTER *f, int y)
 }
 
 /**
- * e_rep_search_past_hit- Search on behind the occurrence in @s->fa that
+ * e_rep_search_past_hit - Search on behind the occurrence in @s->fa that
  * stays in the text, never at it again.
  */
 static void e_rep_search_past_hit(BUFFER *b, SCHIRM *s, FIND *fd)

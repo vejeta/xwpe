@@ -12,7 +12,7 @@ run_x11_module(__name__, "test_no_terminal")
 
 def _no_x_server(tmp_path):
     """A Wayland desktop with no Xwayland: xterm is there and has no display."""
-    return {"DISPLAY": None,"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+    return {"DISPLAY": None, "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
 
 
 @needs("xterm")

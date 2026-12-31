@@ -3639,9 +3639,10 @@ static int e_x_system_script(char *file, size_t sz)
 #define E_X_NO_TERMINAL_FMT \
   "%s was not found: the command runs in its window. Install %s."
 
-/* ... and when it is there and has no X server to open its window on. */
+/* ... and when it is there and has no X server to open its window on.  A box
+   of one row is cut at the screen's width less 6: whole at 80 columns. */
 #define E_X_TERMINAL_NO_DISPLAY_FMT \
-  "The command runs in a window of %s, which needs an X server: DISPLAY is not set. Install Xwayland."
+  "%s needs an X server and DISPLAY is not set. Install Xwayland."
 
 /**
  * e_x_terminal_missing - Say when the terminal program cannot open its window.

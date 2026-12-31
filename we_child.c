@@ -7600,7 +7600,9 @@ static int wpe_child_last_words_round(const struct WpeStartPlan *plan)
  *
  * Linux keeps it.  FreeBSD throws it away when the program leads the
  * terminal's session, as a program under gdb does, so there the user loses
- * the last lines unless the program is held until they are read.
+ * the last lines unless the program is held until they are read.  A system
+ * that holds the program itself is not asked: the question would keep the
+ * user waiting at every Run for a shell that does not end.
  * @plan: the plan of wpe_child_last_words_argv; NULL only in the child
  * owner's own unit test, as every other start of the editor's needs one.
  * Return: 1 kept, 0 lost, -1 when it could not be asked.
@@ -7609,6 +7611,8 @@ int wpe_child_last_words_kept(const struct WpeStartPlan *plan)
 {
  int round, kept = 1;
 
+ if (WPE_PLATFORM_HOLDS_LAST_WORDS)
+  return(1);
  for (round = 0; kept == 1 && round < WPE_LAST_WORDS_ROUNDS; round++)
   kept = wpe_child_last_words_round(plan);
  return(kept);
