@@ -300,3 +300,66 @@ def test_paste_from_a_silent_owner_gives_up_and_the_editor_goes_on(
             "the key typed during the silent paste did not arrive: %r" % saved[:40]
     finally:
         _let_go(peer)
+
+
+HALF_LINE = "half of a text line %04d\n"
+HALF_TEXT = "".join(HALF_LINE % i for i in range(1000))
+HALF_SENT = 5000
+STEADY_S = 0.3             # between the pieces of the owner that never ends
+# wl-copy hands its text over with the cat of its PATH: this one sends the start of it, and then nothing
+# or one more line at a time, for as long as the gate file is there.
+HALF_CAT = """#!/bin/sh
+[ -e '{gate}' ] || exec /bin/cat "$@"
+/usr/bin/head -c {sent} "$@"
+while [ -e '{gate}' ]; do {then}sleep {pause}; done
+"""
+THEN = {"silent": "", "steady": "echo one more line; "}
+
+
+def _start_half_owner(xwpe, request, workdir, then):
+    """A client that owns CLIPBOARD and, once the returned gate file is made, never sends its text whole."""
+    gate, text, tools = workdir / "gate", workdir / "whole.txt", workdir / "tools"
+    tools.mkdir()
+    text.write_text(HALF_TEXT)
+    cat = tools / "cat"
+    cat.write_text(HALF_CAT.format(gate=gate, sent=HALF_SENT, then=THEN[then], pause=STEADY_S))
+    cat.chmod(0o755)
+    launch_client(current(), workdir, request,
+                  ["sh", "-c", 'PATH="$1:$PATH" exec wl-copy --foreground --type text/plain\\;charset=utf-8 < "$2"',
+                   "sh", str(tools), str(text)])
+    wait_for(lambda: _wl_paste(xwpe).strip() == HALF_TEXT.strip(), "the peer to own the selection", OFFER_WAIT_S)
+    gate.touch()
+    return gate
+
+
+def _said(xwpe, start):
+    """The lines of the editor's trace that begin with @start: "say " is what the status row told."""
+    with open(xwpe.ui_trace, encoding="utf-8", errors="replace") as f:
+        return "".join(line for line in f if line.startswith(start))
+
+
+# @scenario SC-display-02
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_UI_TRACE": True}], indirect=True)
+@pytest.mark.parametrize("then,says", [
+    ("silent", "stopped sending after %d bytes of the clipboard: nothing pasted" % HALF_SENT),
+    ("steady", "The paste was stopped after"),
+])
+def test_a_paste_that_did_not_come_whole_is_told_and_leaves_nothing(xwpe, request, tmp_path, then, says):
+    """The owner sends the start of its text and falls silent, or never comes to an end and Esc stops the
+    paste: half a text is not pasted as if it were the whole one, and the status row says why.  The X11 twin
+    is tests/x11/test_clipboard_incr.py."""
+    gate = _start_half_owner(xwpe, request, tmp_path, then)
+    try:
+        xwpe.key_now("ctrl+v")
+        if then == "steady":
+            wait_for(lambda: "have=%d" % HALF_SENT in _said(xwpe, "clip pieces"),
+                     "the start of the text to come", OFFER_WAIT_S)
+            xwpe.key_now("Escape")
+        wait_for(lambda: says in _said(xwpe, "say "), "the status row to say %r" % says, OFFER_WAIT_S)
+        xwpe.key_now("z")
+        xwpe.save(settle=GIVE_UP_SAVE_S)
+        saved = xwpe.saved_text()
+        assert "half of a text" not in saved, "half a text was pasted: %r" % saved[:80]
+        assert saved.startswith("z"), "the key after the paste did not arrive: %r" % saved[:40]
+    finally:
+        gate.unlink()

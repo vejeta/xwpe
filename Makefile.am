@@ -1269,7 +1269,7 @@ test_tool_say_CFLAGS = $(TEST_CFLAGS)
 
 # Clipboard helpers unit test: RFC 4648 base64 + OSC 52 framing (we_clip.c
 # and the owner of its sentences, no editor/X11). Always runs (no skip).
-test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c
+test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c we_fmt.c
 test_clipboard_CFLAGS = $(TEST_CFLAGS)
 
 # The look at a source's headers (we_headers.c), without the editor.

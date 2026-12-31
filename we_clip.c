@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "we_clip.h"
+#include "we_fmt.h"         /* the owner of a sentence written into storage */
 
 /* Default OS-clipboard writer: do nothing.  A UI front-end overrides this at
  * start-up (terminal -> OSC 52, X11 -> selections); until then "copy" stays
@@ -78,6 +79,22 @@ void e_clip_unreadable_set(const char *line)
  if (n > 0)
   memcpy(e_clip_unreadable_line, line, n);
  e_clip_unreadable_line[n] = '\0';
+}
+
+/**
+ * e_clip_unreadable_after - Keep the line a paste tells when it took nothing.
+ * @how: what happened; @got: the bytes that came first.
+ *
+ * What the user gets: half a text is never pasted as if it were whole, and
+ * the same words say so on every display.
+ */
+void e_clip_unreadable_after(const char *how, size_t got)
+{
+ char line[sizeof e_clip_unreadable_line];
+
+ WPE_FMT_SHOWN(line, "%s after %lu bytes of the clipboard: nothing pasted, paste again to retry",
+               how, (unsigned long)got);
+ e_clip_unreadable_set(line);
 }
 
 /** e_clip_unreadable_pending - Is a line kept, so the read must not go on to another selection? */

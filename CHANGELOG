@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Under Wayland, when the program you copied from stopped sending half way, the
+  part that had come was pasted as if it were all of it. Now nothing is pasted and
+  the status row says how much came. Esc stops a paste that takes too long.
 * On macOS and the BSDs, where a path may have 1024 bytes, the assistant's box
   asked you to approve a write to a longer name that the system then refused. The
   box now says "name too long, nothing will be written".
