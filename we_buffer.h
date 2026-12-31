@@ -150,6 +150,7 @@ int    e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step);
 int    e_buffer_insert_room(BUFFER *b, int y, int bytes, WpeBufferStep step);
 /* the writes that make a row longer: the row has the room first */
 int    e_buffer_row_reserve(BUFFER *b, int y, int bytes);
+void   e_buffer_row_trim(BUFFER *b, int y);
 int    e_buffer_row_bytes_insert(BUFFER *b, int y, int x, const unsigned char *s, int n);
 int    e_buffer_row_bytes_put(BUFFER *b, int y, int at, const unsigned char *s, int n);
 int    e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step);

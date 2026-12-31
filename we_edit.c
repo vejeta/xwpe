@@ -8125,6 +8125,36 @@ static void e_ins_row_shut_again(BUFFER *b, int ya, int was_missing)
 }
 
 /**
+ * e_ins_row_need - The bytes row @y may hold while @n bytes go in at row
+ * @ya: its own, the run, its break and zero, and below @ya the row above,
+ * whose tail a wrap moves down.
+ */
+static int e_ins_row_need(const BUFFER *b, int y, int ya, int n)
+{
+ int need = wpe_row_len(b, y) + n + 2;
+
+ if (y > ya)
+  need += wpe_row_len(b, y - 1);
+ return(need);
+}
+
+/**
+ * e_ins_rows_trim - After a wrap, give back the room the rows of the line
+ * from @ya on did not use.  The row with the cursor keeps it: it is the one
+ * typed into.
+ */
+static void e_ins_rows_trim(BUFFER *b, int ya)
+{
+ int y = ya;
+
+ do
+ {
+  if (y != b->b.y)
+   e_buffer_row_trim(b, y);
+ } while (!wpe_row_ends_line(b, y) && ++y < b->mxlines);
+}
+
+/**
  * e_ins_rows_reserved - Do the rows the @n bytes of @s put in at @xa of row
  * @ya write have their room?  Row @ya, and when it must wrap every row below
  * of the same line, which may each take the tail of the one above.
@@ -8135,12 +8165,13 @@ static void e_ins_row_shut_again(BUFFER *b, int ya, int was_missing)
 static int e_ins_rows_reserved(BUFFER *b, const unsigned char *s, int xa,
                                int ya, int n)
 {
- int most = E_BUFFER_ROW_BYTES(E_BUFFER_ROW_TEXT_MAX(b)), y = ya;
+ int y = ya;
  int wraps = e_ins_row_overflows(b, s, xa, ya, n);
 
  do
  {
-  if (wraps < 0 || e_buffer_row_reserve(b, y, most) != E_BUFFER_OK)
+  if (wraps < 0 ||
+      e_buffer_row_reserve(b, y, e_ins_row_need(b, y, ya, n)) != E_BUFFER_OK)
   {
    wpe_buffer_say_nomem(b, "the text put in");
    return(0);
@@ -8157,14 +8188,14 @@ static int e_ins_rows_reserved(BUFFER *b, const unsigned char *s, int xa,
 static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
                              int ya, int n)
 {
- int was_missing = (ya >= b->mxlines), r;
+ int was_missing = (ya >= b->mxlines), wraps = 0, r;
 
  if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
  if (e_ins_refused_here(b, s, xa, ya, n) ||
      !e_ins_rows_reserved(b, s, xa, ya, n))
   r = E_BUFFER_RANGE;
- else if (e_ins_row_overflows(b, s, xa, ya, n))
+ else if ((wraps = e_ins_row_overflows(b, s, xa, ya, n)) != 0)
   r = e_ins_wrapped_run(b, sch, s, xa, ya, n);
  else
   r = e_ins_run_here(b, sch, s, xa, ya, n);
@@ -8175,6 +8206,8 @@ static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
   return(E_CHAR_REFUSED);
  }
  e_char_change_close(b, n);
+ if (wraps)
+  e_ins_rows_trim(b, ya);
  sc_txt_4(ya, b, 0);
  return(b->b.x);
 }

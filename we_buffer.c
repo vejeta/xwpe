@@ -4344,27 +4344,44 @@ int e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step)
  * break and the terminating zero.
  *
  * Every write that makes a row longer asks first, so what the user types
- * never lands past the row's memory.  A row that is short of room grows once
- * to the most a row holds, the new bytes zero.  The row's bytes may move: no
+ * never lands past the row's memory.  A row that is short of room grows to
+ * what is asked and no more, the new bytes zero, so a change over every row
+ * of a large file costs the memory of its text.  The row's bytes may move: no
  * pointer into row @y is good afterwards.
  * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the row as it was.
  */
 int e_buffer_row_reserve(BUFFER *b, int y, int bytes)
 {
  STRING *l = &b->bf[y];
- int room = E_BUFFER_ROW_BYTES(E_BUFFER_ROW_TEXT_MAX(b));
  unsigned char *s;
 
  if (bytes <= l->room)
   return(E_BUFFER_OK);
- if (room < bytes)
-  room = bytes;
- if ((s = buffer_realloc(l->s, (size_t)room)) == NULL)
+ if ((s = buffer_realloc(l->s, (size_t)bytes)) == NULL)
   return(E_BUFFER_NOMEM);
- memset(s + l->room, 0, (size_t)(room - l->room));
+ memset(s + l->room, 0, (size_t)(bytes - l->room));
  l->s = s;
- l->room = room;
+ l->room = bytes;
  return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_row_trim - Give back the room row @y got for a wrap that did not
+ * fill it, so a paragraph typed into stays as small as one read from a file.
+ * A row that cannot shrink keeps its room.
+ */
+void e_buffer_row_trim(BUFFER *b, int y)
+{
+ STRING *l = &b->bf[y];
+ int keep = E_BUFFER_ROW_BYTES(b->mx.x);
+ unsigned char *s;
+
+ if (keep < l->nrc + 1)
+  keep = l->nrc + 1;
+ if (l->room <= keep || (s = buffer_realloc(l->s, (size_t)keep)) == NULL)
+  return;
+ l->s = s;
+ l->room = keep;
 }
 
 /* In a debug or sanitizer build: the bytes copied into a row must not be its
