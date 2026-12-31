@@ -3,11 +3,19 @@
 Every row compares the bytes on disk with the bytes that went in: a row cut
 at another place on the screen must never cut, lose, double or reorder text.
 """
+import os
+import signal
+
 import pytest
 
-from wpe_driver import WpeSession
+from wpe_driver import ALT, WpeSession, wait_until
 
 WIDTH = 40
+UNDO, REDO, DELETE, F3 = "\x15", "\x12", "\x1b[3~", "\033OR"
+TEXT_START = "\x1b[5;5~"         # Ctrl-Page Up
+END_WAIT_S = 10          # the editor ends, or writes its copy, within this
+HISTORY_KEYS = 40        # more Undo or Redo keys than the row makes changes
+SCREEN_ROWS = 60         # a screen that shows all rows of the short files
 CELLS = (20, 39, 40, 41, 79, 80, 81)
 # one unit of each kind, with the cells it takes
 ACCENT, DECOMPOSED = "\u00e9", "e\u0301"
@@ -29,11 +37,51 @@ def mixed():
     return "\n".join(lines) + "\n"
 
 
-def open_file(tmp_path, data, width=WIDTH):
-    options = tmp_path / ".config" / "xwpe"
-    options.mkdir(parents=True, exist_ok=True)
-    (options / "xwperc").write_text("[General]\nMaxColumn : %d\n" % width)
-    return WpeSession(str(tmp_path), data.decode(), filename="t.txt")
+def open_file(tmp_path, data, width=WIDTH, options=""):
+    folder = tmp_path / ".config" / "xwpe"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "xwperc").write_text("[General]\nMaxColumn : %d\n%s"
+                                   % (width, options))
+    return WpeSession(str(tmp_path), data.decode(), filename="t.txt",
+                      rows=SCREEN_ROWS)
+
+
+def text_rows(session):
+    """The rows from the start of the text, without the window's frame (the
+    frame's side is drawn as "x" here, its corners as other letters)."""
+    session.key(TEXT_START, delay=0.8)
+    return [row[1:-1].rstrip() for row in session.display()
+            if row.startswith("x")]
+
+
+def rows_and_bytes(tmp_path, data):
+    """What a new session shows of a file of @data, and the bytes it saves
+    after a letter was typed and taken back."""
+    session = open_file(tmp_path, data)
+    try:
+        shown = text_rows(session)
+        session.key("z", UNDO)
+        session.save()
+    finally:
+        session.close()
+    return shown, (tmp_path / "t.txt").read_bytes()
+
+
+def replace_all(session, what, by):
+    """Search > Replace, change all, and close the box that counts them."""
+    session.key(ALT.SEARCH, "r", what, "\033n", by, "\033p", "\033a",
+                delay=0.8)
+    session.key(ENTER, delay=0.8)
+
+
+def set_option(session, field, value):
+    """Alt-O e: give the numeric field Alt-@field the value @value."""
+    session.key(ALT.OPTIONS, delay=0.5)
+    session.key("e", delay=0.7)
+    session.key("\033" + field, delay=0.4)
+    session.key(HOME, *[DELETE] * 4, delay=0.2)
+    session.key(*value, delay=0.2)
+    session.key(ENTER, delay=0.8)
 
 
 def saved_after(tmp_path, text, *keys, width=WIDTH):
@@ -120,3 +168,134 @@ def test_undo_to_the_start_gives_the_old_text(tmp_path):
     text = CJK * 19 + " tail\n"
     keys = [HOME, CJK, CJK, CJK, "\x15", "\x15", "\x15"]
     assert saved_after(tmp_path, text, *keys) == text.encode()
+
+
+def test_the_recovery_copy_holds_the_wide_text(tmp_path):
+    session = open_file(tmp_path, mixed().encode())
+    try:
+        session.key("z")
+        os.kill(session.proc.pid, signal.SIGTERM)
+        assert wait_until(session, lambda: session.proc.poll() is not None,
+                          END_WAIT_S, what="the editor to end")
+    finally:
+        session.close()
+    assert (tmp_path / "t.txt.ESV").read_bytes() == ("z" + mixed()).encode()
+
+
+def test_the_autosave_copy_holds_the_wide_text(tmp_path):
+    copy = tmp_path / "t.txt.ASV"
+    wanted = [("z" * n + mixed()).encode() for n in (1, 2, 3)]
+    session = open_file(tmp_path, mixed().encode(),
+                        options="Autosave : 2\nMaxChanges : 2\n")
+    try:
+        for _ in wanted:
+            session.key("z")
+        assert wait_until(session,
+                          lambda: copy.exists() and copy.read_bytes() in wanted,
+                          END_WAIT_S, what="the autosave to hold the text")
+    finally:
+        session.close()
+
+
+def test_replace_all_wraps_as_the_reader(tmp_path):
+    text = ("a bb cc " * 12 + "\n") * 3 + "aaaaaaaa" * 9 + "\ntail\n"
+    wanted = text.replace("a", CJK).encode()
+    session = open_file(tmp_path, text.encode())
+    try:
+        replace_all(session, "a", CJK)
+        replaced = text_rows(session)
+        session.save()
+    finally:
+        session.close()
+    assert (tmp_path / "t.txt").read_bytes() == wanted
+    assert rows_and_bytes(tmp_path, wanted) == (replaced, wanted)
+
+
+def test_a_file_reopened_has_the_same_rows_and_bytes(tmp_path):
+    lines = [ACCENT * 41, CJK * 21, DECOMPOSED * 45, FACE * 30,
+             "one two " + CJK * 20 + " three " + ACCENT * 50]
+    wanted = ("\n".join(lines) + "\n\n").encode()
+    session = open_file(tmp_path, b"\n")
+    try:
+        for line in lines:
+            session.key(*line, delay=0.02)
+            session.key(ENTER)
+        typed = text_rows(session)
+        session.save()
+    finally:
+        session.close()
+    assert (tmp_path / "t.txt").read_bytes() == wanted
+    assert rows_and_bytes(tmp_path, wanted) == (typed, wanted)
+
+
+def test_redo_to_the_end_gives_the_edited_text(tmp_path):
+    text = CJK * 30 + " a " + ACCENT * 50 + "\n" + "a last one\n"
+    session = open_file(tmp_path, text.encode(), options="NumUndo : 99\n")
+    try:
+        session.key(HOME, CJK, ACCENT)
+        session.menu(ALT.BLOCK, "o")
+        session.menu(ALT.EDIT, "c")
+        session.menu(ALT.EDIT, "p")
+        replace_all(session, "a", CJK)
+        session.key(HOME, DELETE, DELETE)
+        session.save()
+        edited = (tmp_path / "t.txt").read_bytes()
+        session.key(*[UNDO] * HISTORY_KEYS, delay=0.3)
+        session.save()
+        undone = (tmp_path / "t.txt").read_bytes()
+        session.key(*[REDO] * HISTORY_KEYS, delay=0.3)
+        session.save()
+    finally:
+        session.close()
+    assert edited != text.encode()
+    assert undone == text.encode()
+    assert (tmp_path / "t.txt").read_bytes() == edited
+
+
+def test_undo_after_tabstops_was_changed(tmp_path):
+    """18 tabs and letters are 36 cells with Tabstops 2 and 144 with 8: Undo
+    puts back bytes that now need more than one row."""
+    text = "\tx" * 18 + "\nlast\n"
+    session = open_file(tmp_path, text.encode(), options="Tab : 2\n")
+    try:
+        session.key(HOME, *[DELETE] * 6)
+        set_option(session, "t", "8")
+        assert any("x" + " " * 7 + "x" in row for row in text_rows(session)), \
+            "Tabstops did not change"
+        session.key(*[UNDO] * 6)
+        session.save()
+    finally:
+        session.close()
+    assert (tmp_path / "t.txt").read_bytes() == text.encode()
+
+
+def test_a_block_moved_to_a_window_of_another_width(tmp_path):
+    """The first window keeps 40 columns, the one opened after the option was
+    changed has 80: the text is copied to the wide one and moved back."""
+    text = mixed()
+    (tmp_path / "b.txt").write_bytes(b"y" * 70 + b"\n")
+    session = open_file(tmp_path, text.encode())
+    try:
+        session.menu(ALT.BLOCK, "o")
+        session.menu(ALT.EDIT, "c")
+        set_option(session, "m", "80")
+        session.key(F3, delay=1.2)
+        session.key("b.txt", delay=0.6)
+        session.key(ENTER, delay=1.2)
+        assert any("y" * 70 in row for row in text_rows(session)), \
+            "the second window is not wider than the first"
+        session.menu(ALT.EDIT, "p")
+        # Mark Whole ends before the last line's break, so none is copied
+        both = (text[:-1] + "y" * 70 + "\n").encode()
+        session.save(path=str(tmp_path / "b.txt"))
+        assert (tmp_path / "b.txt").read_bytes() == both
+        session.menu(ALT.BLOCK, "o")
+        session.menu(ALT.EDIT, "t")
+        session.key("\0331", delay=0.8)
+        session.menu(ALT.BLOCK, "o")
+        session.menu(ALT.EDIT, "d")
+        session.menu(ALT.EDIT, "p")
+        session.save()
+    finally:
+        session.close()
+    assert (tmp_path / "t.txt").read_bytes() == both
