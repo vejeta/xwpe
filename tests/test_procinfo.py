@@ -11,6 +11,7 @@ missing line) is red on a tree without the helper.
 
 Run: tests/.venv/bin/python -m pytest -q tests/test_procinfo.py
 """
+import ctypes
 import os
 import pty
 import shutil
@@ -57,6 +58,73 @@ def _end(child):
 def no_procfs(monkeypatch):
     """Make the helper answer as it does where there is no /proc."""
     monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+
+
+# ----------------------------------------------------------------- held_kb
+
+BLOCKS = 64
+BLOCK_BYTES = 1024 * 1024
+BLOCKS_KB = BLOCKS * BLOCK_BYTES // 1024
+# Takes the blocks, writes every page and gives them all back, a word after each step.
+TAKES_AND_GIVES_BACK = """
+import ctypes, sys
+libc = ctypes.CDLL(None)
+libc.malloc.restype = ctypes.c_void_p
+libc.malloc.argtypes = [ctypes.c_size_t]
+libc.free.argtypes = [ctypes.c_void_p]
+print("before", flush=True)
+sys.stdin.readline()
+blocks = [libc.malloc(%d) for _ in range(%d)]
+for block in blocks:
+    ctypes.memset(block, 1, %d)
+print("taken", flush=True)
+sys.stdin.readline()
+for block in blocks:
+    libc.free(block)
+print("given back", flush=True)
+sys.stdin.readline()
+""" % (BLOCK_BYTES, BLOCKS, BLOCK_BYTES)
+
+
+def test_the_memory_a_program_gave_back_is_not_held():
+    """64 MB taken show, and once freed they are gone from the figure, on a
+    system that leaves the freed pages resident too."""
+    child = subprocess.Popen([sys.executable, "-c", TAKES_AND_GIVES_BACK],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    held = {}
+    try:
+        for step in ("before", "taken", "given back"):
+            assert child.stdout.readline().strip() == step
+            held[step] = procinfo.held_kb(child.pid)
+            print(step, held[step], "kB held,", procinfo.resident_kb(child.pid), "kB resident")
+            child.stdin.write("\n")
+            child.stdin.flush()
+    finally:
+        _end(child)
+    assert held["taken"] - held["before"] >= BLOCKS_KB * 9 // 10, held
+    assert held["given back"] - held["before"] <= BLOCKS_KB // 10, held
+
+
+FOOTPRINT_AT = 72          # its place in struct rusage_info_v0
+FOOTPRINT_KB = 4321
+
+
+def test_on_macos_the_footprint_is_read_from_its_place(monkeypatch):
+    """A stand-in for the system's call fills the structure's bytes: the
+    footprint is taken from its own place, not from the resident size before it."""
+    class Library:
+        @staticmethod
+        def proc_pid_rusage(pid, flavor, answer):
+            if pid.value != FAKE_PID:
+                return -1
+            raw = bytearray(b"\xff" * ctypes.sizeof(answer._obj))
+            raw[FOOTPRINT_AT:FOOTPRINT_AT + 8] = (FOOTPRINT_KB * 1024).to_bytes(8, sys.byteorder)
+            ctypes.memmove(answer, bytes(raw), len(raw))
+            return 0
+    monkeypatch.setattr(procinfo, "IS_MACOS", True)
+    monkeypatch.setattr(procinfo.ctypes, "CDLL", lambda name: Library)
+    assert procinfo.held_kb(FAKE_PID) == FOOTPRINT_KB
+    assert procinfo.held_kb(FAKE_PID + 1) is None
 
 
 # ---------------------------------------------------------------- path_max
