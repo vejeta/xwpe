@@ -2,6 +2,8 @@
 import os
 import signal
 
+import procinfo
+
 SEED = "int x;\n"
 TYPED = "not saved "
 CRASH_KEY = "~"
@@ -14,6 +16,11 @@ CRASH_NOT_WRITTEN = "xwpe crashed, and its crash file could not be written whole
 CRASH_NOT_FINISHED = "xwpe crashed, and its crash file is not finished yet: %s\n"
 CRASH_LINES = (CRASH_SAID, CRASH_NOT_WRITTEN, CRASH_NOT_FINISHED)
 
+# The guard page below a second thread's stack is mapped without access, and
+# macOS reports a touch of such a page as SIGBUS.  Only the main thread's
+# stack gets SIGSEGV there.
+THREAD_STACK_SIGNAL = signal.SIGBUS if procinfo.IS_MACOS else signal.SIGSEGV
+
 # kind: (the signal the editor dies of, whether the file holds the trace)
 CRASHES = {
     "heap": (signal.SIGABRT, True),
@@ -21,7 +28,7 @@ CRASHES = {
     "nested": (signal.SIGSEGV, False),
     "hang": (signal.SIGSEGV, False),
     "thread": (signal.SIGSEGV, True),
-    "thread-stack": (signal.SIGSEGV, True),
+    "thread-stack": (THREAD_STACK_SIGNAL, True),
 }
 
 
