@@ -12009,36 +12009,35 @@ def test_the_script_under_pdb_does_not_inherit_ignored_sigint(tmp_path):
             % (mask_file.read_text(), _screen(w))
 
 
-# The programs under a debug adapter write which of SIGINT and SIGPIPE their
-# signal mask says are ignored, to a file, and then wait at a stay line the
-# row never opens (tests/program_gate.py), so they are alive at the line the
-# row breaks on.  Go and Rust leave SIGINT alone unless it was ignored when
+# The programs under a debug adapter ask the system which of SIGINT and SIGPIPE
+# are ignored, write it to a file, and then wait at a stay line the row never
+# opens (tests/program_gate.py), so they are alive at the line the row breaks
+# on.  They ask by a call every system has, not by /proc, which macOS and the
+# BSDs lack.  signal() answers what stood before, and 1 is SIG_IGN.  Go and Rust leave SIGINT alone unless it was ignored when
 # they started; Rust's runtime ignores SIGPIPE itself, so that signal is only
 # asked of the Go program.  The Go program imports what the gate's own line
 # uses ("fmt", "os" and "time"); Rust's line needs no import.
 GO_SIGMASK_PROG = (
     "package main\n\n"
-    "import (\"fmt\"; \"os\"; \"strconv\"; \"strings\"; \"time\")\n\n"
-    "func main() {\n"
-    "\td, _ := os.ReadFile(\"/proc/self/status\")\n"
-    "\tm := uint64(0)\n"
-    "\tfor _, r := range strings.Split(string(d), \"\\n\") {\n"
-    "\t\tif strings.HasPrefix(r, \"SigIgn:\") {\n"
-    "\t\t\tm, _ = strconv.ParseUint(strings.TrimSpace(r[7:]), 16, 64)\n"
-    "\t\t}\n"
+    "import (\"fmt\"; \"os\"; \"os/signal\"; \"syscall\"; \"time\")\n\n"
+    "func ignored(s os.Signal) int {\n"
+    "\tif signal.Ignored(s) {\n"
+    "\t\treturn 1\n"
     "\t}\n"
-    "\ttext := \"SIGINT_IGNORED=\" + strconv.Itoa(int(m>>1&1)) +\n"
-    "\t\t\" SIGPIPE_IGNORED=\" + strconv.Itoa(int(m>>12&1))\n"
+    "\treturn 0\n"
+    "}\n\n"
+    "func main() {\n"
+    "\ttext := fmt.Sprint(\"SIGINT_IGNORED=\", ignored(syscall.SIGINT),\n"
+    "\t\t\" SIGPIPE_IGNORED=\", ignored(syscall.SIGPIPE))\n"
     "\tos.WriteFile(%(path)s, []byte(text), 0644)\n"
     "\t" + program_gate.STAY_MARKER + "\n"
     "}\n"
 )
 RUST_SIGMASK_PROG = (
+    "extern \"C\" { fn signal(number: i32, action: usize) -> usize; }\n"
     "fn main() {\n"
-    "    let status = std::fs::read_to_string(\"/proc/self/status\").unwrap();\n"
-    "    let row = status.lines().find(|l| l.starts_with(\"SigIgn:\")).unwrap();\n"
-    "    let mask = u64::from_str_radix(row[7..].trim(), 16).unwrap();\n"
-    "    let text = format!(\"SIGINT_IGNORED={}\", (mask >> 1) & 1);\n"
+    "    let before = unsafe { signal(2, 0) };\n"
+    "    let text = format!(\"SIGINT_IGNORED={}\", (before == 1) as i32);\n"
     "    std::fs::write(%(path)s, text).unwrap();\n"
     "    " + program_gate.STAY_MARKER + "\n"
     "}\n"
