@@ -850,19 +850,27 @@ def tmpfs_step(dst):
     return [mount_program(), "-t", "tmpfs", "tmpfs", str(dst)]
 
 
+def back_to_the_user():
+    """The shell words that go before a program so that the root of a namespace starts it as the caller.
+
+    Under -Ur alone getuid() is 0 and the password file's home becomes /root, so the
+    subject gets a user namespace mapped back to the caller's own numbers
+    (bubblewrap and pasta still start there)."""
+    unshare = shutil.which("unshare") or "unshare"
+    return "%s -U --map-user=%d --map-group=%d --" % (shlex.quote(unshare), os.getuid(), os.getgid())
+
+
 def own_mounts_argv(steps, argv):
     """The vector that runs @argv in a mount namespace of its own, after @steps.
 
     @steps: commands (each a list of words) run as the root of a user and mount
     namespace made with private propagation, so nothing on the host changes
     (`mount --bind SRC DST`, `mount -t tmpfs tmpfs DST`); @argv: what runs after
-    them, in a user namespace mapped back to the caller's own numbers.  Under -Ur
-    alone getuid() is 0 and the password file's home becomes /root, so the
-    subject is re-mapped to the user (bubblewrap still starts there)."""
+    them, as the caller (back_to_the_user)."""
     script = "".join(" ".join(shlex.quote(word) for word in step) + " || exit 90\n" for step in steps)
-    script += 'exec "$0" -U --map-user=%d --map-group=%d -- "$@"\n' % (os.getuid(), os.getgid())
+    script += 'exec %s "$@"\n' % back_to_the_user()
     unshare = shutil.which("unshare") or "unshare"
-    return [unshare, "-Urm", "--propagation", "private", "sh", "-c", script, unshare] + list(argv)
+    return [unshare, "-Urm", "--propagation", "private", "sh", "-c", script, "sh"] + list(argv)
 
 
 def own_mounts_editor(folder, real, steps):
@@ -1167,6 +1175,7 @@ STUB_SETUP_TEXT = """#!/bin/sh
 %(resolv_step)s
 %(python)s %(resolver)s %(address)s %(ready)s &
 read ready < %(ready)s
+%(pasta_step)s
 exec "$@"
 """
 STUB_EDITOR_TEXT = """#!/bin/sh
@@ -1209,6 +1218,51 @@ def _write_stub_script(path, text):
     with open(path, "w") as fh:
         fh.write(text)
     os.chmod(path, 0o755)
+
+
+# The network wrapper of a stub host.  The editor there is the root of a namespace, so that the files the setup
+# made count as the system's; a wrapper it starts must map root on root, which needs CAP_SETFCAP.  The AppArmor
+# profile of passt before 2026-09-25 (Ubuntu 26.04 has it) does not allow that one, so pasta fails there and the
+# rows would judge a machine with no network, where a user, who is no root, has one.
+PASTA_PROGRAM = "/usr/bin/pasta"
+PASTA_UNDER_ITS_PROFILE = "/usr/bin/pasta.avx2"      # its other name, held by the same profile
+PASTA_STARTER_NAME = "pasta-as-the-user"
+PASTA_STARTER_TEXT = """#!/bin/sh
+exec %s %s "$@"
+"""
+
+
+@functools.lru_cache(maxsize=None)
+def pasta_refuses_a_namespace_root():
+    """True where pasta is there and makes no network for the root of a user namespace."""
+    unshare = _core_program("unshare")        # the answer is kept, so it is not asked through a row's own PATH
+    if not unshare or not os.access(PASTA_PROGRAM, os.X_OK):
+        return False
+    return _run_status([unshare, "-Urn", PASTA_PROGRAM, "--config-net", "--quiet", "--", TRUE_PROGRAM]) != 0
+
+
+def pasta_step(folder, mount):
+    """The setup script's line (@mount: its mount program) that makes pasta start as the user it is started by on a desktop, or a line
+    that does nothing where the root of a namespace gets a network too.
+
+    An overlay over /usr/bin names a starter `pasta`; the starter goes back to the user's own number and runs
+    the real program, under the profile the machine holds it with where it has a second name for it."""
+    if not pasta_refuses_a_namespace_root():
+        return ":"
+    upper, work = os.path.join(folder, "bin-upper"), os.path.join(folder, "bin-work")
+    for made in (upper, work):
+        os.makedirs(made, exist_ok=True)
+    real = PASTA_UNDER_ITS_PROFILE
+    if not os.access(real, os.X_OK):
+        real = os.path.join(folder, "pasta-real")
+        shutil.copy(PASTA_PROGRAM, real)
+    _write_stub_script(os.path.join(upper, PASTA_STARTER_NAME),
+                       PASTA_STARTER_TEXT % (back_to_the_user(), shlex.quote(real)))
+    link = os.path.join(upper, os.path.basename(PASTA_PROGRAM))
+    if not os.path.islink(link):
+        os.symlink(PASTA_STARTER_NAME, link)
+    return ("%s -t overlay overlay -o lowerdir=/usr/bin,upperdir=%s,workdir=%s /usr/bin || exit 1"
+            % (shlex.quote(mount), shlex.quote(upper), shlex.quote(work)))
 
 
 def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_folder, tools):
@@ -1276,6 +1330,7 @@ def stub_host(folder, real, resolv_link=None, run_file=None):
         uplink=STUB_UPLINK, gateway=STUB_GATEWAY).items()}
     quoted["resolv_step"] = _resolv_step(folder, resolv, paths["mount"], resolv_link, run_file,
                                      paths["readlink"], paths["mkdir"], paths)
+    quoted["pasta_step"] = pasta_step(folder, paths["mount"])
     _write_stub_script(setup, STUB_SETUP_TEXT % quoted)
     _write_stub_script(editor, STUB_EDITOR_TEXT % quoted)
     return StubHost(editor, STUB_NAME, STUB_ANSWER, STUB_ADDRESS)

@@ -913,27 +913,77 @@ def test_the_loopback_only_host_has_no_way_out(tmp_path):
         "a connect to a public address did not fail at once as unreachable: %r" % connect
 
 
+# What a host shows of its /run, one path a line, and where its resolver file ends.
+RUN_FOLDER_PROBE = '''
+import os
+print("resolver", os.path.realpath("/etc/resolv.conf"))
+print("text", open("/etc/resolv.conf").read().strip())
+for folder, folders, files in os.walk("/run"):
+    for name in folders + files:
+        print("run", os.path.join(folder, name))
+'''
+RESOLVED_FILE = "/run/systemd/resolve/stub-resolv.conf"     # where Ubuntu's /etc/resolv.conf ends
+
+
+def _stub_host_on(machine, tmp_path, real):
+    """The script that starts @real in a stub host, on this machine as it is, or on a stub host whose
+    /etc/resolv.conf is a link into /run, as systemd-resolved lays it."""
+    import host_tools
+    inner, outer = tmp_path / "inner", tmp_path / "outer"
+    inner.mkdir()
+    editor = host_tools.stub_host(inner, real).editor
+    if machine == "as it is":
+        return editor
+    outer.mkdir()
+    return host_tools.stub_host(outer, editor, resolv_link=RESOLVED_FILE, run_file=RESOLVED_FILE).editor
+
+
 # @scenario SC-platform-host-tools-06
-def test_the_stub_host_hides_the_run_folder_of_the_machine(tmp_path):
+@pytest.mark.parametrize("machine", ["as it is", "resolver file in /run"])
+def test_the_stub_host_hides_the_run_folder_of_the_machine(tmp_path, monkeypatch, machine):
     """The stub host shows a /run of its own, in which only what its setup
     made lives: a socket of a daemon of the machine (docker, tailscaled,
     D-Bus, resolved) is not reachable from it, and its resolver file is
-    still the one the stand-in server answers for."""
+    still the one the stand-in server answers for.  Where the machine's
+    resolver file lies in /run, that one file and the folders above it are
+    made again, and nothing beside them."""
     import host_tools
     import gui_owner
     why = host_tools.fact_reason("stub-host")
     if why:
         pytest.skip(why)
-    editor = host_tools.stub_host(tmp_path, "/bin/sh").editor
-    done = gui_owner.run_tool([editor, "-c", "ls -A /run; echo ---; cat /etc/resolv.conf"],
-                              RUN_TIMEOUT_S)
-    text = done.stdout.decode("utf-8", "replace")
-    listing, _, resolver = text.partition("---\n")
+    # The row asks nothing of the network, and two hosts, one in the other, would lay an overlay on an overlay.
+    monkeypatch.setattr(host_tools, "pasta_refuses_a_namespace_root", lambda: False)
+    editor = _stub_host_on(machine, tmp_path, sys.executable)
+    done = gui_owner.run_tool([editor, "-c", RUN_FOLDER_PROBE], RUN_TIMEOUT_S)
     assert done.returncode == 0, (done.returncode, done.stderr.decode("utf-8", "replace"))
+    said = [line.split(" ", 1) for line in done.stdout.decode("utf-8", "replace").splitlines()]
+    resolver = [path for word, path in said if word == "resolver"][0]
     # mount(8) keeps its own table in /run/mount, in the host's /run as in this one.
-    assert [name for name in listing.split() if name != "mount"] == [], \
-        "the stub host shows the /run of the machine: %r" % listing
-    assert "nameserver %s" % host_tools.STUB_ADDRESS in resolver, resolver
+    others = [path for word, path in said if word == "run"
+              and path.split("/")[2] != "mount" and not (resolver + "/").startswith(path + "/")]
+    assert machine == "as it is" or resolver == RESOLVED_FILE, resolver
+    assert others == [], "the stub host shows the /run of the machine: %r" % others
+    assert ["text", "nameserver %s" % host_tools.STUB_ADDRESS] in said, said
+
+
+# @scenario SC-platform-host-tools-06
+@needs("pasta", "fact:open-network", "fact:stub-host")
+@pytest.mark.parametrize("kind", ["stub", "network"])
+def test_the_network_wrapper_makes_a_network_on_a_host_the_rows_make(tmp_path, kind):
+    """Where a user of the machine gets a network from pasta, the made hosts give one too, also where the
+    package's AppArmor profile refuses it to the root of a namespace (Ubuntu 26.04).  The assertion carries
+    pasta's own words, so a machine that refuses it for another reason says which."""
+    import host_tools
+    import stub_net
+    import gui_owner
+    make =host_tools.stub_host if kind == "stub" else stub_net.net_host
+    program = tmp_path / "make-one.sh"
+    program.write_text("#!/bin/sh\nexec /usr/bin/pasta --config-net --quiet -- /bin/echo made\n")
+    program.chmod(0o755)
+    done = gui_owner.run_tool([make(tmp_path, str(program)).editor], RUN_TIMEOUT_S)
+    assert (done.returncode, done.stdout) == (0, b"made\n"), \
+        "pasta made no network: %s" % done.stderr.decode("utf-8", "replace")
 
 
 def _children_of_pytest():

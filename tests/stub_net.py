@@ -31,7 +31,7 @@ import os
 import shlex
 
 from host_tools import (STUB_ADDRESS, STUB_ANSWER, STUB_NAME, STUB_RESOLVER_SCRIPT,
-                        STUB_RESOLV_NAME, _stub_program, _write_stub_script)
+                        STUB_RESOLV_NAME, _stub_program, _write_stub_script, pasta_step)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PEER_SERVER_SCRIPT = os.path.join(HERE, "peer_server.py")
@@ -102,6 +102,7 @@ $R %(python)s %(peer)s %(rlog)s %(rready)s %(gateway)s:%(probe)d %(near)s:%(prob
   %(near)s:%(proxy)d:connect %(far4)s:%(proxy)d:connect %(far4)s:%(probe)d %(far4)s:%(tls)d %(vpn_peer)s:%(probe)d \\
   '[%(far6)s]:%(probe)d' '[%(v6)s9]:%(probe)d' '[fe80::9%%rup0]:%(probe)d' &
 read ready < %(rready)s
+%(pasta_step)s
 exec "$@"
 """
 NET_EDITOR_TEXT = """#!/bin/sh
@@ -162,6 +163,7 @@ def net_host(folder, real, shape="rfc1918", extra_addresses=0, resolver="loopbac
         fh.write("nameserver %s\n" % address)
     for fifo in ("net-pid", "net-ready", "net-host-ready", "net-router-ready", "stub-ready"):
         _make_fifo(names[fifo])
+    quoted["pasta_step"] = pasta_step(folder, _stub_program("mount"))
     _write_stub_script(names["net-setup.sh"], NET_SETUP_TEXT % quoted)
     editor = os.path.join(folder, "wpe")
     _write_stub_script(editor, NET_EDITOR_TEXT % quoted)
