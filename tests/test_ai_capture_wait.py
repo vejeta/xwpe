@@ -552,16 +552,22 @@ def _index_questions(trace):
     return _trace_text(trace).count(INDEX_QUESTION)
 
 
-def _dones_after_approval(trace):
-    """The ends of commands after the command's approval, read through the
-    owner: the checkpoint's gits ended before it."""
-    return gui_owner.tool_dones(trace, after=APPROVED)
+LOOK_HELD_MOST_S = 8                 # the look's git has ten seconds (WPE_AI_FACTS_TIMEOUT_S), on a slow machine too
+
+
+def _look_held_s(trace):
+    """The seconds the look after the command has gone on, as the editor says them beside it; 0 before it does."""
+    said = re.findall(re.escape(LOOK_AFTER_WORDS) + r" \((\d+) s\)", _trace_text(trace))
+    return int(said[-1]) if said else 0
 
 
 # @scenario SC-ai-capture-wait-13
 def test_a_command_that_ended_before_its_limit_keeps_its_status_when_its_look_is_held_past_it(tmp_path):
     """The command ends half a second before the tool limit and its look (git, held) runs past the limit: the
-    model reads the command's own status, not a timeout."""
+    model reads the command's own status, not a timeout.
+
+    The look's git has a limit of its own (ten seconds, whatever the machine), so it is held until the command's
+    limit is over, by the seconds the editor says beside it, and no longer."""
     ws = tmp_path / "ws"
     _sha_repo(ws)
     fifo = _command_fifo(ws)
@@ -571,20 +577,24 @@ def test_a_command_that_ended_before_its_limit_keeps_its_status_when_its_look_is
         _launch(s)
         assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
         reader = _command_at_its_read(s, fifo)      # the command is running: the look before it is over
+        limit = gui_owner.armed_bounds(trace, gui_owner.UNSCOPED_FAMILY)[0]
         asked = _index_questions(trace)
         s._drain(NEAR_END_S)                        # the command ends a good while before the limit
         _release_command(reader)
         assert wait_until(s, lambda: (ws / "near.txt").exists(), 30, what="the command to end"), _trace_text(trace)[-400:]
         assert wait_until(s, lambda: _index_questions(trace) > asked, 30, what="the look's git"), _trace_text(trace)[-400:]
-        s._drain(LIMIT_S + 1.5)                     # the limit passes while the look is held
+        held = min(limit - 1, LOOK_HELD_MOST_S)     # with the command's own time this is past its limit
+        assert wait_until(s, lambda: _look_held_s(trace) >= held, 30, what="the command's limit to pass"), \
+            _trace_text(trace)[-400:]
+        assert gui_owner.command_end(trace) is None, "the command was answered while its look was held"
         standin.release()
-        assert wait_until(s, lambda: len(_dones_after_approval(trace)) >= 3, 60, what="the command's result"), \
+        assert wait_until(s, lambda: gui_owner.command_end(trace), 60, what="the command's result"), \
             _trace_text(trace)[-600:]
-        done = _dones_after_approval(trace)
+        done = gui_owner.command_end(trace)
         text = _trace_text(trace)
     assert "agent tool timed out" not in text, "the command that ended in time was answered as timed out:\n" + text[-600:]
-    # the look before the command, the look after it, then the command's own end: the last one
-    assert (done[2].status, done[2].timed_out, done[2].most_reads) == (0, 0, 0), done
+    assert gui_owner.tool_end_ladders(trace) == [], "the row held the look past the look's own limit:\n" + text[-600:]
+    assert (done.status, done.timed_out, done.most_reads) == (0, 0, 0), done
 
 
 HOST_STUB = "import sys\nsys.exit(0)\n"          # an engine that is gone as soon as it starts

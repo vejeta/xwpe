@@ -270,6 +270,9 @@ Bugs fixed in 1.6.x:
   start and never opened.  Your .git now stays, the pane says so, and the
   review opens.  One with hooks in it, or with settings that lead git to
   another place, is still set aside, and the pane says how to put it back.
+  So is every one where the command could outlive the editor: a hosted engine
+  that runs without its sandbox because pasta is missing no longer counts as
+  ended with it.
   Rows: tests/test_ai_open_run_dated.py, tests/test_ai_contain.c.
 * gdb: pretty-printers you keep in a folder of your own and trust in your
   ~/.gdbinit load in the editor again, in the console, with MI and with the

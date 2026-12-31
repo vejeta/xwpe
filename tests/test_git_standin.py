@@ -82,6 +82,20 @@ def test_a_serial_said_twice_is_named(tmp_path):
 
 
 # @scenario SC-ai-capture-wait-start-lines
+def test_a_commands_end_is_not_the_end_of_a_look_made_inside_it(tmp_path):
+    """The looks before and after a command write end lines of their own: the command's end is the one that no later
+    start took, and there is none while its look is still going on."""
+    def done(status):
+        return "agent tool done status=%d timed_out=0 most_reads=0 at_ms=5" % status
+    lines = [_start(1, "look-before"), _pid(5, 1), done(1), _start(2, UNSCOPED_FAMILY), _pid(6, 2),
+             _start(3, "look-after"), _start(4, "look-after"), _pid(8, 4), done(2)]        # start 3 never ran
+    assert gui_owner.command_end(_write_trace(tmp_path, *lines)) is None
+    path = _write_trace(tmp_path, *lines, done(3), _start(5, "history-wait"), _pid(9, 5), done(4))
+    assert gui_owner.command_end(path).status == 3
+    assert gui_owner.command_end(path, nth=2) is None
+
+
+# @scenario SC-ai-capture-wait-start-lines
 def test_starts_after_a_pid_and_the_first_start_after_a_line(tmp_path):
     """What a row asks after it stopped a git ("nothing was started after Esc") and after a line of the
     editor's ("the first start after the box opened")."""

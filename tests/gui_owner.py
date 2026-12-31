@@ -1155,6 +1155,27 @@ def tool_dones(path, after=None):
             for hit in hits if hit is not None]
 
 
+def command_end(path, nth=1):
+    """The end of the @nth command the model asked for, as a ToolDone, or None while it has none.
+
+    An end line names no serial, and the looks around a command (the watch's git, the record's) write their own.
+    A look that starts while the command is open ends before it, so the command's end is the first one below its
+    start that no later start took: a row that picks an end by its place in the list reads a look's."""
+    start = command_start(path, nth)
+    if start is None:
+        return None
+    running = 0
+    for line in _trace_lines(path)[start.at:]:
+        if _PID_LINE.search(line) is not None:
+            running += 1
+        found = _DONE_LINE.search(line)
+        if found is not None:
+            running -= 1
+            if running == 0:
+                return ToolDone(*(int(word) for word in found.groups()))
+    return None
+
+
 def tool_end_ladders(path):
     """The commands the editor's limit ended, in trace order, as ToolLadders.
 

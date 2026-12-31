@@ -27,12 +27,14 @@ from test_ai_open_run import says_to_each, wait_command_at_work
 from test_ai_open_run_after import _another
 from test_ai_revert_full_disk import start_editors_inside
 from test_ai_review_kept import ALT_X, WAITS, Ws
-from wpe_driver import wait_answering_asks, wait_pane_words, wait_screen, wait_until
+from wpe_driver import pane_text_with_history, wait_answering_asks, wait_pane_words, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 CUT_OFF = "ended while the assistant worked"
+COMES_BACK = "With a .git of yours back in its place the review opens, and a in it ends it."
+STAYS = "changeset review stays: git did not answer"
 HOLD = ": > began; read x < go"
 NAMES = ("a.txt", "b.txt", "c.txt")
 TICKS_NS = 50 * 10 ** 6         # more than one tick of the clock that stamps files
@@ -801,7 +803,48 @@ def _stopped_at_work(ws, s):
     _a_tick_after(s, ws.dir / "began", SURELY_OVER_NS)
 
 
+def _set_aside(ws):
+    """The .git folders that the start after a kill took out of the project."""
+    return list(ws.top.glob("state/xwpe/ai-held/*/*-.git"))
+
+
+# @scenario SC-ai-open-run-62
+@GIT
+def test_a_git_folder_he_made_where_no_date_proves_it_comes_back_by_his_hand(tmp_path, git):
+    """Without namespaces the command can outlive the editor, and macOS lets any program set the date a folder was
+    made on: his new .git is set aside there, and the pane says how it comes back.  Back in its place it stays, the
+    review opens, and his answer ends it."""
+    ws = _ws(tmp_path, git, _written("a.txt") + "; " + HOLD, XWPE_AI_CONTAIN_FORCE="no-bwrap")
+    with ws.start() as s:
+        _stopped_at_work(ws, s)
+        _kill(s)
+    if git:
+        (ws.dir / ".git").rename(tmp_path / "old-history")
+    host_git.run(["init", "-q", "."], cwd=ws.dir, check=True)
+    his = (ws.dir / ".git").stat().st_ino
+    with ws.start() as s:
+        _offered(ws, s)
+        s.open_question_by_key()
+        if git:
+            assert wait_until(s, lambda: STAYS in ws.trace(), 60, what="the review that waits for a git"), ws.trace()[-1500:]
+        else:
+            ws.opens()
+        assert not (ws.dir / ".git").exists() and len(_set_aside(ws)) == 1, shown(s)
+        said = " ".join(pane_text_with_history(s, ["move it back from the folder named above", COMES_BACK]))
+        assert "move it back from the folder named above" in said and COMES_BACK in said, said
+        _set_aside(ws)[0].rename(ws.dir / ".git")
+        if git:
+            s.open_question_by_key()
+            ws.opens()
+        ws.answer("a" if git else "r")
+        assert wait_until(s, lambda: not list(ws.top.glob("state/xwpe/checkpoints/*/open")), 90, what="the run's end"), \
+            ws.trace()[-1500:] + shown(s)
+        assert _texts(ws, "a.txt") == {"a.txt": "run\n" if git else _his("a.txt")}, shown(s)
+        assert (ws.dir / ".git").stat().st_ino == his
+
+
 # @scenario SC-ai-open-run-42
+@needs("fact:namespaces")
 @GIT
 def test_a_git_folder_he_made_after_the_kill_is_his(tmp_path, git):
     """The editor is killed while a command works, and he begins a repository of his own there: it stays where it is and
@@ -857,8 +900,9 @@ def test_a_git_folder_the_command_made_before_the_kill_is_set_aside(tmp_path, ha
         s.open_question_by_key()
         ws.opens()
         assert not (ws.dir / ".git").exists(), shown(s)
-        assert len(list(ws.top.glob("state/xwpe/ai-held/*/*-.git"))) == 1, shown(s)
-        assert wait_pane_words(s, "a in it ends it", 20), shown(s)
+        assert len(_set_aside(ws)) == 1, shown(s)
+        said = " ".join(pane_text_with_history(s, [COMES_BACK]))    # the review's lines below can move it out of view
+        assert COMES_BACK in said, said
 
 
 # @scenario SC-ai-open-run-35
