@@ -1409,7 +1409,7 @@ static const char *x_alt_mask_name(unsigned int mask)
  */
 KeySym e_x_key_sym(KeyCode code, int layout)
 {
- if (!e_x_conn_step_usable())
+ if (!e_x_conn_usable("the event queue"))
   return NoSymbol;
 #ifdef HAVE_X11_XKBLIB_H
  return XkbKeycodeToKeysym(WpeXInfo.display, code, layout, 0);
