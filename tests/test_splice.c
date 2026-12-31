@@ -3468,7 +3468,8 @@ static void case_a_block_record_is_alone_in_its_step(void)
 /* ---- the width of a row ---- */
 
 #define HALF_WIDTH (WIDTH / 2)
-#define SPLIT_TEXT_MAX (4 * WIDTH + 8)
+/* the most bytes a row may hold, one more and a line break */
+#define SPLIT_TEXT_MAX (E_BUFFER_ROW_MOST_PER_CELL * WIDTH + E_BUFFER_ROW_MOST_OVER + 8)
 
 /* @n bytes of @c, then @tail: a line built for a row-width case. */
 static const char *repeated(int c, int n, const char *tail)
