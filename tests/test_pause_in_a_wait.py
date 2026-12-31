@@ -18,7 +18,7 @@ import pytest
 import gui_owner
 import program_gate
 from host_tools import STUBS_DIR, gdb_program, gdb_stub_path, require, stand_in_head
-from wpe_driver import WpeSession, active_window_title, wait_trace, wait_until
+from wpe_driver import CURRENT_LINE_BG, WpeSession, active_window_title, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
@@ -3660,13 +3660,13 @@ ACTIVE_TITLE = "\u2715"                # the close button: only the active windo
 
 
 def _marked_in_the_active_window(w):
-    """The marked line, counted from the active window's title, which stands
-    lower when another window is open behind it."""
-    mark = w.mark_line()
+    """The marked line, counted from the active window's title, wherever on
+    the screen the windows closed since have left it."""
+    rows = w.rows_with_bg(CURRENT_LINE_BG)
     titles = [y for y, row in enumerate(w.display(drain=0)) if ACTIVE_TITLE in row]
-    if mark is None or not titles:
+    if not rows or not titles:
         return None
-    return mark - (titles[0] - 1)
+    return rows[0] - titles[0]
 
 
 def _active_title(w):
