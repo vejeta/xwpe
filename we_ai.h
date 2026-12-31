@@ -509,6 +509,16 @@ void        wpe_ai_provider_set(const char *name, const char *endpoint,
 
 int         wpe_ai_backend_from_name(const char *name);
 const char *wpe_ai_backend_name(int backend);
+/* The ports model servers usually take on this machine: llama.cpp (and Strata) 8080, LM Studio 1234, vLLM 8000,
+ * Ollama 11434, OmniRoute 20128. */
+#define WPE_AI_LOCAL_PORTS 5
+extern const int wpe_ai_local_ports[WPE_AI_LOCAL_PORTS];
+/* 1 when @url names this machine by its loopback (localhost, 127.x, ::1); nothing is resolved to tell. */
+int wpe_ai_address_local(const char *url);
+/* The protocol to try first at @url, an address no server has answered at yet: WPE_AI_OPENAI for one that ends in
+ * /v1 or is a usual port of such a server here, WPE_AI_OLLAMA for Ollama's port on another machine, else
+ * @otherwise.  The list of models then tells for sure (wpe_ai_list_models_start). */
+int wpe_ai_protocol_guess(const char *url, int otherwise);
 /* The address Ollama is asked at in place of @url (free it): without a path that is exactly /v1, or the local
  * server for another provider's address with a path (@left_over); NULL to keep @url.  @why: what was done. */
 char *wpe_ai_ollama_address(const char *url, int left_over, const char **why);
@@ -663,7 +673,9 @@ int  wpe_ai_list_models_now(int backend, char **names, int max);
  * called.  cancel gives it up and done is not called. */
 typedef void (*wpe_ai_models_fn)(int n, char **names, const char *why, const char *maker, void *ud);
 typedef struct wpe_ai_listing wpe_ai_listing;
-/* @endpoint NULL asks the server the settings name, with the user's key, for up to WPE_AI_LIST_DEADLINE_MS.
+/* @endpoint NULL asks the server the settings name, with the user's key, for up to WPE_AI_LIST_DEADLINE_MS.  When
+ * its answer shows that it speaks the other protocol (Ollama's or the OpenAI shape), the same address is asked in
+ * that one, and e_ai_backend is the protocol it answered in when done is called.
  * A given @endpoint (a base URL such as http://127.0.0.1:8080/v1, of the OpenAI shape) is asked for its
  * models without the user's key and for up to WPE_AI_FIND_DEADLINE_MS: a server found on this machine is
  * never sent a key that belongs to another.  @maker, in done, names what the server's list says it is

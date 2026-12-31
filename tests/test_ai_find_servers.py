@@ -33,7 +33,7 @@ OPENAI_BACKEND = 1
 SEEN_WAIT_S = 8.0
 NOTHING = "No model server on this machine answered"
 LOOKING = "looking for a server on this machine"
-USUAL_PORTS = (8080, 1234, 8000, 11434)     # llama.cpp, LM Studio, vLLM, Ollama
+USUAL_PORTS = (8080, 1234, 8000, 11434, 20128)     # llama.cpp, LM Studio, vLLM, Ollama, OmniRoute
 DEFAULT_PORT = 11434                        # the port of the address a new configuration holds
 DEFAULT_ENDPOINT = "http://localhost:%d" % DEFAULT_PORT
 
@@ -335,23 +335,23 @@ def test_a_field_with_an_address_lists_that_server_as_it_always_did(tmp_path, se
 
 # @scenario SC-ai-options-find
 def test_the_usual_ports_are_the_ones_asked(tmp_path, servers):
-    """No seam: llama.cpp's, LM Studio's, vLLM's and Ollama's ports, each with a stand-in in the room."""
-    models = ("one", "two", "three", "four")
+    """No seam: llama.cpp's, LM Studio's, vLLM's, Ollama's and OmniRoute's ports, each with a stand-in."""
+    models = ("one", "two", "three", "four", "five")
     stands = [servers([m], port=p) for p, m in zip(USUAL_PORTS, models)]
     env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path)}
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _open_dialog(s)
         _empty_endpoint(s)
         screen = _ask(s, _listed)
-    assert "Servers on this machine (4)" in screen, screen
+    assert "Servers on this machine (%d)" % len(USUAL_PORTS) in screen, screen
     for port, model in zip(USUAL_PORTS, models):
         assert "http://127.0.0.1:%d/v1 (%s)" % (port, model) in screen, screen
-    assert [srv.asked for srv in stands] == [["/v1/models"]] * 4, [srv.asked for srv in stands]
+    assert [srv.asked for srv in stands] == [["/v1/models"]] * len(USUAL_PORTS),[srv.asked for srv in stands]
 
 
 # @scenario SC-ai-options-find
 def test_ollama_with_an_empty_endpoint_lists_the_local_ollama_as_before(tmp_path, servers):
-    """Guard: the Ollama backend does not look around: it asks its own usual address for its own list."""
+    """Guard: an Ollama that answers at its usual address is listed in its own protocol, and nobody else is asked."""
     other = servers(["one"], port=USUAL_PORTS[0])
     ollama = servers(["local-llama"], port=DEFAULT_PORT)
     env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, backend=OLLAMA_BACKEND)}
@@ -410,7 +410,7 @@ def test_the_default_address_and_no_server_anywhere_says_what_to_start(tmp_path)
     with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path)) as s:
         _open_dialog(s)
         said = _words(_ask(s, _nothing))
-    assert NOTHING in said and "port 8080, 1234, 8000 or 11434" in said, said
+    assert NOTHING in said and "port 8080, 1234, 8000, 11434 or 20128" in said, said
 
 
 # @scenario SC-ai-options-find-default
@@ -429,13 +429,88 @@ def test_an_address_the_user_typed_is_never_looked_past(tmp_path, servers):
 
 
 # @scenario SC-ai-options-find-default
-def test_ollama_with_the_default_address_and_nothing_there_does_not_look(tmp_path, servers):
-    """Guard: only the OpenAI-compatible backend looks around."""
-    other = servers(["bystander-model"], port=USUAL_PORTS[0])
+def test_a_new_configuration_with_no_ollama_there_finds_the_local_server(tmp_path, servers):
+    """Settings nobody touched, no Ollama, llama.cpp running: Alt-M, Enter, Ok, and it is the server in use."""
+    srv = servers(["bystander-model"], port=USUAL_PORTS[0])
     with WpeSession(str(tmp_path), SEED, env_extra=_untouched(tmp_path, OLLAMA_BACKEND)) as s:
         _open_dialog(s)
-        screen = _ask(s, lambda t: "q Model q" in t and "localhost:11434" in _words(t))
-    assert "Servers on this machine" not in screen and other.asked == [], (other.asked, screen)
+        _ask(s, _listed)
+        s.key("\r", delay=0.3)
+        _await(s, lambda t: not _listed(t) and "127.0.0.1:%d/v1" % srv.port in t, "the chosen address")
+        _ok(s)
+    saved = _saved(tmp_path)
+    assert "AIBackend : 1" in saved and "AIEndpoint : http://127.0.0.1:%d/v1" % srv.port in saved, saved
+
+
+def _ok(s):
+    s.key("\033o", delay=0.4)
+    _await(s, lambda t: "AI settings" not in t, "the end of the dialog")
+
+
+def _saved(tmp_path):
+    return (tmp_path / "home" / ".config" / "xwpe" / "xwperc").read_text()
+
+
+# @scenario SC-ai-options-protocol
+@pytest.mark.parametrize("tags,backend,then,asked", [
+    ("ollama", 0, 0, ["/api/tags"]), ("both", 0, 1, ["/api/tags", "/v1/models"]),
+    ("none", 0, 1, ["/api/tags", "/v1/models"]), ("error-200", 0, 1, ["/api/tags", "/v1/models"]),
+    ("ollama", 1, 1, ["/v1/models"]), ("only", 1, 0, ["/v1/models", "/api/tags"])],
+    ids=["ollama", "llama.cpp", "gateway", "lm-studio", "saved-as-openai", "ollama-api-only"])
+def test_the_list_of_models_tells_which_protocol_the_server_speaks(tmp_path, servers, tags, backend, then, asked):
+    """The user names an address; what answers there decides how it is asked from then on, and Ok keeps it."""
+    srv = servers([MODEL], tags=tags)
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, "http://127.0.0.1:%d" % srv.port, backend)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _ask(s, lambda t: MODEL in t)
+        s.key("\r", delay=0.4)
+        _ok(s)
+    assert srv.asked[:len(asked)] == asked and "AIBackend : %d\n" % then in _saved(tmp_path), (srv.asked, _saved(tmp_path))
+
+
+# @scenario SC-ai-options-protocol
+def test_a_gateway_that_wants_a_key_is_named_and_lists_its_models_once_the_key_is_typed(tmp_path, servers):
+    """OmniRoute's shape: no list without a key, whatever is asked; the key goes to it when it was typed for it."""
+    srv = servers([MODEL], tags="none", key=SECRET)
+    url = "http://127.0.0.1:%d" % srv.port
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, url, OLLAMA_BACKEND)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        said = _words(_ask(s, lambda t: "HTTP 401" in t))
+        before = list(srv.authorization)
+        s.key("\033", delay=0.5)
+        s.key("\033k", delay=0.3)
+        s.key(SECRET, delay=0.4)
+        _ask(s, lambda t: MODEL in t)
+    assert "127.0.0.1:%d" % srv.port in said and "Ollama" not in said, said
+    assert not any(before) and srv.authorization[-1] == "Bearer " + SECRET, srv.authorization
+
+
+# @scenario SC-ai-options-protocol
+def test_a_key_of_another_server_does_not_go_with_the_second_question(tmp_path, servers):
+    srv = servers([MODEL], tags="none")
+    env = {"XWPE_AI_ENABLE": "1", "HOME": _config(tmp_path, "http://127.0.0.1:%d" % srv.port, OLLAMA_BACKEND),
+           "OPENAI_API_KEY": SECRET}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _ask(s, lambda t: MODEL in t)
+    assert len(srv.asked) == 2 and not any(srv.authorization), (srv.asked, srv.authorization)
+
+
+# @scenario SC-ai-options-find-answered
+def test_a_server_that_wants_a_key_has_its_row_beside_one_that_lists_models(tmp_path, servers):
+    """llama.cpp and a gateway run together: both are rows, and taking the gateway's says to type its key."""
+    llama, gateway = servers([MODEL]), servers(["x"], key=SECRET)
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, [llama.port, gateway.port])) as s:
+        _open_dialog(s)
+        _empty_endpoint(s)
+        screen = _ask(s, _listed)
+        s.key("\033[B", delay=0.3)
+        s.key("\r", delay=0.5)
+        after = _await(s, lambda t: "wants a key: type it" in t, "what to do")
+    assert MODEL in screen and "http://127.0.0.1:%d/v1 (wants a key)" % gateway.port in screen, screen
+    assert "127.0.0.1:%d/v1" % gateway.port in after and not any(gateway.authorization), after
 
 
 def _said_of_the_look(tmp_path, ports):

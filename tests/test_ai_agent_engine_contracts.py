@@ -285,7 +285,7 @@ def test_preflight_ollama_unreachable_refuses_to_start(tmp_path):
         rows = s.display()
     txt = _trace(tmp_path)
     text = "\n".join(rows)
-    assert "Ollama not reachable at http://127.0.0.1:9/" in text, text
+    assert "No model server answers at http://127.0.0.1:9/" in text, text
     assert "stream start" not in txt, txt
 
 

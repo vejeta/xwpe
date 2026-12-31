@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Options > AI asks where your model server is, not which product it is: Local
+  server (Ollama, llama.cpp, LM Studio, vLLM, Strata, OmniRoute) or Other server
+  (URL).  The editor sees by itself, when it lists the models, which protocol
+  the server speaks.  With the settings as they come and no Ollama running,
+  Alt-M looks for the other servers of this computer, OmniRoute's port 20128
+  included, and a server that wants a key has a row that says so.  Saved
+  settings keep their meaning.
 * With a subfolder of a repository open, the assistant is no longer told that
   the rest of the repository is hidden from its commands when you have allowed
   it already, or when the sandbox is off: it was told so whenever git ran in a

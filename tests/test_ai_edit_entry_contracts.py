@@ -98,15 +98,14 @@ def test_cancelling_the_prompt_sends_nothing(tmp_path, case, keys, type_instr):
 # we_ai_ui.c:3891 (ai_edit_launch): wpe_ai_preflight() is checked before the
 # "edit instr=" trace and before wpe_ai_stream_start(); on failure ai_pane()
 # shows its message and the function returns. The ollama preflight text is
-# we_ai.c:1082-1084: "Ollama not reachable at %s - is it running? (try
-# `ollama serve`)".
+# "No model server answers at %s - is it running? ...".
 # ===========================================================================
 def test_preflight_failure_refuses_to_start(tmp_path):
     env = _env(tmp_path, XWPE_AI_BACKEND="ollama", XWPE_AI_ENDPOINT="http://127.0.0.1:1")
     with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("e"); s._drain(0.4)
         s.key("do it"); s.key("\r", delay=0.8)
-        assert wait_screen(s, "Ollama not reachable"), \
+        assert wait_screen(s, "No model server answers"), \
             "preflight error never reached the pane:\n" + "\n".join(s.display())
         disp = "\n".join(s.display())
         # The pane is narrower than the message, so it wraps across rows; each

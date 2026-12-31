@@ -723,27 +723,33 @@ was opened from (and its marked block) as context, never its own transcript.
 
 | Backend | What it is | Needs |
 |---------|------------|-------|
-| **Ollama** (default) | a local model server at `http://localhost:11434` | `ollama serve` + a pulled model |
-| **OpenAI-compatible** | llama.cpp / LM Studio / vLLM / OpenAI | an endpoint (and a key for OpenAI) |
+| **Local server** (default) | a model server on this computer: Ollama, llama.cpp, LM Studio, vLLM, Strata, OmniRoute | the server running; Alt-M finds it |
+| **Other server (URL)** | a server elsewhere: OpenAI, Groq, one of your own | its address in Endpoint (and a key when it wants one) |
 | **Claude API** | Anthropic Messages API | `--enable-ai-tls` + `ANTHROPIC_API_KEY` |
 | **Claude CLI** | the `claude` command as a subprocess | a Claude Code login (`claude`, no key/TLS) |
 
 ### llama.cpp (and LM Studio, vLLM)
 
-llama.cpp's own server works through the OpenAI-compatible backend, with no key
-and no setting beyond the endpoint. One command starts it:
+You choose where the server is, not which protocol it speaks. When the models are
+listed (Alt-M), the editor sees whether the server speaks Ollama's protocol or
+OpenAI's and uses that one from then on. Settings saved by an earlier version
+keep their meaning, and the dialog marks the row by the address: `localhost`,
+`127.x` and `::1` are the local server, every other address is another server.
+
+llama.cpp's own server needs no key and no setting beyond the endpoint. One
+command starts it:
 
 ```sh
 llama-server -m model.gguf -c 65536 --port 8080
 ```
 
-In Options > AI choose **OpenAI-compatible**, set the Endpoint to
+In Options > AI choose **Local server**, set the Endpoint to
 `http://localhost:8080/v1` and pick the model. A server on this machine needs no
 key. You do not have to type the address: press **Alt-M** with the Endpoint as it
 came (`http://localhost:11434`) or empty. With the default address, an Ollama
 that answers there is listed as it is; when nothing answers, and at once for an
 empty field, the editor asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
-(vLLM) and 11434 (Ollama) at `127.0.0.1` and `::1` only, all together, each for
+(vLLM), 11434 (Ollama) and 20128 (OmniRoute) at `127.0.0.1` and `::1` only, all together, each for
 at most a second, and lists what answers as rows such as
 `llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)`. A program that holds
 the default address and answers nothing is waited for 5 seconds before the
@@ -753,7 +759,7 @@ typed is never searched past: the editor says that nothing answered there.
 Choosing a row sets the Endpoint and the model. Nothing is asked before you
 press the key, nothing is set before you choose, Esc ends the look, and Cancel
 in the dialog takes the choice back. A key typed for the chosen server goes to
-it, also one on this machine that wants a key; the look over the four ports
+it, also one on this machine that wants a key; the look over the ports
 sends none. The editor reads the model's window from the server's
 list of models (`meta.n_ctx`, for vLLM `max_model_len`, for LM Studio
 `loaded_context_length`, else llama-server's `/props`), so the gauge beside the
@@ -763,6 +769,14 @@ to that setting or the default. The reasoning llama-server streams is shown
 where Ollama's thinking is, and a prompt the server refuses as past its
 context ("exceeds the available context size") is folded and sent again once, as
 for Ollama.
+
+**Strata** and other servers built like llama.cpp's listen on port 8080 and
+answer the same questions: start the server, press Alt-M and take its row.
+
+**OmniRoute** is a gateway on port 20128 that lists its models only to who has a
+key. Alt-M names it and says that it wants a key. Choose its row, or write
+`http://127.0.0.1:20128/v1` in Endpoint, type the key in API key (Alt-K) and
+press Alt-M again to get its models.
 
 **Your API key and `http://`.** Over `https://` the key goes to any host. Over
 plain `http://` it goes only to your own machine (`localhost`, `127.x.x.x`,
@@ -1122,7 +1136,7 @@ llama-server -m model.gguf -c 65536 --port 8080
 ```
 
 1. Open Options > AI. Tick **Enable AI assistant**.
-2. Under Backend choose **OpenAI-compatible**.
+2. Under Backend choose **Local server**.
 3. In the Endpoint field (Alt-U) write `http://localhost:8080/v1`.
 4. Press Alt-M and pick the model the server lists.
 5. Under Permission choose what you want: **Ask each action** has the agent

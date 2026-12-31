@@ -118,8 +118,8 @@ on a plain console, or in any terminal emulator.
   five languages. Setup: [docs/ide-setup.md](docs/ide-setup.md); feature guide:
   [docs/LSP.md](docs/LSP.md).
 - **AI assistant (experimental, opt-in)** &mdash; a local-first Chat / Edit /
-  Agent behind the `Alt-A` prefix, backed by Ollama, an OpenAI-compatible
-  server, the Claude API, or the Claude CLI. Off by default and absent from a
+  Agent behind the `Alt-A` prefix, backed by a model server on your computer
+  (Ollama, llama.cpp, LM Studio...) or elsewhere, the Claude API, or the Claude CLI. Off by default and absent from a
   stock build; enable with `./configure --enable-ai`. Guide:
   [docs/AI.md](docs/AI.md).
 - **Mouse** everywhere &mdash; terminal emulators (xterm protocol), the bare

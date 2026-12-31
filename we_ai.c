@@ -2334,12 +2334,55 @@ char *wpe_ai_ollama_address(const char *url, int left_over, const char **why)
  if (compatible_root && is_ollamas) {
   *why = AI_COMPATIBLE_ROOT " is taken off";
   instead = ai_without_path(url, path);
- } else if (l && left_over) {
+ } else if ((l || https) && left_over) {      /* a bare https:// address is a provider's too */
   *why = "The address was another server's";
   instead = strdup("http://localhost:11434");
  }
  free(path);
  return instead;
+}
+
+int wpe_ai_address_local(const char *url)
+{
+ char host[256];
+ int port = 0, https = 0;
+ if (!url || wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return 0;
+ return !strcasecmp(host, "localhost") || !strcmp(host, "::1") || !strcmp(host, "[::1]") ||
+        !strncmp(host, "127.", strlen("127."));
+}
+
+/** ai_path_is_compatible - Does @path (its query aside) end in /v1, as the address of a server of the OpenAI shape does? */
+static int ai_path_is_compatible(const char *path)
+{
+ size_t l = strcspn(path, "?"), root = strlen(AI_COMPATIBLE_ROOT);
+ while (l && path[l - 1] == '/') l--;
+ return l >= root && !strncmp(path + l - root, AI_COMPATIBLE_ROOT, root);
+}
+
+/** ai_port_is_compatible - Do servers of the OpenAI shape usually listen at @port of this machine? */
+static int ai_port_is_compatible(int port)
+{
+ int i;
+ for (i = 0; i < WPE_AI_LOCAL_PORTS; i++)
+  if (wpe_ai_local_ports[i] == port) return port != AI_OLLAMA_PORT;
+ return 0;
+}
+
+const int wpe_ai_local_ports[WPE_AI_LOCAL_PORTS] = { 8080, 1234, 8000, AI_OLLAMA_PORT, 20128 };
+
+int wpe_ai_protocol_guess(const char *url, int otherwise)
+{
+ char host[256], *path;
+ int port = 0, https = 0, guess = otherwise;
+ if (!url || wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return otherwise;
+ path = wpe_http_path_dup(url);
+ if (!path) return otherwise;
+ if (port == AI_OLLAMA_PORT) {
+  if (!*path && !wpe_ai_address_local(url)) guess = WPE_AI_OLLAMA;
+ } else if (ai_path_is_compatible(path) || (wpe_ai_address_local(url) && ai_port_is_compatible(port)))
+  guess = WPE_AI_OPENAI;
+ free(path);
+ return guess;
 }
 
 /**
@@ -2587,6 +2630,8 @@ static int ai_add_workspace_header(char *hdrs[], int n, int max)
 #define AI_KEY_HOST_SHOWN 256
 #define AI_HTTP_STATUS_UNAUTHORIZED 401
 #define AI_HTTP_STATUS_FORBIDDEN    403
+#define AI_HTTP_STATUS_NOT_FOUND    404
+#define AI_HTTP_STATUS_NO_METHOD    405
 #define AI_WHERE_TO_TYPE "the API key field of Options > AI, then Ok"
 /* Room for the sentence that says no key was sent. */
 #define AI_NO_KEY_ROOM 512
@@ -3801,8 +3846,8 @@ static void ai_append_shown(char *buf, size_t size, const char *tail)
  * @backend: the backend whose endpoint did not take the connection;
  * @errbuf: the transport's reason, rewritten in place; @errsz: its size.
  *
- * What the user gains: the line names the step that fixes it -- start
- * Ollama, or start the local server or bridge behind an OpenAI-compatible
+ * What the user gains: the line names the step that fixes it -- start the
+ * server of this computer, whichever it is, or start the local server or bridge behind an OpenAI-compatible
  * endpoint (a Lumo bridge, vLLM, LM Studio, a Groq proxy...) -- the same
  * words whether the refusal came at once or the connect ran out of time.
  */
@@ -3811,7 +3856,8 @@ static void ai_unreachable_hint(int backend, char *errbuf, size_t errsz)
  if (!errbuf || !errsz) return;
  if (backend == WPE_AI_OLLAMA) {
   (void) wpe_fmt_shown(errbuf, errsz,
-           "Ollama not reachable at %s - is it running? (try `ollama serve`)",
+           "No model server answers at %s - is it running? (Ollama: `ollama serve`; another one: Alt-M in "
+           "Options > AI looks for it)",
            e_ai_endpoint ? e_ai_endpoint : "?");
   return;
  }
@@ -4030,15 +4076,20 @@ struct wpe_ai_listing {
  char           *path;
  char           *asked;       /* the endpoint it was started at: the reason names it */
  int             nh;
+ int             probe;       /* 1: a server only found on this machine, asked once and without a key */
+ int             first;       /* the protocol tried before this one, AI_LISTING_NO_FIRST while on the first */
+ char           *first_why;   /* and what the server said to it, "" when nothing worth telling */
  wpe_ai_models_fn done;
  void           *ud;
 };
+#define AI_LISTING_NO_FIRST (-1)
 
 /** ai_listing_free - Let go of a listing and the path it asked. */
 static void ai_listing_free(struct wpe_ai_listing *l)
 {
  free(l->path);
  free(l->asked);
+ free(l->first_why);
  free(l);
 }
 
@@ -4163,6 +4214,88 @@ static void ai_listing_trace(const char *path, int rc, int status, int nh,
 }
 
 static const char *ai_list_maker(const char *body);
+static int ai_listing_ask(struct wpe_ai_listing *l, char *errbuf, size_t errsz);
+
+/**
+ * ai_body_is_ollamas_list - Is @body the list Ollama itself gives at /api/tags?
+ *
+ * llama.cpp answers there too, with its own list ("data") beside the "models", but it speaks the OpenAI shape
+ * in a conversation; LM Studio answers with an error and the status of a success.
+ */
+static int ai_body_is_ollamas_list(const char *body)
+{
+ struct json_object *o = json_tokener_parse(body ? body : ""), *part;
+ int is = o && json_object_get_type(o) == json_type_object && json_object_object_get_ex(o, "models", &part) &&
+          !json_object_object_get_ex(o, "data", &part);
+ if (o) json_object_put(o);
+ return is;
+}
+
+/**
+ * ai_listing_other_protocol - The protocol to try next, when the answer shows the server does not speak this one.
+ * @l: the listing; @got: the answer.
+ *
+ * A server that refused the list of the OpenAI shape for want of a key speaks it: its words stay.
+ * Return: a WPE_AI_* backend, or -1 to take the answer as it is.
+ */
+static int ai_listing_other_protocol(const struct wpe_ai_listing *l, const wpe_http_got *got)
+{
+ char *prefix;
+ int compatible;
+ if (l->probe || l->first != AI_LISTING_NO_FIRST || got->how != WPE_HTTP_GOT_DONE) return -1;
+ if (l->backend == WPE_AI_OLLAMA)
+  return got->status < AI_HTTP_STATUS_ERROR_MIN && ai_body_is_ollamas_list(got->body) ? -1 : WPE_AI_OPENAI;
+ if (l->backend != WPE_AI_OPENAI ||
+     (got->status != AI_HTTP_STATUS_NOT_FOUND && got->status != AI_HTTP_STATUS_NO_METHOD))
+  return -1;
+ prefix = wpe_http_path_dup(l->asked);
+ compatible = !prefix || ai_path_is_compatible(prefix);
+ free(prefix);
+ return compatible ? -1 : WPE_AI_OLLAMA;
+}
+
+/**
+ * ai_listing_try_other - Ask the same server once more, in the other protocol.
+ * @l: the listing; @got: the first answer; @why: what it came to.
+ *
+ * What the user gets: he names a server, not the protocol it speaks.  The second question goes to the address of
+ * the first and nowhere else, and a key goes with it only when it was typed for that address.
+ * Return: 1 when the question is out, 0 when the first answer stands.
+ */
+static int ai_listing_try_other(struct wpe_ai_listing *l, const wpe_http_got *got, const char *why)
+{
+ int first = l->backend, other = ai_listing_other_protocol(l, got);
+ char *path, unsaid[AI_LISTING_WHY_MAX];
+ if (other < 0 || !wpe_ai_same_server(l->asked, e_ai_endpoint)) return 0;
+ path = ai_make_path(other, other == WPE_AI_OPENAI ? "/models" : "/api/tags");
+ if (!path) return 0;
+ free(l->path);
+ l->path = path;
+ l->first = first;
+ l->first_why = ai_strdup(why);
+ l->backend = other;
+ if (ai_listing_ask(l, unsaid, sizeof unsaid)) return 1;
+ l->backend = first;
+ return 0;
+}
+
+/**
+ * ai_listing_settle - After the second question: keep the protocol the server answered in, or the first reason.
+ * @l: the listing; @n: what the second question came to; @why, @whysz: its reason, replaced by the first one's
+ * unless the server asks for a key, which is the one thing the user can give it.
+ */
+static void ai_listing_settle(const struct wpe_ai_listing *l, int n, char *why, size_t whysz)
+{
+ if (l->first == AI_LISTING_NO_FIRST) return;
+ if (n < 0) {
+  if (!wpe_ai_listing_wants_key(why) && l->first_why && *l->first_why)
+   (void) wpe_fmt_shown(why, whysz, "%s", l->first_why);
+  return;
+ }
+ if (e_ai_backend != l->first || !e_ai_endpoint || strcmp(l->asked, e_ai_endpoint) != 0) return;
+ e_ai_backend = l->backend;
+ wpe_ai_trace("protocol of %s: %s", l->asked, wpe_ai_backend_name(l->backend));
+}
 
 /**
  * ai_listing_got - The listing's GET ended: hand the names to the owner.
@@ -4180,9 +4313,16 @@ static void ai_listing_got(const wpe_http_got *got, void *ud)
   rc = -1;
  ai_listing_trace(l->path, rc, got->status, l->nh, why,
                   got->how == WPE_HTTP_GOT_DONE ? got->body : NULL);
- if (n < 0 && !got->status)
-  n = WPE_AI_LIST_SILENT;
  l->get = NULL;
+ if (ai_listing_try_other(l, got, why)) {
+  for (i = 0; i < n; i++)
+   free(names[i]);
+  free(names);
+  return;
+ }
+ if (n < 0 && !got->status && l->first == AI_LISTING_NO_FIRST)
+  n = WPE_AI_LIST_SILENT;
+ ai_listing_settle(l, n, why, sizeof why);
  l->done(n, names, why, n > 0 && l->backend == WPE_AI_OPENAI ? ai_list_maker(got->body) : "", l->ud);
  for (i = 0; i < n; i++)
   free(names[i]);
@@ -4201,18 +4341,42 @@ static char *ai_listing_path(int backend, int probe)
  return ai_make_path(backend, backend == WPE_AI_OPENAI ? "/models" : "/api/tags");
 }
 
+/**
+ * ai_listing_ask - Send the listing's question: @l's path at @l's server.
+ * @errbuf, @errsz: the reason when it could not start, or NULL.  Return: 1 when it is out, else 0.
+ */
+static int ai_listing_ask(struct wpe_ai_listing *l, char *errbuf, size_t errsz)
+{
+ char *hdrs[AI_LIST_HEADERS_MAX + 1];
+ int i, deadline = l->probe ? WPE_AI_FIND_DEADLINE_MS : WPE_AI_LIST_DEADLINE_MS;
+ size_t most = l->probe ? AI_PROBE_BYTES_MAX : 0;   /* 0: the settings' server may answer as much as it has */
+ /* The key belongs to the server the settings name: one that was only found listening is sent none. */
+ if (l->probe) {
+  hdrs[0] = ai_strdup("Content-Type: application/json");
+  l->nh = hdrs[0] ? 1 : 0;
+ } else {
+  l->nh = ai_headers(l->backend, l->asked, hdrs, AI_LIST_HEADERS_MAX);
+ }
+ hdrs[l->nh] = NULL;
+ if (errbuf && errsz) errbuf[0] = '\0';
+ l->get = wpe_http_get_start(l->asked, l->path, (const char *const *)hdrs, deadline, most, ai_listing_got, l,
+                             errbuf, errsz);
+ for (i = 0; i < l->nh; i++) free(hdrs[i]);
+ return l->get != NULL;
+}
+
 wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_ai_models_fn done, void *ud,
                                          char *errbuf, size_t errsz)
 {
  struct wpe_ai_listing *l = calloc(1, sizeof *l);
- char *hdrs[AI_LIST_HEADERS_MAX + 1];
- int i, probe = endpoint != NULL, deadline = probe ? WPE_AI_FIND_DEADLINE_MS : WPE_AI_LIST_DEADLINE_MS;
- size_t most = probe ? AI_PROBE_BYTES_MAX : 0;      /* 0: the settings' server may answer as much as it has */
+ int probe = endpoint != NULL;
  if (!l) { if (errbuf) (void)wpe_fmt_shown(errbuf, errsz, "out of memory"); return NULL; }
  if (!probe && ai_key_refusal(backend, e_ai_endpoint, errbuf, errsz)) { free(l); return NULL; }
  l->backend = backend;
  l->done = done;
  l->ud = ud;
+ l->probe = probe;
+ l->first = AI_LISTING_NO_FIRST;
  l->path = ai_listing_path(backend, probe);
  l->asked = ai_strdup(probe ? endpoint : e_ai_endpoint ? e_ai_endpoint : "");
  if (!l->path || !l->asked) {
@@ -4220,20 +4384,7 @@ wpe_ai_listing *wpe_ai_list_models_start(int backend, const char *endpoint, wpe_
   ai_listing_free(l);
   return NULL;
  }
- /* The key belongs to the server the settings name: one that was only found listening is sent none. */
- if (probe) {
-  hdrs[0] = ai_strdup("Content-Type: application/json");
-  l->nh = hdrs[0] ? 1 : 0;
- } else {
-  l->nh = ai_headers(backend, e_ai_endpoint, hdrs, AI_LIST_HEADERS_MAX);
- }
- hdrs[l->nh] = NULL;
- if (errbuf && errsz) errbuf[0] = '\0';
- l->get = wpe_http_get_start(probe ? endpoint : e_ai_endpoint, l->path, (const char *const *)hdrs,
-                             deadline, most, ai_listing_got, l,
-                             errbuf, errsz);
- for (i = 0; i < l->nh; i++) free(hdrs[i]);
- if (!l->get) {
+ if (!ai_listing_ask(l, errbuf, errsz)) {
   ai_listing_trace(l->path, -1, 0, l->nh, errbuf, NULL);
   ai_listing_free(l);
   return NULL;

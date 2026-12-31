@@ -38,7 +38,7 @@ def test_radio_label_click_selects(tmp_path):
         disp = "\n".join(s.display())
     assert "(*) Claude CLI" in disp, \
         "clicking the radio label did not select it:\n" + disp
-    assert "(*) Ollama" not in disp, \
+    assert "( ) Local server" in disp, \
         "the previously selected radio was not cleared:\n" + disp
 
 

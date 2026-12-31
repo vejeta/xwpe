@@ -598,7 +598,7 @@ def test_save_current_as_is_refused_under_the_claude_api(tmp_path):
         refusal = _await(s, lambda t: "Not saved" in t or "Save provider as" in t, "an answer to Save as")
         s.key("\r", delay=0.5)
         _cancel(s)
-    assert "OpenAI-compatible, mark" in _words(refusal), refusal
+    assert "mark Local server or Other server" in _words(refusal), refusal
     assert config.lines() == before and not list(config.folder.glob("*api-key*")), config.lines()
 
 
@@ -756,7 +756,7 @@ def test_ok_says_where_the_variable_goes_when_the_backend_was_marked_in_the_dial
     config.add(NOBODY)
     with _start(tmp_path, _env(config, VARIABLE)) as s:
         _open_dialog(s)
-        _click_backend(s, "OpenAI-compatible")
+        _click_backend(s, "Other server (URL)")
         _ok(s)
         _await(s, lambda t: "OPENAI_API_KEY now goes to " + server.hostport in _words(t), "where the variable goes")
         _asked(s, server)
