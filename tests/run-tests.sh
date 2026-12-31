@@ -489,7 +489,7 @@ asan)
        $(pkg-config --cflags json-c ncursesw 2>/dev/null) \
        -no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-z,lazy \
        tests/test_rowroom.c we_edit.c we_buffer.c we_testseam.c we_fmt.c we_winkind.c \
-       we_rowfind.c we_traceline.c -o "$asan_src/test_rowroom-asan" &&
+       we_rowfind.c we_traceline.c we_lineend.c -o "$asan_src/test_rowroom-asan" &&
      ASAN_OPTIONS=detect_leaks=0 "$asan_src/test_rowroom-asan")
   fi
   asan_units

@@ -20,6 +20,7 @@
 #include "../we_buffer.h"
 #include "../model.h"
 #include "../we_winkind.h"
+#include "../we_lineend.h"
 
 #define ROOM_SEED     0x5eed2031u
 #define ROOM_CHANGES  6000
@@ -188,6 +189,194 @@ static void bad(const char *what, int i, int k, const RoomChange *c, const char 
          c->y, c->x, c->n, want, got);
 }
 
+/* ---- whole texts: read, written, typed ---- */
+
+#define TEXT_COUNT  200
+#define TEXT_UNITS  300
+
+typedef struct { BUFFER b; SCHIRM s; FENSTER w; } TextWin;
+
+static TextWin *text_win(int cols)
+{
+ TextWin *t = calloc(1, sizeof(*t));
+
+ t->w.ed = &cn;
+ t->w.datnam = "t.txt";
+ e_window_hold_text(&t->w, &t->b, &t->s);
+ e_buffer_init(&t->b, &cn, &t->w, cols, E_BUFFER_HISTORY_FULL);
+ t->s.brp = calloc(8, sizeof(int));
+ return(t);
+}
+
+/* A random text of a few lines: ASCII, letters with accents, wide letters,
+   letters with their marks and emoji, or (the last kind) all with bytes that
+   are no UTF-8. */
+static int text_make(char *t, int kind)
+{
+ static const char *units[] = {
+  "a", "b", "c", " ", "-", ".",
+  "\xc3\xa9", "\xc3\xb1", "\xce\xbb", " ", "o", "-",
+  "\xe4\xb8\xad", "\xf0\x9f\x98\x80", "a", " ", "\xe6\x96\x87", "-",
+  "e\xcc\x81", " \xcc\x81", "\xf0\x9f\x87\xaa\xf0\x9f\x87\xb8", "b", " ", "\xe2\x9d\xa4\xef\xb8\x8f",
+  "\xc3", "\xff", "a", " ", "\x01", "\r" };
+ int lines = 1 + below(4), i, k, n = 0, len;
+
+ for (i = 0; i < lines; i++) {
+  len = below(4) ? below(60) : below(TEXT_UNITS);
+  for (k = 0; k < len; k++) {
+   const char *u = units[6 * kind + below(6)];
+
+   strcpy(t + n, u);
+   n += (int) strlen(u);
+  }
+  if (i < lines - 1 || below(3))
+   t[n++] = '\n';
+ }
+ t[n] = '\0';
+ return(n);
+}
+
+/* The text the rows of @b hold, and behind it the length of every row. */
+static void text_of(const BUFFER *b, char *text, char *rows)
+{
+ int y, n = 0, m = 0;
+
+ for (y = 0; y < b->mxlines; y++) {
+  memcpy(text + n, b->bf[y].s, (size_t) b->bf[y].len);
+  n += b->bf[y].len;
+  /* the last row's break is the reader's note, not text */
+  if (b->bf[y].s[b->bf[y].len] == WPE_WR && y < b->mxlines - 1)
+   text[n++] = '\n';
+  if (b->bf[y].len > 0 || y < b->mxlines - 1)
+   m += sprintf(rows + m, "%d,", b->bf[y].len);
+ }
+ text[n] = '\0';
+ rows[m] = '\0';
+}
+
+/* The rows an ASCII text had when bytes were counted: each cut behind its
+   last blank or dash in reach, else at the width. */
+static void text_old_rows(const char *t, int cols, char *rows)
+{
+ int m = 0;
+
+ while (*t) {
+  int len = (int) strcspn(t, "\n"), at = 0;
+
+  while (len - at > cols) {
+   int cut = cols;
+
+   while (cut > 0 && t[at + cut - 1] != ' ' && t[at + cut - 1] != '-')
+    cut--;
+   if (cut == 0)
+    cut = cols;
+   m += sprintf(rows + m, "%d,", cut);
+   at += cut;
+  }
+  m += sprintf(rows + m, "%d,", len - at);
+  t += len + (t[len] == '\n');
+ }
+ rows[m] = '\0';
+}
+
+/* Types @t at the cursor, one character a key. */
+static void text_type(TextWin *w, const char *t)
+{
+ int k, len;
+
+ for (k = 0; t[k]; k += len) {
+  len = 1;
+  if (t[k] == '\n') {
+   int y = w->b.b.y;
+
+   if (e_car_ret_split(&w->b, &w->s) != E_BUFFER_OK)
+    abort();
+   if (y + 1 >= w->b.mxlines)
+    e_buffer_insert_blank(&w->b, y + 1, E_BUFFER_STEP_NEW);
+   e_buffer_cursor_set(&w->b, y + 1, 0);
+   continue;
+  }
+  while ((t[k + len] & 0xC0) == 0x80)
+   len++;
+  e_buffer_key_begin(&w->b);
+  e_buffer_step_begin(&w->b);
+  e_ins_nchar(&w->b, &w->s, (unsigned char *) t + k, w->b.b.x, w->b.b.y, len);
+  e_buffer_step_end(&w->b);
+  e_buffer_key_settle(&w->b);
+  e_buffer_key_end(&w->b);
+ }
+ /* a text that ends in a line break has no row behind it, typed or read */
+ if (w->b.mxlines > 1 && w->b.bf[w->b.mxlines - 1].len == 0)
+  e_buffer_delete_lines(&w->b, w->b.mxlines - 1, 1, E_BUFFER_STEP_COVERED);
+}
+
+/* Reads @t of @n bytes into @w and writes it out again. */
+static void text_read_and_write(TextWin *w, const char *t, int n, char *out)
+{
+ WpeEolInfo info;
+ POINT end;
+ FILE *fp = tmpfile();
+ long len;
+
+ memset(&info, 0, sizeof(info));
+ if (fp == NULL ||
+     e_eol_read_bytes_into((const unsigned char *) t, (size_t) n, &w->b, 0, 0, 0, &info, &end))
+  abort();
+ if (w->b.mxlines > 1 && w->b.bf[w->b.mxlines - 1].s[0] == 0)
+  e_buffer_delete_lines(&w->b, w->b.mxlines - 1, 1, E_BUFFER_STEP_COVERED);
+ e_eol_buffer_adopt(&w->b, &cn, &info);
+ if (e_eol_write(fp, &w->b, 0, 0, w->b.mxlines - 1, E_BUFFER_ROW_END(&w->b), 1))
+  abort();
+ len = ftell(fp);
+ rewind(fp);
+ if (len >= ROOM_TEXT || fread(out, 1, (size_t) len, fp) != (size_t) len)
+  abort();
+ out[len] = '\0';
+ fclose(fp);
+}
+
+/* What the user would see go wrong: a byte of a file lost, an ASCII file
+   opened with other rows than before, or text typed that does not stand in
+   the rows it has when the file is read. */
+static void texts_read_typed_written(void)
+{
+ static char t[ROOM_TEXT], out[ROOM_TEXT], got[ROOM_TEXT], want[ROOM_TEXT];
+ static char got_rows[ROOM_TEXT], want_rows[ROOM_TEXT];
+ int i;
+
+ for (i = 0; i < TEXT_COUNT && fails == 0; i++) {
+  int kind = below(5), cols = below(3) == 0 ? 12 : below(2) ? 40 : 80, n = text_make(t, kind);
+  TextWin *read, *typed;
+
+  if (n == 0)
+   continue;
+  read = text_win(cols);
+  text_read_and_write(read, t, n, out);
+  if (strlen(out) != (size_t) n || memcmp(out, t, (size_t) n) != 0) {
+   printf("FAIL: text %d, width %d: the bytes written are not the bytes read\n", i, cols);
+   fails++;
+  }
+  text_of(&read->b, want, want_rows);
+  if (kind == 0) {
+   text_old_rows(t, cols, got_rows);
+   if (strcmp(got_rows, want_rows) != 0) {
+    printf("FAIL: text %d, width %d: ASCII rows %s, by bytes %s\n", i, cols, want_rows, got_rows);
+    fails++;
+   }
+  }
+  if (kind == 4)
+   continue;
+  typed = text_win(cols);
+  text_type(typed, t);
+  text_of(&typed->b, got, got_rows);
+  if (strcmp(got, want) != 0) {
+   printf("FAIL: text %d, width %d: the text typed is not the text read\n", i, cols);
+   fails++;
+  }
+ }
+ printf("test_rowroom: %d texts read, typed and written\n", i);
+}
+
 int main(void)
 {
  static char before[ROOM_TEXT], model[ROOM_TEXT], now[ROOM_TEXT], plain[ROOM_TEXT], text[ROOM_TEXT];
@@ -241,6 +430,7 @@ int main(void)
    }
   }
  }
+ texts_read_typed_written();
  printf("test_rowroom: %d changes, %d refused, %d rows, %d failures\n", i, refusals, buf.mxlines, fails);
  return(fails ? 1 : 0);
 }
