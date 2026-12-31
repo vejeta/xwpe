@@ -979,19 +979,25 @@ def drain_past_models_delay(s, started):
 
 class SlowModelsServer:
     """Ollama or OpenAI-compatible on 127.0.0.1: the model listing answers
-    after MODELS_DELAY_S with the given names; a chat request is recorded
-    and answered at once with `reply` (Ollama NDJSON)."""
+    after MODELS_DELAY_S with the given names, or, with `held`, once the row
+    calls let_the_models_come(); a chat request is recorded and answered at
+    once with `reply` (Ollama NDJSON)."""
 
-    def __init__(self, names, reply="REPLY"):
+    def __init__(self, names, reply="REPLY", held=False):
         self.chats = []
         chats = self.chats
+        self.let_go = threading.Event()
+        let_go = self.let_go
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
             def do_GET(self):
-                time.sleep(MODELS_DELAY_S)
+                if held:
+                    let_go.wait()           # stop() sets it too
+                else:
+                    time.sleep(MODELS_DELAY_S)
                 if self.path.endswith("/models"):
                     body = {"object": "list", "data": [{"id": n} for n in names]}
                 else:
@@ -1039,7 +1045,11 @@ class SlowModelsServer:
     def url(self):
         return "http://127.0.0.1:%d" % self.port
 
+    def let_the_models_come(self):
+        self.let_go.set()
+
     def stop(self):
+        self.let_go.set()
         self.srv.shutdown()
         self.srv.server_close()
 
@@ -1126,14 +1136,20 @@ def test_model_listing_before_an_edit_takes_keys_and_the_edit_then_runs(tmp_path
 
 # @scenario SC-ai-runtime-19
 def test_text_typed_while_the_model_is_chosen_lands_in_the_file(tmp_path):
-    srv = SlowModelsServer(["m1"])
+    """The models come only after his Esc, so what he asked for never goes out.  The listing has its own five
+    seconds, which no scale stretches: from Enter to Esc he types at his own pace."""
+    srv = SlowModelsServer(["m1"], held=True)
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=ollama_no_model_env(srv.url)) as s:
-            ask_for(s, "e", "do it")
-            waiting = screen(s, 0.3)
-            s.key("TYPED", delay=0.5)
+            s.key(ALT.AI, delay=0.5); s.key("e", delay=0.8)
+            s.key("do it", delay=0.3)
+            s.key_at_his_pace("\r", pace=0)
+            wait_screen(s, "choosing a model from", MODELS_BASE_S)
+            waiting = screen(s, 0)
+            s.key_at_his_pace("TYPED")
             os.write(s.master_fd, ESC.encode())
             seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
+            srv.let_the_models_come()
             s.key("MORE", delay=0.5)                   # after Esc the file still has the keys
             s.save()
             text = s.text()
