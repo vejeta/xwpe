@@ -82,7 +82,7 @@ AWK_BLANK=$(cat "$(dirname "$0")/blank-c.awk")
 
 OWNER=we_child.c
 # The functions of we_child.c that may call kill(: each owns one kind of signal.
-KILL_OWNERS='wpe_child_led_hangup wpe_child_kill_all_oncewpe_child_rest_kill_at_end wpe_child_rest_empty wpe_child_rest_number_reused wpe_child_number_gone wpe_child_rest_signal_group wpe_child_signal wpe_child_signal_pid wpe_child_signal_named wpe_child_start wpe_child_end_named wpe_child_keeper_tell'
+KILL_OWNERS='wpe_child_led_hangup wpe_child_kill_all_once wpe_child_rest_kill_at_end wpe_child_rest_empty wpe_child_rest_number_reused wpe_child_number_gone wpe_child_rest_signal_group wpe_child_signal wpe_child_signal_pid wpe_child_signal_named wpe_child_start wpe_child_end_named wpe_child_keeper_tell'
 SLOT_FREE_OWNERS='wpe_child_slot_close'
 REST_CLOSE_OWNERS='wpe_child_rest_look_one wpe_child_rest_evict_record'
 RECORD_FIELDS='id kind policy state leader_gone kept keep_fd held group_gone'
