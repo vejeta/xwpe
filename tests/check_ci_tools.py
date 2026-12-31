@@ -994,10 +994,8 @@ CANARIES = (
      "run: go install github.com/go-delve/delve/cmd/dlv@v1.27.1", "built by hand",
      "builds needs the command"),
     ("script-not-run", WORKFLOW,
-     "        run: sh tests/ci-install.sh\n\n      - name: Set up the pytest venv\n"
-     "        run: sh tests/ci-venv.sh\n\n      - name: Run the shard",
-     "        run: true\n\n      - name: Set up the pytest venv\n"
-     "        run: sh tests/ci-venv.sh\n\n      - name: Run the shard",
+     "        run: sh tests/ci-install.sh\n\n      # The profile Ubuntu 26.04 has for pasta",
+     "        run: true\n\n      # The profile Ubuntu 26.04 has for pasta",
      "job suite: does not run"),
     ("matrix-key-not-include", WORKFLOW,
      "        include: ${{ fromJSON(needs.build.outputs.shards) }}",
