@@ -14,9 +14,10 @@ import subprocess
 import pytest
 
 import gui_owner
+import host_git
 import procinfo
 from build_config import requires
-from git_standin import GitStandin
+from git_standin import GitAtText, GitStandin
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import CUT_OFF, HIS, READS_ON, RUNS, TURN_ENDS, Cut, _reverts, wait_command_at_work
 from test_ai_review_kept import ALT_X, ESC, Ws
@@ -78,19 +79,31 @@ def _many(tmp_path, git, command):
 
 
 # @scenario SC-ai-open-run-18
-@pytest.mark.parametrize("copies", ["none-made", "some-made"])
-def test_a_kill_right_after_a_big_run_loses_no_old_text(tmp_path, copies):
-    """The list of what the run changed is on disk, the old texts are still git's: r at the next start needs no copy."""
-    ws, names = _many(tmp_path, True, "for f in m*.txt; do echo run > $f; done; rm m000.txt")
+@pytest.mark.parametrize("copies, stops_at", [("none-made", "m001.txt"), ("some-made", "m200.txt")],
+                         ids=["none-made", "some-made"])
+def test_a_kill_right_after_a_big_run_loses_no_old_text(tmp_path, copies, stops_at):
+    """The list of what the run changed is on disk, the old texts are still git's: r at the next start needs no copy.
+    The copying is held at the text of one file, in the first of its steps or in a later one.  The run removes a file of
+    the first step and one of the last: only the list says that git has the text of a file that is gone."""
+    ws, names = _many(tmp_path, True, "for f in m*.txt; do echo run > $f; done; rm m000.txt m399.txt")
+    held = GitAtText(tmp_path)
+    ws.standin = held
+    ws.env.update(held.env())
+    held.hold_text(host_git.run(["rev-parse", "HEAD:" + stops_at], cwd=ws.dir, check=True,
+                                stdout=subprocess.PIPE, text=True).stdout.strip())
     with ws.start() as s:
         ws.ask()
         assert wait_until(s, lambda: "changeset kept files=%d pending=" % MANY in ws.trace(), 120, what="the list"), ws.trace()[-1500:]
-        if copies == "some-made":
-            ws.owed()
+        assert wait_until(s, held.held_pids, 60, what="the copying at " + stops_at), ws.trace()[-1500:]
         s.kill_editor(signal.SIGKILL)
         assert s.ended_within(30) is not None
-    left = re.findall(r"changeset kept files=%d pending=(\d+)" % MANY, ws.trace())
-    assert int(left[-1]) > 0, "every copy was made before the kill: the row shows nothing"
+    held.release()
+    left = int(re.findall(r"changeset kept files=%d pending=(\d+)" % MANY, ws.trace())[-1])
+    if copies == "none-made":
+        assert left == MANY, "%d copies were made before the kill" % (MANY - left)
+    else:
+        assert 0 < left < MANY, "%d of %d copies were left at the kill: not some of them" % (left, MANY)
+    held.trace_path.write_text("")
     with ws.start() as s:
         assert wait_screen(s, "for your review", 30) or wait_screen(s, "ended while the assistant worked", 10), shown(s)
         ws.open_it()

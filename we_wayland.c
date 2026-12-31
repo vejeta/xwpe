@@ -47,6 +47,7 @@
 #include "we_fdloop.h"
 #include "we_layout.h"
 #include "we_clip.h"        /* e_clip_os_set / e_clip_os_get function pointers */
+#include "we_cancel.h"      /* Esc stops a paste that waits for its owner */
 #include "we_trace.h"
 #include "we_paint.h"       /* wpe_ui_trace */
 #include "we_endwork.h"     /* wpe_endwork_asking: a close while the question is open */
@@ -1916,8 +1917,9 @@ static int e_clip_w_set(const char *utf8, int len)
 }
 
 /* How long a paste waits in silence for the owner's next bytes, and what the
-   wait is called on the status line. */
+   paste and the wait are called on the status line. */
 #define CLIP_IDLE_MS   2000L
+#define CLIP_PASTE_WORK "the paste"
 #define CLIP_WAIT_WHAT "the clipboard's owner"
 #define CLIP_CHUNK     4096
 #define CLIP_CAP_FIRST 8192
@@ -1929,7 +1931,8 @@ typedef struct
  size_t cap, used;
  int    progress;   /* a chunk or the end came since the wait began */
  int    ended;      /* EOF, a read error or no memory: nothing more comes */
- int64_t last_ms;   /* when the last bytes came, or the paste began */
+ int    whole;      /* ... and it was EOF: the owner sent all of it */
+ int64_t last_ms;  /* when the last bytes came, or the paste began */
 } ClipDrain;
 
 /**
@@ -1970,6 +1973,7 @@ static void clip_drain_chunk(int fd, void *data)
  if (n <= 0 || clip_drain_room(d, (size_t)n) != 0)
  {
   d->ended = 1;                  /* EOF: owner finished writing, or an error */
+  d->whole = (n == 0);
   return;
  }
  memcpy(d->buf + d->used, chunk, (size_t)n);
@@ -2007,17 +2011,64 @@ static void clip_drain_serve(void)
  wl_conn_dispatch(0);
 }
 
+/**
+ * clip_drain_all - Read until the owner has sent all, falls silent, or Esc.
+ * @d: the paste, watched by the loop.
+ *
+ * What the user gets: a paste stopped by Esc or by an owner that says nothing
+ * for CLIP_IDLE_MS is told on the status row with how much came, as on X11;
+ * half a text never looks like the whole one.
+ * Return: 1 when the text is whole, else 0 with the line kept.
+ */
+static int clip_drain_all(ClipDrain *d)
+{
+ WpeWork work;
+ int silent = 0, stopped = 0;
+
+ e_work_begin(&work, CLIP_PASTE_WORK, 0);
+ while (!d->ended && !silent && !stopped && !WpeWl.lost)
+ {
+  int how = clip_drain_wait();
+
+  wpe_ui_trace("clip pieces wait=%d have=%lu", how, (unsigned long)d->used);
+  if (how == WPE_WAIT_INPUT)
+   clip_drain_serve();           /* the compositor spoke: deliver it */
+  else if (how != WPE_WAIT_DONE)
+   silent = 1;
+  else
+   d->progress = 0;              /* bytes came: wait for the next */
+  if (!d->ended && e_work_stop())
+   stopped = 1;
+ }
+ e_work_end(&work);
+ if (d->whole)
+  return 1;
+ if (stopped)
+  e_clip_unreadable_after("The paste was stopped", d->used);
+ else if (WpeWl.lost)
+  e_clip_unreadable_after("The display went away", d->used);
+ else if (d->ended)
+  e_clip_unreadable_after("No room for the paste", d->used);
+ else if (d->used == 0)
+  e_clip_unreadable_after("The program that holds it said nothing", 0);
+ else
+  e_clip_unreadable_after("The program that holds it stopped sending", d->used);
+ return 0;
+}
+
 /* clip_pipe_drain - read a selection's bytes from read_fd until EOF/timeout.
    The owning client writes asynchronously, so the editor's loop reads the pipe
    and serves the compositor while we wait: a slow owner never freezes the
    editor, and nothing here sleeps or polls.  The caller has already issued
    the matching *_offer_receive() and closed the write end; the caller also
    closes read_fd.  Returns malloc'd, NUL-terminated bytes (caller frees), or
-   NULL if nothing was read.  Shared by the CLIPBOARD and PRIMARY readers. */
+   NULL if nothing was read or not all of it came (clip_drain_all keeps the
+   line that says so).  Shared by the CLIPBOARD and PRIMARY readers. */
 static char *clip_pipe_drain(int read_fd, int *len)
 {
  ClipDrain d;
  int       wl_fd = wpe_wlsock_wait_fd(WpeWl.display);
+ int       whole;
 
  memset(&d, 0, sizeof d);
  wl_conn_flush();
@@ -2030,21 +2081,14 @@ static char *clip_pipe_drain(int read_fd, int *len)
  clip_drain_now = &d;
  d.last_ms = wpe_clock_ms();
  d.progress = 0;
- while (!d.ended && !WpeWl.lost)
- {
-  int how = clip_drain_wait();
-
-  if (how == WPE_WAIT_INPUT)
-   clip_drain_serve();           /* the compositor spoke: deliver it */
-  else if (how != WPE_WAIT_DONE)
-   break;                        /* silence for CLIP_IDLE_MS: keep what came */
-  else
-   d.progress = 0;               /* bytes came: wait for the next */
- }
+ whole = clip_drain_all(&d);
  clip_drain_now = NULL;
  wpe_fd_del(read_fd);
- if (!d.buf)
+ if (!whole || !d.buf)
+ {
+  free(d.buf);
   return NULL;
+ }
  d.buf[d.used] = 0;
  if (len)
   *len = (int)d.used;
@@ -2114,7 +2158,7 @@ static char *e_clip_w_get(int *len)
    res = e_clip_w_read_clipboard(len);
   else
    res = e_clip_w_read_primary(len);
-  if (res)
+  if (res || e_clip_unreadable_pending())
    return res;
  }
  return NULL;

@@ -327,6 +327,8 @@ extern void (*wpe_write_work_begin)(const char *what);
 extern void (*wpe_write_work_end)(void);
 /* Has the user stopped the copy that runs?  Asked per block by a stoppable copy only. */
 extern int (*wpe_write_work_stop)(void);
+/* The same between two single calls into a folder, which looks only when they are slow. */
+extern int (*wpe_write_work_step)(void);
 int wpe_write_copy_fd_stoppable(int from, int to, int *read_failed);
 /* A window the editor writes itself (the assistant's composer and pane, a
    named report) has no file behind it: its title is a label, never a name.

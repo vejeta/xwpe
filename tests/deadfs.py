@@ -15,7 +15,8 @@ FUSE opcodes (or OP/NODE: on that file only), which it keeps as with "hold", and
 the middle of a Save.  With "nolist" in it everything is answered but the reading of a folder: a mount
 that dies in the middle of a list.  With DEADFS_OUTLIVES set the
 server stays after the command has ended, up to SECONDS, for a child the command left
-writing.  DEADFS_MODE gives a.txt another mode (octal)."""
+writing.  DEADFS_MODE gives a.txt another mode (octal).  With DEADFS_NAMES set the folder also renames, makes
+and reads symbolic links and removes folders; without it each of these gets "not implemented" there."""
 import ctypes, errno, os, select, signal, stat, struct, sys, time
 
 FUSE_DEVICE = "/dev/fuse"
@@ -163,7 +164,51 @@ def answer(op, ino, body):
         name = body[16:].split(b"\0")[0]
         got = look(ino, name) or make(ino, name, stat.S_IFREG | (mode & 0o7777))
         return entry(got) + struct.pack("<QII", 0, 0, 0)
+    if os.environ.get("DEADFS_NAMES") and op in NAME_WORK:
+        return NAME_WORK[op](ino, body)
     return -errno.ENOSYS
+
+
+def rename(ino, body, head=8, flags=0):
+    """RENAME: @head bytes of numbers, then the old and the new name.  RENAME_NOREPLACE is the one flag known."""
+    old, new = body[head:].split(b"\0")[:2]
+    folder = struct.unpack_from("<Q", body)[0]
+    got, there = look(ino, old), look(folder, new)
+    if not got:
+        return -errno.ENOENT
+    if flags & ~RENAME_NOREPLACE:
+        return -errno.EINVAL
+    if there and flags & RENAME_NOREPLACE:
+        return -errno.EEXIST
+    if there and there != got:
+        NODES[there].parent = 0
+    NODES[got].parent, NODES[got].name = folder, new
+    return b""
+
+
+def rename2(ino, body):
+    return rename(ino, body, 16, struct.unpack_from("<I", body, 8)[0])
+
+
+def symlink(ino, body):
+    name, target = body.split(b"\0")[:2]
+    got = make(ino, name, stat.S_IFLNK | 0o777)
+    NODES[got].data.extend(target)
+    return entry(got)
+
+
+def rmdir(ino, body):
+    got = look(ino, body.split(b"\0")[0])
+    if not got:
+        return -errno.ENOENT
+    if any(node.parent == got for node in NODES.values()):
+        return -errno.ENOTEMPTY
+    NODES[got].parent = 0
+    return b""
+
+
+RENAME_NOREPLACE = 1
+NAME_WORK = {5: lambda ino, body: bytes(NODES[ino].data), 6: symlink, 11: rmdir, 12: rename, 45: rename2}
 
 
 def signals_kept():

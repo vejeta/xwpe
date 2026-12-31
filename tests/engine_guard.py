@@ -128,7 +128,7 @@ BASELINE_TOOLS = (
     # language servers the LSP and DAP rows use
     "clangd", "rust-analyzer", "gopls", "metals", "pylsp", "pyright-langserver",
     # display, clipboard and terminal tools of the x11 and wayland rows
-    "xdotool", "xwd", "xclip", "xsel", "xprop", "xmodmap", "xwininfo", "xlogo",
+    "xdotool", "xwd", "xclip", "xsel", "xprop", "xmodmap", "xwininfo", "xlogo", "xlsfonts",
     "xterm", "convert", "import", "Xvfb", "Xwayland", "weston", "weston-info",
     "matchbox-window-manager", "wl-copy", "wl-paste", "xauth", "setxkbmap", "xkbcomp",
     "screen", "tmux", "openssl",

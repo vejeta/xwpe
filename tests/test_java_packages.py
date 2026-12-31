@@ -243,6 +243,55 @@ def test_a_breakpoint_stops_in_whatever_class_of_the_file_it_is(tmp_path,
         _wait_shown(w, "all=", STOP_S)
 
 
+# javac reads what a lambda holds after the other arguments of its call, so
+# the class of the Runnable is Lam$1 and the one written above it Lam$2.
+LAMBDA = ("import java.util.function.Supplier;\n"
+          "public class Lam {\n"
+          "    static <T> void take(Supplier<T> s, Runnable r) {\n"
+          "        s.get();\n"
+          "        r.run();\n"
+          "    }\n"
+          "    public static void main(String[] a) {\n"
+          "        take(() -> new Object() {\n"
+          "            int n = 1;  // held\n"
+          "            { new Thread() { public void run() {\n"
+          "                n = 2;  // deeper\n"
+          "            } }.run(); }\n"
+          "        }, new Runnable() {\n"
+          "            public void run() {\n"
+          "                System.out.println(\"ru\" + \"ns\");  // beside\n"
+          "            }\n"
+          "        });\n"
+          "    }\n"
+          "}\n")
+# where the classes go: the package of the file and javac's options
+LAMBDA_BUILDS = {"beside-the-file": ("", "-g"), "package": ("app", "-g"),
+                 "folder-of-their-own": ("app", "-g -d ../out"),
+                 "own-folder-no-package": ("", "-g -d out")}
+
+
+@pytest.mark.parametrize("build", LAMBDA_BUILDS)
+@pytest.mark.parametrize("place", ("held", "deeper", "beside"))
+def test_a_breakpoint_beside_a_lambda_that_holds_a_class_stops(tmp_path, place,
+                                                               build):
+    package, options = LAMBDA_BUILDS[build]
+    text = "package app; " * bool(package) + LAMBDA
+    line = [i for i, row in enumerate(text.splitlines(), 1)
+            if row.endswith("// " + place)][0]
+    _java_options(tmp_path, options)
+    folder = tmp_path / package
+    (tmp_path / "out").mkdir()
+    _put(folder, "Lam.java", text)
+    with WpeSession(str(folder), text, filename="Lam.java", wait=1.5,
+                    env_extra={"HOME": str(tmp_path)}) as w:
+        _break_on(w, line)
+        w.key(CTRL_G, "r", delay=1.0)
+        _wait_marked(w, "// " + place)
+        w.key(CTRL_G, "b", delay=1.0)       # the same name takes it away
+        assert not w.breakpoint_lines(), _shown(w)
+        assert "not set" not in _shown(w), _shown(w)
+
+
 def test_a_breakpoint_in_two_files_of_one_name_stops_in_both(tmp_path):
     caller = ("public class P {\n"
               "    public static void main(String[] args) {\n"

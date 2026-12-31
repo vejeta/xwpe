@@ -1,6 +1,6 @@
 """A key that a line of the bottom row names is clicked as the entries of the bar are.
 
-"The assistant asks: Alt-A O to answer" was only text: a click on it did nothing.  A click on the key, or on
+"The review waits: Alt-A O to open it" was only text: a click on it did nothing.  A click on the key, or on
 what the line says it does, is that key now.  A line that names two keys has cells for each; the rest of the
 row does nothing, as before; a button let go off the key chooses nothing.
 
@@ -17,7 +17,7 @@ from test_ai_queue import _start_agent
 from test_ai_review_list import FEW, MANY, Review, shown
 from test_ai_typed_through import FINISHED, SEED, environment, front, status_row
 from test_run_end_keyboard import run_ends
-from wpe_driver import OwnWaySession, WpeSession, wait_until
+from wpe_driver import REVIEW_ROW, OwnWaySession, WpeSession, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(120)]
 
@@ -52,7 +52,7 @@ def click(s, words, into=0, away=0):
 # @scenario SC-row-keys-01
 @needs("git")
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("words", ["Alt-A O", "to answer"])
+@pytest.mark.parametrize("words", ["Alt-A O", "to open it"])
 def test_a_click_on_the_key_opens_the_question_that_waits(tmp_path, size, words):
     cols, rows = SIZES[size]
     s, trace = _waiting_session(tmp_path, cols=cols, rows=rows)
@@ -60,7 +60,7 @@ def test_a_click_on_the_key_opens_the_question_that_waits(tmp_path, size, words)
         _start_agent(s, "TASKONE")
         assert wait_until(s, lambda: WAITS in trace(), 60, what="the review to wait")
         _wait_for_row(s, HERE_ROW)
-        click(s, "The assistant asks", into=2)
+        click(s, REVIEW_ROW, into=2)
         assert HERE_ROW in status_row(s) and SETTLED not in trace(), "a click beside the key did something:\n" + shown(s)
         click(s, "Alt-A O", away=-8)
         assert HERE_ROW in status_row(s) and SETTLED not in trace(), "a button let go off the key chose it:\n" + shown(s)

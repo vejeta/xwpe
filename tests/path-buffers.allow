@@ -143,7 +143,6 @@ COPY|we_fl_unix.c|e_data_first|1|sized|the destination is allocated at its sourc
 COPY|we_listsel.c|listsel_copy|1|sized|the destination is allocated at its sources' length just before
 COPY|we_main.c|ECNT_Init|3|text|fixed words into the Find fields
 COPY|we_main.c|e_info_search_path|1|sized|the destination is allocated at its sources' length just before
-COPY|we_main.c|main|1|checked|the option file's name into a copy allocated at its length
 COPY|we_opt.c|e_opt_save|1|sized|the destination is allocated at its sources' length just before
 COPY|we_opt.c|e_opt_set_button_header|1|sized|the destination is made at the new caption's length just before
 COPY|we_opt.c|e_save_opt|4|sized|the destination is allocated at its sources' length just before
@@ -169,7 +168,7 @@ COPY|we_prog.c|e_select_project|1|sized|the destination is allocated at its sour
 COPY|we_prog.c|e_prj_parse_vars|3|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_install_text|2|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_install_run|1|sized|the destination is allocated at its sources' length just before
-COPY|we_prog.c|e_prj_setup|8|sized|the destination is allocated at its sources' length just before
+COPY|we_prog.c|e_prj_setup|4|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_prj_finish|1|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_make_prj_opt_read|1|sized|the destination is allocated at its sources' length just before
 COPY|we_prog.c|e_p_mess_win|2|sized|the destination is allocated at its sources' length just before

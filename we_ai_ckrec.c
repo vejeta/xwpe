@@ -3991,8 +3991,16 @@ int wpe_ckrec_moved_line(char *out, size_t n, const char *branch, const char *fr
 }
 
 /** wpe_ckrec_stays_line - The last line of a whole revert when git keeps something of the run. */
-int wpe_ckrec_stays_line(char *out, size_t n, int count, const char *first, int reset)
+int wpe_ckrec_stays_line(char *out, size_t n, int count, const char *first, int reset, WpeCkNoReset why)
 {
+ if (count == 1 && !reset && why == WPE_CK_NO_RESET_PUSHED)
+  return ck_say(out, n, "[AI] files reverted; the commit %s stays: it may have been pushed", first);
+ if (count > 1 && !reset && why == WPE_CK_NO_RESET_PUSHED)
+  return ck_say(out, n, "[AI] files reverted; %d commits stay: they may have been pushed", count);
+ if (count == 1 && !reset && why == WPE_CK_NO_RESET_UNSAID)
+  return ck_say(out, n, "[AI] files reverted; commit %s stays: git did not say if it was pushed", first);
+ if (count > 1 && !reset && why == WPE_CK_NO_RESET_UNSAID)
+  return ck_say(out, n, "[AI] files reverted; %d commits stay: git did not say if they were pushed", count);
  if (count == 0)
   return ck_say(out, n, "[AI] files reverted; HEAD stays where git work left it (see above)");
  if (reset == 1)

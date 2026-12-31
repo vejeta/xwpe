@@ -989,6 +989,27 @@ static void ai_capture_free(struct wpe_ai_capture *c)
  free(c);
 }
 
+/* The same for a git of the editor's own, in words for the user: they are the reason a commit was not made. */
+#define AI_CAPTURE_GIT_LATE_FMT "git did not finish within %d s"
+#define AI_CAPTURE_GIT_LATE_WHERE " (Command limit in Options > AI > Advanced)"
+
+/**
+ * ai_capture_git_late_result - What a git of the editor's own that ran out of time leaves as its words.
+ * @timeout_s: the bound that was exceeded.
+ * Return: a malloc'd line, or NULL out of memory.
+ *
+ * What the user gets: "could not commit the changeset: git did not finish within 60 s", and where the limit
+ * is set when it is theirs, for a signing program that waits for a password for instance.
+ */
+static char *ai_capture_git_late_result(int timeout_s)
+{
+ char line[sizeof AI_CAPTURE_GIT_LATE_FMT + sizeof AI_CAPTURE_GIT_LATE_WHERE + 16];
+ const char *where = timeout_s == e_ai_tool_timeout ? AI_CAPTURE_GIT_LATE_WHERE : "";
+
+ WPE_FMT_SHOWN(line, AI_CAPTURE_GIT_LATE_FMT "%s", timeout_s, where);
+ return ai_strdup(line);
+}
+
 /**
  * ai_capture_timeout_result - The result the model reads for a command that timed out.
  * @timeout_s: the bound that was exceeded.
@@ -1062,7 +1083,7 @@ static char *ai_capture_take_result(struct wpe_ai_capture *c)
   out = not_run;
  } else if (c->timed_out && !c->tail) {
   free(out);
-  out = ai_capture_timeout_result(c->timeout_s);
+  out = c->waited ? ai_capture_git_late_result(c->timeout_s) : ai_capture_timeout_result(c->timeout_s);
  } else if (c->keep_all) {
   free(out);
   out = ai_keep_result(c);

@@ -345,6 +345,9 @@ int wpe_contain_outer_repo_top(char *buf, size_t n);
 /* Does git work run in the current folder, below the top of its repository, once the user has allowed the top to be
    read?  0 where it stays refused: a linked worktree, a submodule, a home kept as a repository. */
 int wpe_contain_outer_git_may_run(void);
+/* Do commands see the whole repository above the current folder now: its top was allowed to be read, or no sandbox
+   holds their files?  Then there is nothing to offer when git finds no repository in some other folder. */
+int wpe_contain_outer_top_shown(void);
 #define WPE_CONTAIN_OUTER_REPO_REFUSAL \
  "[AI] git work needs the repository above this folder to be readable: list its top folder with list_dir " \
  "and choose \"Yes for this folder\" (or add it to AIContainRead), then run the command again"

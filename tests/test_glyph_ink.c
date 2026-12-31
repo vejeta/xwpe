@@ -11,12 +11,16 @@
  *  - a letter with no accent is drawn as it always was (plain), and no ASCII
  *    character leaves ink beside its cell (letters);
  *  - a character the font draws wider than its cell leaves no ink beside it
- *    (wide ink).
+ *    (wide ink), in a cell of any width (every width) and from any font of
+ *    the machine (every family), and the colours behind it stay (ground);
+ *  - it is drawn also when no surface can be made to cut it on (no surface).
  *
  * A row whose premise the font does not meet (no ink beside the cell when
  * the text is drawn unclipped) says so and passes: it could not tell a clip
  * from none.
  */
+#include "interpose.h"                     /* first: it asks for the GNU names */
+#include <stdint.h>
 #include <stdio.h>
 #include "linebuf.h"
 #include <locale.h>
@@ -248,6 +252,210 @@ static void row_letters(const char *how, cairo_antialias_t antialias)
   smoothing(layout, CAIRO_ANTIALIAS_GRAY);
 }
 
+#define FAMILY_CELL_W 8                    /* the cell of the usual 10 point font */
+#define FAMILY_CELL_H 17
+#define FAMILY_POINTS 10
+#define FAMILY_TEXTS (sizeof family_texts / sizeof family_texts[0])
+
+/* What a fixed-width font lacks or draws to the edge of its cell. */
+static const char *const family_texts[] = {
+  "\xE2\x92\xB6", "\xE2\x91\xA0", "\xE2\x9A\xA0\xEF\xB8\x8F", "\xEF\xB7\xBA",  /* circled A and 1, warning, ligature */
+  "\xC3\xA9", "e\xCC\x81", "a\xCC\x81\xCC\xA3", "\xD0\x96", "\xE2\x96\x88"     /* accented, wide Cyrillic, full block */
+};
+
+/* Is there ink above or below the cell? */
+static int ink_above_or_below(cairo_surface_t *s)
+{
+  int x, y;
+
+  for (x = 0; x < cell_w * CELLS_ACROSS; x++)
+    for (y = 0; y < cell_h + PAD_ROWS; y++)
+      if ((y < PAD_ROWS / 2 || y >= PAD_ROWS / 2 + cell_h)
+          && pixel_at(s, x, y) != WHITE_PIXEL)
+        return 1;
+  return 0;
+}
+
+/* The pictures of @utf8 that have ink outside the cell, drawn as the editor
+ * draws it in the font the layout has now: 0 or 1. */
+static int spills(const char *utf8)
+{
+  cairo_surface_t *s = draw(utf8, 1);
+  int out = ink_between(s, 0, cell_w * LEFT_CELLS)
+            || ink_between(s, cell_w * (LEFT_CELLS + 1), cell_w * CELLS_ACROSS)
+            || ink_above_or_below(s);
+
+  cairo_surface_destroy(s);
+  return out;
+}
+
+/* Whatever font of the machine a character is taken from, it leaves no ink
+ * beside its cell.  The size a font reports is rounded, so ink that seems to
+ * end at the edge may go a pixel past it: which font does so differs from
+ * machine to machine, and all that are here are asked. */
+static void row_every_family(const char *how, cairo_antialias_t antialias)
+{
+  PangoFontDescription *own =
+    pango_font_description_copy(pango_layout_get_font_description(layout));
+  PangoFontDescription *desc = pango_font_description_new();
+  PangoFontFamily **families;
+  int own_w = cell_w, own_h = cell_h, count, i;
+  char what[WHAT_MAX];
+  size_t t;
+
+  cell_w = FAMILY_CELL_W;
+  cell_h = FAMILY_CELL_H;
+  smoothing(layout, antialias);
+  pango_font_description_set_size(desc, FAMILY_POINTS * PANGO_SCALE);
+  pango_font_map_list_families(pango_cairo_font_map_get_default(), &families, &count);
+  chk("this machine has a font", count > 0);
+  for (i = 0; i < count; i++)
+  {
+    pango_font_description_set_family(desc, pango_font_family_get_name(families[i]));
+    pango_layout_set_font_description(layout, desc);
+    for (t = 0; t < FAMILY_TEXTS; t++)
+    {
+      snprintf(what, sizeof what, "%s of %s has none beside it, %s",
+               family_texts[t], pango_font_family_get_name(families[i]), how);
+      chk(what, !spills(family_texts[t]));
+    }
+  }
+  g_free(families);
+  cell_w = own_w;
+  cell_h = own_h;
+  pango_layout_set_font_description(layout, own);
+  pango_font_description_free(own);
+  pango_font_description_free(desc);
+  smoothing(layout, CAIRO_ANTIALIAS_GRAY);
+}
+
+#define HIDPI_SCALE 2
+#define GROUND_STRIPE 3
+
+/* A striped ground with a circled letter over it in a colour that covers
+ * nothing (@seen 0) or in black, on a surface of @scale pixels a unit. */
+static cairo_surface_t *on_stripes(int scale, double seen, int drawn)
+{
+  int width = cell_w * CELLS_ACROSS, height = cell_h + PAD_ROWS, x;
+  cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
+                                                  width * scale, height * scale);
+  cairo_t *cr;
+
+  cairo_surface_set_device_scale(s, scale, scale);
+  cr = cairo_create(s);
+  for (x = 0; x < width; x++)
+  {
+    cairo_set_source_rgb(cr, x % GROUND_STRIPE / 2.0, 0.5, 1);
+    cairo_rectangle(cr, x, 0, 1, height);
+    cairo_fill(cr);
+  }
+  cairo_set_source_rgba(cr, 0, 0, 0, seen);
+  if (drawn)
+    wpe_glyph_show_text(cr, layout, cell_w * LEFT_CELLS, PAD_ROWS / 2, cell_w,
+                        cell_h, "\xE2\x91\xA0", 3);
+  cairo_destroy(cr);
+  cairo_surface_flush(s);
+  return s;
+}
+
+static int same_picture(cairo_surface_t *a, cairo_surface_t *b)
+{
+  return memcmp(cairo_image_surface_get_data(a), cairo_image_surface_get_data(b),
+                (size_t)cairo_image_surface_get_stride(a)
+                  * cairo_image_surface_get_height(a)) == 0;
+}
+
+/* The colours behind a character stay as they were, on an ordinary screen and
+ * on one with two pixels a unit; only its ink changes the cell. */
+static void row_ground(int scale)
+{
+  cairo_surface_t *ground = on_stripes(scale, 0, 0);
+  cairo_surface_t *unseen = on_stripes(scale, 0, 1);
+  cairo_surface_t *seen = on_stripes(scale, 1, 1);
+
+  chk(scale == 1 ? "the ground behind a character stays"
+                 : "the ground behind a character stays, two pixels a unit",
+      same_picture(ground, unseen));
+  chk("  and the character is drawn on it", !same_picture(ground, seen));
+  cairo_surface_destroy(ground);
+  cairo_surface_destroy(unseen);
+  cairo_surface_destroy(seen);
+}
+
+static int no_cell_surface;                /* 1: no picture of the size of the cell can be made */
+static int cell_surfaces_refused;
+
+void *pixman_image_create_bits(int format, int width, int height,
+                               uint32_t *bits, int stride);
+
+/* Cairo asks its pixel library for each picture here, and this row refuses
+ * those of the size of the cell, as a machine out of memory would. */
+void *pixman_image_create_bits(int format, int width, int height,
+                               uint32_t *bits, int stride)
+{
+  static __typeof__(&pixman_image_create_bits) real;
+
+  if (!real)
+    real = WPE_REAL(pixman_image_create_bits);
+  if (no_cell_surface && !bits && width == cell_w && height == cell_h)
+  {
+    cell_surfaces_refused++;
+    return NULL;
+  }
+  return real(format, width, height, bits, stride);
+}
+
+/* When no surface can be made for a character it is drawn all the same, and
+ * so is what comes after it: a failed Cairo context draws nothing any more. */
+static void row_no_surface(void)
+{
+  int width = cell_w * CELLS_ACROSS, height = cell_h + PAD_ROWS;
+  cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+  cairo_t *cr = cairo_create(s);
+
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  cairo_paint(cr);
+  cairo_set_source_rgb(cr, 0, 0, 0);
+  no_cell_surface = 1;
+  wpe_glyph_show_text(cr, layout, cell_w * LEFT_CELLS, PAD_ROWS / 2, cell_w,
+                      cell_h, "\xE2\x91\xA0", 3);
+  no_cell_surface = 0;
+  cairo_surface_flush(s);
+  if (cell_surfaces_refused == 0)
+    printf("no surface: this system gave no way to refuse one, nothing shown\n");
+#ifdef __linux__
+  chk("a surface was refused", cell_surfaces_refused > 0);
+#endif
+  chk("a character with no surface of its own is drawn",
+      ink_between(s, cell_w * LEFT_CELLS, cell_w * (LEFT_CELLS + 1)));
+  chk("  and the window can still be drawn on", cairo_status(cr) == CAIRO_STATUS_SUCCESS);
+  cairo_destroy(cr);
+  cairo_surface_destroy(s);
+}
+
+#define NARROWEST_CELL 5
+#define WIDEST_CELL 24
+
+/* The same for cells of every width with the one font this test names, so
+ * that a machine with few fonts shows it too. */
+static void row_every_width(const char *how, cairo_antialias_t antialias)
+{
+  char what[WHAT_MAX];
+  int own_w = cell_w;
+  size_t t;
+
+  smoothing(layout, antialias);
+  for (cell_w = NARROWEST_CELL; cell_w <= WIDEST_CELL; cell_w++)
+    for (t = 0; t < FAMILY_TEXTS; t++)
+    {
+      snprintf(what, sizeof what, "%s has none beside a cell %d wide, %s",
+               family_texts[t], cell_w, how);
+      chk(what, !spills(family_texts[t]));
+    }
+  cell_w = own_w;
+  smoothing(layout, CAIRO_ANTIALIAS_GRAY);
+}
+
 int main(void)
 {
   PangoFontDescription *desc;
@@ -279,6 +487,13 @@ int main(void)
   row_letters("smoothed by colour channel", CAIRO_ANTIALIAS_SUBPIXEL);
   row_wide_ink();
   row_own_width();
+  row_ground(1);
+  row_ground(HIDPI_SCALE);
+  row_no_surface();
+  row_every_width("smoothed with grey levels", CAIRO_ANTIALIAS_GRAY);
+  row_every_width("smoothed by colour channel", CAIRO_ANTIALIAS_SUBPIXEL);
+  row_every_family("smoothed with grey levels", CAIRO_ANTIALIAS_GRAY);
+  row_every_family("smoothed by colour channel", CAIRO_ANTIALIAS_SUBPIXEL);
   pango_font_metrics_unref(metrics);
   g_object_unref(font);
   pango_font_description_free(desc);

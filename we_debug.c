@@ -2225,6 +2225,10 @@ extern char *e_d_msg[];                        /* the debugger's words */
 #define E_D_GDB_EXIT_NORMAL "exited normally"
 #define E_D_GDB_EXIT_CODE   "exited with code "
 #define E_D_GDB_EXIT_BASE   8
+/* How that line begins, and how it began before gdb 7.3 ("Program exited
+   normally."). */
+#define E_D_GDB_EXIT_LEAD_NOW "[Inferior "
+#define E_D_GDB_EXIT_LEAD_OLD "Program exited "
 /* What pdb prints when the script calls sys.exit(N). */
 #define E_D_PDB_EXIT_STATUS "The program exited via sys.exit(). Exit status: "
 /* The status Python gives when sys.exit() is given a text, not a number. */
@@ -2424,24 +2428,45 @@ static void e_d_end_in_box(const char *line, FENSTER *f)
 }
 
 /**
- * e_d_line_says_program_exited - Does this line say the program ended?
- * @line: one line the debugger printed.
+ * e_d_gdb_line_says_exited - Is @line gdb's own line that the program ended?
  *
- * gdb, pdb and a68g say "exited"; jdb says "The application exited", which
- * that word misses, so a Java program that ran to its end was reported as
- * missing source instead of as a program that finished.  Every backend now
- * gets its end line.
+ * The report of a stop holds a row of his source and a line for each thread
+ * that ended ("[Thread 0x... (LWP 7) exited]") too, so the line is known by
+ * its start and by the words behind it, never by "exited" alone.
+ * Return: 1 when it is.
+ */
+static int e_d_gdb_line_says_exited(const char *line)
+{
+ if (strncmp(line, E_D_GDB_EXIT_LEAD_NOW, sizeof E_D_GDB_EXIT_LEAD_NOW - 1) &&
+     strncmp(line, E_D_GDB_EXIT_LEAD_OLD, sizeof E_D_GDB_EXIT_LEAD_OLD - 1))
+  return(0);
+ return(strstr(line, E_D_GDB_EXIT_NORMAL) != NULL ||
+        strstr(line, E_D_GDB_EXIT_CODE) != NULL);
+}
+
+/**
+ * e_d_line_says_program_exited - Does this line say the program ended?
+ * @line: one line gdb, sdb, dbx or xdb printed.
+ *
+ * What the user gets: his session ends when his program does, and not at a
+ * line of his source that holds the word "exited".
  * Return: 1 when the line says the program ended.
  */
 static int e_d_line_says_program_exited(const char *line)
 {
+ char file[E_D_LINE_MAX];
+
+ if (e_deb_type == DEB_GDB)
+  return(e_d_gdb_line_says_exited(line));
  /* dbx's source row may hold either word: its own lines start the row. */
  if (e_deb_type == DEB_DBX)
   return(!strncmp(line, E_D_DBX_EXIT_DONE, sizeof E_D_DBX_EXIT_DONE - 1) ||
          !strncmp(line, E_D_DBX_EXIT_GONE, sizeof E_D_DBX_EXIT_GONE - 1));
- if (strstr(line, "exited"))
-  return(1);
- return(strstr(line, E_D_JDB_EXIT) != NULL);
+ /* A row of his source: "7: ..." under sdb, "file:f:7: ..." under xdb. */
+ if (atoi(line) > 0 ||
+     (e_deb_type == DEB_XDB && e_ds_line_num(E_DS_XDB, line, file, sizeof file) >= 0))
+  return(0);
+ return(strstr(line, "exited") != NULL);
 }
 
 /**
@@ -8213,7 +8238,7 @@ typedef struct
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_java_seen_forget(void);
-static const WpeJavaSource *e_d_java_source(const char *file);
+static WpeJavaSource *e_d_java_source(const char *file);
 static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size);
 static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
@@ -9792,8 +9817,9 @@ static void e_d_built_take(ECNT *cn)
   }
 }
 
-/* The session starts: from now on the debugger is told the built lines. */
-static void e_d_built_tell(void)
+/* The session starts: from now on the debugger is told the built lines.  A
+   mark on a line put in while the build ran turns hollow, and that is said. */
+static void e_d_built_tell(ECNT *cn)
 {
  int i;
 
@@ -9801,8 +9827,13 @@ static void e_d_built_tell(void)
   return;
  e_d_built_told = 1;
  for (i = 0; i < e_d_nbrpts; i++)
-  if (!e_d_brk_is_start_entry(i))
-   e_d_lbrpts[i] = e_d_line_told(e_d_sbrpts[i], e_d_lbrpts[i]);
+ {
+  if (e_d_brk_is_start_entry(i))
+   continue;
+  e_d_lbrpts[i] = e_d_line_told(e_d_sbrpts[i], e_d_lbrpts[i]);
+  if (e_d_brk_is_new(i))
+   e_d_brk_say_new(cn, i);
+ }
 }
 
 /* The session is over: the list holds the lines of the text again. */
@@ -24698,7 +24729,7 @@ static void e_d_built_note_open(ECNT *cn)
  if (!wpe_built_any())
   clock_gettime(CLOCK_REALTIME, &e_d_built_start);
  e_d_built_take(cn);
- e_d_built_tell();
+ e_d_built_tell(cn);
 }
 
 /**
@@ -25065,7 +25096,7 @@ static WpeJavaSource *e_d_java_read(const char *file)
  * e_d_java_source - What the Java file @file says, as this session read it.
  * Return: it, or NULL when it cannot be read.
  */
-static const WpeJavaSource *e_d_java_source(const char *file)
+static WpeJavaSource *e_d_java_source(const char *file)
 {
  E_D_JAVA_SEEN *seen;
  int i;
@@ -25087,6 +25118,35 @@ static const WpeJavaSource *e_d_java_source(const char *file)
 }
 
 /**
+ * e_d_java_built_dir - The folder javac wrote the classes of @file to: below
+ * the "-d" of the options or the folder the packages lie in, else beside it.
+ * @file: the Java file; @stem: its class; @pkg: its package; @out, @size:
+ * receive the folder.
+ * Return: 1, or 0 when it does not fit or does not answer.
+ */
+static int e_d_java_built_dir(const char *file, const char *stem, const char *pkg,
+                              char *out, size_t size)
+{
+ char top[WPE_PATH_SIZE], *part;
+ WpeJavaPlace place;
+
+ if (e_java_debug_place(&place, file, stem) != 0)
+  return(0);
+ if (!place.folder[0])
+  return(wpe_path_folder(out, size, file) == 0);
+ if (place.folder[0] == DIRC || !e_d_jdb_vm.dir[0])
+  top[0] = '\0';
+ else if (WPE_FMT_WHOLE(top, "%s%c", e_d_jdb_vm.dir, DIRC) != WPE_FMT_OK)
+  return(0);
+ if (wpe_fmt_whole(out, size, "%s%s%c%s", top, place.folder, DIRC, pkg) != WPE_FMT_OK)
+  return(0);
+ for (part = out + strlen(out) - strlen(pkg); *part; part++)
+  if (*part == '.')
+   *part = DIRC;
+ return(e_d_file_answers(out));
+}
+
+/**
  * e_d_brk_jdb_class - The class jdb names a breakpoint by: the one javac
  * puts @line into, with the package the file says it is in, so a breakpoint
  * in any class of any file of the user's is hit.
@@ -25097,12 +25157,15 @@ static const WpeJavaSource *e_d_java_source(const char *file)
  */
 static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size)
 {
- const WpeJavaSource *src = e_d_java_source(file);
+ WpeJavaSource *src = e_d_java_source(file);
  const char *pkg = src ? wpe_javasrc_package(src) : "";
- const char *cls = src ? wpe_javasrc_class_at(src, line) : NULL;
- char stem[WPE_PATH_SIZE];
+ const char *cls;
+ char stem[WPE_PATH_SIZE], built[WPE_PATH_SIZE];
 
  wpe_progname_stem(stem, sizeof stem, file);
+ if (src && e_d_java_built_dir(file, stem, pkg, built, sizeof built))
+  wpe_javasrc_settle(src, line, built);
+ cls = src ? wpe_javasrc_class_at(src, line) : NULL;
  if (!cls)
   cls = stem;
  if (wpe_javasrc_qualified(pkg, cls, out, size) != 0)
@@ -26739,19 +26802,18 @@ static struct
 static const char *e_d_hold_after_number(const char *line)
 {
  char words[E_D_HOLD_WORDS_MAX];
- const char *at = line, *after;
+ const char *lead = "", *at = line, *after;
 
- if (!e_d_hold.number ||
-     WPE_FMT_WHOLE(words, E_D_HOLD_HIT_FMT, e_d_hold.number) != WPE_FMT_OK)
-  return(NULL);
+ /* " hit " is looked for with the breakpoint behind it: the name of a thread
+    stands before it and may hold " hit " too. */
  if (!strncmp(line, E_D_HOLD_THREAD_LEAD, sizeof(E_D_HOLD_THREAD_LEAD) - 1))
- {
-  at = strstr(line, E_D_HOLD_THREAD_HIT);
-  if (!at)
-   return(NULL);
-  at += sizeof(E_D_HOLD_THREAD_HIT) - 1;
- }
- if (strncmp(at, words, strlen(words)))
+  lead = E_D_HOLD_THREAD_HIT;
+ if (!e_d_hold.number ||
+     WPE_FMT_WHOLE(words, "%s" E_D_HOLD_HIT_FMT, lead, e_d_hold.number) != WPE_FMT_OK)
+  return(NULL);
+ if (*lead)
+  at = strstr(line, words);
+ if (!at || strncmp(at, words, strlen(words)))
   return(NULL);
  after = at + strlen(words);
  return(*after == '.' || *after == ',' ? after : NULL);

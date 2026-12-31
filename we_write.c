@@ -2520,6 +2520,7 @@ static int write_source_fill(const WriteSource *s, FILE *fp)
 void (*wpe_write_work_begin)(const char *what);
 void (*wpe_write_work_end)(void);
 int (*wpe_write_work_stop)(void);
+int (*wpe_write_work_step)(void);
 
 /**
  * write_source_put - Put the source into an open file, judged, and close it.

@@ -11,12 +11,15 @@ Each row runs a command through the pane and asserts on the host.
 """
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
+import gui_owner
 import host_git
 from build_config import requires
 from contain_support import (GIT_MARK, REVIEW_KEYS, RUN_TIMEOUT_S, SEED, agent_env, read_text, run_commands,
                              tool_results)
+from git_standin import GitStandin
 from host_tools import needs
 from wpe_driver import (ALT, WpeSession, pane_text_with_history, wait_question_readable, wait_review_answerable,
                         wait_until)
@@ -508,6 +511,45 @@ def test_a_home_kept_as_a_repository_is_not_offered(tmp_path):
     assert "next-ran" in results[1], results[1]
 
 
+# @scenario SC-ai-contain-offer-once-shown
+@pytest.mark.parametrize("shown", ["listed", "yes-for-this-folder", "sandbox-off"])
+def test_a_top_commands_can_read_is_not_offered(tmp_path, shown):
+    """Commands see the whole repository already: a git that ran in some other folder brings no offer to show it."""
+    outer, ws = _subfolder(tmp_path)
+    env = {"listed": {"XWPE_AI_CONTAIN_READ": str(outer)}, "sandbox-off": {"XWPE_AI_CONTAIN": "off"}}.get(shown, {})
+    asks = ["TOOL list_dir %s" % outer] if shown == "yes-for-this-folder" else []
+    results, _ = _run_turns_answering(
+        tmp_path, ws, asks + ["TOOL run_command cat ../top.txt; cd / && git status; echo x"], answer="f", env_extra=env)
+    assert "outside the workspace" in results[-1] and "not a git repository" in results[-1], results
+    assert OFFER not in results[-1], results[-1]
+
+
+# @scenario SC-ai-contain-top-taken-back
+def test_a_top_taken_back_is_shut_for_the_next_commands(tmp_path):
+    """Yes for the top, then Read folders takes it back: in the next task git work is refused with its reason
+    and a command no longer reads the files beside the folder."""
+    outer, ws = _subfolder(tmp_path)
+    trace = tmp_path / "ai.trace"
+
+    def take_back_and_go_on(s):
+        s.key(ALT.AI, delay=0.6); s.key("r", delay=0.8); s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: "agent read folder withdrawn %s" % outer in read_text(trace), RUN_TIMEOUT_S,
+                          what="the folder taken back"), read_text(trace)[-800:]
+        s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
+        s.key("again", delay=0.1); s.key("\r", delay=0.4)
+        assert wait_until(s, lambda: read_text(trace).count("agent done") == 2, RUN_TIMEOUT_S,
+                          what="the second task to be done"), read_text(trace)[-800:]
+
+    results, boxes = _run_turns_answering(
+        tmp_path, ws, ["TOOL list_dir %s" % outer, GIT_TURN + "git status -s; cat ../top.txt", "DONE first",
+                       GIT_TURN + "git status; echo ran", "TOOL run_command cat ../top.txt; echo end"],
+        answer="f", then=take_back_and_go_on)
+    assert boxes == 1 and len(results) == 4, (boxes, results)
+    assert "outside the workspace" in results[1], results[1]
+    assert "Yes for this folder" in results[2] and "ran" not in results[2], results[2]
+    assert "outside the workspace" not in results[3] and "end" in results[3], results[3]
+
+
 # What git work of a run leaves in git, said by the review.
 STAYS = "made by the assistant stay"
 ALL_BACK = "ALL changes reverted to the checkpoint"
@@ -537,16 +579,17 @@ def _traced(trace, head):
     return [line.split(head, 1)[1] for line in trace.splitlines() if head in line]
 
 
-def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=None):
+def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=None, after_r=None, more=None):
     """Run the mock agent through @turns, wait for the review and press r when it has keys; (the screen as the
     review stood, the lines on what git keeps, the last lines of r, the trace).  @meanwhile: called while the
-    run works; @before_r: called while the review stands open; @listed: a folder in AIContainRead."""
+    run works; @before_r: called while the review stands open; @listed: a folder in AIContainRead; @after_r:
+    called with the session once r is pressed; @more: more of the editor's environment."""
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    more = {"XWPE_AI_CONTAIN_READ": str(listed)} if listed else {}
-    env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]), HOME=str(home),
-                    XDG_STATE_HOME=str(tmp_path / "state"), **more)
-    trace = tmp_path / "ai.trace"
+    more = dict({"XWPE_AI_CONTAIN_READ": str(listed)} if listed else {}, **(more or {}))
+    env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]),
+                    **dict({"HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "state")}, **more))
+    trace = Path(env["XWPE_AI_TRACE"])
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
         s.key("work"); s.key("\r", delay=0.4)
@@ -560,6 +603,8 @@ def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=No
             before_r()
         if REVIEW_KEYS in seen:
             s.key("r", delay=1.0)
+            if after_r:
+                after_r(s)
             assert wait_until(s, lambda: "changeset revert all failed=" in read_text(trace), RUN_TIMEOUT_S,
                               what="the revert"), read_text(trace)[-800:]
         said = read_text(trace)
@@ -677,6 +722,69 @@ def _other_branch(ws):
     _git(ws, "checkout", "-q", "-b", "elsewhere")
 
 
+def test_no_reset_is_offered_when_head_can_no_longer_be_read(tmp_path):
+    """HEAD is damaged while the review stands: r says that git did not say where it is, and names no command."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN],
+                                      before_r=lambda: (ws / ".git" / "HEAD").write_text("no ref and no commit\n"))
+    assert STAYS in said[0] and "git did not say where HEAD stands" in said[-1], said
+    assert OFFER_RESET not in "".join(last) and ALL_BACK not in "".join(last), last
+
+
+GIT_LIMIT_S = 4                    # AIToolTimeout: a git that never answers is ended after it
+ESC_LIMIT_S = 120                  # and where he ends the wait himself: never before his key
+
+
+def _slow_git(tmp_path, limit=GIT_LIMIT_S):
+    """(a git that can be held at the questions about the run's commits, the environment that uses it)."""
+    git = GitStandin(tmp_path)
+    return git, {**git.env(), **gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", limit)}
+
+
+# @scenario SC-ai-contain-history-unanswered
+@pytest.mark.parametrize("how", ["esc", "never-answers"])
+def test_no_reset_is_offered_when_git_does_not_answer_at_r(tmp_path, how):
+    """Git is slow, or silent for good, when r asks whether the reset still holds: Esc or the limit ends the
+    wait, the file is back, and the last line says that the commit stays and names no command."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    git, env = _slow_git(tmp_path, ESC_LIMIT_S if how == "esc" else GIT_LIMIT_S)
+
+    def stop(s):
+        assert wait_until(s, git.held_pids, RUN_TIMEOUT_S, what="git to be held"), read_text(git.trace_path)[-800:]
+        if how == "esc":
+            opened = gui_owner.box_open_line(gui_owner.HISTORY_BOX)
+            assert wait_until(s, lambda: opened in read_text(git.trace_path), RUN_TIMEOUT_S, what="the box of the wait")
+            s.key("\x1b", delay=0.3)
+    try:
+        _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN], more=env, after_r=stop,
+                                          before_r=lambda: git.hold_family(gui_owner.HISTORY_BOX))
+    finally:
+        git.release()
+    assert STAYS in said[0] and (ws / "t.c").read_text() == SEED, said
+    assert "git did not say" in "".join(said + last), (said, last)
+    assert last and "stays" in last[0] and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
+
+
+# @scenario SC-ai-contain-history-unanswered
+def test_a_git_that_never_says_what_the_run_committed_does_not_keep_the_review(tmp_path):
+    """No question about the run's commits is ever answered: the review still comes, says that HEAD moved and
+    not whose the commit is, r puts the file back, and no command is named."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    git, env = _slow_git(tmp_path)
+    git.hold_family(gui_owner.HISTORY_BOX)
+    try:
+        seen, said, last, trace = _to_the_review(tmp_path, ws, [COMMIT_TURN], more=env)
+    finally:
+        git.release()
+    assert "=== AI changeset: 1 change" in seen and (ws / "t.c").read_text() == SEED, (seen, trace[-800:])
+    assert " moved from " in said[0] and any("git did not say which commits" in line for line in said), said
+    assert all(len(line) <= 80 for line in said + last), said + last
+    assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
+
+
 @pytest.mark.parametrize("meanwhile", [_commit_by_me, _push, _amend, _other_branch])
 def test_no_reset_is_offered_for_a_branch_that_changed_while_the_review_stood(tmp_path, meanwhile):
     """What the review saw may be an hour old: r offers the reset only when it still takes back what it says."""
@@ -687,7 +795,44 @@ def test_no_reset_is_offered_for_a_branch_that_changed_while_the_review_stood(tm
     assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
 
 
-@pytest.mark.parametrize("work", ["git commit --amend -am again", "git checkout --detach; git commit -am loose",
+MAYBE_PUSHED = "may have been pushed"
+ALL_BRANCHES = "+refs/heads/*:refs/remotes/origin/*"
+
+
+@pytest.mark.parametrize("fetch, tracked, offered", [
+    (ALL_BRANCHES, None, True),                                   # a push would show, and none does
+    (None, None, False),                                          # a remote that keeps no branch here
+    ("+refs/heads/only:refs/remotes/origin/only", None, False),   # a clone of another branch alone
+    (ALL_BRANCHES, "/nowhere/else", False)],                      # the branch goes to an address
+    ids=["shows", "no_fetch_line", "other_branch_only", "an_address"])
+def test_the_reset_is_offered_only_where_a_push_would_show(tmp_path, fetch, tracked, offered):
+    """Where a push leaves no remote branch behind, r cannot tell whether others have the commit: it says so."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    branch = host_git.run(["-C", str(ws), "symbolic-ref", "--short", "HEAD"], check=True,
+                          stdout=subprocess.PIPE, text=True).stdout.strip()
+    _git(ws, "config", "remote.origin.url", "/nowhere")
+    if fetch:
+        _git(ws, "config", "remote.origin.fetch", fetch)
+    if tracked:
+        _git(ws, "config", "branch.%s.remote" % branch, tracked)
+    _, _, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN])
+    short = _head(ws)[0]
+    assert last == [("[AI] files reverted; commit %s stays (git reset --soft HEAD~1 undoes it)" if offered else
+                     "[AI] files reverted; the commit %s stays: it " + MAYBE_PUSHED) % short], last
+
+
+@pytest.mark.parametrize("command, offered", [("git push ../there HEAD:refs/heads/x", False),
+                                              ("git stash push; echo pushd", True)], ids=["push", "stash"])
+def test_a_push_of_the_run_to_an_address_takes_the_reset_away(tmp_path, command, offered):
+    """A push to an address leaves nothing in the repository; `git stash push` is none."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, _, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN, "TOOL run_command " + command])
+    assert last and (OFFER_RESET in last[0]) == offered and (MAYBE_PUSHED in last[0]) != offered, last
+
+
+@pytest.mark.parametrize("work", ["git commit --amend -am again","git checkout --detach; git commit -am loose",
                                   "git commit -am one; git merge --no-ff -m two side"])
 def test_no_reset_is_offered_for_other_work_than_commits_in_a_line(tmp_path, work):
     """An amend, a commit on no branch, a merge: `git reset --soft HEAD~N` is not what undoes them."""

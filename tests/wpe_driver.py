@@ -1046,6 +1046,10 @@ def wait_settled_screen(session, needle, tmo=12):
 
 
 WAITING_QUESTION ="a question waits for you"
+WAITING_REVIEW = "the review waits for you"
+ASKS_ROW = "The assistant asks: "        # the bottom row while a question waits
+REVIEW_ROW = "The review waits: "        # and while what a run changed waits to be seen
+REVIEW_AWAY_ROW = "Review waits: "       # its short form, where a box or a list has to be left first
 
 
 def open_the_waiting_question(session, tmo=6):
@@ -1059,7 +1063,8 @@ def open_the_waiting_question(session, tmo=6):
     """
     def line_is_up():
         shown = "\n".join(session.display(drain=0.2))
-        return session.went_to_question or WAITING_QUESTION in shown or "to answer" in shown
+        return (session.went_to_question or WAITING_QUESTION in shown or WAITING_REVIEW in shown
+                or "to answer" in shown or REVIEW_ROW in shown)
 
     if not wait_until(session, line_is_up, tmo, what="the line of a waiting question"):
         raise AssertionError("no question waits for the user:\n" + "\n".join(session.display(drain=0)))
@@ -2769,8 +2774,10 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         row = self.screen.display[-1]
         # A review that stands where he asked for something else has words of its own there and is never opened
         # here: the row says that the user opens it (wait_box_keys, he_opens_it).
-        if row.strip().startswith("The assistant asks: ") and row.rstrip().endswith(" to answer"):
-            self.open_question_by_key()
+        for starts, ends in ((ASKS_ROW, " to answer"), (REVIEW_ROW, " to open it")):
+            if row.strip().startswith(starts) and row.rstrip().endswith(ends):
+                self.open_question_by_key()
+                return
 
     def key(self, *keys, delay=0.45):
         """Send raw key strings, draining wpe output after each. Every key is
@@ -3038,12 +3045,13 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         its top border and its bottom border below it, so Messages and Watches
         are left out.  The row of source line N as drawn is the Nth of them.
 
-        The first window starts on row 1, column 0.  A window cascaded over it
+        The first window starts on row 1, column 0, or lower and further in
+        where the windows before it were closed.  A window cascaded over it
         starts one row down and one column in, its title row drawn right after
         the side of the one behind; the last such border drawn is the window
         in front."""
         disp = self.display(drain=drain)
-        top, left = 1, 0
+        top, left = self._first_window_corner(disp)
         while top + 1 < len(disp):
             row = disp[top + 1][left:]
             if not (row.startswith(FRAME_SIDE + FRAME_TOP_LEFT)
@@ -3056,6 +3064,18 @@ class WpeSession(HisPace, procinfo.ChildAsker):
                 last = y
                 break
         return range(top + 1, last)
+
+    @staticmethod
+    def _first_window_corner(disp):
+        """Row and column of the top left corner of the rearmost window drawn
+        in @disp: below the menu bar and the rows no window covers."""
+        for top in range(1, len(disp)):
+            row = disp[top].lstrip()
+            if row.startswith(FRAME_TOP_LEFT):
+                return top, len(disp[top]) - len(row)
+            if row:
+                break
+        return 1, 0
 
     def rows_with_bg(self, bg, drain=0.0):
         """Screen rows of the source window carrying background colour `bg`.

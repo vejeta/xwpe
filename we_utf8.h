@@ -773,6 +773,26 @@ static inline int e_utf8_ends_in_joiner(const unsigned char *s, int start, int e
         s[end - 1] == 0x8D);
 }
 
+/** e_utf8_ends_in_half_sequence - Does the text @s of @n bytes end in what an
+    emoji sequence goes on from: a joiner, or a letter of a flag? */
+static inline int e_utf8_ends_in_half_sequence(const unsigned char *s, int n)
+{
+ if (n <= 0)
+  return(0);
+ return(e_utf8_ends_in_joiner(s, 0, n) ||
+        e_utf8_is_regional(e_utf8_unit_base(s, n, e_utf8_cluster_before(s, n, n))));
+}
+
+/** e_utf8_sequence_goes_on - Does the character @cp go on with the emoji
+    sequence the first @n bytes of @s end in the middle of: an emoji behind a
+    joiner, a letter of a flag behind another? */
+static inline int e_utf8_sequence_goes_on(const unsigned char *s, int n, int cp)
+{
+ if (e_utf8_is_regional(cp))
+  return(!e_utf8_ends_in_joiner(s, 0, n) && e_utf8_ends_in_half_sequence(s, n));
+ return(e_utf8_is_pictographic(cp) && e_utf8_ends_in_joiner(s, 0, n));
+}
+
 /**
  * e_utf8_place_end - Where the place that starts at @pos ends.
  * @s: the text; @pos: a place boundary; @len: the bytes that may be read.
@@ -832,12 +852,17 @@ static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
  * The cursor, a block mark and a hit stand only on places this returns, so
  * none of them sits inside an emoji sequence or between a letter and its
  * accent.
+ * A search asks this twice for each hit of a line, so a byte below 0x80 is
+ * answered at once: it is no mark and no emoji, and starts a place.
  * Return: the column of the place's first byte, 0 to @len.
  */
 static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
 {
- int u = e_utf8_cluster_floor(s, len, x), cand = u, pq, cb, pb, p, n, before;
+ int u, cand, pq, cb, pb, p, n, before;
 
+ if (x > 0 && x < len && s[x] < E_UTF8_MIN_2_BYTES)
+  return(x);
+ u = cand = e_utf8_cluster_floor(s, len, x);
  if (u <= 0 || u >= len)
   return(u);
  cb = e_utf8_unit_base(s, len, u);

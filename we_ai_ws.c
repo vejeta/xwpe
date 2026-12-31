@@ -2443,6 +2443,7 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
 #define WS_CHECKPOINT_OBJECTS "ckobj"
 #define WS_CHECKPOINT_INDEX   "ckindex"
 #define WS_CHECKPOINT_BASE    "ckbase"
+#define WS_CHECKPOINT_WORDS   "ckwords"  /* what git and the user's filters say while the files are taken in */
 #define WS_CHECKPOINT_IDENTITY \
  "GIT_AUTHOR_NAME=xwpe GIT_AUTHOR_EMAIL=xwpe@localhost GIT_COMMITTER_NAME=xwpe GIT_COMMITTER_EMAIL=xwpe@localhost"
 #define WS_CHECKPOINT_LINE \
@@ -2453,7 +2454,8 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  "export GIT_INDEX_FILE=\"$S/" WS_CHECKPOINT_INDEX "\" GIT_OBJECT_DIRECTORY=\"$S/" WS_CHECKPOINT_OBJECTS "\" " \
  "GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$A\" " WS_CHECKPOINT_IDENTITY " && " \
  "{ " WS_GIT_WORD " update-index -q --refresh >/dev/null 2>&1; :; } && " \
- WS_GIT_WORD " add -u -- . >/dev/null 2>&1 && " \
+ "{ " WS_GIT_WORD " add -u -- . >/dev/null 2> \"$S/" WS_CHECKPOINT_WORDS "\" || " \
+ "{ tail -n 1 \"$S/" WS_CHECKPOINT_WORDS "\"; false; }; } && " \
  "T=$(" WS_GIT_WORD " write-tree) && C=$(" WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\") && " \
  "{ " WS_GIT_WORD " rev-list --objects --no-object-names \"$C\" --not HEAD 2>/dev/null | " \
  WS_GIT_WORD " pack-objects -q --stdout > \"$S/" WS_CHECKPOINT_BASE "\" 2>/dev/null; :; } && " \
@@ -2498,8 +2500,9 @@ static int ws_checkpoint_answer_read(const char *out, char *ref, size_t refsz, c
  * pass for a failure and silently turn the review's commit key off.
  * Return: YES with ck_ref set, REFUSED when the sandbox that holds git would not start (decided by the
  * exit number of the start, never by its words), UNANSWERED when git could not save the worktree.
+ * @why/@whysz: receive git's last words then, for the pane.
  */
-static WsGitReply ws_git_stash_ref(const char *q)
+static WsGitReply ws_git_stash_ref(const char *q, char *why, size_t whysz)
 {
  char cmd[WS_GIT_COMMAND_SIZE(1)], *out, ref[sizeof ck_ref], alt[WPE_PATH_SIZE];
  static const char *const folders[] = { WS_CHECKPOINT_OBJECTS, NULL };
@@ -2516,6 +2519,7 @@ static WsGitReply ws_git_stash_ref(const char *q)
  out = ws_git_run_with(WS_GITQ_CHECKPOINT, cmd, &status, WS_GIT_KIND_CHECKPOINT, WPE_CONTAIN_SIGN_NONE, &use);
  reply = ws_git_reply_of_done(status);
  if (reply != WS_GIT_YES || !out || ws_checkpoint_answer_read(out, ref, sizeof ref, alt, sizeof alt) != 0) {
+  ws_output_reason(out, status, why, whysz);
   free(out);
   ws_store_drop();
   return reply == WS_GIT_REFUSED ? WS_GIT_REFUSED : WS_GIT_UNANSWERED;
@@ -2726,6 +2730,11 @@ static void ws_say_checkpoint_copies_only(FENSTER *f, WsGitReply r)
  ws_git_tell(f, r, "checkpoint", WS_CHECKPOINT_COPIES_ONLY);
 }
 
+#define WS_CHECKPOINT_WHY_SIZE 256       /* what is shown of git's own words */
+#define WS_CHECKPOINT_NOT_SAVED_FMT \
+ "checkpoint: git could not save the workspace, so only the files open in the editor " \
+ "are kept. The review cannot see changes to other files. git said: %s"
+
 /**
  * ws_say_checkpoint_fell_back - Say that the checkpoint holds copies of the open files only.
  * @f: any window of the editor; @q: the shell-quoted workspace; @stash: what ws_git_stash_ref returned
@@ -2740,10 +2749,11 @@ static void ws_say_checkpoint_copies_only(FENSTER *f, WsGitReply r)
  * folder, which the review keeps out of reach, or git itself failed).  The
  * review then sees only the files open in the editor, and a change to any
  * other file is neither listed nor restored.  Said in the pane, never
- * silently.
+ * silently, with the last thing git said (@why), which names the file and the filter.
  */
-static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply stash)
+static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply stash, const char *why)
 {
+ char line[sizeof WS_CHECKPOINT_NOT_SAVED_FMT + WS_CHECKPOINT_WHY_SIZE];
  WsGitReply unborn;
 
  if (stash == WS_GIT_REFUSED || ws_git_last_silent) {    /* first: a refused sandbox must not be started again to look for a commit */
@@ -2763,8 +2773,8 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply st
   return;
  }
  wpe_ai_trace("checkpoint through git failed: snapshot copies of the open files only");
- wpe_ai_pane_error(f, "checkpoint: git could not save the workspace, so only the files open in the editor "
-                   "are kept. The review cannot see changes to other files.");
+ WPE_FMT_SHOWN(line, WS_CHECKPOINT_NOT_SAVED_FMT, why);
+ wpe_ai_pane_error(f, line);
 }
 
 /**
@@ -2776,13 +2786,14 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply st
 static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
 {
  WsGitReply listed = ws_git_record_untracked(WPE_CK_THEN);
+ char why[WS_CHECKPOINT_WHY_SIZE] = "";
  WsGitReply stash;
 
  if (listed != WS_GIT_YES) {
   ws_say_checkpoint_copies_only(f, listed);
   return 0;
  }
- stash = ws_git_stash_ref(q);
+ stash = ws_git_stash_ref(q, why, sizeof why);
  if (stash == WS_GIT_YES) {
   ck_mode = WS_CK_GIT;
   wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
@@ -2790,7 +2801,7 @@ static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
   return 1;
  }
  if (!wpe_ai_wait_scope_over())    /* a stopped git is not a git that failed: the stop is said by the caller */
-  ws_say_checkpoint_fell_back(f, q, stash);
+  ws_say_checkpoint_fell_back(f, q, stash, why);
  return 0;
 }
 
@@ -7149,15 +7160,10 @@ static int ws_work_dir(char *buf, size_t sz);       /* the folder a relative pat
 
 static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
 {
- char cwd[WPE_PATH_RESOLVED_MAX];
+ char cwd[WPE_PATH_RESOLVED_MAX] = "";
  if (!path) return NULL;
- if (path[0] == '/') {
-  if (wpe_fmt_whole(buf, sz, "%s", path) != WPE_FMT_OK) return NULL;
-  return buf;
- }
- if (ws_work_dir(cwd, sizeof cwd) != 0) return NULL;
- if (wpe_fmt_whole(buf, sz, "%s/%s", cwd, path) != WPE_FMT_OK) return NULL;
- return buf;
+ if (path[0] != '/' && ws_work_dir(cwd, sizeof cwd) != 0) return NULL;
+ return wpe_path_absolute_in(cwd, path, buf, sz) == 0 ? buf : NULL;
 }
 
 /* ---- the read grants: directories beyond the workspace the assistant may read ---
@@ -12461,8 +12467,12 @@ static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen
 /* The commits above the checkpoint's head that no remote branch holds, and which branch HEAD is on. */
 #define WS_RUN_UNSHARED_FMT \
  "log --no-show-signature --decorate=full --format=%%H%%x09%%D -n %d %s..HEAD --not --remotes --"
-#define WS_HEAD_ON "HEAD -> "         /* how git writes the branch HEAD is on beside a commit */
+/* Where pushes go and what they leave here; the version is always set, so an answer with nothing else is one too. */
+#define WS_RUN_REMOTES \
+ "config -z --get-regexp '^(remote|branch)\\.|^core\\.repositoryformatversion$'"
+#define WS_HEAD_ON "HEAD -> "        /* how git writes the branch HEAD is on beside a commit */
 static char WS_RUN_HEAD_UNKNOWN[] = "[AI] git did not say where HEAD stands: commits of the assistant's git work may stay";
+static char WS_RUN_LOG_UNKNOWN[] = "[AI] git did not say which commits the assistant made: look with git log";
 
 static const WpeAiWaitWords ws_words_history = {
  "git's history", " Reading ", "reading git's history", WS_WAIT_KEYS, "changeset history", "history-wait"
@@ -12481,6 +12491,8 @@ static struct {
   int  printed;                /* the command's output says that it made this one */
  }      own[WS_OWN_COMMITS_MAX];
  int    nown;
+ int    push_ran;              /* a command of the run was a push: it may have left nothing here that shows it */
+ WpeCkNoReset why_no_reset;    /* why r names no reset */
  /* what the review found, for the last line of r */
  int    stays, reset, left;    /* commits that stay; how many `git reset --soft` takes back; HEAD elsewhere */
  char   first[WS_OBJECT_ID_ROOM];           /* the short name of the newest of them */
@@ -12513,17 +12525,25 @@ static void ws_run_git_checkpoint(const char *out)
                     ws_run_git.then_head[0];
 }
 
-/** ws_run_git_asked - Git's answer about the history, malloc'd, waited for as a level the user can stop; or NULL. */
-static char *ws_run_git_asked(const char *args)
+/** ws_run_git_asked_whole - Git's answer about the history, malloc'd, waited for as a level the user can stop; or
+ * NULL.  @len: receives its length, for an answer with zero bytes in it. */
+static char *ws_run_git_asked_whole(const char *args, size_t *len)
 {
  WpeAiWaitScope scope;
- size_t len;
  char *out;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_history, 0);
- out = ws_git_answer(ck_dir, args, 0, &len);
+ out = ws_git_answer(ck_dir, args, 0, len);
  wpe_ai_wait_scope_leave(&scope);
  return out;
+}
+
+/** ws_run_git_asked - ws_run_git_asked_whole for an answer in lines. */
+static char *ws_run_git_asked(const char *args)
+{
+ size_t len;
+
+ return ws_run_git_asked_whole(args, &len);
 }
 
 /** ws_run_git_log - The commits on either side of two heads, malloc'd, or NULL when git did not say. */
@@ -12798,6 +12818,19 @@ static void ws_run_git_first(const WsCommitWhere *w)
                     wpe_path_copy(ws_run_git.then_sym, sizeof ws_run_git.then_sym, w->sym) == 0;
 }
 
+/** wpe_ai_command_may_push - See we_ai.h. */
+void wpe_ai_command_may_push(const char *command)
+{
+ static const char push[] = "push", stash[] = "stash ", ends[] = " \t\n;&|()<>'\"`";
+ const char *at = command;
+ size_t n = sizeof push - 1, s = sizeof stash - 1;
+
+ for (; (at = strstr(at, push)) != NULL; at += n)
+  if ((at == command || strchr(ends, at[-1])) && strchr(ends, at[n]) &&     /* the end of the text is one too */
+      !((size_t)(at - command) >= s && strncmp(at - s, stash, s) == 0))
+   ws_run_git.push_ran = 1;
+}
+
 /** wpe_ai_git_work_begins - See we_ai.h. */
 void wpe_ai_git_work_begins(void)
 {
@@ -12932,7 +12965,11 @@ static void ws_say_run_git(FENSTER *f, const WsCommitWhere *now)
   return;
  out = ws_run_git_log(ws_run_git.then_head, now->head);
  if (out) ws_say_run_commits(f, now, out);
- else if (!ws_run_git.left) ws_say_head_moved(f, now);
+ else {
+  if (!ws_run_git.left) ws_say_head_moved(f, now);
+  ws_run_git.left = 1;
+  ws_run_git_said(f, WS_RUN_LOG_UNKNOWN);
+ }
  free(out);
 }
 
@@ -12952,12 +12989,111 @@ static int ws_decorated_by_head(const char *names, const char *sym)
         (names[arrow + l] == '\0' || names[arrow + l] == ',' || names[arrow + l] == '\n');
 }
 
+/** The settings that say where a push goes and what it leaves here, as `git config -z --get-regexp` hands them. */
+typedef struct { const char *text; size_t len; } WsPushConf;
+
+/** ws_push_conf_next - The next setting from @at on.  @value: receives its value.  Return: its key, or NULL. */
+static const char *ws_push_conf_next(const WsPushConf *c, size_t *at, const char **value)
+{
+ const char *key = c->text + *at, *nl;
+
+ if (*at >= c->len) return NULL;
+ *at += strlen(key) + 1;
+ nl = strchr(key, '\n');
+ *value = nl ? nl + 1 : "";
+ return key;
+}
+
+/** ws_push_key_is - Is @key "<section>.<name>.<var>", with @len bytes of @name? */
+static int ws_push_key_is(const char *key, const char *section, const char *name, size_t len, const char *var)
+{
+ size_t s = strlen(section), v = strlen(var);
+
+ return strncmp(key, section, s) == 0 && strncmp(key + s, name, len) == 0 && key[s + len] == '.' &&
+        strncmp(key + s + len + 1, var, v) == 0 && (key[s + len + 1 + v] == '\n' || !key[s + len + 1 + v]);
+}
+
+/** ws_push_spec_keeps - Does the fetch line @spec keep a remote branch here for the branch @sym? */
+static int ws_push_spec_keeps(const char *spec, const char *sym)
+{
+ const char *from = spec + (*spec == '+'), *to = strchr(from, ':'), *star;
+ size_t len = to ? (size_t)(to - from) : 0, tail;
+
+ if (!to || strncmp(to + 1, "refs/remotes/", strlen("refs/remotes/")) != 0) return 0;
+ star = memchr(from, '*', len);
+ if (!star) return strlen(sym) == len && strncmp(sym, from, len) == 0;
+ tail = len - (size_t)(star - from) - 1;
+ return strlen(sym) >= len - 1 && strncmp(sym, from, (size_t)(star - from)) == 0 &&
+        strncmp(sym + strlen(sym) - tail, star + 1, tail) == 0;
+}
+
+/** ws_push_remote_keeps - Is @name (@len bytes) a remote whose fetch lines keep a remote branch for @sym? */
+static int ws_push_remote_keeps(const WsPushConf *c, const char *name, size_t len, const char *sym)
+{
+ const char *key, *value;
+ size_t at = 0;
+ int keeps = 0;
+
+ while ((key = ws_push_conf_next(c, &at, &value)) != NULL) {
+  if (!ws_push_key_is(key, "remote.", name, len, "fetch")) continue;
+  if (*value == '^') return 0;                       /* some branches are left out: not judged further */
+  keeps = keeps || ws_push_spec_keeps(value, sym);
+ }
+ return keeps;
+}
+
+/** ws_push_conf_shows - Would a push to any place these settings name leave a remote branch here? */
+static int ws_push_conf_shows(const WsPushConf *c, const char *sym)
+{
+ const char *key, *value, *branch = ws_branch_word(sym), *name, *dot;
+ size_t at = 0, r = strlen("remote."), b = strlen(branch);
+
+ while ((key = ws_push_conf_next(c, &at, &value)) != NULL) {
+  name = value;
+  if (ws_push_key_is(key, "branch.", branch, b, "remote") || ws_push_key_is(key, "branch.", branch, b, "pushremote") ||
+      strncmp(key, "remote.pushdefault\n", r + strlen("pushdefault\n")) == 0) {
+   if (strcmp(name, ".") != 0 && !ws_push_remote_keeps(c, name, strlen(name), sym)) return 0;   /* an address too */
+   continue;
+  }
+  if (strncmp(key, "remote.", r) != 0) continue;
+  name = key + r;
+  for (dot = key + strcspn(key, "\n"); dot > name && *dot != '.'; dot--)
+   ;
+  if (dot > name && (ws_push_key_is(key, "remote.", name, (size_t)(dot - name), "url") ||
+                     ws_push_key_is(key, "remote.", name, (size_t)(dot - name), "pushurl")) &&
+      !ws_push_remote_keeps(c, name, (size_t)(dot - name), sym))
+   return 0;
+ }
+ return 1;
+}
+
+/**
+ * ws_push_would_show - Would a push of the branch @sym have left a remote branch in this repository?
+ *
+ * What the user gets: a commit that others may have is not called safe to take back because nothing here shows
+ * the push, as after a clone of one branch, a remote with no fetch line, or a branch that goes to an address.
+ * Return: 0 also when git did not say.
+ */
+static int ws_push_would_show(const char *sym)
+{
+ WsPushConf c;
+ char *out = ws_run_git_asked_whole(WS_RUN_REMOTES, &c.len);
+ int shows;
+
+ if (!out) return 0;
+ c.text = out;
+ shows = ws_push_conf_shows(&c, sym);
+ free(out);
+ return shows;
+}
+
 /**
  * ws_run_git_can_reset - May the last line of `r` still name `git reset --soft`?
  *
  * The review may have stood open for an hour: a commit of the user's on top since then would be the one the
  * command takes away, and a pushed commit is not to be taken back alone.  So git is asked now whether HEAD is
- * where the review saw it, on that branch, and whether no remote branch holds any of the commits.
+ * where the review saw it, on that branch, and whether no remote branch holds any of the commits.  Where a push
+ * would leave no remote branch, or a command of the run was one, nobody can tell, and the reset is not named.
  */
 static int ws_run_git_can_reset(void)
 {
@@ -12972,16 +13108,22 @@ static int ws_run_git_can_reset(void)
  there = out && strncmp(out, ws_run_git.at_head, id) == 0 && out[id] == '\t' &&
          ws_decorated_by_head(out + id + 1, ws_run_git.at_sym);
  for (at = out; at && *at; at++) lines += *at == '\n';
+ if (!out) ws_run_git.why_no_reset = WPE_CK_NO_RESET_UNSAID;
+ else if (!*out || (there && lines != ws_run_git.reset)) ws_run_git.why_no_reset = WPE_CK_NO_RESET_PUSHED;
  free(out);
- return there && lines == ws_run_git.reset;
+ if (!there || lines != ws_run_git.reset) return 0;
+ if (!ws_run_git.push_ran && ws_push_would_show(ws_run_git.at_sym)) return 1;
+ ws_run_git.why_no_reset = WPE_CK_NO_RESET_PUSHED;
+ return 0;
 }
 
 /** ws_run_git_last_line - The last line of a whole revert when git keeps something.  Return: 1 when said in @out. */
 static int ws_run_git_last_line(char *out, size_t n)
 {
  if (ws_run_git.stays == 0 && !ws_run_git.left) return 0;
+ ws_run_git.why_no_reset = WPE_CK_NO_RESET_PLAIN;
  if (!ws_run_git_can_reset()) ws_run_git.reset = 0;
- wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset);
+ wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset, ws_run_git.why_no_reset);
  return 1;
 }
 
@@ -23785,13 +23927,27 @@ int wpe_ai_changeset_older_waits(void)
  return found;
 }
 
+/**
+ * ws_review_in_the_way - Does the checkpoint that is held still have something to show, so that an older review waits?
+ *
+ * What the user gets: a session of the hosted engine that changed nothing leaves no review of its own, and the
+ * review he left for later is offered at its end.
+ */
+static int ws_review_in_the_way(void)
+{
+ int found_nothing = ck_look_files == 0 && ck_look_unknown == 0 && !ws_run_git_keeps();      /* WS_LOOK_NONE: not looked */
+
+ if (!wpe_ai_changeset_unseen()) return 0;
+ return !(found_nothing && wpe_ai_changeset_older_waits());
+}
+
 /** wpe_ai_changeset_load_kept - See we_ai.h. */
 int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
 {
  WpeCkfRun *run;
 
  memset(left, 0, sizeof *left);
- if (!f || wpe_ai_changeset_unseen() || ck_back_way) return 0;     /* the older one waits: its place still holds a revert he can take back */
+ if (!f || ws_review_in_the_way() || ck_back_way) return 0;     /* the older one waits: its place still holds a revert he can take back */
  if (ck_aside_n == 0 && wpe_ckf_runs(NULL, 0) <= 0) return 0;
  run = calloc(1, sizeof *run);
  if (!run) return 0;

@@ -23,7 +23,7 @@ from build_config import requires
 from host_tools import needs
 from wpe_driver import OwnWaySession, WpeSession, ALT, WPE_BIN, picture_pane_rows, pane_rows_drawn, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_command, wait_screen, wait_settled, wait_trace, wait_until, \
-    without_own_paths, PaneFrameNotWhole, read_box
+    without_own_paths, PaneFrameNotWhole, read_box, REVIEW_ROW
 from gui_owner import QUESTION_WAITS, REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, Stopwatch, set_pty_size, \
     trace_text, wait_for, wait_scale
 import gui_owner
@@ -1106,7 +1106,7 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path, held):
         s.key("\r", delay=1.0)
         refused = _wait_trace_moving(s, trace, "changeset not committed")
         # The pane's last line says where the answer waits; read its history once that is there.
-        wait_settled(s, lambda: "to answer" in "\n".join(s.display(drain=0)), 10,
+        wait_settled(s, lambda: REVIEW_ROW in "\n".join(s.display(drain=0)), 10,
                      what="the pane's last line")
         pane = pane_text_with_history(
             s, ["could not commit the changeset: ", "Unable to create",

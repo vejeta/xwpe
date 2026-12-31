@@ -30,7 +30,7 @@
 #include "we_endwork.h"
 #include "we_seen.h"     /* are two files of a project one */
 #include "we_headers.h"
-#include "we_far.h"      /* a source's folder is asked before the file is read */
+#include "we_far.h"     /* a source's folder is asked before the file is read */
 #include "we_javasrc.h"
 
 #ifdef PROG
@@ -619,6 +619,8 @@ int e_build_source_silent(FENSTER *f)
 {
  int i;
 
+ if (e_build_path_silent(f, "folder", e_prog.exedir))
+  return(1);
  if (e_project_is_open())
   return(e_build_path_silent(f, "project file", e_prog.project));
  i = e_build_source_place(f->ed);
@@ -751,6 +753,19 @@ static char g_prj_mark[E_MARK_ROOM];  /* the project's library and files, at thi
 static char **g_prj_objects;          /* the objects of those files                     */
 static int g_prj_nobjects;
 
+static int g_built_failed;      /* what failed for the record in this build, or 0 */
+
+/**
+ * e_build_record_failed - The record could not be read or written: tell the
+ * user now, and once more beside this build's count (e_build_say_record).
+ * @f: the window; @what: E_BUILT_NOT_READ or E_BUILT_NOT_SAVED.
+ */
+static void e_build_record_failed(FENSTER *f, int what)
+{
+ g_built_failed = what;
+ e_build_record_say(f, what);
+}
+
 /** e_prj_objects_forget - Start the list of objects anew, with room for @n. */
 static void e_prj_objects_forget(int n)
 {
@@ -783,7 +798,7 @@ static void e_build_record_begin(FENSTER *f)
  FREE(dir);
  g_built_ready = 1;
  if (g_built.state == WPE_STARTCMD_STORE_BAD)
-  e_build_record_say(f, E_BUILT_NOT_READ);
+  e_build_record_failed(f, E_BUILT_NOT_READ);
 }
 
 /**
@@ -1036,7 +1051,7 @@ static void e_build_step_note(FENSTER *f)
  }
  g_built_nbefore = 0;
  if (g_built_ready && g_built.dirty && wpe_startcmd_built_save(&g_built))
-  e_build_record_say(f, E_BUILT_NOT_SAVED);
+  e_build_record_failed(f, E_BUILT_NOT_SAVED);
 }
 
 /**
@@ -4624,15 +4639,19 @@ static int e_p_pump_fd(int fd, char **acc, int *acclen, BUFFER *b)
 #define E_BUILD_RUNAWAY_MAX (16UL * 1024 * 1024)
 #define E_BUILD_WAIT_FMT "building ... %lds  (Esc cancels)"
 #define E_BUILD_CANCELLED_LINE "build cancelled"
+#define E_BUILD_LEFT_LINE "The compiler did not end. It may wait for a folder that is not answering."
 #define E_BUILD_RUNAWAY_LINE "xwpe: child output exceeded runaway cap, killed."
 #define E_BUILD_SUCCESS_LINE "Success"
 #define E_BUILD_BUSY_LINE " A build is running: Esc cancels it"
 #define E_BUILD_NO_FD (-1)
+#define E_BUILD_SIGNAL_BASE 128     /* a shell's status of a child a signal ended */
 /* e_make_error_list's verdict for output that is not a compiler's (a linker
    or a command that could not start): no row to jump to. */
 #define E_LIST_NO_JUMP (-2)
 /* Its verdict for a failed build whose rows may still be walked. */
 #define E_LIST_COMPILER_FAILED (-1)
+/* What Execute Make starts. */
+#define E_MAKE_PROGRAM "make"
 
 /* The one build step that may run at a time. */
 typedef struct {
@@ -4650,6 +4669,8 @@ typedef struct {
  int is;                /* last output row Messages had when the step began */
  time_t start;
  int hb_timer;          /* the heartbeat timer, or WPE_TIMER_NONE          */
+ int let_go_timer;      /* ends a cancelled step whose output stays open   */
+ int left_running;      /* it did, and a process of the step lives on      */
  ECNT *cn;
  PIC *pic;
  char dir[WPE_PATH_SIZE];   /* where the child runs; its paths resolve there */
@@ -5113,6 +5134,32 @@ static void e_build_after_streams_closed(void)
 }
 
 /**
+ * e_build_let_go - End a cancelled step whose output a process still holds.
+ * @data: unused.
+ *
+ * What the user gets: Esc ends a build whose compiler sleeps in a folder that
+ * stopped answering, where not even SIGKILL reaches it, and F9 builds again.
+ */
+static void e_build_let_go(void *data)
+{
+ (void)data;
+ g_build.let_go_timer = WPE_TIMER_NONE;
+ g_build.left_running = 1;
+ e_build_close_stream(g_build.efd);
+ e_build_close_stream(g_build.wfd);
+ e_build_after_streams_closed();
+}
+
+/** e_build_let_go_later - e_build_let_go once the ladder that kills the build's group is over. */
+static void e_build_let_go_later(void)
+{
+ g_build.let_go_timer = wpe_timer_add(WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS, 0,
+                                      e_build_let_go, NULL);
+ if (g_build.let_go_timer < 0)
+  e_build_let_go(NULL);
+}
+
+/**
  * e_build_child_ended - The build's child ended (the children's owner, from
  * the loop).
  * @c: the child; @status: its wait status; @how: WPE_CHILD_ENDED, or
@@ -5121,14 +5168,15 @@ static void e_build_after_streams_closed(void)
  *
  * The status is kept for the step's verdict, so the user reads the build's
  * own exit code even when many processes ended at the same moment.  When
- * the output already ended, the step ends now.
+ * the output already ended, the step ends now.  When it is still open after
+ * Esc, a process that sleeps in the kernel may hold it for good: the step
+ * waits for it no longer than the ladder that kills it.
  */
 static void e_build_child_ended(WpeChild *c, int status, int how, void *data)
 {
  int pid = e_build_child_end.pid;
 
  (void)c;
- (void)how;
  (void)data;
  e_build_child_end.ended = 1;
  e_build_child_end.status = status;
@@ -5136,6 +5184,10 @@ static void e_build_child_ended(WpeChild *c, int status, int how, void *data)
   return;
  if (!e_build_streams_open())
   e_build_after_streams_closed();
+ else if (how == WPE_CHILD_ENDED_UNKNOWN)
+  e_build_let_go(NULL);
+ else if (g_build.cancelled && g_build.let_go_timer == WPE_TIMER_NONE)
+  e_build_let_go_later();
 }
 
 /**
@@ -5258,6 +5310,8 @@ void e_build_cancel(void)
   return;
  g_build.cancelled = 1;
  wpe_child_end(&e_build_child, SIGTERM);
+ if (e_build_try_reap() && e_build_streams_open())
+  e_build_let_go_later();         /* the child is gone, what it started is not */
 }
 
 /**
@@ -5387,13 +5441,23 @@ static void e_build_flush_fragments(BUFFER *b)
  *
  * The child's watch reports its status (e_build_child_ended), so a build
  * that failed is reported as failed even when its last command printed
- * nothing the error parser knows.
+ * nothing the error parser knows.  A child a signal ended has the number a
+ * shell gives it, 128 and the signal.
  */
 static int e_build_exit_code(void)
 {
  if (g_build.pid > 0 && WIFEXITED(g_build.status))
   return(WEXITSTATUS(g_build.status));
+ if (g_build.pid > 0 && WIFSIGNALED(g_build.status))
+  return(E_BUILD_SIGNAL_BASE + WTERMSIG(g_build.status));
  return(0);
+}
+
+/** e_build_ended_well - Did the step's child run and end with exit status 0? */
+static int e_build_ended_well(void)
+{
+ return(g_build.pid > 0 && WIFEXITED(g_build.status) &&
+        WEXITSTATUS(g_build.status) == 0);
 }
 
 /**
@@ -5448,7 +5512,7 @@ static FENSTER *e_build_step_end_window(ECNT *cn)
  */
 static int e_build_enter_dir(char *saved, size_t n)
 {
- if (!g_build.dir[0] || !getcwd(saved, n))
+ if (!g_build.dir[0] || wpe_read_path_silent(g_build.dir) || !getcwd(saved, n))
   return(0);
  return(chdir(g_build.dir) == 0);
 }
@@ -5467,6 +5531,8 @@ static int e_build_step_verdict(FENSTER *mf, int ret)
  if (g_build.cancelled)
  {
   e_view_append(b, E_BUILD_CANCELLED_LINE);
+  if (g_build.left_running)
+   e_view_append(b, E_BUILD_LEFT_LINE);
   g_build_chain_cancelled = 1;
   g_build_chain_list = E_LIST_NO_JUMP;
   return(WPE_ESC);
@@ -5475,6 +5541,9 @@ static int e_build_step_verdict(FENSTER *mf, int ret)
   e_view_append(b, E_BUILD_RUNAWAY_LINE);
  if (e_view_output_rows(b) - g_build.is > 2)
   list = e_make_error_list_from(mf, g_build_first_row);
+ /* A linker's warning is a row of the linker too. */
+ if (list == E_LIST_NO_JUMP && e_build_ended_well())
+  list = 0;
  g_build_chain_list = list;
  g_build_chain_exit = ret;
  if (ret || list)
@@ -5513,6 +5582,8 @@ static void e_build_step_end(void)
  int result, cwd_chg;
 
  e_build_heartbeat_stop();
+ wpe_timer_del(g_build.let_go_timer);
+ g_build.let_go_timer = WPE_TIMER_NONE;
  e_build_close_stream(g_build.efd);
  e_build_close_stream(g_build.wfd);
  wpe_wait_end(&g_build_wait);
@@ -5543,7 +5614,7 @@ static void e_build_step_begin(ECNT *cn, FENSTER *mf, PIC *pic,
  g_build.active = 1;
  g_build.pid = e_save_pid;
  g_build.efd = g_build.wfd = E_BUILD_NO_FD;
- g_build.hb_timer = WPE_TIMER_NONE;
+ g_build.hb_timer = g_build.let_go_timer = WPE_TIMER_NONE;
  g_build.cn = cn;
  g_build.pic = pic;
  g_build.cont = cont;
@@ -5657,6 +5728,7 @@ static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data)
  g_build_chain_list = 0;
  g_build_chain_exit = 0;
  g_build_chain_pattern_said = 0;
+ g_built_failed = 0;
  g_build_up_to_date[0] = '\0';
  g_build_final = done;
  g_build_final_data = data;
@@ -5768,6 +5840,26 @@ static void e_build_say_pattern(BUFFER *b)
 }
 
 /**
+ * e_build_say_record - Tell the user in Messages why the next F9 will build
+ * everything again, and which folder is the reason.
+ * @b: the Messages buffer.
+ *
+ * On the status row the build's count takes the place of the same words.
+ */
+static void e_build_say_record(BUFFER *b)
+{
+ char folder[WPE_PATH_SIZE], line[WPE_PATH_MSG_MAX];
+
+ if (!g_built_failed)
+  return;
+ if (wpe_startcmd_built_folder(folder, sizeof folder))
+  WPE_FMT_SHOWN(line, "%s", e_build_record_text(g_built_failed));
+ else
+  WPE_FMT_SHOWN(line, "%s (%s)", e_build_record_text(g_built_failed), folder);
+ e_view_append(b, line);
+}
+
+/**
  * e_build_words_row - The row of Messages a tool's next line is put on.
  * @f: any window of the desk.
  *
@@ -5824,6 +5916,7 @@ static void e_build_tally(FENSTER *mf, int result)
  e_make_error_list_from(mf, g_build_first_row);
  e_build_mark_warnings(e_window_text(mf));
  e_build_say_pattern(e_window_text(mf));
+ e_build_say_record(e_window_text(mf));
  e_build_print_count(e_window_text(mf), result);
  e_view_cursor_to_output_end(e_window_text(mf));
  e_messages_scroll_to_bottom(mf);
@@ -6858,6 +6951,8 @@ static int e_p_row_starts_with(const char *row, const char *word)
  * rows the pattern did make are still walked, starting with the first.
  * A row from the assembler or the linker names no source line, so the
  * build failed with nothing to jump to.
+ * Make also speaks when all is well ("make: Nothing to be done for 'all'."),
+ * in the user's language; whether it failed is told by its exit status.
  * Return: 0 for an ordinary row, E_LIST_COMPILER_FAILED or E_LIST_NO_JUMP.
  */
 static int e_p_unmatched_row_verdict(const char *row)
@@ -6868,7 +6963,7 @@ static int e_p_unmatched_row_verdict(const char *row)
 
  name[strcspn(name, " \t")] = '\0';
  if (e_p_row_starts_with(row, name))
-  verdict = E_LIST_COMPILER_FAILED;
+  verdict = strcmp(name, E_MAKE_PROGRAM) ? E_LIST_COMPILER_FAILED : 0;
  else if (e_p_row_starts_with(row, "ld") || e_p_row_starts_with(row, "as"))
   verdict = E_LIST_NO_JUMP;
  FREE(name);
@@ -7734,6 +7829,9 @@ int e_check_c_file(char *name)
    question, or the write failed): e_check_header_refused reads and clears it. */
 static int g_chk_header_refused;
 
+/* 1 once a mount the look took for silent answered when it was asked anew. */
+static int g_chk_header_answers;
+
 /* What the looks at a project's headers read, while nothing else runs. */
 static WpeHeadersKnown *g_prj_headers;
 
@@ -7755,14 +7853,15 @@ int e_check_header_refused(void)
  *
  * A name with a folder is the window of that very file.  A name alone is any
  * window of that name: the compiler may find it beside the source that
- * includes it, which this scan does not follow.
- * Return: 1 when it saved one, -1 when it was not saved (the user said No, or
+ * includes it, which this scan does not follow.  All of them are saved, as
+ * the look asks about a name once.
+ * Return: 1 when it saved one, -1 when one was not saved (the user said No, or
  * the write failed), else 0.
  */
 static int e_chk_save_if_open(void *who, const char *file)
 {
  ECNT *cn = who;
- int i;
+ int i, saved = 0;
  int has_folder = strchr(file, DIRC) != NULL;
 
  for (i = cn->mxedt; i > 0; i--)
@@ -7770,13 +7869,36 @@ static int e_chk_save_if_open(void *who, const char *file)
   if (cn->f[i]->save && (has_folder ? e_build_window_holds(cn->f[i], file)
                                     : e_window_is_path(cn->f[i], file, 0)))
   {
+   saved = 1;
    if (e_build_saved(cn->f[i]))
-    return(1);
+    continue;
    g_chk_header_refused = 1;
    return(-1);
   }
  }
- return(0);
+ return(saved);
+}
+
+/** e_chk_say_silent - Say that the options file @file does not answer; nothing is built. */
+static void e_chk_say_silent(void *who, const char *file)
+{
+ ECNT *cn = who;
+
+ e_say_path_refused(cn->f[cn->mxedt], "options file", file, ETIMEDOUT);
+ g_chk_header_refused = 1;
+}
+
+/**
+ * e_chk_silent - As e_chk_say_silent, unless the folder answers by now.
+ *
+ * What the user gets: F9 right after the folder is back builds.
+ */
+static void e_chk_silent(void *who, const char *file)
+{
+ if (wpe_read_path_silent_asked(file))
+  e_chk_say_silent(who, file);
+ else
+  g_chk_header_answers = 1;
 }
 
 /**
@@ -7790,19 +7912,33 @@ static int e_chk_save_if_open(void *who, const char *file)
  * What the user gets: a header replaced by one with an older date, from a
  * backup or an archive, is compiled, as is one saved after the clock was set
  * back.  His No to the save of one counts for the whole look: nothing is
- * built after it, so no other include line asks again.
+ * built after it, so no other include line asks again.  An options file
+ * (@file) on a mount that does not answer is said and nothing is built: the
+ * compiler would wait there and then compile without the edits.
  * Return: how many headers are there and cannot be read.
  */
 int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
                    unsigned long long *states)
 {
  WpeHeadersAsk ask;
+ unsigned long long before = *states;
+ int unread;
 
  ask.words = words;
  ask.nwords = n;
  ask.save = e_chk_save_if_open;
+ ask.silent = e_chk_silent;
  ask.who = cn;
  ask.known = e__project ? &g_prj_headers : NULL;
+ ask.answered = 0;
+ g_chk_header_answers = 0;
+ unread = wpe_headers_look(file, &ask, states);
+ if (!g_chk_header_answers)
+  return(unread);
+ wpe_headers_forget(&g_prj_headers);
+ *states = before;
+ ask.silent = e_chk_say_silent;      /* asked anew once */
+ ask.answered = 1;
  return(wpe_headers_look(file, &ask, states));
 }
 #endif
@@ -10567,8 +10703,7 @@ int e_messages_return(FENSTER *f)
  return(1);
 }
 
-/* What Execute Make starts, and what its plan and question call it. */
-#define E_MAKE_PROGRAM    "make"
+/* What the plan and the question of Execute Make call it. */
 #define E_MAKE_WHAT_ASKED "make arguments"
 #define E_MAKE_SAY_FOLDER "-w"
 
@@ -12428,6 +12563,55 @@ static void e_prj_keep_setting(char **setting, char *name)
 }
 
 /**
+ * e_prj_setup_words - Put a variable's words behind both the link and the compile command.
+ * @df: the words; the first word of an empty command is its slot 0, and slot 1 is left for the option
+ * behind the compiler. @arg, @argc: the compile command; the link command is e_arg.
+ */
+static void e_prj_setup_words(struct dirfile *df, char ***arg, int *argc)
+{
+ int j, k;
+
+ for (k = 0; k < df->anz; k++, e_argc++, (*argc)++)
+ {
+  j = e_argc == 1 ? 1 : 0;
+  e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
+  e_arg[e_argc-j] = WpeStrdup(df->name[k]);
+  *arg = REALLOC(*arg, (*argc+2)*sizeof(char *));
+  (*arg)[*argc-j] = WpeStrdup(df->name[k]);
+ }
+}
+
+/**
+ * e_prj_files_silent - Is a file of the project just read on a mount that
+ * does not answer?
+ * @f: a window of the desktop.
+ *
+ * What the user gets: a project of his own disk that names one source, or its
+ * library, on a dead mount says which one it is, and he goes on typing.
+ * A mount is asked anew once at this key: an answer of a second ago may be
+ * from before it died, and a project has many files in one folder.
+ * Return: 1 when one is and the user has read so, else 0.
+ */
+static int e_prj_files_silent(FENSTER *f)
+{
+ static char *const holds[] = { "FILES", "LIBNAME", "EXENAME" };
+ struct dirfile *df;
+ size_t v;
+ int k, silent = 0;
+
+ wpe_read_answers_forget();
+ for (v = 0; v < sizeof holds / sizeof holds[0] && !silent; v++)
+ {
+  if ((df = e_p_get_var(holds[v])) == NULL)
+   continue;
+  for (k = 0; k < df->anz && !silent; k++)
+   silent = wpe_read_path_silent(df->name[k]) && e_build_path_silent(f, "file", df->name[k]);
+  freedf(df);
+ }
+ return(silent);
+}
+
+/**
  * e_prj_setup - Read the project and prepare its compile command.
  * @f: the window the key was pressed in.
  * Return: 0, or the result of a project that cannot be built (said in a box).
@@ -12437,7 +12621,7 @@ static int e_prj_setup(FENSTER *f)
  ECNT *cn = f->ed;
  struct dirfile *df = NULL;
  char **arg;
- int i, j, k, argc, ret;
+ int i, k, argc, ret;
  char ofile[WPE_PATH_SIZE];
  WpeReadOutcome why;
 
@@ -12454,7 +12638,7 @@ static int e_prj_setup(FENSTER *f)
  ret = e_read_var(f, &why);
  if (ret == E_PRJ_READ_NOT_OPENED)
   e_prj_say_not_opened(f, e_prog.project, &why);
- if (ret != 0)
+ if (ret != 0 || e_prj_files_silent(f))
   return(-1);
  e_prj_keep_setting(&e_s_prog.comp_str, E_PRJ_VAR_CMPFLAGS);
  e_prj_keep_setting(&e_s_prog.libraries, E_PRJ_VAR_LDFLAGS);
@@ -12470,23 +12654,17 @@ static int e_prj_setup(FENSTER *f)
     slot 0 on their first iteration, so this only matters on the early exits. */
  if (e_arg) e_arg[0] = NULL;
  if (arg) arg[0] = NULL;
+ /* The compiler's word is slot 0 of both lists and the options go behind it,
+    so a line "CMP=" with no word is as good as none. */
  df = e_prj_var(E_PRJ_VAR_CMP);
- if (!df)
+ if (!df || df->anz == 0)
  {
-  e_error(e_p_msg[ERR_NOTHING], 0, f->fb);
+  if (df) freedf(df);
+  e_error(e_p_msg[ERR_NO_COMPILER], 0, f->fb);
   e_free_arg(arg, argc);  e_free_arg(e_arg, e_argc);
   return(-1);
  }
- for (k = 0; k < df->anz; k++, e_argc++, argc++)
- {
-  j = e_argc == 1 ? 1 : 0;
-  e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
-  e_arg[e_argc-j] = MALLOC(strlen(df->name[k]) + 1);
-  strcpy(e_arg[e_argc-j], df->name[k]);
-  arg = REALLOC(arg, (argc+2)*sizeof(char *));
-  arg[argc-j] = MALLOC(strlen(df->name[k]) + 1);
-  strcpy(arg[argc-j], df->name[k]);
- }
+ e_prj_setup_words(df, &arg, &argc);
  freedf(df);
  arg[1] = MALLOC(3);
  strcpy(arg[1], "-c");
@@ -12495,16 +12673,7 @@ static int e_prj_setup(FENSTER *f)
  df = e_prj_var(E_PRJ_VAR_CMPFLAGS);
  if (df)
  {
-  for (k = 0; k < df->anz; k++, e_argc++, argc++)
-  {
-   j = e_argc == 1 ? 1 : 0;
-   e_arg = REALLOC(e_arg, (e_argc+2)*sizeof(char *));
-   e_arg[e_argc-j] = MALLOC(strlen(df->name[k]) + 1);
-   strcpy(e_arg[e_argc-j], df->name[k]);
-   arg = REALLOC(arg, (argc+2)*sizeof(char *));
-   arg[argc-j] = MALLOC(strlen(df->name[k]) + 1);
-   strcpy(arg[argc-j], df->name[k]);
-  }
+  e_prj_setup_words(df, &arg, &argc);
   freedf(df);
  }
  df = e_p_get_var("EXENAME");
@@ -12536,7 +12705,7 @@ static int e_prj_setup(FENSTER *f)
  df = e_p_get_var("CMPSWTCH");
  if (df)
  {
-  if (!strcmp(df->name[0], "other"))
+  if (df->anz > 0 && !strcmp(df->name[0], "other"))
    e_s_prog.comp_sw = 1;
   freedf(df);
  }
@@ -13257,7 +13426,7 @@ static void e_built_note_whole(FENSTER *f, const char *library, const char *mark
   return;
  wpe_startcmd_note_made(&g_built, library, &st, mark);
  if (g_built.dirty && wpe_startcmd_built_save(&g_built))
-  e_build_record_say(f, E_BUILT_NOT_SAVED);
+  e_build_record_failed(f, E_BUILT_NOT_SAVED);
 }
 
 /**

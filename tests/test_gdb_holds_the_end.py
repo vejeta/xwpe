@@ -254,6 +254,66 @@ def test_a_forked_child_runs_to_its_end_and_the_program_is_held_once(tmp_path, i
     assert _trace(tmp_path).count(LET_GO) == 1, _trace(tmp_path)
 
 
+HOLDS_THE_WORD = """#include <stdio.h>
+int main(void)
+{
+ int exited = 0;
+ exited = 3;
+ printf("last words\\n");
+ return exited;
+}
+"""
+
+
+# @scenario SC-debug-14
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_line_of_his_with_the_word_exited_does_not_end_the_session(tmp_path, interface):
+    """gdb writes his source row at a stop: "exited" in it is not gdb's word for the program's end."""
+    require("gdb", "gcc")
+    env = {"XWPE_GDB_INTERFACE": interface}
+    with WpeSession(str(tmp_path), HOLDS_THE_WORD, filename="word.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        for line in (5, 6, 7):
+            w.key(F8, delay=0.3)
+            assert wait_until(w, lambda: w.mark_line() == line, START_S, what="line %d" % line), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        _ends(w)
+
+
+# Two threads at the end, so gdb names the one that ends: 'Thread 1 "a hit b" hit Breakpoint -1, ...', and
+# writes a line for each that is gone, "[Thread 0x... (LWP 7) exited]", above the one with the program's code.
+TWO_THREADS = """#include <pthread.h>
+#include <stdio.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+static void *waits(void *arg)
+{
+ pause();
+ return arg;
+}
+int main(void)
+{
+ pthread_t other;
+ prctl(PR_SET_NAME, "%s", 0, 0, 0);
+ pthread_create(&other, NULL, waits, NULL);
+ printf("last words\\n");
+ return 3;
+}
+"""
+
+
+# @scenario SC-debug-14
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl names a thread on Linux only")
+@pytest.mark.parametrize("name", ["plain", "a hit b"])
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_program_of_two_threads_ends_with_its_code_and_unseen(tmp_path, interface, name):
+    require("gdb", "gcc")
+    with _session(tmp_path, TWO_THREADS % name, "named.c", interface) as w:
+        _start(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        _whole_and_unseen(w, tmp_path)
+
+
 @pytest.mark.parametrize("interface", INTERFACES)
 def test_a_program_that_crashes_stops_there_and_its_text_is_shown(tmp_path, interface):
     require("gdb", "gcc")

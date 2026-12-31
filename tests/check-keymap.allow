@@ -396,7 +396,8 @@ we_prog.c:e_d_pane_takes_key:WPE_CR 2 not yet in the table, context editing (K-d
 we_prog.c:e_make_multifile_hint:* 1 not yet generated from the table, K-d1
 we_prog.c:e_run_with_pty:* 1 not yet generated from the table, K-d1
 we_term.c:init_cursor:* 3 not yet generated from the table, K-d1
-we_wind.c:e_build_record_say:STR 3 not yet generated from the table, K-d1
+we_wind.c:e_build_record_say:STR 1 not yet generated from the table, K-d1
+we_wind.c:e_build_record_text:STR 2 not yet generated from the table, K-d1
 # ---- the menu bar's and the drop-downs' own keys ---------------------------
 we_menus.c:-:* 11 menu navigation
 we_menue.c:WpeHandleMainmenu:AltX 1 menu navigation

@@ -1016,6 +1016,9 @@ void  wpe_ai_git_identity_hand(struct FNST *f);
    _ends returns what to tell the model and the user when HEAD moved and files outside the opened folder were
    left as they were (below the top of a repository), else NULL; the text stands until the next _ends. */
 void  wpe_ai_git_work_begins(void);
+/* Any command of the assistant's starts, git work or not: a push is remembered for the run, because it may leave
+   nothing in the repository that shows it, and then r does not offer to take the commits back. */
+void  wpe_ai_command_may_push(const char *command);
 const char *wpe_ai_git_work_ends(const char *output);
 void  wpe_ai_git_work_never_ran(void);
 /* Who a commit in this workspace would be made as when the project's own configuration names another than the

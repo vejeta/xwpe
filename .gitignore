@@ -24,6 +24,8 @@ configure
 stamp-h1
 *.tar.gz
 *.tar.xz
+# What a stopped "make dist" leaves
+/xwpe-[0-9]*/
 
 # Compiled objects
 *.o

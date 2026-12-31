@@ -587,21 +587,35 @@ int wpe_path_lands_outside(const char *root, const char *path, char *real, size_
 }
 
 /**
+ * wpe_path_absolute_in - A path as seen from a folder, its dots and links left as written.
+ * @dir: the folder a relative path starts from, not read for an absolute one;
+ * @path: the path, as the model named it; @abs/@sz: receive the absolute path.
+ *
+ * What the user gets: a name longer than this system allows is told as such
+ * before he is asked about it, also where the system stops far below the
+ * editor's room (1024 bytes on macOS and the BSDs), instead of a box whose
+ * "yes" the system then refuses.
+ * Return: 0, or -1 with errno ENAMETOOLONG.
+ */
+int wpe_path_absolute_in(const char *dir, const char *path, char *abs, size_t sz)
+{
+ int made = path[0] == '/' ? wpe_path_copy(abs, sz, path) : wpe_path_join(abs, sz, dir, path);
+
+ if (made != 0) errno = ENAMETOOLONG;
+ return made;
+}
+
+/**
  * path_make_absolute - Join a path to the working directory when it is relative.
  * @path: the path, as the model named it; @abs/@sz: receives the absolute path.
  * Return: 0, or -1 with errno set (ENOENT for an empty name, ENAMETOOLONG).
  */
 static int path_make_absolute(const char *path, char *abs, size_t sz)
 {
- char cwd[WPE_PATH_RESOLVED_MAX];
+ char cwd[WPE_PATH_RESOLVED_MAX] = "";
  if (!path || !path[0]) { errno = ENOENT; return -1; }
- if (path[0] == '/') {
-  if (wpe_fmt_whole(abs, sz, "%s", path) != WPE_FMT_OK) { errno = ENAMETOOLONG; return -1; }
-  return 0;
- }
- if (path_work_dir(cwd, sizeof cwd) != 0) return -1;
- if (wpe_fmt_whole(abs, sz, "%s/%s", cwd, path) != WPE_FMT_OK) { errno = ENAMETOOLONG; return -1; }
- return 0;
+ if (path[0] != '/' && path_work_dir(cwd, sizeof cwd) != 0) return -1;
+ return wpe_path_absolute_in(cwd, path, abs, sz);
 }
 
 /**

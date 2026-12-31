@@ -22,6 +22,7 @@ from test_dead_mount import (ALT_WINDOW, ALT_X, ASSISTANT_DEADLINE_S, CHILDREN_A
                              _assistant_in_the_project, _editor_over_dead_mount, _editor_over_python_files,
                              _ended_with, _hang_up, _mount_anew, _running, _screen, _session, _trace, _type_into,
                              dead_mount)
+from test_startplan import Folder  # noqa: E402
 from wpe_driver import ALT, WpeSession, pane_logical_lines, wait_pane_words, wait_screen, wait_until  # noqa: E402
 
 SILENT = "not answering"
@@ -521,6 +522,183 @@ def test_build_again_after_the_mount_was_made_anew(tmp_path, monkeypatch):
         w.key(F9)
         assert wait_screen(w, "Success", END_DEADLINE_S), _screen(w)
         _leave(w)
+
+
+LANGUAGE_TEXTS = {"go": ("t.go", "package main\nfunc main() { println(7) }"),
+                  "rustc": ("t.rs", "fn main() { println!(\"7\"); }"),
+                  "python3": ("t.py", "print(7)")}
+
+
+# @scenario SC-compile-65
+@dead_mount
+@pytest.mark.parametrize("tool", [pytest.param(tool, marks=needs(tool)) for tool in sorted(LANGUAGE_TEXTS)])
+def test_build_and_run_another_language_of_a_dead_mount(tmp_path, monkeypatch, tool):
+    """F9 and Run of a source that is not C: the same sentence, and F9 builds when the folder is back."""
+    name, text = LANGUAGE_TEXTS[tool]
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/" + name,), text)
+    env = {"XWPE_TEST_TOOLS": "unshare gcc " + tool,
+           "DEADFS_NAMES": "1"}                      # Python writes its bytecode under another name first
+    with _session(tmp_path, "local.txt", ("mnt/" + name,), env) as w:
+        flag.touch()
+        for work in ("make", "run"):
+            w.key(ALT_WINDOW % 1, delay=0.5)
+            w.key(WORKS[work])
+            _refusal_read_and_closed(w)
+            _type_beside(w)
+        flag.unlink()
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F9)
+        assert wait_screen(w, "0 errors, 0 warnings", LANGUAGE_BUILD_S), _screen(w)
+        assert "failed" not in _screen(w), _screen(w)
+        _leave(w)
+
+
+RUN_IT_LOCKED_S = 2.5               # the box takes no answer in its first second
+LANGUAGE_BUILD_S = 40               # a first Go build compiles its own library
+LET_GO_S = 12                       # the two signals of a stopped build, and the word that it is over
+INSTALL_KEY, COMPILE_KEY = "\x1bl", "\x1bc"
+PROJECT_WORKS = dict(WORKS, install=INSTALL_KEY, compile=COMPILE_KEY)
+
+
+def _project_over(tmp_path, files, compiler="gcc", exedir="."):
+    """A trusted project ws/demo.prj of the local disk with the sources @files; a.c is one of its own."""
+    folder = Folder(tmp_path)
+    (folder.ws / "a.c").write_text(C_TEXT + "\n")
+    (folder.ws / "link.c").symlink_to(tmp_path / "mnt" / "b.c")
+    (folder.ws / "demo.prj").write_text("CMP=\t%s\nCMPFLAGS=\t-g\nEXENAME=\tdemo\nFILES=\t%s\ninstall:\n"
+                                        "\ttouch installed\n" % (compiler, files))
+    folder.own_config("[Programming]\nExedir : %s\nProject : %s\n" % (exedir, folder.ws / "demo.prj"))
+    return folder
+
+
+def _project_session(folder):
+    return folder.session(filename="t.c", seed="int t;\n", env={"XWPE_TEST_TOOLS": "unshare gcc gdb"})
+
+
+def _build_agreed(w):
+    w.key(F9)
+    assert wait_screen(w, "Run it", END_DEADLINE_S), _screen(w)
+    w._read_for(RUN_IT_LOCKED_S, 0)                  # the product's own second, not to be stretched
+    w.key("r")
+
+
+def _types_in_the_source(w):
+    w.key(ALT_WINDOW % 1, delay=0.5)
+    w.key("ONE", delay=0.5)
+    assert "ONEint t;" in _screen(w), _screen(w)
+
+
+# @scenario SC-compile-65
+@dead_mount
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("work, lies_there", [(work, "source") for work in sorted(PROJECT_WORKS)]
+                         + [("make", "link"), ("make", "exedir"), ("run", "exedir")])
+def test_a_project_with_a_part_on_a_dead_mount(tmp_path, monkeypatch, work, lies_there):
+    """Only the project file was asked: the editor slept in the look at its source or its program."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/b.c",), "int b;")
+    source = {"source": "a.c %s" % (tmp_path / "mnt" / "b.c"), "link": "a.c link.c", "exedir": "a.c"}[lies_there]
+    folder = _project_over(tmp_path, source, exedir=str(tmp_path / "mnt" / "d1") if lies_there == "exedir" else ".")
+    with _project_session(folder) as w:
+        _build_agreed(w)
+        assert wait_screen(w, "0 errors, 0 warnings", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(PROJECT_WORKS[work])
+        _refusal_read_and_closed(w)
+        _types_in_the_source(w)
+        assert not (folder.ws / "installed").exists()
+        flag.unlink()
+        w.key(F9)
+        assert wait_until(w, lambda: "0 errors, 0 warnings" in _screen(w) or "nothing to build" in _screen(w),
+                          END_DEADLINE_S, what="the build once the folder is back"), _screen(w)
+        assert SILENT not in _screen(w), _screen(w)
+
+
+# @scenario SC-compile-65
+@dead_mount
+@needs("gcc")
+@pytest.mark.parametrize("name", ["b.c", "my b.c"], ids=["plain", "with_a_blank"])
+def test_add_a_file_of_a_dead_mount_to_a_project(tmp_path, monkeypatch, name):
+    """The name typed in the box of Add Item is added or refused, and typing goes on."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/b.c",), "int b;")
+    folder = _project_over(tmp_path, "a.c")
+    with _project_session(folder) as w:
+        w.key("\x1bp", delay=0.6)
+        w.key("a")
+        assert wait_screen(w, "Add Files to Project", END_DEADLINE_S), _screen(w)
+        flag.touch()
+        w.key(str(tmp_path / "mnt" / name).replace(" ", "\\ "), delay=0.6)
+        w.key("\r")
+        assert wait_until(w, lambda: "Added to project" in _screen(w) or SILENT in _screen(w), END_DEADLINE_S,
+                          what="an answer to the added name"), _screen(w)
+        for _ in range(3):
+            w.key(ESC, delay=0.5)
+        _types_in_the_source(w)
+
+
+def _compiler_the_folder_dies_under(tmp_path, flag, asleep):
+    """A compiler whose folder stops answering when it starts: gcc itself sleeps there, or a child of it."""
+    tool = tmp_path / "dying-cc"
+    tool.write_text("#!/bin/sh\necho hold > %s\n%s gcc \"$@\"\n" % (flag, "exec" if asleep == "itself" else "env"))
+    if asleep != "itself":
+        tool.write_text(tool.read_text() + "exit $?\n")
+    tool.chmod(0o755)
+    return tool
+
+
+def _compiling_when_the_folder_dies(tmp_path, monkeypatch, asleep, of="project"):
+    """A session whose compiler sleeps in the kernel, in a folder that died after it started."""
+    flag = _editor_over_python_files(tmp_path, monkeypatch, ("mnt/b.c",), C_TEXT)
+    tool = _compiler_the_folder_dies_under(tmp_path, flag, asleep)
+    if of == "project":
+        return flag, _project_session(_project_over(tmp_path, str(tmp_path / "mnt" / "b.c"), str(tool)))
+    folder = Folder(tmp_path)
+    folder.own_config("[Programming]\nExedir : .\n[Language/C]\nCompiler : %s\nCompilerOptions : -g\n" % tool)
+    return flag, WpeSession(str(folder.ws), "int t;\n", filename="t.c", args=(str(tmp_path / "mnt" / "b.c"),),
+                            env_extra={"HOME": str(folder.home), "XWPE_TEST_TOOLS": "unshare gcc"})
+
+
+def _started_and_asleep(w, flag, of="project"):
+    if of == "project":
+        _build_agreed(w)
+    else:
+        w.key(ALT_WINDOW % 1, delay=0.5)
+        w.key(F9)
+    assert wait_until(w, flag.exists, END_DEADLINE_S, what="the compiler to start"), _screen(w)
+    assert wait_screen(w, "building ...", END_DEADLINE_S), _screen(w)
+
+
+# @scenario SC-compile-65
+@dead_mount
+@needs("gcc")
+@pytest.mark.parametrize("of", ["project", "file"])
+@pytest.mark.parametrize("asleep", ["itself", "its_child"])
+def test_esc_ends_a_build_whose_compiler_sleeps_in_a_dead_folder(tmp_path, monkeypatch, asleep, of):
+    """No signal reaches it: the build counted its seconds for good and F9 was refused until the end."""
+    flag, session = _compiling_when_the_folder_dies(tmp_path, monkeypatch, asleep, of)
+    with session as w:
+        _started_and_asleep(w, flag, of)
+        w.key(ESC)
+        assert wait_screen(w, "build cancelled", LET_GO_S), _screen(w)
+        assert "The compiler did not end." in _screen(w), _screen(w)
+        assert "building ..." not in _screen(w), _screen(w)
+        w.key(F9)
+        assert wait_screen(w, "Cannot open file", END_DEADLINE_S), _screen(w)   # not "A build is running"
+
+
+# @scenario SC-compile-65
+@dead_mount
+@needs("gcc")
+def test_quit_beside_a_compiler_that_sleeps_in_a_dead_folder(tmp_path, monkeypatch):
+    """Ctrl-C copies and stops nothing; typing goes on; Quit asks for the unsaved text and ends."""
+    flag, session = _compiling_when_the_folder_dies(tmp_path, monkeypatch, "itself")
+    with session as w:
+        _started_and_asleep(w, flag)
+        w.key("\x03", delay=0.5)
+        _types_in_the_source(w)
+        w.key(ALT_X)
+        w.key("y")
+        assert _ended_with(w) == 0, _screen(w)
+    assert (tmp_path / "ws" / "t.c").read_text().startswith("ONEint t;")
 
 
 def _git_project_over(tmp_path, tracked):

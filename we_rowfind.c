@@ -92,7 +92,7 @@
 #define ROWFIND_BRACKET_UNCOMPILED (-1)   /* the engine does not compile the bracket */
 #define ROWFIND_BRACKET_NO_MEMORY  (-2)
 
-#define ROWFIND_WINDOW_FIRST 16     /* bytes a backward search looks at first */
+#define ROWFIND_CHAIN_MARKS 1024    /* hits of a line a backward search remembers; even */
 #define ROWFIND_ERROR_MAX 160
 #define ROWFIND_FIRST_NON_ASCII 0x80   /* the first byte that is no ASCII character */
 
@@ -136,8 +136,8 @@
 
 /* ---- the bound ----
 
-   One call of wpe_rowfind_row, every start position and every window of a
-   backward search together, may spend this much work: ROWFIND_WORK_FIXED
+   One call of wpe_rowfind_row, every start position and every hit a
+   backward search goes over together, may spend this much work: ROWFIND_WORK_FIXED
    plus ROWFIND_WORK_PER_BYTE for each byte of the engine's text.  The work is
    counted at the callouts the translator writes (at the start of every group
    and alternative, before and after every repeated piece): each costs
@@ -174,10 +174,30 @@ typedef struct {
 #endif
 } RowfindCache;
 
+/* One hit of the chain: where the look for it began, and its columns. */
+typedef struct {
+ int at;
+ WpeRowHit hit;
+} ChainMark;
+
+/* The hits a look forward over the kept row takes one after the other, for the
+   backward searches that go over them the other way.  Hit 0 and every
+   @stride-th one after it is kept, and when the room is full every second one
+   is let go, so a line of any length has a mark at most a few thousand hits
+   before any place. */
+typedef struct {
+ int count;                         /* the marks held */
+ int stride;
+ WpeRowHit scope;                   /* the columns the look covered */
+ unsigned kind;
+ ChainMark marks[ROWFIND_CHAIN_MARKS];
+} HitChain;
+
 /* The last row the owner made an engine text of, and what it made.  A
    backward search calls the owner once for each hit of one row, so the row
    is compared with the saved copy (a memcmp) instead of being read again. */
 typedef struct {
+ HitChain chain;                    /* the hits known of the row; none when it is another row or search */
  int valid;                         /* src holds the row eng, to_engine and to_row were made from */
  int eng_is_row;                    /* the engine reads the row itself: eng is not used */
  int has_columns;                   /* a glyph changed its number of bytes: to_engine and to_row are made */
@@ -219,6 +239,16 @@ static size_t g_jit_stack_size;
 static int g_violations;
 static unsigned g_test_heap_kib, g_test_depth;
 static unsigned long g_test_jit_stack;
+
+/* The groups of the last hit: [0] is the hit, count how many of the rest the
+   expression has, nine at most. */
+typedef struct {
+ int count;
+ int follows;                       /* the hit was looked for behind another one */
+ WpeRowHit at[WPE_ROWFIND_GROUPS + 1];
+} HitGroups;
+
+static HitGroups g_groups;
 
 /* Where the last hit left the cursor. */
 static struct { int valid, y, x, backward; } g_resume;
@@ -1786,6 +1816,7 @@ static int text_rebuild(const RowfindCache *c, EngineText *t, const unsigned cha
  EngineMeasure m;
 
  t->valid = 0;
+ t->chain.count = 0;
  t->utf_checked = 0;
  t->eng_is_row = 1;
  t->has_columns = 0;
@@ -1825,6 +1856,7 @@ static int text_is_current(const EngineText *t, const unsigned char *row, int le
 static void text_forget(EngineText *t)
 {
  t->valid = 0;
+ t->chain.count = 0;
  t->of_row = NULL;
 }
 
@@ -1864,7 +1896,7 @@ static int text_take(const RowfindCache *c, EngineText *t, const unsigned char *
  * @x: receives the engine's text and, when it is not the row, the two column
  * tables.
  *
- * Every call of the engine on the row, every window of a backward search,
+ * Every call of the engine on the row, for every hit a backward search goes over,
  * reads this one text, so a row never reads two ways.  A row the engine reads
  * as it is is read in place; a row it reads as other bytes (a stand-in, a
  * fold) is read from the owner's text.
@@ -2254,12 +2286,6 @@ static int answer_to_row(const RowSearch *x, const PCRE2_SIZE m[2], int *so, int
 #define ENGINE_MATCH  1   /* a match, its columns are the row's */
 #define ENGINE_FAILED 2   /* the call was refused: the row cannot be searched */
 
-/** goes_on_forward - Is this a forward search going on from a hit? */
-static int goes_on_forward(const RowSearch *x)
-{
- return((x->how & WPE_ROWFIND_AFTER_HIT) && !(x->how & WPE_ROWFIND_BACKWARD));
-}
-
 /**
  * engine_match - The first match that starts at or after byte @pos.
  *
@@ -2276,7 +2302,7 @@ static int engine_match(RowfindCache *c, const RowSearch *x, int pos, int *so, i
  int flags = 0, rc;
  PCRE2_SIZE m[2];
 
- if (pos > 0 || !(x->kind & WPE_ROW_STARTS_LINE) || goes_on_forward(x))
+ if (pos > 0 || !(x->kind & WPE_ROW_STARTS_LINE) || (x->how & WPE_ROWFIND_AFTER_HIT))
   flags |= PCRE2_NOTBOL;
  if (!(x->kind & WPE_ROW_ENDS_LINE))
   flags |= PCRE2_NOTEOL;
@@ -2334,15 +2360,11 @@ static int next_start_after(const RowSearch *x, int p)
  * the row before, found there once), and not where the search starts when it
  * goes on from a hit, so a search never stands on one place.
  */
-static int zero_width_ok(const RowSearch *x, int so, int from, int to)
+static int zero_width_ok(const RowSearch *x, int so, int from)
 {
  if (so == 0 && !(x->kind & WPE_ROW_STARTS_LINE))
   return(0);
- if (!(x->how & WPE_ROWFIND_AFTER_HIT))
-  return(1);
- if (x->how & WPE_ROWFIND_BACKWARD)
-  return(so != to);
- return(so != from);
+ return(so != from || !(x->how & WPE_ROWFIND_AFTER_HIT));
 }
 
 /**
@@ -2367,22 +2389,67 @@ static int hit_acceptable(const RowSearch *x, int *so, int *eo, int from, int to
  if (!is_char_start(x, *so) || !is_char_start(x, *eo))
   return(0);
  if (*so == *eo)
-  return(zero_width_ok(x, *so, from, to));
+  return(zero_width_ok(x, *so, from));
  return(1);
 }
 
 /**
- * walk - Visit the matches that start at or after @start, one per start.
- * @keep_last: 0 stops at the first hit, 1 goes on and keeps the last.
+ * groups_keep - Keep what the groups took in the match just accepted.
+ * @so, @eo: the match as the engine gave it; @hit: as it was widened.
  *
- * After a match that is no hit the walk goes on at the next character start,
+ * A group at an edge of the match takes what the hit was widened by, so that
+ * `(.)` replaced by `$1` leaves a letter its accent.
+ */
+static void groups_keep(RowfindCache *c, const RowSearch *x, int so, int eo, const WpeRowHit *hit)
+{
+ const PCRE2_SIZE *m = pcre2_get_ovector_pointer(c->data);
+ int n, count = (int)pcre2_get_ovector_count(c->data) - 1;
+ WpeRowHit *g;
+
+ if (count > WPE_ROWFIND_GROUPS)
+  count = WPE_ROWFIND_GROUPS;
+ g_groups.count = count;
+ g_groups.at[0] = *hit;
+ for (n = 1; n <= count; n++)
+ {
+  g = &g_groups.at[n];
+  if (m[2 * n] == PCRE2_UNSET || !answer_to_row(x, m + 2 * n, &g->so, &g->eo) || g->so == g->eo)
+  {
+   g->so = g->eo = hit->so;
+   continue;
+  }
+  if (g->so == so)
+   g->so = hit->so;
+  if (g->eo == eo)
+   g->eo = hit->eo;
+ }
+}
+
+/** wpe_rowfind_hit_follows - See we_rowfind.h. */
+int wpe_rowfind_hit_follows(void)
+{
+ return(g_groups.follows);
+}
+
+/** wpe_rowfind_group - See we_rowfind.h. */
+int wpe_rowfind_group(int n, WpeRowHit *group)
+{
+ if (n < 0 || n > g_groups.count)
+  return(0);
+ *group = g_groups.at[n];
+ return(1);
+}
+
+/**
+ * search_forward - The first hit in [@from, @to].
+ *
+ * After a match that is no hit the look goes on at the next character start,
  * so every start of the row is seen once, as a search by hand would.
  * Return: 1 when a hit was found, 0 none, -1 when the engine refused.
  */
-static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to,
-                int keep_last, WpeRowHit *hit)
+static int search_forward(RowfindCache *c, const RowSearch *x, int from, int to, WpeRowHit *hit)
 {
- int pos = start, so, eo, found = 0, answer;
+ int pos = from, so, eo, raw_so, raw_eo, answer;
 
  while (pos <= x->len && pos <= to)
  {
@@ -2393,49 +2460,123 @@ static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to
    break;
   if (so > to)
    break;
+  raw_so = so;
+  raw_eo = eo;
   if (hit_acceptable(x, &so, &eo, from, to))
   {
    hit->so = so;
    hit->eo = eo;
-   found = 1;
-   if (!keep_last)
-    break;
+   groups_keep(c, x, raw_so, raw_eo, hit);
+   g_groups.follows = (x->how & WPE_ROWFIND_AFTER_HIT) != 0;
+   return(1);
   }
   pos = next_start_after(x, so);
  }
- return(found);
+ return(0);
+}
+
+/* ---- the hits of a line, for a search backward ---- */
+
+/** chain_open - Have @h be the chain of the look over @scope, empty when it was another's. */
+static void chain_open(HitChain *h, const RowSearch *x, const WpeRowHit *scope)
+{
+ if (h->count > 0 && h->kind == x->kind && h->scope.so == scope->so && h->scope.eo == scope->eo)
+  return;
+ h->count = 0;
+ h->stride = 1;
+ h->kind = x->kind;
+ h->scope = *scope;
+}
+
+/** chain_note - Hit number @nth of the look, found from column @at on, is @hit: keep it when it is one to keep. */
+static void chain_note(HitChain *h, int nth, int at, const WpeRowHit *hit)
+{
+ int i;
+
+ if (nth / h->stride != h->count || nth % h->stride != 0)
+  return;
+ if (h->count == ROWFIND_CHAIN_MARKS)
+ {
+  h->count /= 2;
+  h->stride *= 2;
+  for (i = 0; i < h->count; i++)
+   h->marks[i] = h->marks[2 * i];
+ }
+ h->marks[h->count].at = at;
+ h->marks[h->count].hit = *hit;
+ h->count++;
+}
+
+/** hit_is_before - Does @hit end at or before @to?  An empty one at @to is not
+    before it for a search that goes on from the hit there. */
+static int hit_is_before(const RowSearch *x, const WpeRowHit *hit, int to)
+{
+ if (hit->so == to && (x->how & WPE_ROWFIND_AFTER_HIT))
+  return(0);
+ return(hit->eo <= to);
+}
+
+/** chain_mark_before - The last mark of @h whose hit is before @to, or -1. */
+static int chain_mark_before(const HitChain *h, const RowSearch *x, int to)
+{
+ int i = h->count - 1;
+
+ while (i >= 0 && !hit_is_before(x, &h->marks[i].hit, to))
+  i--;
+ return(i);
 }
 
 /**
- * search_backward - The hit that starts last in [@from, @to].
+ * search_backward - The last hit before @to of those a look forward over
+ * @scope takes, from its start, none over another.
  *
- * Walks forward over a window that ends at @to and doubles until it holds a
- * hit or reaches @from: a hit in a narrow window is final, so a Change All
- * from the end of a long row costs the window and not the row each step.
- * Return: as walk.
+ * What the user gets: going back stops at the very text going forward stops
+ * at and Change All takes, a run of blanks whole and not its last blank.  A
+ * hit that runs over @to is not taken, nor a part of it.
+ *
+ * Where a hit starts depends on every hit before it, so there is no place
+ * near @to the look could start at.  It starts at the scope's start, and the
+ * hits it kept on the way let the next search on the same text start near its
+ * place.  A look the engine refused keeps nothing, so asking again gives the
+ * same answer.
+ * Return: 1 a hit, 0 none, -1 when the engine refused.
  */
-static int search_backward(RowfindCache *c, const RowSearch *x, int from, int to,
-                           WpeRowHit *hit)
+static int search_backward(RowfindCache *c, HitChain *h, const RowSearch *x, const WpeRowHit *scope,
+                           int to, WpeRowHit *hit)
 {
- int width = ROWFIND_WINDOW_FIRST, start, found;
+ RowSearch look = *x;
+ WpeRowHit next;
+ HitGroups groups;
+ int mark, nth, at, rc, found = 0;
 
- for (;;)
+ chain_open(h, x, scope);
+ mark = chain_mark_before(h, x, to);
+ if (mark < 0 && h->count > 0)
+  return(0);                        /* the first hit of the scope is not before @to */
+ nth = (mark < 0) ? 0 : mark * h->stride;
+ at = (mark < 0) ? scope->so : h->marks[mark].at;
+ for (;; nth++)
  {
-  if (to - from <= width)
-   start = from;
-  else
-  {
-   start = e_utf8_place_floor(x->row, x->len, to - width);
-   if (start < from)
-    start = from;
-  }
-  found = walk(c, x, start, from, to, 1, hit);
-  if (found != 0)
-   return(found);
-  if (start <= from)
-   return(0);
-  width *= 2;
+  look.how = (nth > 0) ? WPE_ROWFIND_AFTER_HIT : 0;
+  rc = search_forward(c, &look, at, scope->eo, &next);
+  if (rc <= 0)
+   break;
+  chain_note(h, nth, at, &next);
+  if (!hit_is_before(x, &next, to))
+   break;
+  *hit = next;
+  groups = g_groups;                /* the look goes on past it */
+  found = 1;
+  at = next.eo;
  }
+ if (rc < 0)
+ {
+  h->count = 0;
+  return(-1);
+ }
+ if (found)
+  g_groups = groups;
+ return(found);
 }
 
 /* ---- the owner's calls ---- */
@@ -2469,6 +2610,64 @@ static void engine_give_back(RowfindCache *c, int eng_len)
 }
 
 /**
+ * row_prepare - Make ready to search the row in [*@from, *@to]: the engine,
+ * the row's engine text in @x, and the two columns moved in to places.
+ * Return: 1 ready, 0 nothing can be found there, -1 the Find text is no
+ * expression.
+ */
+static int row_prepare(const FIND *fd, const unsigned char *row, int row_len, unsigned kind,
+                       int *from, int *to, unsigned how, RowSearch *x)
+{
+ g_run_has_error = 0;
+ if (fd->search[0] == '\0')
+ {
+  cache_clear(&g_cache);   /* no compile error of an earlier text speaks for this one */
+  g_has_error = 0;
+  return(0);
+ }
+ if (!cache_ensure(fd))
+  return(-1);
+ if (row_len < 0)
+  row_len = 0;
+ x->row = row;
+ x->len = row_len;
+ x->kind = kind;
+ x->how = how;
+ x->regex = (fd->sw & FIND_REGULAR) != 0;
+ if (*from < 0)
+  *from = 0;
+ if (*to > row_len)
+  *to = row_len;
+ if (*from > *to)
+  return(0);
+ *from = char_start_up(x, *from);
+ *to = e_utf8_place_floor(row, row_len, *to);
+ if (*from > *to || !row_for_engine(&g_cache, row, row_len, x))
+  return(0);
+ meter_start(x->eng_len);
+ return(1);
+}
+
+/** wpe_rowfind_row_back - See we_rowfind.h. */
+int wpe_rowfind_row_back(const FIND *fd, const unsigned char *row, int row_len, unsigned kind,
+                         const WpeRowHit *scope, int to, unsigned how, WpeRowHit *hit)
+{
+ RowSearch x;
+ WpeRowHit in = *scope;
+ int found = row_prepare(fd, row, row_len, kind, &in.so, &in.eo, how, &x);
+
+ if (found <= 0)
+  return(found);
+ to = e_utf8_place_floor(row, x.len, to < in.eo ? to : in.eo);
+ if (to < in.so)
+  return(0);
+ found = search_backward(&g_cache, &g_text.chain, &x, &in, to, hit);
+ if (!(how & WPE_ROWFIND_SAME_TEXT))
+  engine_give_back(&g_cache, x.eng_len);
+ return(found);
+}
+
+/**
  * wpe_rowfind_row - See we_rowfind.h.
  *
  * A user sees the Find text found where it is a word, a character and a case
@@ -2482,41 +2681,11 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
                     unsigned kind, int from, int to, unsigned how, WpeRowHit *hit)
 {
  RowSearch x;
- int found;
+ int found = row_prepare(fd, row, row_len, kind, &from, &to, how, &x);
 
- g_run_has_error = 0;
- if (fd->search[0] == '\0')
- {
-  cache_clear(&g_cache);   /* no compile error of an earlier text speaks for this one */
-  g_has_error = 0;
-  return(0);
- }
- if (!cache_ensure(fd))
-  return(-1);
- if (row_len < 0)
-  row_len = 0;
- x.row = row;
- x.len = row_len;
- x.kind = kind;
- x.how = how;
- x.regex = (fd->sw & FIND_REGULAR) != 0;
- if (from < 0)
-  from = 0;
- if (to > row_len)
-  to = row_len;
- if (from > to)
-  return(0);
- from = char_start_up(&x, from);
- to = e_utf8_place_floor(row, row_len, to);
- if (from > to)
-  return(0);
- if (!row_for_engine(&g_cache, row, row_len, &x))
-  return(0);
- meter_start(x.eng_len);
- if (how & WPE_ROWFIND_BACKWARD)
-  found = search_backward(&g_cache, &x, from, to, hit);
- else
-  found = walk(&g_cache, &x, from, from, to, 0, hit);
+ if (found <= 0)
+  return(found);
+ found = search_forward(&g_cache, &x, from, to, hit);
  if (!(how & WPE_ROWFIND_SAME_TEXT))
   engine_give_back(&g_cache, x.eng_len);
  return(found);

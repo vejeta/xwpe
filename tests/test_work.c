@@ -41,6 +41,7 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
 	last_esc_stops = esc_stops;
 	return look_at < 16 ? look_script[look_at++] : 0;
 }
+int wpe_paint_keys_look_whole(int esc_stops, int *dropped) { return wpe_paint_keys_look(esc_stops, dropped); }
 static int last_drop_all;
 int wpe_paint_keys_hand_back(int drop_all) { hand_backs++; last_drop_all = drop_all; return 0; }
 int wpe_paint_test_hold_named(const char *what) { (void)what; return 0; }

@@ -119,6 +119,8 @@ int  wpe_path_fold_taken(const char *dir, const char *key);
 /* The one lexical spelling of a place: runs of '/' made one, "." and ".." folded, no link followed.
    wpe_ai_path_lexical gives it for a request's path (relative ones against the working directory),
    0 when it fits @out, -1 when it does not. */
+/* A path a model named, made absolute from a folder with its dots left alone; -1 past this system's limit. */
+int  wpe_path_absolute_in(const char *dir, const char *path, char *abs, size_t sz);
 void wpe_path_collapse_slashes(char *p);
 void wpe_path_fold_dots(char *p);
 const char *wpe_path_absolute_folded(const char *path, char *buf, size_t sz);

@@ -149,6 +149,7 @@ typedef struct FND {
  char *dirct;
  int sn;
  int rn;
+ int past_start;  /* the last hit was looked for behind another one, where ^ is no more */
  unsigned int sw;
 } FIND;
 
@@ -339,6 +340,11 @@ typedef struct BFF {
                           record linked or taken off: what a step token compares */
  int key_held;         /* a key of the user is being handled: key_at is the cursor as it began */
  POINT key_at;
+ int typed_inside;     /* the letter the last key put in stands inside a place, and ends at this column of the
+                          cursor's row; 0: it does not */
+ int key_inside;       /* the same, of the key before the one being handled */
+ unsigned typed_serial; /* text_serial as that letter went in */
+ POINT typed_at;       /* the cursor as that letter left it */
  int key_first, key_last;        /* the rows the key's changes left, for e_buffer_key_settle; -1: none */
  POINT key_blk[WPE_BLOCK_ENDS];  /* the block and the markers as the key began */
  int key_blk_kind;
@@ -1490,6 +1496,7 @@ void e_startplan_say_not_removed(FENSTER *f, struct WpeStartPlan *plan, const ch
 #define E_BUILT_NOT_READ  1
 #define E_BUILT_NOT_SAVED 2
 void e_build_record_say(FENSTER *f, int what);
+const char *e_build_record_text(int what);
 void e_firstl(FENSTER *f, int sw);
 int e_pr_filetype(FENSTER *f);
 int e_window_eol_toggle(FENSTER *f);

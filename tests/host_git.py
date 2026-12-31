@@ -195,7 +195,19 @@ def run(words, home=None, extra=None, **how):
         how["env"] = environment(home, extra)
     check_row_commit(words, how)
     how.setdefault("timeout", DEFAULT_TIMEOUT_S)
-    return subprocess.run(argv(words), **how)
+    line = argv(words)
+    line[0] = _program_for(how["env"])
+    return subprocess.run(line, **how)
+
+
+def _program_for(env):
+    """What to start for git in the environment @env: the bare name where its
+    PATH finds one, else where the machine's git is (the row's PATH has no
+    /usr/local/bin or /usr/pkg/bin, where the BSDs install it)."""
+    path = (os.environ if env is None else env).get("PATH")
+    if shutil.which(PROGRAM, path=path):
+        return PROGRAM
+    return real_path() or PROGRAM
 
 
 def name_its_user(folder):

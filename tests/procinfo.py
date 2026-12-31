@@ -1611,9 +1611,12 @@ LSOF_PROTOCOL_FIELD = "P"   # lsof -F P: TCP or UDP
 
 def _lsof_lines(pid, *options):
     """The field lines of `lsof -nP -p pid options`, [] when pid holds
-    nothing of the kind.  Raises Unanswerable where lsof is not installed."""
+    nothing of the kind.  Raises Unanswerable where lsof is not installed,
+    and ToolSilent when it is and hung: no answer this time."""
     argv = ["lsof", "-nP", "-p", str(pid)] + list(options)
     out = _tool_output(argv)
+    if out is None and shutil.which("lsof"):
+        raise ToolSilent("%s gave no answer in %d s" % (" ".join(argv), TOOL_TIMEOUT_S))
     if out is None:
         raise Unanswerable("%s: this system (%s) has no lsof to ask which "
                            "files and sockets pid %d holds"

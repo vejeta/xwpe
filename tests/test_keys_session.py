@@ -181,6 +181,13 @@ def test_an_unknown_style_in_the_environment_is_refused():
     assert "unknown key style 'vi'" in done.stderr.decode()
 
 
+def test_an_option_file_with_no_name_is_refused():
+    """-sf as the last word: one line on the terminal, and the editor is not started."""
+    done = _run_editor(["-sf"])
+    assert done.returncode == 2
+    assert "-sf needs the name of an option file" in done.stderr.decode()
+
+
 # @scenario SC-modern-keymap-03
 def test_a_cua_profile_is_upgraded_once_with_a_notice(tmp_path):
     path = _config(tmp_path, "[General]\nOptions2 : %d\n" % OPTIONS2_CUA)

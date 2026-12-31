@@ -168,7 +168,8 @@ open: the run stands still, the status row says
 @samp{The assistant asks: Alt-A O to answer}, and a @kbd{y} or @key{Enter}
 you typed for your text answers nothing.  A run ends at a moment you do not
 choose, so the review of what it changed waits for @kbd{Alt-A o} in every window,
-and the status row names the key as the run ends.  Only the @key{Esc} that ends a
+and the status row says @samp{The review waits: Alt-A O to open it} as the run
+ends.  Only the @key{Esc} that ends a
 session shows the review at once; it takes no plain key there either until
 @kbd{Alt-A o}, and the bottom row says so.  A question shown in the pane waits in the same way whenever another
 window is in front, however long you had pressed nothing: a key you type in your file is
@@ -2106,7 +2107,10 @@ because it could use your keys while it runs: @kbd{y} signs with it, and
 @key{Esc} makes no commit.  A yes holds for that program in that project while
 the editor runs.  The hooks in the private copy are shown no agent.  When git
 does not say how the repository signs, or you stop that question, no commit is
-made and the pane says so.  A command the assistant runs
+made and the pane says so.  A signing program that waits past the Command limit
+(@code{AIToolTimeout}) is ended: no commit is made, your index stays as it was,
+the pane says @samp{git did not finish within @var{N} s}, and the review opens
+again.  A command the assistant runs
 reads your repositories and cannot change them, unless the assistant marks it
 as git work with a leading @samp{[git] }.  Git work can add, commit, switch,
 branch and stash, and fetch while the web switch is on.  Even then the config,
@@ -2123,7 +2127,9 @@ and so does @env{GIT_AUTHOR_NAME}, @env{GIT_AUTHOR_EMAIL},
 empty: yours wins for that name.  With no @code{user.email} set, @env{EMAIL} is
 the address, as for your own git; with @code{user.useConfigOnly} on, git
 refuses the commit instead.  A file you include for some folders only
-(@code{includeIf}) counts there.  The commit you make with @key{c} in the
+(@code{includeIf}) counts there, and so does one that a setting exported in your
+shell includes (@env{GIT_CONFIG_COUNT} with @code{include.path}): the name and
+address in it, none of its other settings.  The commit you make with @key{c} in the
 review, and the hooks it runs, use the same.  When the project's own
 configuration names another person or address than your files do, the question
 about git work and the @key{c} of the review show it, @samp{(from this
@@ -2280,6 +2286,10 @@ review says so under its first line, also when no file differs.  @kbd{r} puts
 files back and leaves commits and branches as they are: its last line says
 that the commits stay, and names @samp{git reset --soft HEAD~@var{n}} when they
 are the newest of the branch, all the assistant's, and on no remote branch.
+Where a push would leave no remote branch in your repository (a clone of one
+other branch, a remote with no fetch line, a branch that goes to an address),
+or when the assistant ran a push itself, it says that the commits may have been
+pushed and names no reset.
 A commit is called the assistant's when git said so in the output of its command
 (@samp{[main 1a2b3c4] subject}).  When it did not, as with @samp{git commit -q},
 the review says that the commit was made during the assistant's git work: it may
@@ -3375,6 +3385,8 @@ back, so a workspace you cannot lose files in belongs under git.
 When git cannot be asked (the sandbox that holds it could not be started on this
 system, or it did not answer), the pane says which and that only the files open
 in the editor are kept, so the review cannot see changes to other files.
+When git started and could not save the files (a filter of yours failed, for
+instance), the pane adds the last line that git said.
 The same when a folder mounted in the project, a network folder for instance, is
 not answering: git would wait for it, so it is not started, and the pane names
 the folder.  When the folder falls silent during the run, the review says that

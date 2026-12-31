@@ -20,8 +20,93 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With a subfolder of a repository open, the assistant is no longer told that
+  the rest of the repository is hidden from its commands when you have allowed
+  it already, or when the sandbox is off: it was told so whenever git ran in a
+  folder that is no repository.
+* When git does not answer, or you press Esc while it is slow, the assistant's
+  review says so: that git did not say which commits the assistant made, and,
+  after r, that it did not say if they were pushed.
+* A review you left for later comes back at the end of a session of the hosted
+  engine that changed nothing.  Before, it came only at the next start of the
+  editor, and Alt-A O said that nothing waited.
+* When c in the assistant's review makes no commit because git ran past the
+  Command limit (a signing program that waits, for instance), the pane says
+  "git did not finish within 600 s" and where the limit is set, and no longer
+  "TOOL ERROR: timed out".
+* xwpe no longer crashes when you switch the web off, or a time limit runs out,
+  at the very moment a command of the assistant's ends.
+* When you take back the assistant's work with r, the last line no longer names
+  git reset for commits that may already be pushed: after a push of the
+  assistant's, or where a push leaves no remote branch in your repository. It
+  says that they may have been pushed.
+* On the BSDs and macOS, looking whether a name is a mount point no longer waits
+  for a network folder that stopped answering when the name lies on it.
+* Find Previous, and Find with Backward, took one letter where Find takes a run:
+  a+ on "aaaa" found the last a. Replace with Back from Cursor and a prompt then
+  asked once and stopped. Going back now finds the same places as going forward,
+  the last one first, and Replace asks about each of them once.
+* Replace with OK changed one occurrence and moved on to the next, so another
+  Replace passed that one over. It now stays at the place it changed.
+* Find Previous after Find, or Find Next after it, stayed where it was once when
+  the hit was an empty one (^, $, \b). It now goes to the next hit at once.
+* The File Manager in a folder that answers slowly (a network folder): Copy, Move,
+  Link, Remove, MKdir, Attributes and ChDir said nothing for up to ten seconds,
+  and an Esc in the first of them was passed over, so the file was moved or
+  removed all the same. Now the bottom row says what goes on, Esc stops it before
+  anything was changed, and a key pressed again meanwhile does nothing twice.
+* New: the New Text of Replace takes the groups of a regular expression. $1 to $9
+  (or \1 to \9) is what that group found, $0 the whole hit and $$ a dollar, so
+  (\w+)=(\w+) replaced by $2=$1 changes the two sides over. Before, "$1" was
+  written into the text. With a regular expression \\ in the New Text is one
+  backslash: \\1 writes \1.
+* In a graphical window the cursor left a speck beside some characters it had gone
+  over: a circled digit taken from a wider font, or an accented letter under
+  subpixel smoothing. Each character now stays inside its own cell.
+* On an X server with no font package installed, and no font for Xft either, the
+  window was drawn with holes: the letters had one width and the cells another.
+  It now takes the font every X server brings, and the cells of that font. When
+  your resources name a font that is not there, the terminal says so.
+* Under Wayland, when the program you copied from stopped sending half way, the
+  part that had come was pasted as if it were all of it. Now nothing is pasted and
+  the status row says how much came. Esc stops a paste that takes too long.
+* On macOS and the BSDs, where a path may have 1024 bytes, the assistant's box
+  asked you to approve a write to a longer name that the system then refused. The
+  box now says "name too long, nothing will be written".
+* In Java, a breakpoint in a class without a name was never reached when a lambda
+  beside it held such a class too. It stops now.
+* Under gdb the debugging session ended by itself, with "Program exited.", when the
+  program stopped on a line of your source that holds the word "exited". It goes on
+  now. A program with more than one thread names its exit code at the end again.
+* On systems where gdb holds the program at its exit so that its last text is read,
+  a thread with "hit" as a word of its name made that hidden stop show.
+* An emoji of several characters (a family, a flag, a woman at a laptop) typed or
+  picked right in front of another emoji was mixed up with it: a flag before a
+  flag came out as two other flags. It now goes in as it was typed.
+* Execute Make with nothing to do ended with "the build failed (exit status 0)",
+  in every language make speaks, and so did a build whose linker only warned
+  ("ld: warning: ..."). Both are a success now. A compiler that a signal ended
+  without a word was a "Success"; it is a failed build now.
+* When the folder for the editor's own records cannot be written, every F9 builds
+  everything. The word about it was gone when the build ended; Messages says it
+  now beside the count, with the folder.
+* When a run of the assistant is over and its changes wait to be looked at, the
+  bottom row says "The review waits: Alt-A O to open it". It said that the
+  assistant asks a question, as in the middle of a run. It says the same when the
+  review is open and waits for its key, also beside the count of your kept
+  letters.
+* When git cannot save your files for the assistant's checkpoint, the pane now
+  says what git said, for instance which filter failed on which file.
+* With an include.path among the git settings exported in your shell, the review's
+  commit and the assistant's git work now carry the name and address of the file
+  it includes, as your own git does. They were made as somebody else before.
 * When a debugging session was ended while the editor waited for the debugger,
   "waiting for gdb to answer" stayed on the bottom row. The keys are named again.
+* F9 in a project whose CMP line names no compiler says "No Compiler specified".
+  Before, the first word of CMPFLAGS was started in the compiler's place, or the
+  editor could crash. An empty CMPSWTCH line could crash it too.
+* "wpe -sf" with no file name behind it crashed and left the terminal in disorder.
+  It now says what is missing.
 * Change All in a short file left it scrolled to its last rows. The text now moves
   only when the last change is out of sight.
 * On a Wayland desktop without Xwayland, File > Shell and the run of a script did
@@ -658,6 +743,25 @@ Bugs fixed in 1.6.x:
   answering hung the editor with all your text.  F9, Run and the debugger now
   say that the folder is not answering and you go on typing; F9 builds the
   file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
+* F9 with options in a file (@file in the compiler's options) on a network
+  mount that stopped answering started a compiler that waited there and could
+  not be stopped, and your unsaved edits of that file were left out.  F9 now
+  says that the folder is not answering, and builds with the edits once it
+  answers again.
+* A breakpoint set, while the build before a debugging session still ran, on a
+  line you had just put in turned hollow when the session started, without a
+  word.  The bottom row now says that the line is new and that the program
+  stops there when you run it again.
+* F9 with two windows of edited headers of the same name, in two folders,
+  saved only one of them.  Both are saved now.
+* A project on your own disk with one source, its library or the folder of its
+  program on a network mount that stopped answering hung the editor at F9,
+  Compile, Run, Install and the debugger.  The file or folder is now named and
+  you go on typing.  Rows: tests/test_dead_mount_work.py.
+* When the folder of a source stops answering while the compiler reads it, Esc
+  now ends the build after about three seconds and Messages says that the
+  compiler did not end.  The build went on counting its seconds, and F9 was
+  refused, until the folder came back.  Rows: tests/test_dead_mount_work.py.
 * The assistant in a repository with a network folder that stopped answering:
   the folder may now also lie beside the one you opened, where git waited for
   it.  c says which folder is not answering and commits nothing.  When you quit

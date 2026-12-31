@@ -44,6 +44,10 @@ const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES] = {
 #define GF_TAKE_ALL        0
 #define GF_TAKE_NOT_NOW    1
 #define GF_TAKE_HOOKS      2
+/* The identity and the includes alone: what the user exported in the shell, and the files those settings include. */
+#define GF_TAKE_EXPORTED   3
+/* The origin of a setting that stands in no file.  git reads these last. */
+#define GF_ORIGIN_COMMAND  "command line:"
 /* The key the answer about the user's own files alone is kept under: no repository has it. */
 #define GF_USERS_OWN       ""
 
@@ -456,12 +460,12 @@ static int gf_next_word(const char **p, char *word, size_t sz)
  return 1;
 }
 
-/** gf_key_is_include - Is the key one whose value names a config file (include.path, includeif.*.path)? */
-static int gf_key_is_include(const char *key)
+/** wpe_git_key_is_include - See we_gitfacts.h. */
+int wpe_git_key_is_include(const char *key)
 {
  size_t n = strlen(key);
 
- return strncmp(key, "include", 7) == 0 && n >= 5 && strcmp(key + n - 5, ".path") == 0;
+ return strncasecmp(key, "include", 7) == 0 && n >= 5 && strcasecmp(key + n - 5, ".path") == 0;
 }
 
 /* What git puts for "%(prefix)/" at the start of a path, as it said it: "" when it takes the words as they are.
@@ -577,7 +581,7 @@ static int gf_key_takes_path(const char *entry, size_t n)
   return 0;
  memcpy(key, entry, n);
  key[n] = '\0';
- return gf_key_is_include(key) || strcmp(key, GF_HOOKS_KEY) == 0;
+ return wpe_git_key_is_include(key) || strcmp(key, GF_HOOKS_KEY) == 0;
 }
 
 /** wpe_gitfacts_needs_home - See we_gitfacts.h. */
@@ -805,7 +809,7 @@ static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, con
 
  if (strlen(value) > GF_VALUE_MAX)
   return 0;
- if (gf_key_is_include(key))
+ if (wpe_git_key_is_include(key))
   return gf_take_include(f, key, value, dir, origin_dir);
  if (strcmp(key, GF_HOOKS_KEY) == 0)
   return gf_take_hooks_path(f, value, dir, origin_dir);
@@ -894,14 +898,22 @@ static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const 
    return -1;
   gf_dir_of(file, origin_dir, sizeof origin_dir);
  }
- if (take == GF_TAKE_ALL && gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
+ if ((take == GF_TAKE_ALL || take == GF_TAKE_EXPORTED) &&
+     gf_take_identity(f, entry, nl ? value : NULL, file) != 0)
   return -1;
- if (take == GF_TAKE_HOOKS && !gf_key_is_include(entry) && strcmp(entry, GF_HOOKS_KEY) != 0)
+ if (take == GF_TAKE_EXPORTED && !wpe_git_key_is_include(entry))
+  return 0;
+ if (take == GF_TAKE_HOOKS && !wpe_git_key_is_include(entry) && strcmp(entry, GF_HOOKS_KEY) != 0)
   return 0;
  return gf_take_value(f, entry, value, dir, origin_dir);
 }
 
-/** gf_take_listing - Every entry of a -z listing.  @take: as gf_take_entry.  Return: 0, or -1 out of memory. */
+/**
+ * gf_take_listing - Every entry of a -z listing.  @take: as gf_take_entry.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a file that an exported setting includes gives their name and address, and none of the
+ * programs it names is run, as none is that the exported settings name themselves.
+ */
 static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const char *dir, int take,
                            const char *written)
 {
@@ -924,6 +936,8 @@ static int gf_take_listing(WpeGitFacts *f, const char *buf, size_t len, const ch
   memcpy(copy, entry, elen);
   copy[elen] = '\0';
   at += elen < len - at ? elen + 1 : elen;
+  if (take == GF_TAKE_ALL && strncmp(origin, GF_ORIGIN_COMMAND, sizeof GF_ORIGIN_COMMAND - 1) == 0)
+   take = GF_TAKE_EXPORTED;
   if (gf_take_entry(f, origin, copy, dir, take, written) != 0) {
    free(copy);
    return -1;

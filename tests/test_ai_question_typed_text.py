@@ -16,7 +16,7 @@ from test_ai_pane_clicks import ANSWER_S, quiet
 from test_ai_pane_clicks_aim import UNCUT_COLS, WEB_ON
 from test_ai_question_line_back import HIS_FILE, UNARMED
 from test_ai_second_kinds import Run, SEED
-from wpe_driver import ALT, wait_until
+from wpe_driver import ALT, REVIEW_ROW, WAITING_REVIEW, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -201,3 +201,24 @@ def test_letters_for_the_file_a_yes_would_write_are_counted_beside_it(tmp_path, 
         assert wait_until(s, lambda: any(new + "abc" + SEED.strip() in row for row in his_file(s)), ANSWER_S,
                           what="his letters"), r.scr() + r.ai()[-600:]
         assert "kept for your file" not in r.scr(), r.scr()
+
+
+def test_letters_kept_beside_an_open_review_name_it_as_a_review(tmp_path):
+    """The run is over and he opened its review, then clicked back into the file a revert would write: the row
+    says how many letters wait, and that it is the review that waits, not a question of the assistant."""
+    r = Run(tmp_path, "review", cols=UNCUT_COLS, more_env={"XWPE_AI_MOCK_REPLY": OVER_HIS_FILE})
+    with r.s as s:
+        s.goes_to_questions = False
+        r.ask()
+        s.key_at_his_pace(HIS_FILE, pace=PACE_S)
+        assert wait_until(s, lambda: WAITING_REVIEW in r.scr(), QUESTION_S, what="the review to wait"), r.scr()
+        s.key(ALT.AI)
+        s.key("o")
+        assert wait_until(s, lambda: "keep all" in r.scr(), ANSWER_S, what="the review"), r.scr() + r.ai()[-900:]
+        quiet(s)
+        at = cell_of(s, SEED.strip())
+        assert at, r.scr()
+        click(s, at)
+        s.key_at_his_pace(*"abc", pace=PACE_S)
+        kept = "Letters kept for your file: 3.  " + REVIEW_ROW + "Alt-A O to open it"
+        assert wait_until(s, lambda: kept in r.scr(), ANSWER_S, what="the count"), r.scr() + r.ai()[-600:]

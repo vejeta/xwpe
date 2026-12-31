@@ -13769,8 +13769,19 @@ static int g_ai_question_from = -1;       /* the number of the window he left to
    says to leave first.  The row asks ai_wait_words again whenever the user's place changes. */
 #define AI_LEAVE_FIRST "Esc, then "
 #define AI_ASKS_SHORT_FMT "The assistant asks: " AI_LEAVE_FIRST "%s"
+#define AI_REVIEW_WAITS_FMT "The review waits: %s to open it"      /* what a run changed: nothing is asked before it is seen */
 #define AI_REVIEW_SHORT_FMT "Review waits: " AI_LEAVE_FIRST "%s"
-static const char *g_ai_wait_fmt;           /* the line with the key, as it is in a text window */
+/* The line while letters are kept for his file until the open question or review is over. */
+#define AI_KEPT_FMT        "Letters kept for your file: %d.  The assistant asks: %s to answer"
+#define AI_KEPT_REVIEW_FMT "Letters kept for your file: %d.  The review waits: %s to open it"
+/* How a thing that waits for him is named: in the pane, on the bottom row, there where a box has to be left
+   first, and beside the count of his kept letters. */
+typedef struct { const char *what, *row, *row_away, *row_kept; } AiWaitWords;
+static const AiWaitWords ai_question_waits_words =
+ { "a question", AI_ASKS_FMT, AI_ASKS_SHORT_FMT, AI_KEPT_FMT };
+static const AiWaitWords ai_review_waits_words =
+ { "the review", AI_REVIEW_WAITS_FMT, AI_REVIEW_SHORT_FMT, AI_KEPT_REVIEW_FMT };
+static const char *g_ai_wait_fmt;          /* the line with the key, as it is in a text window */
 static const char *g_ai_wait_short_fmt;     /* the line when the full one does not fit away from a text window */
 static int g_ai_wait_count;                 /* the number the line says (files), 0 for none */
 static char g_ai_wait_label[AI_KEY_LABEL_MAX];
@@ -14052,6 +14063,7 @@ static void ai_question_over(void)
 }
 
 static void ai_question_wait_say(unsigned long gen, const char *kind, const char *who, FENSTER *f);
+static void ai_review_wait_say(FENSTER *f);
 
 /* The room of a review's time, "14:05" or the words in its place. */
 #define AI_CLOCK_MAX 32
@@ -14264,7 +14276,7 @@ static void ai_review_not_read(FENSTER *f)
 
  if (!g_ai_behind_review.waits) {
   g_ai_review_owed = 1;
-  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+  ai_review_wait_say(NULL);
   return;
  }
  kept = wpe_ai_changeset_put_aside(when, sizeof when);
@@ -14296,7 +14308,7 @@ static void ai_review_for_later(void)
  wpe_ai_trace("review left for later");
  if (WpeEditor && e_window_top(WpeEditor))
   (void)wpe_ai_changeset_keep(e_window_top(WpeEditor), 0);        /* on disk as it stands: what he answered is out */
- ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+ ai_review_wait_say(NULL);
  ai_task_box_due();
 }
 
@@ -14370,7 +14382,7 @@ static void ai_review_put_off(int letter)
 {
  g_ai_review_owed = 1;
  ai_behind_review_set(0, NULL, NULL);
- ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+ ai_review_wait_say(NULL);
  (void)wpe_paint_at_turn(ai_put_off_turn, (void *)(intptr_t)letter, "what your key does");
 }
 
@@ -14412,15 +14424,23 @@ static void ai_review_changes(FENSTER *f)
  ai_task_box_due();
 }
 
+/** ai_open_question_words - How the open question is named: the one whose rows are in Messages is a review. */
+static const AiWaitWords *ai_open_question_words(void)
+{
+ return g_ai_net_place == WPE_PANE_MESSAGES ? &ai_review_waits_words : &ai_question_waits_words;
+}
+
 /**
- * ai_question_announce - Say on the status row that an open question waits for his key.
+ * ai_question_announce - Say on the status row that an open question or review waits for his key.
  * @label: the key that opens it to his answer.
  */
 static void ai_question_announce(const char *label)
 {
+ const AiWaitWords *w = ai_open_question_words();
+
  ai_wait_cover();
- WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
- ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");
+ WPE_FMT_SHOWN(g_ai_question_line, w->row, label);
+ ai_wait_stand(w->row, w->row_away, 0, label, "");
 }
 
 /**
@@ -14977,8 +14997,7 @@ static void ai_question_keeps_text(int c)
  wpe_paint_question_window(NULL);
 }
 
-/* The line of a waiting question while letters are kept for his file, and its form for a narrow screen. */
-#define AI_KEPT_FMT        "Letters kept for your file: %d.  The assistant asks: %s to answer"
+/* The line of the kept letters (AiWaitWords) has this form on a narrow screen. */
 #define AI_KEPT_NARROW_FMT "%d kept for your file; %s answers"
 #define AI_KEPT_COLS       72
 
@@ -14995,7 +15014,8 @@ static void ai_question_say_kept(void)
  if (n == said || !label || !g_ai_question_line[0])
   return;
  said = n;
- ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? AI_KEPT_FMT : AI_KEPT_NARROW_FMT, AI_ASKS_SHORT_FMT, n, label, "");
+ ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? ai_open_question_words()->row_kept : AI_KEPT_NARROW_FMT,
+               ai_open_question_words()->row_away, n, label, "");
 }
 
 /** ai_question_writes_in - May @his take text now?  A box over it, or an answer that gives it another text, says no. */
@@ -15663,15 +15683,15 @@ static int ai_step_will_ask(ai_async_op *op)
 static const char *ai_live_key_label(int action, char *buf, size_t n);
 
 /**
- * ai_question_wait_say - Say that a question waits for him, in the pane and on the status row.
- * @gen: the run it belongs to; @kind: its name in the trace; @who: the words the line begins with;
- * @f: the window the pane belongs to, NULL when it is gone.
+ * ai_wait_say - Say that a question or a review waits for him, in the pane and on the status row.
+ * @w: the words for the one or the other; @gen: the run it belongs to; @kind: its name in the trace;
+ * @who: the words the line begins with; @f: the window the pane belongs to, NULL when it is gone.
  *
  * The run stands still, as it does under an open question; the line says
  * which key opens it and stays until the question is answered or the run
- * ends.
+ * ends.  A review is named as one: the run is over, and nothing hangs on a hurried answer.
  */
-static void ai_question_wait_say(unsigned long gen, const char *kind, const char *who, FENSTER *f)
+static void ai_wait_say(const AiWaitWords *w, unsigned long gen, const char *kind, const char *who, FENSTER *f)
 {
  char key[AI_KEY_LABEL_MAX], line[160];
  const char *label = ai_live_key_label(WPE_ACT_AI_OPEN_QUESTION, key, sizeof key);
@@ -15682,22 +15702,36 @@ static void ai_question_wait_say(unsigned long gen, const char *kind, const char
  g_ai_waiting_gen = gen;
  ai_finished_line_ends();       /* the question's line takes the row */
  wpe_ai_trace("%s question waits for the user", kind);
- WPE_FMT_SHOWN(line, "%s: a question waits for you%s%s%s", who,
+ WPE_FMT_SHOWN(line, "%s: %s waits for you%s%s%s", who, w->what,
                label ? " - " : "", label ? label : "", label ? " opens it" : "");
  if (f)
   ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  if (label)
-  ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");   /* stays on the status row through the user's keys */
+  ai_wait_stand(w->row, w->row_away, 0, label, "");   /* stays on the status row through the user's keys */
  else
   e_status_stand(line);
  ai_run_news_shown();
 }
 
-/** ai_question_wait - The task's question waits for him (ai_question_wait_say). */
+/** ai_question_wait_say - Say that a question waits for him (ai_wait_say). */
+static void ai_question_wait_say(unsigned long gen, const char *kind, const char *who, FENSTER *f)
+{
+ ai_wait_say(&ai_question_waits_words, gen, kind, who, f);
+}
+
+/** ai_review_wait_say - Say that the review of a run that is over waits for him; @f: as ai_wait_say. */
+static void ai_review_wait_say(FENSTER *f)
+{
+ ai_wait_say(&ai_review_waits_words, AI_REVIEW_GEN, "review", "[agent]", f);
+}
+
+/** ai_question_wait - The task's question, or the review at its end, waits for him (ai_wait_say). */
 static void ai_question_wait(ai_async_op *op)
 {
- ai_question_wait_say(op->gen, op->kind ? op->kind : "task", op->label ? op->label : "[AI]",
-                      e_window_is_open(op->cn, op->f) ? op->f : NULL);
+ int review = op->reply_kind == AI_REPLY_FINISH && !(op->kind && strcmp(op->kind, AI_KIND_PLAN) == 0);
+
+ ai_wait_say(review ? &ai_review_waits_words : &ai_question_waits_words, op->gen, op->kind ? op->kind : "task",
+             op->label ? op->label : "[AI]", e_window_is_open(op->cn, op->f) ? op->f : NULL);
 }
 
 /** ai_question_has_the_row - Does the bottom row name the key of a question or a review that waits? */
@@ -15811,7 +15845,7 @@ static void ai_review_turn(void *data)
  g_ai_review_follows_key = 0;        /* he has gone on: it waits for his key */
  if (ai_pane_existing(WpeEditor))    /* a pane he closed stays closed: the status row says it */
   pane_of = e_window_top(WpeEditor);
- ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", pane_of);
+ ai_review_wait_say(pane_of);
 }
 
 /**
@@ -15898,7 +15932,7 @@ static int ai_first_the_review(FENSTER *f, ai_launch_fn launch, const char *goal
  ai_task_wait(has_words ? goal : "");
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  if (g_ai_queue_starts) {
-  ai_question_wait_say(AI_REVIEW_GEN, "review", "[agent]", NULL);
+  ai_review_wait_say(NULL);
   return 1;
  }
  ai_question_acted();
@@ -27243,8 +27277,9 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
  net = ai_command_net(arg, web, with_net);  /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
  ai_result_from_command(arg);
+ wpe_ai_command_may_push(arg);
  if (with_git) wpe_ai_git_identity_hand(f);
- if (with_git) wpe_ai_git_work_begins();       /* where HEAD stands now: what the command adds is the run's */
+ if (with_git) wpe_ai_git_work_begins();     /* where HEAD stands now: what the command adds is the run's */
  step = ai_tool_command_start(arg, 1, with_git, net, text);
  if (with_git && step != AI_STEP_WAITS) wpe_ai_git_work_never_ran();
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
@@ -27564,14 +27599,15 @@ static int ai_text_has_any(const char *text, const char *const *words)
  * ai_git_outer_line - The offer to show the repository above the workspace.
  * @op: the run; @line: receives the offer, AI_GIT_HINT_MAX bytes.
  * Return: @line, or NULL when there is nothing to offer: no repository above, its top cannot be opened for
- * reading (the home, or a folder above it, among them), the user said no to it, or this run was told before.
+ * reading (the home, or a folder above it, among them), commands see it already (git ran in some other folder
+ * then), the user said no to it, or this run was told before.
  */
 static const char *ai_git_outer_line(ai_async_op *op, char *line)
 {
  char top[WPE_PATH_SIZE];
  const char *runs;
 
- if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top))
+ if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top) || wpe_contain_outer_top_shown())
   return NULL;
  runs = wpe_contain_outer_git_may_run() ? AI_GIT_OUTER_WORKS : AI_GIT_OUTER_READS;
  if (!wpe_ai_scope_can_grant(top) || strcmp(top, ai_outer_repo_refused) == 0 ||

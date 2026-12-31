@@ -98,6 +98,7 @@ typedef struct {
  int words;
  size_t bytes;
  HeadersEdges *edges;          /* receives the response files */
+ int answered;                 /* their folder answered just now */
 } HeadersSaying;
 
 /* Texts: macros that include lines name, or the words of the command. */
@@ -817,6 +818,8 @@ static void headers_say(WpeHeadersKnown *known, HeadersSaying *saying, const cha
  *
  * The file counts as a header of the command, so its own change compiles
  * again.  One that cannot be read whole, within the bounds, leaves a doubt.
+ * Its mount is asked now: one that died in the second since it last answered
+ * would hold the editor.
  * Return: 0 when there is none: the word stays as written.
  */
 static int headers_response(WpeHeadersKnown *known, HeadersSaying *saying, const char *path, int depth)
@@ -831,6 +834,8 @@ static int headers_response(WpeHeadersKnown *known, HeadersSaying *saying, const
 
  if ((edge.name = headers_name(known, path)) != HEADERS_NONE)
   headers_edge_add(known, saying->edges, edge);
+ if (!saying->answered)
+  (void)wpe_read_path_silent_asked(path);     /* the looks behind it take this answer */
  if ((what = headers_look_at(known, path, &file)) == HEADERS_NOTHING)
   return 0;
  if (what == HEADERS_SOMETHING && depth < HEADERS_SAID_DEPTH)
@@ -1262,7 +1267,7 @@ static void headers_scan_file(WpeHeadersKnown *known, const WpeHeadersAsk *ask, 
  */
 static void headers_of_the_command(WpeHeadersKnown *known, const WpeHeadersAsk *ask, HeadersEdges *edges)
 {
- HeadersSaying saying = { HEADERS_SAID_MAX, HEADERS_SAID_BYTES, edges };
+ HeadersSaying saying = { HEADERS_SAID_MAX, HEADERS_SAID_BYTES, edges, ask->answered };
  const char *value;
  size_t k;
  int at;
@@ -1554,7 +1559,8 @@ static int headers_met_before(WpeHeadersKnown *known, HeadersEdge edge)
  *
  * A save may put a new file under the name, and other names may lead to the
  * same one: everything is read again after it, by a look begun anew.  Asked
- * once for each name, so the looks end.
+ * once for each name, so the looks end.  A response file that cannot be saved
+ * or read, as its mount does not answer, ends the look.
  * Return: as the save.
  */
 static int headers_save(WpeHeadersKnown *known, const WpeHeadersAsk *ask, HeadersEdge edge)
@@ -1562,6 +1568,11 @@ static int headers_save(WpeHeadersKnown *known, const WpeHeadersAsk *ask, Header
  HeadersName *name = &known->names[edge.name];
  int saved;
 
+ if (name->silent && edge.words)
+ {
+  ask->silent(ask->who, name->name);
+  return -1;
+ }
  if (edge.package || name->silent || name->asked)
   return 0;
  name->asked = 1;

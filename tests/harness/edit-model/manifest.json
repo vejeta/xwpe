@@ -502,6 +502,146 @@
    "status": "new"
   },
   {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_change_all_fills_in_the_groups",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_replace_asked_at_each_hit_fills_in_the_groups",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_ok_replaces_one_hit_and_undo_and_redo_go_with_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_change_all_is_one_undo",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_without_a_regular_expression_the_new_text_is_as_typed",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_whole_words_do_not_move_the_numbers",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_back_from_cursor_fills_in_each_hits_own_groups",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_a_selection_is_the_scope",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_groups_longer_than_a_row_fill_the_rows_below",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_find_backward_takes_the_hits_of_a_look_forward",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_find_previous_goes_back_over_the_hits_find_showed",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_find_previous_in_a_selection_takes_the_hits_inside_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_a_search_that_turns_round_leaves_the_hit_it_stands_on",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "x11",
+   "test": "tests/x11/test_search_backward_same_hits.py::test_find_previous_goes_to_the_hit_before",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-90",
+   "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
+   "layer": "wayland",
+   "test": "tests/wayland/test_search_backward_same_hits.py::test_find_previous_goes_to_the_hit_before",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-91",
+   "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_change_all_backward_takes_every_hit_once",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-91",
+   "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_an_occurrence_left_alone_does_not_stop_the_rest",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-91",
+   "requirement": "Replace going back from the cursor takes each hit of the line as it stood once, whatever goes in",
+   "layer": "ncurses",
+   "test": "tests/test_search_backward_same_hits.py::test_a_hit_the_cursor_stands_in_is_not_taken_in_part",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-92",
+   "requirement": "Replace with OK takes one hit and stays there, so the next Replace takes the next one",
+   "layer": "ncurses",
+   "test": "tests/test_replace_one_by_one.py::test_a_second_replace_takes_the_next_occurrence",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-92",
+   "requirement": "Replace with OK takes one hit and stays there, so the next Replace takes the next one",
+   "layer": "ncurses",
+   "test": "tests/test_replace_one_by_one.py::test_an_occurrence_answered_no_is_the_only_one_passed_over",
+   "status": "new"
+  },
+  {
    "id": "SC-edit-model-53",
    "requirement": "Every text primitive refuses a start or an end between the bytes of a character, and traces why",
    "layer": "c-unit",
@@ -1416,6 +1556,20 @@
    "requirement": "A letter with more accents than a row holds is cut between two characters, never inside one",
    "layer": "ncurses",
    "test": "tests/test_cluster_steps.py::test_a_place_longer_than_the_row_is_cut_between_its_characters",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-25",
+   "requirement": "An emoji of several characters typed in front of another emoji keeps the order it was typed in",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_an_emoji_sequence_typed_before_an_emoji_keeps_its_order",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-25",
+   "requirement": "An emoji of several characters typed in front of another emoji keeps the order it was typed in",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_undo_and_redo_of_a_sequence_typed_before_an_emoji",
    "status": "new"
   }
  ]

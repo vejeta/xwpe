@@ -145,9 +145,12 @@ can end the list there.  A search over a project waits once for all the silent m
 beside each other, about two seconds, and leaves them out; the list of Grep or
 Find is called @samp{Grep (incomplete)} or @samp{Find (incomplete)}.  For Grep,
 Find and the File Manager a folder that answers, but slowly, is read to its
-end, and the editor takes no key meanwhile.  So does one that stops answering in
-the middle of such a list or of a Save that began quickly: the editor waits
-until the mount answers or is unmounted, and unsaved text is not copied first.
+end.  In the File Manager the bottom row says what goes on (@samp{Move, 3 s. Esc
+stops it}), Esc ends a Copy, Move, Link, Remove or MKdir before anything was
+changed, and the other keys you press meanwhile are not used.  When a folder
+stops answering in the middle of such a list or of a Save that began quickly,
+the editor waits until the mount answers or is unmounted, and unsaved text is
+not copied first.
 A list shows a link into such a mount as a link.  In a linked worktree or a
 submodule the repository lies in the folder its @file{.git} file names.  When
 that folder has stopped answering, you go on editing and saving, the

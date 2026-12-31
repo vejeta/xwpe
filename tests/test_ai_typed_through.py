@@ -30,8 +30,8 @@ from test_ai_contain_signing_program import Signing
 from test_ai_contain_d185_hooks import SLOW as SLOW_HOOK
 from test_ai_contain_round13 import _hooks
 from test_ai_queue import SLOW, _start_agent
-from wpe_driver import (ALT, OwnWaySession, arm_the_open_question, go_to_the_pane, wait_box_keys, wait_screen,
-                        wait_until)
+from wpe_driver import (ALT, REVIEW_ROW, OwnWaySession, arm_the_open_question, go_to_the_pane, wait_box_keys,
+                        wait_screen, wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -50,6 +50,7 @@ READ_ONLY = "Read-only window: the text is unchanged"
 FINISHED = "The assistant has finished: Alt-A A to go to it"
 ANSWERED = "The assistant has answered: Alt-A A to go to it"
 QUESTION = "The assistant asks: Alt-A O to answer"
+REVIEW = REVIEW_ROW + "Alt-A O to open it"
 WAITS = "question waits for the user"
 AUTO = {"XWPE_AI_POLICY": "auto"}
 WRITE_THEN_DONE = "TOOL write_file ONE\nhello\n@@END@@TURN@@DONE ok"
@@ -59,7 +60,7 @@ RUN_THEN_DONE = "TOOL run_command touch ONE@@TURN@@DONE ok"
 # says it has happened, and what the status row then says.
 RUNS = {
     "nothing-to-review": ("g", "DONE ok", AUTO, "agent end reason=", FINISHED),
-    "changes-to-review": ("g", WRITE_THEN_DONE, AUTO, WAITS, QUESTION),
+    "changes-to-review": ("g", WRITE_THEN_DONE, AUTO, WAITS, REVIEW),
     "command-to-approve": ("g", RUN_THEN_DONE, {}, WAITS, QUESTION),
     "files-to-apply": ("f", "PROPOSE u.c\nint u = 42;\n@@END\n@@PLAN-DONE one\n", {}, WAITS, QUESTION),
     "no-checkpoint": ("g", "DONE ok", {}, "agent end reason=", FINISHED),
@@ -213,7 +214,7 @@ def test_what_he_types_in_his_file_through_the_end_of_a_run_is_in_his_file(tmp_p
         assert "t.c" in front(s), "he was taken out of his file:\n" + shown(s)
         if not queued:
             he.assert_told()
-            if says == QUESTION:                # a question stands for as long as it waits
+            if says in (QUESTION, REVIEW):      # what waits stands for as long as it waits
                 assert says in status_row(s), "the status row does not say %r:\n%s" % (says, shown(s))
         s.saved_text(SAVE)
     assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))

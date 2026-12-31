@@ -108,6 +108,27 @@ def test_a_breakpoint_follows_a_link_turned_to_another_file(tmp_path):
         assert w.breakpoint_lines(), "the file the link leads to now:\n" + _screen(w)
 
 
+# where a breakpoint is set after the rename, and that row's words
+FURTHER = {"gdb": (6, "return first"), "lldb-dap": (4, "println!"), "jdb": (5, "System.out")}
+
+
+@pytest.mark.parametrize("name", [pytest.param(name, marks=needs(*TOOLS[name])) for name in sorted(PROGRAMS)])
+def test_a_file_renamed_on_disk_at_a_stop_still_takes_breakpoints(tmp_path, name):
+    """The program was built from the old name, which the window still has: a breakpoint set now stops it."""
+    filename, text, row, words, _, _, _ = PROGRAMS[name]
+    further, there = FURTHER[name]
+    with WpeSession(str(tmp_path), text, filename=filename, wait=1.5) as w:
+        w.key(*["\x1b[B"] * (row - 1), delay=0.2)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=0.5)
+        _stop_at(w, words)
+        (tmp_path / filename).rename(tmp_path / ("moved_" + filename))
+        w.key(*["\x1b[B"] * (further - row), delay=0.2)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=0.5)
+        _stop_at(w, there)
+
+
 @dead_mount
 @needs("clangd")
 def test_typing_beside_a_language_server_goes_on_when_the_folder_dies(tmp_path, monkeypatch):

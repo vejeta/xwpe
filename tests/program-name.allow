@@ -31,6 +31,7 @@ we_prog.c|e_p_file_exists|1|keep|is a file there: asked of a source by name
 we_prog.c|e_prj_same_file|2|keep|are two paths one project file: sources, not outputs
 we_prog.c|e_java_tool_path|1|keep|is the tool the java sits beside there: no output named
 we_prog.c|e_vm_path_named|1|keep|is the java or scala runner beside a tool there: no output named
+we_javasrc.c|java_built_number|1|keep|reads the class files javac wrote, by javac's own names: no output named
 
 # --- rule 6, the compiler style (comp_sw): never what Run starts ---
 # Run reads the kind of the entry (e_run_kind_of); the style keeps to these.

@@ -12,6 +12,8 @@
 #ifndef WE_CLIP_H
 #define WE_CLIP_H
 
+#include <stddef.h>
+
 /* e_b64_encode - standard RFC 4648 base64.
  *
  * Encodes in[0..inlen) into out as a NUL-terminated base64 string.  Used to
@@ -76,6 +78,7 @@ int  e_clip_handover_own_stands(const char *text, int len);
    pastes nothing, never "The clipboard is empty".  _take answers once: the
    line, or NULL. */
 void e_clip_unreadable_set(const char *line);
+void e_clip_unreadable_after(const char *how, size_t got);  /* the line of a reader that took @got bytes */
 const char *e_clip_unreadable_take(void);
 int e_clip_unreadable_pending(void);     /* a line is kept, not yet taken */
 

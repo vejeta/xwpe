@@ -118,8 +118,31 @@ INK_SEED = {"XWPE_TEST_SOURCE": "".join("xy%sxy\n" % c for c in INKED) + "end\n"
             "XWPE_TEST_FILE": "t.txt"}
 COLUMNS_BEFORE = 2
 
+# A machine with one family of fonts, as a small install has: the characters
+# the fixed-width face lacks come from its proportional sister, whose circled
+# digit made to fit goes a pixel past the size it reports.
+FEW_FONTS = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+ <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+ <selectfont>
+  <rejectfont><pattern/></rejectfont>
+  <acceptfont><pattern><patelt name="family"><string>DejaVu Sans</string></patelt></pattern></acceptfont>
+  <acceptfont><pattern><patelt name="family"><string>DejaVu Sans Mono</string></patelt></pattern></acceptfont>
+ </selectfont>
+</fontconfig>
+"""
 
-@pytest.mark.parametrize("xwpe", [INK_SEED], indirect=True)
+
+def _few_fonts_env(folder):
+    """The editor's environment on a machine with the fonts of FEW_FONTS."""
+    conf = folder / "fonts-few.conf"
+    conf.write_text(FEW_FONTS)
+    return {"FONTCONFIG_FILE": str(conf)}
+
+
+@pytest.mark.parametrize("xwpe", [INK_SEED, dict(INK_SEED, XWPE_TEST_ENV_FOR=_few_fonts_env)],
+                         ids=["the-machines-fonts", "few-fonts"], indirect=True)
 def test_a_cursor_that_went_over_a_character_leaves_no_ink_beside_it(xwpe):
     """The cursor goes down over the characters and back to its start: each
     cell was painted again alone, and the picture is the one before it."""

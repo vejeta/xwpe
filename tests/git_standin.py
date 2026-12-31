@@ -113,6 +113,11 @@ class GitStandin:
         """The numbers the stand-ins wrote as they began to wait."""
         return [int(name[len(HELD_PREFIX):]) for name in os.listdir(self.dir) if name.startswith(HELD_PREFIX)]
 
+    def held_under(self, pid):
+        """The held gits that descend from @pid, for a row to wait on.  held_pids alone may name for a moment
+        a child this process has just forked, which still has the fifo open and is no git."""
+        return [held for held in self.held_pids() if descends_from(held, pid)]
+
     def assert_held_under(self, pid):
         """Raise HoldOnAnotherStart unless a git is held and every held git descends from @pid, the leader
         the editor said it started."""
@@ -153,6 +158,24 @@ class KthGit(GitStandin):
         """How many starts the editor's trace holds now: the count `arm` takes its n-th from."""
         with open(self.trace_path) as fh:
             return sum(1 for line in fh if line.startswith(TOOL_START_LINE))
+
+
+class GitAtText(GitStandin):
+    """A git that waits when it is asked for one stored text, named by its object id, and otherwise is the
+    real one.  A row that ends the editor while it copies old texts stops the copying there, however quick
+    the machine is."""
+    SCRIPT = ("#!/bin/sh\n" + WAIT_ON_THE_HOLD +
+              "if [ -p %(fifo)s ]; then\n"
+              "  m=$(cat %(match)s 2>/dev/null)\n"
+              "  for a in \"$@\"; do if [ \"$a\" = \"$m\" ]; then wait_on_the_hold; break; fi; done\n"
+              "fi\n"
+              "exec %(real)s \"$@\"\n")
+
+    def hold_text(self, object_id):
+        """Hold every git that is asked for @object_id.  Called before the editor starts."""
+        self.match_file.write_text(object_id)
+        os.mkfifo(self.fifo)
+        self.writer = os.open(self.fifo, os.O_RDWR)
 
 
 def descends_from(pid, ancestor):

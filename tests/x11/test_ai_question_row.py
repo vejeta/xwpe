@@ -1,7 +1,7 @@
-"""The row that says a question waits names the key where the key works (X11/Xft, and Wayland through
+"""The row that says a review waits names the key where the key works (X11/Xft, and Wayland through
 the twin of this module).
 
-In his file the row says "Alt-A O to answer".  With the File Manager on top Alt-A is the manager's own key,
+In his file the row says "Alt-A O to open it".  With the File Manager on top Alt-A is the manager's own key,
 so the row says "Esc, then Alt-A O", and the words of his file come back when he is there again.  The rows
 read the editor's trace line that says what the standing row says (the terminal rows read the screen:
 tests/test_ai_question_row.py).
@@ -11,12 +11,13 @@ import os
 import pytest
 from build_config import requires_gui
 from conftest import wait_for
+from wpe_driver import REVIEW_AWAY_ROW, REVIEW_ROW
 
 AI_TRACE = "ai.trace"            # relative: the editor runs in the row's folder
 UI_TRACE = "ui.trace"
 WAIT_S = 30.0
-HERE = "status row words: The assistant asks: Alt-A O to answer"
-AWAY = "status row words: The assistant asks: Esc, then Alt-A O"
+HERE = "status row words: " + REVIEW_ROW + "Alt-A O to open it"
+AWAY = "status row words: " + REVIEW_AWAY_ROW + "Esc, then Alt-A O"
 ENV = {
     "XWPE_AI_ENABLE": "1",
     "XWPE_AI_BACKEND": "mock",

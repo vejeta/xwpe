@@ -165,6 +165,14 @@
    "id": "SC-display-02",
    "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
    "layer": "wayland",
+   "test": "tests/wayland/test_clipboard.py::test_a_paste_that_did_not_come_whole_is_told_and_leaves_nothing",
+   "status": "new",
+   "needs": ["weston", "wl-clipboard", "wl-copy", "wl-paste"]
+  },
+  {
+   "id": "SC-display-02",
+   "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
+   "layer": "wayland",
    "test": "tests/wayland/test_clipboard.py::test_alt_insert_pastes_an_external_selection",
    "status": "new",
    "needs": ["wl-clipboard", "wl-copy", "wl-paste"]

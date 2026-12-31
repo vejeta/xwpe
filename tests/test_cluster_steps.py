@@ -488,6 +488,54 @@ def test_an_accent_on_the_letter_of_a_flag_leaves_it_one_place(tmp_path, style):
     assert left == nfd("X" + flag + "x"), left
 
 
+MAN, WOMAN, GIRL, LAPTOP = "\U0001F468", "\U0001F469", "\U0001F467", "\U0001F4BB"
+CODER = WOMAN + ZWJ + LAPTOP
+FAMILY = MAN + ZWJ + WOMAN + ZWJ + GIRL
+SPAIN, FRANCE = "\U0001F1EA\U0001F1F8", "\U0001F1EB\U0001F1F7"
+
+# name: (the row, the keys, the row after)
+TYPED_BEFORE = {
+    "a coder before a man": (MAN, (HOME, CODER, "x"), CODER + "x" + MAN),
+    "a family before a girl": (GIRL, (HOME, FAMILY, "x"), FAMILY + "x" + GIRL),
+    "a letter a key": (GIRL, (HOME, MAN, ZWJ, WOMAN, "x"), MAN + ZWJ + WOMAN + "x" + GIRL),
+    "between two emoji": (MAN + GIRL, (HOME, RIGHT, CODER, "x"), MAN + CODER + "x" + GIRL),
+    "a flag before a flag": (FRANCE, (HOME, SPAIN, "x"), SPAIN + "x" + FRANCE),
+    "two flags before a flag": (FRANCE, (HOME, SPAIN + SPAIN, "x"), SPAIN * 2 + "x" + FRANCE),
+    # a key in between: the cursor is where it is seen, behind the place
+    "a move in between": (GIRL + "z", (HOME, MAN, ZWJ, RIGHT, LEFT, "x"), MAN + ZWJ + GIRL + "xz"),
+    # what does not go on from the first half goes in at the cursor
+    "a letter after a joiner": (GIRL + "z", (HOME, MAN + ZWJ, "x"), MAN + ZWJ + GIRL + "xz"),
+    "a letter after half a flag": (FRANCE + "z", (HOME, SPAIN[0], "x"), SPAIN[0] + FRANCE[0] + "x" + FRANCE[1] + "z"),
+    "a paste of letters after a joiner": (GIRL + "z", (HOME, MAN + ZWJ, PASTE_BEGIN + "pq" + PASTE_END),
+                                          MAN + ZWJ + GIRL + "pqz"),
+    "a paste of the second half": (GIRL + "z", (HOME, MAN + ZWJ, PASTE_BEGIN + WOMAN + "pq" + PASTE_END),
+                                   MAN + ZWJ + WOMAN + "pq" + GIRL + "z"),
+}
+
+
+# @scenario SC-cluster-steps-25
+@pytest.mark.parametrize("name", sorted(TYPED_BEFORE))
+def test_an_emoji_sequence_typed_before_an_emoji_keeps_its_order(tmp_path, name):
+    seed, keys, want = TYPED_BEFORE[name]
+    row = first_row(tmp_path, seed, keys, "borland")
+    assert row == nfd(want), row.decode("utf-8", "replace")
+
+
+# @scenario SC-cluster-steps-25
+def test_undo_and_redo_of_a_sequence_typed_before_an_emoji(tmp_path):
+    """Each character typed is one Undo; all of them give the row back, and as many Redos the row typed."""
+    with WpeSession(str(tmp_path), "a" + MAN + "\n") as w:
+        w.key(HOME, RIGHT, CODER, delay=0.3)
+        w.save()
+        assert _row_of_file(tmp_path)[0] == nfd("a" + CODER + MAN)
+        w.key(*[UNDO["borland"]] * 3, delay=0.3)
+        w.save()
+        assert _row_of_file(tmp_path)[0] == nfd("a" + MAN)
+        w.key(*["\x12"] * 3, delay=0.3)
+        w.save()
+        assert _row_of_file(tmp_path)[0] == nfd("a" + CODER + MAN)
+
+
 # @scenario SC-cluster-steps-22
 def test_a_click_on_the_last_letter_of_the_word_selects_the_word_whole(tmp_path):
     """Two clicks on the last letter select the word under it: the letter

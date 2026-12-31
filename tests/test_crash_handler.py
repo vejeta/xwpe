@@ -11,8 +11,11 @@ disk as it was: a crash saves nothing.
 
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_crash_handler.py
 """
+import contextlib
+import errno
 import os
 import signal
+import sys
 import termios
 
 import pytest
@@ -32,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KIND_STOPPED = "thread"      # a plain fault, the one the stopped terminal's row uses
 
 
-@needs("tput", "infocmp", "tic")
+@needs("infocmp", "tic")
 @pytest.mark.parametrize("kind", sorted(CRASHES))
 def test_a_crash_ends_the_editor_and_gives_the_terminal_back(tmp_path, kind):
     skip_where_the_crash_cannot_be_made(kind, WPE_BIN)
@@ -57,6 +60,37 @@ def test_a_crash_ends_the_editor_and_gives_the_terminal_back(tmp_path, kind):
 
 # The line settings a shell needs back: it reads lines and echoes them.
 LINE_SETTINGS = termios.ICANON | termios.ECHO
+# What a BSD answers on an open of a terminal whose session's leader has ended.
+REVOKED_ERRNOS = (errno.ENOTTY, errno.EBADF)
+
+
+def _line_settings(w):
+    """The line settings of the editor's terminal, running or ended.
+
+    Read through the master end: a BSD revokes every open of the other end
+    when the process that leads its session ends, and the editor leads it."""
+    return termios.tcgetattr(w.master_fd)[3]
+
+
+@contextlib.contextmanager
+def _stopped_terminal(w):
+    """The editor's terminal with its output stopped, as Ctrl-S leaves it."""
+    line = os.dup(w.slave_fd)
+    try:
+        termios.tcflow(line, termios.TCOOFF)
+        yield
+    finally:
+        _let_output_go(w, line)
+        os.close(line)
+
+
+def _let_output_go(w, line):
+    """Start the output again, where the ended editor left a terminal to start."""
+    try:
+        termios.tcflow(line, termios.TCOON)
+    except termios.error as why:
+        if w.proc.poll() is None or why.args[0] not in REVOKED_ERRNOS:
+            raise
 
 
 # @scenario SC-platform-crash-end-04
@@ -71,16 +105,11 @@ def test_a_crash_on_a_stopped_terminal_still_gives_the_line_settings_back(tmp_pa
                     expect_crash=sig) as w:
         pid = w.proc.pid
         w.key(TYPED, delay=0.5)
-        line = os.dup(w.slave_fd)       # the editor's terminal, kept past its end
-        try:
-            assert not termios.tcgetattr(line)[3] & LINE_SETTINGS, "the editor is not raw"
-            termios.tcflow(line, termios.TCOOFF)
+        assert not _line_settings(w) & LINE_SETTINGS, "the editor is not raw"
+        with _stopped_terminal(w):
             w.key(CRASH_KEY, delay=0)
             code = w.ended_within(END_S, "the editor to crash")
-            after = termios.tcgetattr(line)[3]
-        finally:
-            termios.tcflow(line, termios.TCOON)
-            os.close(line)
+            after = _line_settings(w)
     assert code == -sig, code
     assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
     assert_crash_left(tmp_path, state, pid, KIND_STOPPED, str(tmp_path / "t.c"))
@@ -93,29 +122,27 @@ def test_an_end_on_a_stopped_terminal_keeps_the_text_and_ends(tmp_path, sig):
     env = {"XDG_STATE_HOME": str(tmp_path / "state")}
     with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c") as w:
         w.key(TYPED, delay=0.5)
-        line = os.dup(w.slave_fd)
-        try:
-            termios.tcflow(line, termios.TCOOFF)
+        with _stopped_terminal(w):
             os.kill(w.proc.pid, sig)
             code = w.ended_within(END_S, "the editor to end")
-            after = termios.tcgetattr(line)[3]
-        finally:
-            termios.tcflow(line, termios.TCOON)
-            os.close(line)
+            after = _line_settings(w)
     assert code == -sig, code
     assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
     assert (tmp_path / "t.c.ESV").read_text().startswith(TYPED)
 
 
 BUILD_S = 60
+# dlsym() is in the C library of the BSDs, and OpenBSD and NetBSD have no libdl.
+DL_LIBS = ("-ldl",) if sys.platform.startswith("linux") else ()
 
 
 @pytest.fixture(scope="module")
 def held_output(tmp_path_factory):
     """A library that gives the editor the stopped terminal of macOS."""
     lib = str(tmp_path_factory.mktemp("shim") / "held_output_shim.so")
-    gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", HERE, "-o", lib,
-                        os.path.join(HERE, "held_output_shim.c"), "-ldl"], BUILD_S, check=True)
+    built = gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", HERE, "-o", lib,
+                                os.path.join(HERE, "held_output_shim.c"), *DL_LIBS], BUILD_S)
+    assert built.returncode == 0, "the shim did not build:\n" + str(built.stderr)
     return lib
 
 
@@ -136,18 +163,13 @@ def test_output_a_stopped_terminal_keeps_does_not_hold_the_end(tmp_path, held_ou
                     expect_crash=sig) as w:
         pid = w.proc.pid
         w.key(TYPED, delay=0.5)
-        line = os.dup(w.slave_fd)
-        try:
-            termios.tcflow(line, termios.TCOOFF)
+        with _stopped_terminal(w):
             if crashes:
                 w.key(CRASH_KEY, delay=0)
             else:
                 os.kill(pid, sig)
             code = w.ended_within(END_S)
-            after = termios.tcgetattr(line)[3]
-        finally:
-            termios.tcflow(line, termios.TCOON)
-            os.close(line)
+            after = _line_settings(w)
     assert code == -sig, code
     assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
     if crashes:
@@ -169,17 +191,12 @@ def test_a_signal_ends_an_editor_stuck_in_a_word_to_a_stopped_terminal(tmp_path)
     env = {"XDG_STATE_HOME": str(tmp_path / "state"), "XWPE_TEST_CRASH": "heap"}
     with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c",
                     expect_crash=signal.SIGTERM) as w:
-        line = os.dup(w.slave_fd)
-        try:
-            termios.tcflow(line, termios.TCOOFF)
+        with _stopped_terminal(w):
             w.key(CRASH_KEY, delay=0)
             w._read_for(HEAP_MET_S, 0)
             assert w.proc.poll() is None, "the message got out: the row shows nothing"
             os.kill(w.proc.pid, signal.SIGTERM)
             code = w.ended_within(END_S, "the editor to end")
-            after = termios.tcgetattr(line)[3]
-        finally:
-            termios.tcflow(line, termios.TCOON)
-            os.close(line)
+            after = _line_settings(w)
     assert code == -signal.SIGTERM, code
     assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"

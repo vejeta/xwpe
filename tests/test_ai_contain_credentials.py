@@ -19,7 +19,9 @@ the commands wrote, never what is under HOME.
 """
 import os
 import re
+import shutil
 import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -103,8 +105,10 @@ def test_a_run_command_never_sees_the_editors_keys_or_loader_variables(tmp_path)
 # @scenario SC-ai-contain-21
 def test_a_run_command_still_has_what_a_build_needs(tmp_path):
     out = tmp_path / "cmd.env"
-    reply = ("TOOL run_command (echo HOME=$HOME TERM=$TERM; cc --version; "
-             "make --version) > %s@@TURN@@DONE listed" % out)
+    reply = ("TOOL run_command (echo HOME=$HOME TERM=$TERM; "
+             "echo 'int main(void){return 0;}' > built.c && cc -o built built.c && ./built "
+             "&& echo compiled-and-ran; echo 'all: ; @echo make-ran-a-recipe' | make -f -) "
+             "> %s@@TURN@@DONE listed" % out)
     env = _agent_env(tmp_path, reply, JAVA_HOME="/opt/some-jdk")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _run_agent(s, "show the environment")
@@ -113,9 +117,9 @@ def test_a_run_command_still_has_what_a_build_needs(tmp_path):
     text = _read(out)
     assert ran, "the command never ran:\n" + _read(tmp_path / "ai.trace")
     assert "HOME=" + str(tmp_path) in text, text
-    # What a build needs is that the compiler and make are found and run, not
-    # which folders PATH names: each answers `--version` with its own name.
-    assert any(name in text.lower() for name in ("cc", "clang")) and "GNU Make" in text, \
+    # What a build needs is that the compiler and make are found and work, not
+    # which folders PATH names or whose make the system's is.
+    assert "compiled-and-ran" in text and "make-ran-a-recipe" in text, \
         "the compiler or make did not run:\n" + text
     assert "TERM=dumb" in text, text
 
@@ -137,7 +141,8 @@ def test_a_run_command_has_the_file_size_limit_and_no_new_privileges(tmp_path):
     assert fsize and fsize.group(1).isdigit() and int(fsize.group(1)) in FSIZE_BLOCKS, \
         "the file-size limit is not the documented 8 GiB:\n" + text
     assert "CORE=0" in text, "a killed command may leave a core file:\n" + text
-    if os.path.exists("/proc/self/status"):
+    # The word and the bit are Linux's; another system's /proc has neither.
+    if sys.platform.startswith("linux"):
         assert re.search(r"NoNewPrivs:\s*1", text), \
             "the command can still gain privileges:\n" + text
 
@@ -324,7 +329,9 @@ def test_a_hosted_command_keeps_its_openai_login_and_the_names_the_user_lists(tm
     mock.write_text(HOST_MOCK % str(seen))
     _seed_config(tmp_path, ["AIHostEnv : MY_ENGINE_TOKEN"])
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
-           "XWPE_AI_HOST_CMD": "python3 %s" % mock,
+           # pkgsrc installs no `python3`, only the versioned name.
+           "XWPE_AI_HOST_CMD": "%s %s" % ("python3" if shutil.which("python3")
+                                          else sys.executable, mock),
            "XWPE_AI_TRACE": str(tmp_path / "h.trace"),
            "OPENAI_API_KEY": MARKER, "OPENAI_BASE_URL": "http://127.0.0.1:9",
            "OPENAI_MODEL": "m", "MY_ENGINE_TOKEN": "tok",

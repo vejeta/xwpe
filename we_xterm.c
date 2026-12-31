@@ -4577,19 +4577,6 @@ static int e_clip_x_piece_arrived(void)
  return e_clip_x_piece_seen;
 }
 
-/**
- * e_clip_x_say_unreadable - Keep the line a paste tells when it took nothing.
- * @how: what happened; @got: the bytes that came first.
- */
-static void e_clip_x_say_unreadable(const char *how, size_t got)
-{
- char line[160];
-
- WPE_FMT_SHOWN(line, "%s after %lu bytes of the clipboard: nothing pasted, paste again to retry",
-               how, (unsigned long)got);
- e_clip_unreadable_set(line);
-}
-
 /* What taking the property of the paste found. */
 enum
 {
@@ -4674,13 +4661,13 @@ static int e_clip_x_receive_pieces(EClipXBuf *b)
  if (done)
   return 1;
  if (stopped)
-  e_clip_x_say_unreadable("The paste was stopped", b->used);
+  e_clip_unreadable_after("The paste was stopped", b->used);
  else if (broken && !e_x_conn_usable("the selection"))
-  e_clip_x_say_unreadable("The display went away", b->used);
+  e_clip_unreadable_after("The display went away", b->used);
  else if (broken)
-  e_clip_x_say_unreadable("No room for the paste", b->used);
+  e_clip_unreadable_after("No room for the paste", b->used);
  else
-  e_clip_x_say_unreadable("The program that holds it stopped sending", b->used);
+  e_clip_unreadable_after("The program that holds it stopped sending", b->used);
  return 0;
 }
 
@@ -4713,7 +4700,7 @@ static char *e_clip_x_read_selection(Atom sel, int *len)
  if (!e_clip_x_wait_notify(&ev))
  {
   if (e_x_conn_usable("the selection"))
-   e_clip_x_say_unreadable("The program that holds it said nothing", 0);
+   e_clip_unreadable_after("The program that holds it said nothing", 0);
   return NULL;
  }
  if (ev.xselection.property == None)
@@ -4728,7 +4715,7 @@ static char *e_clip_x_read_selection(Atom sel, int *len)
  }
  else if (prop && n > 0 && e_clip_x_append(&b, prop, n) != 0)
  {
-  e_clip_x_say_unreadable("No room for the paste", 0);
+  e_clip_unreadable_after("No room for the paste", 0);
   whole = 0;
  }
  else

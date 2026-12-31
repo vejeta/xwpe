@@ -2814,6 +2814,31 @@ static int e_window_overwrites(const FENSTER *f)
 }
 
 /**
+ * e_typed_column - The column of the cursor's row the next letter typed goes
+ * in at.
+ *
+ * What the user gets: an emoji of several characters (a family, a flag) typed
+ * or picked in front of another emoji comes out as it was typed.  Its first
+ * half joins the emoji behind it for a moment, and the cursor, which never
+ * stands inside a place, is then behind both; the rest still goes in where
+ * the first half ended.  Any other key, any other change of the text and any
+ * other move of the cursor in between ends that, and a character @c that does
+ * not go on with the sequence goes in at the cursor.
+ */
+static int e_typed_column(BUFFER *b, int c)
+{
+ int x = b->key_inside;
+
+ b->key_inside = 0;
+ if (x <= 0 || x >= b->b.x || b->typed_serial != b->text_serial ||
+     b->typed_at.x != b->b.x || b->typed_at.y != b->b.y)
+  return(b->b.x);
+ if (!e_utf8_sequence_goes_on(wpe_row_bytes(b, b->b.y, NULL), x, c))
+  return(b->b.x);
+ return(x);
+}
+
+/**
  * e_key_insert - Put the character key @c in at the cursor, as typed in the
  * insert mode.
  * @f, @b, @s: the window, its text and its screen.
@@ -2827,13 +2852,20 @@ static void e_key_insert(FENSTER *f, BUFFER *b, SCHIRM *s, int c)
 {
  unsigned char run[E_PASTE_RUN_MAX + E_UTF8_CHAR_MAX];
  int n = e_codepoint_to_utf8(c, run), more = 0;
+ int x = e_typed_column(b, c), y = b->b.y;
 
  if (e_paste_text_streams() && e_u_paste_text_take != NULL && !e_window_limited(f) &&
      !e_window_overwrites(f))     /* there each character takes a place of its own */
   more = e_u_paste_text_take(run + n, e_paste_run_room(f, b) - n);
  if (e_paste_text_streams())
   wpe_ui_trace("paste stretch %d", n + more);
- e_ins_nchar(b, s, run, b->b.x, b->b.y, n + more);
+ e_ins_nchar(b, s, run, x, y, n + more);
+ if (b->b.y == y && b->b.x > x + n + more && e_utf8_ends_in_half_sequence(run, n + more))
+ {
+  b->typed_inside = x + n + more;
+  b->typed_serial = b->text_serial;
+  b->typed_at = b->b;
+ }
  if (more > 0)
   e_buffer_paste_stretch(b);
 }
@@ -3507,6 +3539,7 @@ void e_paint_desk_ready(void)
  wpe_write_work_begin = e_write_work_begin;
  wpe_write_work_end = e_write_work_end;
  wpe_write_work_stop = e_write_work_stop;
+ wpe_write_work_step = e_work_step;
  if (wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK) != 0)
   wpe_paint_hold_watch(E_TEST_DESK_HOLD, e_paint_test_desk_work);
  e_test_says_ready();

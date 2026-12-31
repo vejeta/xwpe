@@ -190,7 +190,7 @@ VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlsock.c we_wlkeys.c we_wlaxis.c we_wlim.c
 AI_SOURCES   = we_ai.c we_ai_gone.c we_ai_conn.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_usage.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolwire.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ckfolder.c we_ai_kept.c we_ai_bits.c we_ai_ways.c we_ai_lines.c we_ai_rest.c we_ai_pace.c we_ai_openrun.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_ai_record.c we_contain.c we_contain_hold.c we_netroutes.c we_gitscan.c we_githolder.c we_homehold.c we_gitwatch.c we_gitfacts.c we_runmark.c we_ai_taint.c we_ai_instr.c we_ai_hostinit.c we_gitdoor.c we_gitlock.c we_gitserve.c we_gitset.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_conn test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record test_ai_gitacts test_ai_gitset test_ai_gitdoor
+AI_TESTS        = test_ai_conn test_ai_http test_ai_egress test_ai_egress_fuzz test_ai_ollama_fuzz test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_path_limit test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_contain_pin_fuzz test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolwire test_ai_toolread test_ai_budget test_ai_usage test_ai_loop test_ai_live test_ai_shell_quote test_ai_taint test_ai_record test_ai_gitacts test_ai_gitset test_ai_gitdoor
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -1268,8 +1268,8 @@ test_tool_say_SOURCES = tests/test_tool_say.c tests/test_tool_say.h
 test_tool_say_CFLAGS = $(TEST_CFLAGS)
 
 # Clipboard helpers unit test: RFC 4648 base64 + OSC 52 framing (we_clip.c
-# only, no editor/X11). Always runs (no skip).
-test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c
+# and the owner of its sentences, no editor/X11). Always runs (no skip).
+test_clipboard_SOURCES = tests/test_clipboard.c we_clip.c we_fmt.c
 test_clipboard_CFLAGS = $(TEST_CFLAGS)
 
 # The look at a source's headers (we_headers.c), without the editor.
@@ -1768,7 +1768,7 @@ TESTS += tests/check-debug-command.sh
 # put its line into.
 check_PROGRAMS += test_javasrc
 TESTS += test_javasrc
-test_javasrc_SOURCES = tests/test_javasrc.c we_javasrc.c we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
+test_javasrc_SOURCES = tests/test_javasrc.c we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
 test_javasrc_CFLAGS = $(TEST_CFLAGS)
 
 # One writer for each of the debugger's lists: the watch list is written only
@@ -2143,6 +2143,7 @@ check_PROGRAMS += test_glyph_ink
 TESTS += test_glyph_ink
 test_glyph_ink_SOURCES = tests/test_glyph_ink.c
 test_glyph_ink_CFLAGS = $(AM_CFLAGS)
+test_glyph_ink_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_glyph_ink_LDADD = $(CAIRO_LIBS) $(PANGO_LIBS) -lm
 endif
 
@@ -2534,6 +2535,11 @@ check_PROGRAMS += $(AI_TESTS)
 TESTS += $(AI_TESTS)
 test_ai_path_SOURCES = tests/test_ai_path.c we_testseam.c we_ai_path.c we_runmark.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_path_CFLAGS = $(TEST_CFLAGS)
+# The same paths on a system that takes 1024 bytes: the test reads we_path.c
+# and we_ai_path.c into itself with that limit, so neither is linked.
+test_ai_path_limit_SOURCES = tests/test_ai_path_limit.c we_testseam.c we_runmark.c we_read.c we_seen.c we_places.c we_fmt.c
+test_ai_path_limit_CFLAGS = $(TEST_CFLAGS)
+EXTRA_test_ai_path_limit_DEPENDENCIES = $(srcdir)/we_path.c $(srcdir)/we_ai_path.c
 test_ai_scope_SOURCES = tests/test_ai_scope.c we_testseam.c we_ai_path.c we_runmark.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_scope_CFLAGS = $(TEST_CFLAGS)
 # A pipe where a cloned folder keeps what the assistant's layer reads (the git
@@ -2865,6 +2871,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_caches.py \
   tests/test_ai_contain_tool_caches.py \
   tests/test_ai_contain_session_caches.py \
+  tests/test_ai_contain_session_caches_starts.py \
   tests/test_ai_contain_tool_caches_edges.py \
   tests/test_ai_contain_hooks_own.py \
   tests/test_ai_yes_covers.py \
@@ -3990,6 +3997,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_fix_build_quoting.py \
   tests/test_ai_glob.py \
   tests/test_ai_host_ask_box.py \
+  tests/test_ai_host_taken_up.py \
   tests/test_ai_host_talk.py \
   tests/test_ai_record_editors.py \
   tests/test_ai_clear_read_still.py \
@@ -4159,6 +4167,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_far_walks.py \
   tests/test_quick_open_limits.py \
   tests/test_slow_folder_end.py \
+  tests/test_slow_folder_files.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \
@@ -4176,6 +4185,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugger_dies_with_editor.py \
   tests/test_debugger_ends.py \
   tests/test_built_lines.py \
+  tests/test_built_lines_rewritten.py \
+  tests/test_response_files.py \
   tests/test_debugger_integration.py \
   tests/test_debug_prefix_after_end.py \
   tests/test_debug_switch_owner.py \
@@ -4329,6 +4340,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
+  tests/test_project_empty_compiler.py \
   tests/test_project_objects.py \
   tests/test_project_names.py \
   tests/test_project_save_ahead.py \
@@ -4401,6 +4413,9 @@ tests/stubs/slowbuild/gcc \
   tests/test_redo_of_an_overwrite.py \
   tests/test_replace_selected_text.py \
   tests/test_replace_long_line.py \
+  tests/test_replace_one_by_one.py \
+  tests/test_replace_groups.py \
+  tests/test_search_backward_same_hits.py \
   tests/test_replace_back_from_cursor.py \
   tests/test_change_all_table.py \
   tests/test_control_letters_keep_the_column.py \
@@ -4482,6 +4497,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_debug_no_ctty.py \
   tests/wayland/test_dialog_field_utf8.py \
   tests/wayland/test_replace_back_from_cursor.py \
+  tests/wayland/test_search_backward_same_hits.py \
   tests/wayland/test_drag_keys.py \
   tests/wayland/test_empty_list_enter.py \
   tests/wayland/test_ai_input_wrap.py \
@@ -4660,6 +4676,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_dialog_field_paste.py \
   tests/x11/test_dialog_field_utf8.py \
   tests/x11/test_replace_back_from_cursor.py \
+  tests/x11/test_search_backward_same_hits.py \
   tests/x11/test_drag_keys.py \
   tests/x11/test_empty_list_enter.py \
   tests/x11/test_expose.py \

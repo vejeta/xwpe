@@ -51,7 +51,6 @@ we_fl_fkt.c e_read_info 76
 we_fl_unix.c WpeAssemblePath 68
 we_fl_unix.c WpeCreateFileManager 241
 we_fl_unix.c WpeCreateWorkingDirTree 94
-we_fl_unix.c WpeFileDirAttributes 61
 we_fl_unix.c WpeFileManagerOptions 79
 we_fl_unix.c WpeHandleFileManager 937
 we_fl_unix.c WpeSearchFiles 122
@@ -63,7 +62,7 @@ we_lsp.c lsp_answer_request 76
 we_lsp.c lsp_client_caps 105
 we_main.c FARBE_Init 61
 we_main.c e_ini_farbe 67
-we_main.c main 209
+we_main.c main 202
 we_menue.c WpeHandleMainmenu 106
 we_menue.c WpeHandleSubmenu_run 180
 we_mouse.c WpeMngMouseInFileManager 74
@@ -86,7 +85,7 @@ we_prog.c e_make_prj_opt_read 157
 we_prog.c e_p_make_link 70
 we_prog.c e_p_scan_messages 78
 we_prog.c e_prj_parse_vars 79
-we_prog.c e_prj_setup 152
+we_prog.c e_prj_setup 137
 we_prog.c e_prog_switch 72
 we_prog.c e_run_c_options 70
 we_prog.c e_run_options 81
