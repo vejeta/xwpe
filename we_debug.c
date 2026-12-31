@@ -2263,24 +2263,6 @@ static int e_d_dbx_exit_code_of(const char *line, long *code);
  * comes with the `exited` event.  jdb and a68g name none.
  * Return: 1 when a code is known, else 0.
  */
-/**
- * e_d_dbx_exit_code_of - The exit code in dbx's line that says the program
- * ended, so Messages names it.
- * @line: the line; @code: receives it, 0 for an end that names none.
- * Return: 1.
- */
-static int e_d_dbx_exit_code_of(const char *line, long *code)
-{
- const char *p;
-
- *code = 0;
- if ((p = strstr(line, E_D_DBX_EXIT_CODE)) != NULL)
-  *code = strtol(p + sizeof E_D_DBX_EXIT_CODE - 1, NULL, 10);
- else if ((p = strstr(line, E_D_DBX_EXIT_WITH)) != NULL)
-  *code = strtol(p + sizeof E_D_DBX_EXIT_WITH - 1, NULL, 10);
- return(1);
-}
-
 static int e_d_exit_code_of(const char *line, long *code)
 {
  const char *p;
@@ -2315,7 +2297,25 @@ static int e_d_exit_code_of(const char *line, long *code)
  return(0);
 }
 
-#define E_D_SAY_AFTER_EXIT 0     /* the @sw of the line that says the program ended */
+/**
+ * e_d_dbx_exit_code_of - The exit code in dbx's line that says the program
+ * ended, so Messages names it.
+ * @line: the line; @code: receives it, 0 for an end that names none.
+ * Return: 1.
+ */
+static int e_d_dbx_exit_code_of(const char *line, long *code)
+{
+ const char *p;
+
+ *code = 0;
+ if ((p = strstr(line, E_D_DBX_EXIT_CODE)) != NULL)
+  *code = strtol(p + sizeof E_D_DBX_EXIT_CODE - 1, NULL, 10);
+ else if ((p = strstr(line, E_D_DBX_EXIT_WITH)) != NULL)
+  *code = strtol(p + sizeof E_D_DBX_EXIT_WITH - 1, NULL, 10);
+ return(1);
+}
+
+#define E_D_SAY_AFTER_EXIT 0    /* the @sw of the line that says the program ended */
 
 /**
  * e_d_say_after_output - Say a line that comes after everything the program
@@ -39016,6 +39016,11 @@ static void e_d_gc_dbx_file_of(const char *row, char *file, size_t n)
  file[l] = '\0';
 }
 
+/* dbx's own line put the stop in main, which has no caller of the user's:
+   its "return" there runs into the C library's start code. */
+#define E_D_DBX_IN_MAIN " in main at line "
+static int e_d_dbx_in_main;
+
 /**
  * e_d_gc_dbx_stopped_in - dbx's "stopped in f at line N in file ..." on
  * report line @i: the line is the number the next rows start with, the
@@ -39036,6 +39041,7 @@ static int e_d_gc_dbx_stopped_in(E_D_GA_CTX *st, int i)
   if (!strstr(e_d_sp[j - 1], E_D_CLI_LINE_WORD))
    return(E_D_GC_NOT_YET);
   e_d_gc_dbx_file_of(e_d_sp[j - 1], st->file, sizeof st->file);
+  e_d_dbx_in_main = strstr(e_d_sp[j - 1], E_D_DBX_IN_MAIN) != NULL;
   st->line = line;
   return(E_D_GC_PLACED);
  }
@@ -39250,6 +39256,7 @@ static void e_d_cli_stopped(FENSTER *f)
 {
  E_D_GA_CTX *st = &e_d_gs;
 
+ e_d_dbx_in_main = 0;
  if (e_d_cli_run_never_started(f))
   return;
  e_d_drain_pty_to_messages(1);
@@ -39310,12 +39317,18 @@ static int e_d_cli_finishes(void)
 
 /**
  * e_d_cli_finish - Finish function under dbx: run until the function
- * returns, and mark the caller's line.
+ * returns, and mark the caller's line.  In main one line says there is no
+ * caller, as under the other debuggers, and the program stays where it is.
  * @f: the source window.
  * Return: 0, or the end of the session.
  */
 static int e_d_cli_finish(FENSTER *f)
 {
+ if (e_d_dbx_in_main)
+ {
+  e_d_say_finish_outermost(f);
+  return(0);
+ }
  e_d_step_prepare(f);
  e_d_nstack = 0;
  return(e_d_ga_go_step(f, e_d_cli_this()->finish_cmd, NULL));

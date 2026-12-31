@@ -48,6 +48,8 @@ LOG = os.environ.get("XWPE_STUB_LOG",
 RELEASE = os.environ.get("XWPE_STUB_RELEASE",
                          os.path.join(HOME, BACKEND + "-stub.release"))
 SOURCE = os.environ.get("XWPE_STUB_SOURCE", "p.c")
+# The function dbx says the program stopped in.
+FUNCTION = os.environ.get("XWPE_STUB_FUNCTION", "main")
 STALL = os.environ.get("XWPE_STUB_STALL", "")
 STALL_NTH = int(os.environ.get("XWPE_STUB_STALL_NTH", "1") or "1")
 # Set to model a program that runs on after a continue: the debugger answers
@@ -217,7 +219,7 @@ def stop_at():
     elif BACKEND == "dbx":
         # A stop on a breakpoint names it first; a step's does not.
         num = "[%d] " % numbers[armed.index(n)] if n in armed else ""
-        line('%sstopped in main at line %d in file "%s"' % (num, n, SOURCE))
+        line('%sstopped in %s at line %d in file "%s"' % (num, FUNCTION, n, SOURCE))
         line("%5d     int x = 3;" % n)
     else:
         line("%s:main:%d" % (SOURCE, n))

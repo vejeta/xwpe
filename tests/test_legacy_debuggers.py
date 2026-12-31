@@ -1477,13 +1477,28 @@ def test_a_breakpoint_set_at_a_stop_that_is_too_long_stays_hollow(tmp_path,
 def test_finish_is_dbxs_return_and_marks_where_it_lands(tmp_path):
     """Finish function (Ctrl-G F) under dbx sends AIX dbx's "return" and the
     editor marks the line the debugger then reports."""
-    with _session(tmp_path, "dbx") as w:
+    with _session(tmp_path, "dbx", extra={"XWPE_STUB_FUNCTION": "sq"}) as w:
         _start_session(w, tmp_path, "dbx")
         w.key(CTRL_G, "f", delay=1.0)
         assert _wait_for(w, lambda: _mark_line(w) == C_BREAK_LINE + 1,
                          STEP_TIMEOUT_S), \
             "%r\n%s" % (_sent(tmp_path, "dbx"), _screen(w))
         assert "return" in _sent(tmp_path, "dbx"), _sent(tmp_path, "dbx")
+        w.key(ALT_X, delay=0.5)
+
+
+def test_finish_in_main_under_dbx_says_there_is_no_caller(tmp_path):
+    """AIX dbx's "return" from main runs into the C library's start code
+    (tests/transcripts/dbx-aix-session.txt): nothing is sent, and one line
+    says so, as under the other debuggers."""
+    with _session(tmp_path, "dbx") as w:
+        _start_session(w, tmp_path, "dbx")
+        w.key(CTRL_G, "f", delay=1.0)
+        assert _wait_for(w, lambda: "not meaningful in the outermost" in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "%r\n%s" % (_sent(tmp_path, "dbx"), _screen(w))
+        assert "return" not in _sent(tmp_path, "dbx"), _sent(tmp_path, "dbx")
+        assert _mark_line(w) == C_BREAK_LINE, _screen(w)
         w.key(ALT_X, delay=0.5)
 
 
