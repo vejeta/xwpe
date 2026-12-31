@@ -296,6 +296,10 @@ Bugs fixed in 1.6.x:
   stopping inside it.  The question where Python keeps its libraries is asked
   outside your project and ends after 30 seconds.  Rows:
   tests/test_pause_in_a_wait.py.
+* Under the debug adapters, a line the debugger itself wrote while it started
+  (dlv's helper on macOS, a linker's warning) no longer puts Messages on top
+  when you run on from the first stop.  What you typed for your file went to
+  the program, and Ctrl-W after F6 closed the file and not Messages.
 * Under the debug adapters, a step out of a library's code that takes long
   (F8 off the comparison a sort of many elements calls) no longer runs
   without a word: after two seconds the status row says "Still leaving the

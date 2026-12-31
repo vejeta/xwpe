@@ -3952,6 +3952,19 @@ static void e_d_run_say_own_sigint(ECNT *cn)
 }
 
 /**
+ * e_d_dialogue_stop_shown - The user has a stop before him: from now on
+ * Messages is on top only when he puts it there.
+ *
+ * A stop the program runs on from unseen (an adapter's own stop at the start,
+ * passed on the way to a breakpoint) does not come here: Messages is still
+ * where the session's start put it, and he is not taken back to it later.
+ */
+static void e_d_dialogue_stop_shown(void)
+{
+ e_d_dialogue.put_there = 0;
+}
+
+/**
  * e_d_run_stop_tail - The last of a stop: go on to the cursor if Go to
  * cursor asked, then say how a Pause ended.
  * @cn: the editor; @ops: the table of the run that stopped.
@@ -3965,6 +3978,7 @@ static void e_d_run_stop_tail(ECNT *cn, const E_D_RUN_OPS *ops)
  e_d_run_goto_after_start(cn, ops);
  if (e_d_run_going())
   return;
+ e_d_dialogue_stop_shown();
  e_d_run_say_own_sigint(cn);
  e_d_pause_kept_is_taken();
  e_d_no_source_say(cn);
@@ -4023,9 +4037,9 @@ static void e_d_dialogue_on_timer(void *data)
  *
  * A step that was over before he was taken back changes nothing: he is in
  * the source because the last stop took him there, not of his own; unless he
- * pressed something there meanwhile.  Until the
- * first stop Messages is on top because the session's start put it there;
- * then only what he typed to the program says that he is in a dialogue.
+ * pressed something there meanwhile.  Until he is shown the first stop
+ * Messages is on top because the session's start put it there; then only what
+ * he typed to the program says that he is in a dialogue.
  */
 static void e_d_dialogue_stopped(ECNT *cn)
 {
@@ -4037,7 +4051,6 @@ static void e_d_dialogue_stopped(ECNT *cn)
   return;
  }
  e_d_dialogue.in_messages = !e_d_dialogue.put_there && e_window_pane(cn->f[cn->mxedt]) == WPE_PANE_MESSAGES;
- e_d_dialogue.put_there = 0;
 }
 
 /**

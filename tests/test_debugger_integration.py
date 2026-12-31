@@ -3592,6 +3592,75 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
         _kill_program_if_left(run)
 
 
+# What dlv's helper on macOS writes to the terminal dlv was started on, and
+# when: before dlv answers, or some time after; or dlv is only slow to start.
+DLV_HELPER_SAYS = "echo 'Got a connection, launched process __debug_bin.'"
+DLV_STARTS = {"slow": "sleep 6\n",
+              "says-a-line-early": DLV_HELPER_SAYS + "\nsleep 3\n",
+              "says-a-line-late": "(sleep 5; %s) &\n" % DLV_HELPER_SAYS}
+
+
+def _dlv_run_that_starts(tmp_path, monkeypatch, start):
+    """A run whose dlv starts the way @start names; the program stays between
+    its two lines."""
+    _need(*DAP_CASES["dlv"]["need"])
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "dlv").write_text("#!/bin/sh\n%sexec '%s' \"$@\"\n"
+                                % (DLV_STARTS[start], shutil.which("dlv")))
+    (bindir / "dlv").chmod(0o755)
+    monkeypatch.setitem(DAP_CASES["dlv"], "env", {
+        "PATH": "%s:%s" % (bindir, os.environ["PATH"])})
+    return DapRun(tmp_path, "dlv", how="stay")
+
+
+# @scenario SC-debug-36
+@pytest.mark.parametrize("start", list(DLV_STARTS))
+def test_letters_go_to_the_file_however_dlv_starts(tmp_path, monkeypatch,
+                                                   start):
+    """dlv takes its time, or its helper writes a line of its own to the
+    terminal: at the first stop the user is in his file, and what he types
+    there while the program runs on goes into the file."""
+    run = _dlv_run_that_starts(tmp_path, monkeypatch, start)
+    try:
+        with run.session as w:
+            run.stop_on_ready(w)
+            w.key(CTRL_G, "r", delay=0.5)
+            w._drain(RUNNING_SETTLE_S)
+            w.key(*TYPED_WHILE_RUNNING, delay=0.15)
+            w.save()
+            assert TYPED_WHILE_RUNNING in w.text(), \
+                "typing while the program runs should edit the source"
+    finally:
+        _kill_program_if_left(run)
+
+
+# @scenario SC-debug-36
+def test_closing_messages_after_a_line_of_dlvs_helper_keeps_the_file_open(
+        tmp_path, monkeypatch):
+    """The helper's line opened Messages at the start.  Once the program runs
+    on from the first stop, F6 and Ctrl-W close Messages: the user was in his
+    file, so F6 brings Messages up, and the file's window stays open."""
+    run = _dlv_run_that_starts(tmp_path, monkeypatch, "says-a-line-early")
+    title = " %s " % run.case["file"]
+    try:
+        with run.session as w:
+            run.stop_on_ready(w)
+            assert " Messages " in _screen(w), \
+                "the helper's line should be in Messages:\n%s" % _screen(w)
+            w.key(CTRL_G, "r", delay=0.5)
+            w._drain(RUNNING_SETTLE_S)
+            w.key(F6, delay=0.3)
+            w.key(CTRL_W, delay=0.3)
+            assert _wait_for(w, lambda: " Messages " not in _screen(w),
+                             STEP_TIMEOUT_S), \
+                "Messages should be closed:\n%s" % _screen(w)
+            assert title in _screen(w), \
+                "the file's window should stay open:\n%s" % _screen(w)
+    finally:
+        _kill_program_if_left(run)
+
+
 # A watch asked at a stop while the adapter is held with SIGSTOP: any
 # expression does, the adapter cannot answer until it is let go.
 DAP_HELD_WATCH = "1+1"
