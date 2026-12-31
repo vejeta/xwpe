@@ -424,19 +424,27 @@ def test_change_all_keeps_what_it_changed_and_says_it_stopped_at_a_refused_row(t
 
 
 # @scenario SC-edit-model-87
-def test_replace_with_prompt_says_it_stopped_at_a_refused_row(tmp_path):
+@pytest.mark.parametrize("button, looks_on", [(ALT_A, True), (ENTER, False)], ids=["change-all", "ok"])
+def test_replace_with_prompt_says_it_stopped_at_a_refused_row(tmp_path, button, looks_on):
     """Replace with Prompt on: Y on the first hit replaces it, the next row
-    needs too many steps, and after the summary the sentence says the work
-    stopped there instead of letting the rest read as having no occurrence."""
+    needs too many steps.  Change All looks on, so after the summary the
+    sentence says the work stopped there instead of letting the rest read as
+    having no occurrence.  OK is over after its one hit and has not looked at
+    the next row, so it says nothing of it; the next Replace does."""
     seed = "xaab\n" + RUNAWAY_ROW + "\n"
+    replace = [alt("s"), "r"] + list(RUNAWAY) + [ALT_R, ALT_C, ALT_N, "Z", button]
     with EditSession(str(tmp_path), seed, xwperc=LONG_COLUMNS_RC) as s:
-        s.send([alt("s"), "r"] + list(RUNAWAY) + [ALT_R, ALT_C, ALT_N, "Z", ENTER], timeout=60)
+        s.send(replace, timeout=60)
         assert "Replace this occurrence" in _screen(s), _screen(s)
         s.send(["Y"], timeout=60)
         assert REFUSED_STEPS not in _screen(s), "the report comes first"
         s.send([ENTER], timeout=60)
         screen = _screen(s)
-        assert REFUSED_STEPS in screen, screen
+        assert (REFUSED_STEPS in screen) == looks_on, screen
+        if not looks_on:
+            s.send([alt("s"), "r", ENTER], timeout=60)
+            screen = _screen(s)
+            assert REFUSED_STEPS in screen and "Found 0" not in screen, screen
         s.send([ENTER, F2])
         assert s.disk() == b"xZ\n" + RUNAWAY_ROW.encode() + b"\n"
 
