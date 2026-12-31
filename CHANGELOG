@@ -37,7 +37,12 @@ Bugs fixed in 1.6.x:
   refusals, signals and exit code are read, the program reads what you type
   instead of the editor's commands, and Finish function sends "return".
   Tried in a whole session on AIX 7.3; sdb and xdb only against stand-ins.
-* xwpe builds on AIX again.
+* xwpe builds on AIX again, the graphical editor too: it no longer needs
+  libXext, nor the headers of Xlib's keyboard extension, and dead keys work
+  with AIX's input method.  Tried on AIX 7.3 with the window on another
+  machine's X server.
+* In a graphical editor built without Xft, lines of the message or buttons
+  shown before no longer run through the words of the bottom row.
 * On a terminal of eight colours (TERM=xterm) the line the debugger stopped
   on was black text on black.
 * On FreeBSD the last text of a program that printed and ended at once was

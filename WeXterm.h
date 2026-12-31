@@ -19,7 +19,6 @@ extern "C" {
   Includes
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 #include <X11/Xlib.h>
-#include <X11/extensions/sync.h>
 #ifdef HAVE_XFT
 #include <X11/Xft/Xft.h>
 #include <fontconfig/fontconfig.h>
@@ -40,9 +39,7 @@ typedef struct wpeXStruct {
  GC gc;
  XFontStruct *font;
  Atom delete_atom, protocol_atom, selection_atom, text_atom, property_atom,
-      sync_request_atom, clipboard_atom, utf8_atom, targets_atom, incr_atom;
- XSyncCounter sync_counter;
- XSyncValue sync_value;
+      clipboard_atom, utf8_atom, targets_atom, incr_atom;
  int font_height, font_width;
  int font_descent;     /* baseline offset; from the core font, or Xft when the
                           legacy "8x13" core font is unavailable (no xfonts-base) */
@@ -100,6 +97,12 @@ int e_x_conn_step_usable(void);
 int e_x_shim_gives_option_sides(void);
 void e_x_tell_shim_alt_sides(void);
 void e_x_register_live_resize(void);
+
+/* The core keyboard map: each layout has a plain and a shifted symbol, and
+   there are two layouts. */
+#define E_X_CORE_LAYOUTS 2
+#define E_X_CORE_LEVELS  2
+KeySym e_x_key_sym(KeyCode code, int layout);
 
 void WpeXInit(int *argc, char **argv);
 void e_x_grid_of_pixels(int pixel_w, int pixel_h, int *cols, int *rows);

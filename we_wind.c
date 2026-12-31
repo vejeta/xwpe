@@ -7236,6 +7236,18 @@ static void e_extbyte_clear(int x, int y)
   *(extbyte + y * MAXSCOL + x) = 0;
 }
 
+/**
+ * e_drop_outlines - Take the outlines off a run of cells of one row.
+ * @x, @y: the first cell; @cells: how many.
+ */
+void e_drop_outlines(int x, int y, int cells)
+{
+ int i;
+
+ for (i = 0; i < cells; i++)
+  e_extbyte_clear(x + i, y);
+}
+
 int e_make_xrect_abs(int xa, int ya, int xe, int ye, int sw)
 {
  int j;

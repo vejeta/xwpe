@@ -23,7 +23,9 @@
 #include <X11/Xutil.h>
 #include <X11/Xresource.h>
 #include <X11/Xatom.h>
+#ifdef HAVE_X11_XKBLIB_H
 #include <X11/XKBlib.h>
+#endif
 #include "Xwpe.h"
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
@@ -1395,6 +1397,47 @@ static const char *x_alt_mask_name(unsigned int mask)
 }
 
 /**
+ * e_x_key_sym - The unshifted symbol of a key in one of the user's layouts.
+ * @code: the key.
+ * @layout: the layout, from 0.
+ *
+ * What the user gets is that Ctrl-S is Save on a keyboard whose current
+ * layout has no Latin letters.  Built without XKBlib.h it reads the core
+ * keyboard map, which has the first two layouts.
+ * Return: the symbol, or NoSymbol when the key has none in that layout or the
+ * X server is gone (the map may have to be asked for).
+ */
+KeySym e_x_key_sym(KeyCode code, int layout)
+{
+ if (!e_x_conn_usable("the event queue"))
+  return NoSymbol;
+#ifdef HAVE_X11_XKBLIB_H
+ return XkbKeycodeToKeysym(WpeXInfo.display, code, layout, 0);
+#else
+ if (layout >= E_X_CORE_LAYOUTS)
+  return NoSymbol;
+ return XKeycodeToKeysym(WpeXInfo.display, code, layout * E_X_CORE_LEVELS);
+#endif
+}
+
+/**
+ * x_ask_detectable_repeat - Ask that a held key gives presses with no
+ * releases between them, so a repeat is told from a new press by the release.
+ *
+ * Where the server refuses, or the build has no XKBlib.h to ask with, the
+ * release and press of one repeat carry the same time and that tells them
+ * (e_x_note_key_release).
+ */
+static void x_ask_detectable_repeat(void)
+{
+#ifdef HAVE_X11_XKBLIB_H
+ Bool detectable;
+
+ XkbSetDetectableAutoRepeat(WpeXInfo.display, True, &detectable);
+#endif
+}
+
+/**
  * x_alt_row_carries - Tell whether one modifier of the server holds a key
  * that makes @want.
  * @map: the server's modifier map.
@@ -1409,8 +1452,7 @@ static int x_alt_row_carries(XModifierKeymap *map, int row, KeySym want)
  for (i = 0; i < map->max_keypermod; i++)
  {
   code = map->modifiermap[row * map->max_keypermod + i];
-  if (code != 0 &&
-      XkbKeycodeToKeysym(WpeXInfo.display, code, 0, 0) == want)
+  if (code != 0 && e_x_key_sym(code, 0) == want)
    return 1;
  }
  return 0;
@@ -1846,14 +1888,7 @@ void WpeXInit(int *argc, char **argv)
     XDisplayName(display_name));
   exit(-1);
  }
- /* A held key gives presses with no releases between them, so a repeat is
-    told from a new press by the release; where the server refuses, the
-    release and press of one repeat carry the same time (e_x_note_key_release). */
- {
-  Bool detectable;
-
-  XkbSetDetectableAutoRepeat(WpeXInfo.display, True, &detectable);
- }
+ x_ask_detectable_repeat();
  XSetIOErrorHandler(e_x_io_error);
 #ifdef HAVE_XSETIOERROREXITHANDLER
  XSetIOErrorExitHandler(WpeXInfo.display, e_x_io_exit, NULL);
