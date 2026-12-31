@@ -90,6 +90,7 @@ site|we_debug.c|e_d_frames_put_in_window|e_rep_win_tree|1|M2|reached from e_d_ga
 site|we_debug.c|e_d_frames_put_in_window|e_switch_window|1|M2|reached from e_d_ga_frames_show_stack
 site|we_debug.c|e_d_gp_sync_finished|e_refresh_editor_bars|1|M2|reached from e_d_gp_sync_finished
 site|we_debug.c|e_d_gs_sync_finished|e_refresh_editor_bars|1|M2|reached from e_d_gs_sync_finished
+site|we_debug.c|e_d_hold_judged|e_refresh_editor_bars|1|M2|reached from e_d_hold_judged
 site|we_debug.c|e_d_messages_place_cursor|e_refresh|1|M2|reached from e_d_gdb_stopped
 site|we_debug.c|e_d_messages_redraw|e_ed_rahmen|1|M2|reached from e_d_gdb_stopped
 site|we_debug.c|e_d_messages_redraw|e_refresh|1|M2|reached from e_d_gdb_stopped

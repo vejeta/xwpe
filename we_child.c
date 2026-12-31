@@ -43,6 +43,7 @@
 #include "we_procid.h"
 #include "we_read.h"
 #include "we_shown.h"
+#include "we_startplan.h"
 #include "we_fmt.h"
 #include "we_utf8.h"
 #include "we_fdloop.h"
@@ -7136,7 +7137,8 @@ static int wpe_capture_on_terminal(int slave, char *const argv[])
  */
 static int wpe_child_last_words_round(void)
 {
- static char *const argv[] = { "/bin/sh", "-c", "echo " WPE_LAST_WORDS, NULL };
+ static char *const argv[] = { WPE_STARTPLAN_SHELL, WPE_STARTPLAN_SHELL_OPT,
+                               "echo " WPE_LAST_WORDS, NULL };
  char name[WPE_CHILD_TTY_PATH_SIZE], got[WPE_LAST_WORDS_GOT_MAX];
  int master, slave, kept = -1;
  ssize_t n;

@@ -5443,6 +5443,19 @@ static void e_d_quit_terminal_leave(void)
 }
 
 /**
+ * e_d_ask_debugger_to_quit - Say quit to a debugger that still answers.  A
+ * program gdb kills takes unread text with it on some systems, so what it
+ * printed is read first and the user keeps it.
+ */
+static void e_d_ask_debugger_to_quit(void)
+{
+ if (e_deb_type == DEB_GDB && e_d_pty_master >= 0)
+  e_d_pty_drain();
+ if (e_d_quit_can_be_asked())
+  e_d_send_quit(e_d_quit_command());
+}
+
+/**
  * e_d_quit_state - End the debugger and drop everything the editor kept of
  * the session, drawing and writing nothing to the terminal.
  * @f: the window on top.
@@ -5473,11 +5486,7 @@ static int e_d_quit_state(FENSTER *f)
  if (!e_d_swtch)
   return 0;
  /* A debugger that never answered is not spoken to: it is ended below. */
- /* A program its debugger kills takes unread text with it on some systems. */
- if (e_deb_type == DEB_GDB && e_d_pty_master >= 0)
-  e_d_pty_drain();
- if (e_d_quit_can_be_asked())
-  e_d_send_quit(e_d_quit_command());
+ e_d_ask_debugger_to_quit();
  jdb_trace("e_d_quit_basic:quitting debugger type=%d\n", e_deb_type);
  kbdflgs = fcntl(0, F_GETFL, 0 );
  fcntl(0, F_SETFL, kbdflgs & ~O_NONBLOCK);
@@ -26568,7 +26577,7 @@ static const char *e_d_hold_after_number(const char *line)
  const char *at = line, *after;
 
  if (!e_d_hold.number ||
-     wpe_fmt_whole(words, sizeof words, E_D_HOLD_HIT_FMT, e_d_hold.number) != WPE_FMT_OK)
+     WPE_FMT_WHOLE(words, E_D_HOLD_HIT_FMT, e_d_hold.number) != WPE_FMT_OK)
   return(NULL);
  if (!strncmp(line, E_D_HOLD_THREAD_LEAD, sizeof(E_D_HOLD_THREAD_LEAD) - 1))
  {
@@ -32241,8 +32250,8 @@ static int e_d_hold_row_in(const char *row, size_t len)
  char in[E_D_HOLD_FUNC_MAX + 8], at[E_D_HOLD_FUNC_MAX + 8];
  const char *p;
 
- if (wpe_fmt_whole(in, sizeof in, " in %s ", e_d_hold.func) != WPE_FMT_OK ||
-     wpe_fmt_whole(at, sizeof at, "<%s", e_d_hold.func) != WPE_FMT_OK)
+ if (WPE_FMT_WHOLE(in, " in %s ", e_d_hold.func) != WPE_FMT_OK ||
+     WPE_FMT_WHOLE(at, "<%s", e_d_hold.func) != WPE_FMT_OK)
   return(0);
  p = strstr(row, in);
  if (p && p < row + len)

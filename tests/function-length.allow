@@ -25,7 +25,7 @@ we_child.c wpe_child_start 90
 we_contain.c contain_note_words 64
 we_contain.c wpe_contain_start 73
 we_debug.c e_d_dap_start 90
-we_debug.c e_d_quit_state 66
+we_debug.c e_d_quit_state 65
 we_debug.c e_d_stack_put_row 68
 we_debug.c e_d_step_next 61
 we_debug.c e_deb_options 64
