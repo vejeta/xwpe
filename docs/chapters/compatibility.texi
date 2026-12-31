@@ -1600,8 +1600,8 @@ typed is not a search.
 
 @item Groups in the New Text of Replace
 The original put the New Text in as typed, whatever the search was.  With a
-regular expression @code{$1} to @code{$9}, @code{\1} to @code{\9}, @code{$0}
-and @code{$$} now stand for the groups, the hit and a dollar
+regular expression @code{$1} to @code{$9}, @code{\1} to @code{\9}, @code{$0},
+@code{$$} and @code{\\} now stand for the groups, the hit, a dollar and a backslash
 (@pxref{Editor,,Search and replace}).  The reason: that is what every editor
 with regular expressions does, and without it a group is of no use in Replace.
 

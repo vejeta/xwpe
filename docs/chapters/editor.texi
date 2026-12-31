@@ -584,6 +584,7 @@ that number took.  Groups are counted by their opening parenthesis.  A group
 that had no part in the match (one side of a @code{|}) gives nothing.
 @item @code{$0} @tab The whole hit.
 @item @code{$$} @tab A dollar.
+@item @code{\\} @tab One backslash, so @code{\\1} is a backslash and a 1.
 @end multitable
 
 So @code{(\w+)=(\w+)} replaced by @code{$2=$1} turns @samp{left=right} into

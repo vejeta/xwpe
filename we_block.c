@@ -3706,6 +3706,7 @@ typedef struct {
  POINT at;
  POINT end;
  int n;
+ int past_start;   /* looked for behind another hit (FIND.past_start) */
 } EFindHit;
 
 /** e_find_places - Name the @n bytes that start @off bytes into the line that starts at row @line. */
@@ -3755,6 +3756,7 @@ static int e_find_in_line(BUFFER *b, const FIND *fd, int first, int last, int je
   to = (cur >= 0) ? cur : len;
  }
  rc = e_find_line_search(b, fd, first, last, len, from, to, how, &hit);
+ found->past_start = !backward && (how & WPE_ROWFIND_AFTER_HIT) != 0;
  if (rc > 0)
   e_find_places(b, first, hit.so, hit.eo - hit.so, found);
  return(rc);
@@ -3770,6 +3772,7 @@ static int e_find_in_line(BUFFER *b, const FIND *fd, int first, int last, int je
 static void e_find_take_hit(BUFFER *b, FIND *fd, const EFindHit *hit)
 {
  fd->sn = hit->n;
+ fd->past_start = hit->past_start;
  e_buffer_find_set(b, hit->at.y, hit->at.x, hit->end.y, hit->end.x);
  if (fd->sw & E_FIND_BACKWARDS)
   e_buffer_cursor_from(b, E_BUFFER_MARK_FIND_A);
@@ -4121,8 +4124,8 @@ static int e_replace_names_groups(const FIND *fd)
 
 /**
  * e_replace_piece - Read one piece of the New Text at @t: `$1` to `$9` and
- * `\1` to `\9` are what that group of the last hit took, `$0` is the hit and
- * `$$` a dollar.  Anything else is itself, a group the expression does not
+ * `\1` to `\9` are what that group of the last hit took, `$0` is the hit,
+ * `$$` a dollar and `\\` a backslash.  Anything else is itself, a group the expression does not
  * have too, as VS Code does it.
  * @line: the text the hit's columns count in.
  * @piece, @n: receive the bytes that go in.
@@ -4138,7 +4141,7 @@ static int e_replace_piece(const char *t, const unsigned char *line, const unsig
   first = '0';
  *piece = (const unsigned char *)t;
  *n = 1;
- if (t[0] == '$' && digit == '$')
+ if ((t[0] == '$' || t[0] == '\\') && digit == t[0])
   return(2);
  if ((t[0] != '$' && t[0] != '\\') || digit < first || digit > '9' ||
      !wpe_rowfind_group(digit - '0', &group))
@@ -4204,6 +4207,9 @@ static int e_replace_text_make(EReplaceText *r, const FIND *fd, const unsigned c
  *
  * The occurrence is matched again where it stands, from its start to its end:
  * a question was shown since it was found, and another search may have run.
+ * One that was looked for behind another hit is matched as that, without ^, or
+ * another side of a `|` could take it; one of no width has no group to mistake
+ * and is no hit where such a search starts.
  * Return: E_BUFFER_OK; E_BUFFER_NOMEM, said on the status row; E_BUFFER_RANGE
  * when the expression no longer matches there.
  */
@@ -4212,8 +4218,11 @@ static int e_replace_text_at(EReplaceText *r, BUFFER *b, const FIND *fd, int x, 
  POINT at = e_set_pnt(x, y);
  int off, len, first, last, rc = E_BUFFER_OK;
  unsigned char *line = NULL;
+ unsigned how = 0;
  WpeRowHit hit;
 
+ if (fd->past_start && fd->sn > 0)
+  how = WPE_ROWFIND_AFTER_HIT;
  if (e_replace_names_groups(fd))
  {
   first = e_buffer_line_place(b, &at, &off);
@@ -4222,7 +4231,7 @@ static int e_replace_text_at(EReplaceText *r, BUFFER *b, const FIND *fd, int x, 
   if ((line = e_find_line_copy(b, first, last, len)) == NULL)
    rc = E_BUFFER_NOMEM;
   else if (wpe_rowfind_row(fd, line, len, WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, off,
-                           off + fd->sn, 0, &hit) <= 0 ||
+                           off + fd->sn, how, &hit) <= 0 ||
            hit.so != off || hit.eo != off + fd->sn)
    rc = E_BUFFER_RANGE;
  }
