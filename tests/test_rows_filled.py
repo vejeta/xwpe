@@ -215,9 +215,10 @@ def test_one_letter_moved_in_two_hundred_rows_without_a_blank(tmp_path):
 
 def test_wide_letters_that_fit_together_come_onto_one_row(tmp_path):
     """Two rows up: a hard cut leaves room for a wide letter, so a very short row above can take all that is left."""
-    with _open(tmp_path / "s", "- " + LETTERS * 26 + " and more words here\nlast\n", 80) as s:
+    with _open(tmp_path / "s", "- " + LETTERS * 39 + " and more words here\nlast\n", 80) as s:
         w = _press(s, "file_start")
-        assert [len(d) for _e, d in w.lines[:2]] == [2, 79]
-        _start, done = _mark_and_drop(s, (1, 26), (2, 19), (3, 0), "block_move")
+        # Two cells and three bytes a letter: 78 cells of letters and a blank.
+        assert [len(d) for _e, d in w.lines[:2]] == [2, 39 * 3 + 1]
+        _start, done = _mark_and_drop(s, (1, 39), (2, 19), (3, 0), "block_move")
         assert done.lines == _opened_again(tmp_path, done, 80)
-        assert len(done.lines[0][1]) == 80
+        assert len(done.lines[0][1]) == 2 + 39 * 3

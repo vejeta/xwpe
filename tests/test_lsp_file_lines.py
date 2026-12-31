@@ -40,8 +40,8 @@ def units(line, word, after=0):
 
 OMEGA, ALPHA = units(LINE, "omega"), units(LINE, "alpha")
 LAST_LINE = 3
-# From a word of the first row to one of the second: the wrap is inside.
-OVER_WRAP = (units(LINE, "w015"), units(LINE, "omega", 5))
+# From a word in view on the first row to one of the second: the wrap is inside.
+OVER_WRAP = (units(LINE, "w005"), units(LINE, "omega", 5))
 
 
 def _range(line, start, end):
@@ -300,7 +300,8 @@ def test_a_problem_over_the_wrap_is_marked_on_both_rows(tmp_path):
         s.w._drain(1.5)
         row, col = _cells(s, "omega")[0]
         before = [(row, x) for x in range(1, col)]           # this row, from its start
-        above = _cells(s, "w017")
+        marked = s.w.display(drain=0)[row - 1].index("w007 w008")
+        above = [(row - 1, marked + i) for i in range(len("w007 w008"))]
         after = _cells(s, "= alpha")
         assert not (_alike(s, before) | _alike(s, above)) & _alike(s, after), pos._screen(s.w)
 
