@@ -420,6 +420,9 @@ def test_the_commit_goes_to_the_branch_it_was_asked_on_or_nowhere(agent_row):
 # is not switched off by its name, 2.55 each whose event is not switched off.  It is judged where the folder's hooks are
 # off, which is every git of the editor's own.  A hook that runs there stops the git; at the user's own commit
 # (the hooks form) it says no.  The names question is the editor's own, and %(asked)s is what it gets.
+# The git behind it may be a 2.54 or later itself (the CI's is): it runs the named hooks at the user's own commit, as it
+# should, so their command is one that is there and accepts.
+NAMED_HOOK_COMMAND = "true"
 NAMED_HOOK_RAN = "a named hook ran in the editor's own git"
 HOOK_SAID_NO = "the named hook said no"
 GIT_WITH_NAMED_HOOKS = """#!/bin/sh
@@ -455,9 +458,10 @@ def _git_with_named_hooks(row, version, asked=":"):
     Signing._program(folder / "git", GIT_WITH_NAMED_HOOKS % {
         "version": version, "asked": asked, "git": shlex.quote(host_git.real_path()), "ran": NAMED_HOOK_RAN,
         "no": HOOK_SAID_NO})
-    _git(row.ws, "config", "hook.mine too.command", "mine")
+    _git(row.ws, "config", "hook.mine too.command", NAMED_HOOK_COMMAND)
     _git(row.ws, "config", "hook.mine too.event", "pre-commit")
-    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]), "XWPE_AI_CONTAIN_READ": str(folder)}
+    return {"PATH": "%s:%s" % (folder, os.environ["PATH"]),
+            "XWPE_AI_CONTAIN_READ": "%s:%s" % (folder, os.path.dirname(os.path.dirname(host_git.real_path())))}
 
 
 NOT_NEEDED = "echo the names were asked for with no need; exit 99"
@@ -559,8 +563,8 @@ def test_a_hook_that_comes_into_the_settings_at_the_staging_does_not_run_in_the_
     included.write_text("")
     _git(row.ws, "config", "include.path", str(included))
     _git(row.ws, "config", "rows.agent", "a hook counts where it reaches the agent")     # elsewhere it is the filter's equal
-    _filter_at_the_staging(row, "printf '[hook \"late\"]\\n\\tcommand = x\\n\\tevent = reference-transaction\\n' > %s"
-                           % included)
+    _filter_at_the_staging(row, "printf '[hook \"late\"]\\n\\tcommand = %s\\n\\tevent = reference-transaction\\n' > %s"
+                           % (NAMED_HOOK_COMMAND, included))
     out = Signing.commit(row, more=dict(SSH_TOOLS, **_git_with_named_hooks(row, version, asked)))
     assert "late" in included.read_text(), "the hook did not come in: the row says nothing"
     trace = (row.tmp_path / "trace.txt").read_text()
@@ -572,7 +576,7 @@ def test_many_and_long_names_are_all_switched_off(tmp_path):
     more = _git_with_named_hooks(row, "2.54.0")
     with open(row.ws / ".git" / "config", "a") as fh:
         for name in ["n%d" % i for i in range(300)] + ["l" * 300]:
-            fh.write('[hook "%s"]\n\tcommand = x\n\tevent = pre-commit\n' % name)
+            fh.write('[hook "%s"]\n\tcommand = %s\n\tevent = pre-commit\n' % (name, NAMED_HOOK_COMMAND))
     out = row.commit(more=more)
     trace = (tmp_path / "trace.txt").read_text()
     assert out["made"] and NAMED_HOOK_RAN not in trace, trace[-1500:]
