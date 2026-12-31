@@ -456,8 +456,8 @@ def test_he_stays_in_messages_when_a_run_ends(tmp_path, how):
         if how == "uncovered":
             uncover_messages(s)
         assert "Messages" in front(s), shown(s)
-        he = Typist(s, FINISHED)
+        he = Typist(s)
         he.until(lambda: "agent end reason=" in trace(), "the run's end")
         assert "Messages" in front(s), "he was taken out of Messages:\n" + shown(s)
-        he.assert_told()
+        assert FINISHED in status_row(s), shown(s)
     assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))
