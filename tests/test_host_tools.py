@@ -977,7 +977,7 @@ def test_the_network_wrapper_makes_a_network_on_a_host_the_rows_make(tmp_path, k
     import host_tools
     import stub_net
     import gui_owner
-    make =host_tools.stub_host if kind == "stub" else stub_net.net_host
+    make = host_tools.stub_host if kind == "stub" else stub_net.net_host
     program = tmp_path / "make-one.sh"
     program.write_text("#!/bin/sh\nexec /usr/bin/pasta --config-net --quiet -- /bin/echo made\n")
     program.chmod(0o755)

@@ -647,7 +647,7 @@ def _latin1_pdb_folder(tmp_path):
     started in it directly must run it (the canary is live, not skipped)."""
     folder = PdbFolder(tmp_path)
     _go_to_a_latin1_folder(folder, tmp_path)
-    folder.ran= folder.ws / "ran"
+    folder.ran = folder.ws / "ran"
     title = folder.folder_rc()
     _pdb_canary(folder)
     return folder, title
