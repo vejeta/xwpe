@@ -300,6 +300,8 @@ static void wpe_glyph_show_letter(cairo_t *cr, PangoLayout *layout, int x,
  PangoRectangle ink;
 
  pango_layout_get_pixel_extents(layout, &ink, NULL);
+ if (ink.width == 0 || ink.height == 0)
+  return;   /* a blank: most cells of a screen, and nothing to paint */
  if (ink.x >= WPE_GLYPH_FRINGE_PX && ink.y >= WPE_GLYPH_FRINGE_PX
      && ink.x + ink.width <= cells_px - WPE_GLYPH_FRINGE_PX
      && ink.y + ink.height <= cell_h - WPE_GLYPH_FRINGE_PX)
