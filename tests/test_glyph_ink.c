@@ -8,7 +8,8 @@
  *    away) leaves no stale pixels next to it (clip);
  *  - an accent with no letter is drawn inside its own cell, and not in the
  *    next one, where the font puts a mark that follows a blank (alone);
- *  - a letter with no accent is drawn as it always was (plain);
+ *  - a letter with no accent is drawn as it always was (plain), and no ASCII
+ *    character leaves ink beside its cell (letters);
  *  - a character the font draws wider than its cell leaves no ink beside it
  *    (wide ink).
  *
@@ -219,14 +220,32 @@ int __lsan_is_turned_off(void)
  * pale fringe beside a stroke when it draws under a clip, and may leave one
  * beside the clip: the stroke itself is the same, but no two such pictures
  * are equal. */
-static void grayscale_smoothing(PangoLayout *of)
+static void smoothing(PangoLayout *of, cairo_antialias_t antialias)
 {
   cairo_font_options_t *options = cairo_font_options_create();
 
-  cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_GRAY);
+  cairo_font_options_set_antialias(options, antialias);
+  cairo_font_options_set_subpixel_order(options, CAIRO_SUBPIXEL_ORDER_RGB);
   pango_cairo_context_set_font_options(pango_layout_get_context(of), options);
   pango_layout_context_changed(of);
   cairo_font_options_destroy(options);
+}
+
+/* No printable ASCII letter leaves ink beside its cell, and each has some in
+ * it, also under subpixel smoothing, which paints past the size it reports. */
+static void row_letters(const char *how, cairo_antialias_t antialias)
+{
+  char what[WHAT_MAX], letter[] = "!";
+
+  smoothing(layout, antialias);
+  for (; letter[0] <= '~'; letter[0]++)
+  {
+    snprintf(what, sizeof what, "%s has ink in its cell, %s", letter, how);
+    chk(what, ink_inside(letter, 1));
+    snprintf(what, sizeof what, "%s has none beside it, %s", letter, how);
+    chk(what, !ink_outside(letter, 1));
+  }
+  smoothing(layout, CAIRO_ANTIALIAS_GRAY);
 }
 
 int main(void)
@@ -240,7 +259,7 @@ int main(void)
 
   setlocale(LC_ALL, UTF8_LOCALE);
   layout = pango_cairo_create_layout(cr);
-  grayscale_smoothing(layout);
+  smoothing(layout, CAIRO_ANTIALIAS_GRAY);
   desc = pango_font_description_from_string(FONT_DESCRIPTION);
   pango_layout_set_font_description(layout, desc);
   context = pango_layout_get_context(layout);
@@ -256,6 +275,8 @@ int main(void)
   row_clip();
   row_alone();
   row_plain();
+  row_letters("smoothed with grey levels", CAIRO_ANTIALIAS_GRAY);
+  row_letters("smoothed by colour channel", CAIRO_ANTIALIAS_SUBPIXEL);
   row_wide_ink();
   row_own_width();
   pango_font_metrics_unref(metrics);

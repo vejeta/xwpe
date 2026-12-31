@@ -197,6 +197,9 @@ static void wpe_glyph_fit_cells(cairo_matrix_t *place, PangoLayout *layout,
  place->y0 += baseline * (1.0 - scale);
 }
 
+/* How far subpixel smoothing paints past the size a glyph reports. */
+#define WPE_GLYPH_FRINGE_PX 1
+
 /**
  * wpe_glyph_needs_gray - Would smoothing by colour channel paint beside the
  * cells?
@@ -275,6 +278,47 @@ static int wpe_glyph_place(cairo_matrix_t *place, PangoLayout *layout,
 }
 
 /**
+ * wpe_glyph_show_letter - Draw one ASCII letter into its own cell.
+ * @cr, @layout, @x, @y, @cells_px, @cell_h: as wpe_glyph_show_text; @letter:
+ * the letter, already the text of @layout.
+ *
+ * What the user gets: a cursor that went over a letter leaves no speck beside
+ * it.  A fixed-width font gives every letter the same width, but the foot of
+ * an L or an underscore may still reach into the next cell, and there it stays
+ * when the letter is painted again alone.
+ *
+ * Most letters keep clear of the cell's edges and are drawn as they are.  The
+ * others are cut at the cell.  Cairo leaves out a clip that holds the size a
+ * text reports, and subpixel smoothing paints a pixel more than that size, so
+ * the letter is drawn together with a second one two cells on: the text then
+ * reports more than the clip holds, and the clip takes the second one away.
+ */
+static void wpe_glyph_show_letter(cairo_t *cr, PangoLayout *layout, int x,
+                                  int y, int cells_px, int cell_h, char letter)
+{
+ char pair[] = { letter, ' ', letter, '\0' };
+ PangoRectangle ink;
+
+ pango_layout_get_pixel_extents(layout, &ink, NULL);
+ if (ink.x >= WPE_GLYPH_FRINGE_PX && ink.y >= WPE_GLYPH_FRINGE_PX
+     && ink.x + ink.width <= cells_px - WPE_GLYPH_FRINGE_PX
+     && ink.y + ink.height <= cell_h - WPE_GLYPH_FRINGE_PX)
+ {
+  cairo_move_to(cr, x, y);
+  pango_cairo_show_layout(cr, layout);
+  return;
+ }
+ cairo_save(cr);
+ cairo_rectangle(cr, x, y, cells_px, cell_h);
+ cairo_clip(cr);
+ cairo_move_to(cr, x, y);
+ pango_layout_set_text(layout, pair, -1);
+ pango_cairo_show_layout(cr, layout);
+ cairo_restore(cr);
+ pango_layout_set_text(layout, &letter, 1);   /* the caller measures the letter */
+}
+
+/**
  * wpe_glyph_show_text - Draw the text of one cell into its own cells.
  * @cr: the target; @layout: the layout to use; @x/@y: the top left of the
  * cell; @cells_px/@cell_h: its size in pixels; @utf8/@u8len: the text, in
@@ -286,8 +330,8 @@ static int wpe_glyph_place(cairo_matrix_t *place, PangoLayout *layout,
  * than its cells (a circled letter, a warning sign) is made smaller until it
  * fits, so it is seen whole and not under its neighbour.  Under subpixel
  * smoothing a character made smaller or moved to the edge is smoothed with
- * grey levels, which stay inside.  One ASCII letter, which the fixed-width
- * font fits by itself, is drawn as it always was.
+ * grey levels, which stay inside.  One ASCII letter keeps the place and the
+ * smoothing the font gives it (wpe_glyph_show_letter).
  * Return: the x the layout was drawn at.
  */
 static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
@@ -300,8 +344,7 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
  pango_layout_set_text(layout, utf8, u8len);
  if (u8len == 1)
  {
-  cairo_move_to(cr, x, y);
-  pango_cairo_show_layout(cr, layout);
+  wpe_glyph_show_letter(cr, layout, x, y, cells_px, cell_h, utf8[0]);
   return x;
  }
  shift = wpe_glyph_place(&place, layout, utf8, u8len, cells_px);

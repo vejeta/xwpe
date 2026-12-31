@@ -4816,6 +4816,10 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* In a graphical window the cursor, or a menu opened and closed, no longer
+  leaves a speck in the cell beside a letter it went over, such as an L or an
+  underscore.
+
 * With subpixel smoothing (common on LCD screens) a wide symbol made smaller to
   fit its cell no longer leaves a faint pixel in the cell beside it.  Built
   without Cairo, a letter and its accent are drawn as the font's own letter.

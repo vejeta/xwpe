@@ -10,6 +10,9 @@ test_a_tab_cut_by_the_left_edge_draws_blanks
     inside a tab shows blanks in the cells that character has on screen, and
     the character after it keeps the column the walk of the row gives it.
     Neither painter of a text row may draw one byte of the cut character.
+test_the_cursor_leaves_no_ink_beside_a_plain_letter
+    A cursor that went over a letter leaves the cells beside it as they were,
+    however the desktop smooths its letters.
 """
 import os
 import unicodedata
@@ -236,6 +239,79 @@ def test_under_subpixel_smoothing_the_cursor_leaves_no_ink(xwpe):
     assert ImageChops.difference(before, away).getbbox(), "the cursor did not move"
     box = ImageChops.difference(before, after).getbbox()
     assert box is None, "ink was left in %s" % (box,)
+
+
+# How a desktop may shape its letters: (rgba, hintstyle).
+SMOOTHINGS = {"grey": ("none", "hintslight"), "grey-unhinted": ("none", "hintnone"),
+              "subpixel": ("rgb", "hintslight")}
+LETTER_FONTS = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+ <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+ <match target="font">
+  <edit name="antialias" mode="assign"><bool>true</bool></edit>
+  <edit name="rgba" mode="assign"><const>%s</const></edit>
+  <edit name="hinting" mode="assign"><bool>true</bool></edit>
+  <edit name="hintstyle" mode="assign"><const>%s</const></edit>
+ </match>
+</fontconfig>
+"""
+
+
+def _letters_env(smoothing):
+    """XWPE_TEST_ENV_FOR of a desktop that draws its letters as SMOOTHINGS
+    names it, for a Wayland surface and for an X window."""
+    rgba, hintstyle = SMOOTHINGS[smoothing]
+
+    def env_for(folder):
+        conf = folder / "fonts-letters.conf"
+        conf.write_text(LETTER_FONTS % (rgba, hintstyle))
+        with open(folder / ".Xdefaults", "a", encoding="ascii") as resources:
+            resources.write("Xft.antialias: 1\nXft.rgba: %s\nXft.hinting: 1\n"
+                            "Xft.hintstyle: %s\n" % (rgba, hintstyle))
+        return {"FONTCONFIG_FILE": str(conf)}
+    return env_for
+
+
+# Every printable ASCII character, each with a blank on both sides, so its own
+# ink beside its cell is not under a neighbour's.
+PLAIN_ROWS = [" ".join(chr(c) for c in range(first, min(first + 24, 127))) for first in range(33, 127, 24)]
+
+
+def _letters_seed(smoothing):
+    return {"XWPE_TEST_SOURCE": "".join("%s\n" % row for row in PLAIN_ROWS) + "end\n",
+            "XWPE_TEST_FILE": "t.txt", "XWPE_TEST_ENV_FOR": _letters_env(smoothing)}
+
+
+@pytest.mark.parametrize("xwpe", [_letters_seed(name) for name in SMOOTHINGS],
+                         ids=list(SMOOTHINGS), indirect=True)
+def test_the_cursor_leaves_no_ink_beside_a_plain_letter(xwpe):
+    """The cursor goes over every ASCII character to the right, then over all of
+    them to the left: each cell was painted again alone, and the text is the
+    picture before it.  Both ways count: the cell the cursor goes on to is
+    painted after the letter it left, so only ink on the other side stays."""
+    from PIL import ImageChops
+
+    def text():
+        return xwpe.screenshot().crop((TEXT_X0, TEXT_Y0, TEXT_X0 + CELL_W * (len(PLAIN_ROWS[0]) + 2),
+                                       TEXT_Y0 + CELL_H * len(PLAIN_ROWS)))
+
+    def over_the_rows(first, step):
+        """Go over each row from @first with @step, then back to the start; the cells that changed."""
+        for row in PLAIN_ROWS:
+            xwpe.key(first, delay=0.2)
+            for _ in range(len(row)):
+                xwpe.key_now(step)
+            xwpe.key("Down", delay=0.2)
+        assert ImageChops.difference(before, text()).getbbox(), "the cursor did not move"
+        xwpe.key("Home", *["Up"] * len(PLAIN_ROWS), delay=0.3)
+        now = text()
+        changed = ImageChops.difference(before, now)
+        return sorted({(x // CELL_W, y // CELL_H) for x in range(now.width) for y in range(now.height)
+                       if any(changed.getpixel((x, y)))})
+    before = text()
+    spots = {"to the right": over_the_rows("Home", "Right"), "to the left": over_the_rows("End", "Left")}
+    assert not any(spots.values()), "ink was left in the cells (column, row) %s" % spots
 
 
 @pytest.mark.parametrize("xwpe", [_rows(SEEDS["tab"], name)
