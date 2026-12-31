@@ -244,6 +244,44 @@ static int test_timer_and_fd_in_one_poll(void)
  return 0;
 }
 
+/* --- since when can what a callback reads have been there? */
+
+static int64_t quiet_seen;
+
+static void on_data_since(int fd, void *data)
+{
+ on_data(fd, data);
+ quiet_seen = wpe_fd_quiet_ms();
+}
+
+/* What came while the loop was at other work: any time since the wait before.  What ended a sleep: just now. */
+static int test_quiet_moment_of_what_came(void)
+{
+ int p[2], late, slept;
+ int64_t before, asked;
+
+ if (pipe(p) != 0) return 1;
+ wpe_fd_add(p[0], POLLIN, on_data_since, NULL);
+ before = wpe_clock_ms();
+ wpe_fd_poll(0);
+ asked = wpe_clock_ms();
+ while (wpe_clock_ms() < asked + SLOW_TICK_MS)     /* other work */
+  ;
+ if (write(p[1], "x", 1) != 1) return 1;
+ wpe_fd_poll(-1);
+ late = quiet_seen >= before && quiet_seen <= asked;
+
+ asked = wpe_clock_ms();
+ fired_a = 0;
+ wpe_timer_add(NEVER_MS / 2, 0, count_a, NULL);
+ while (!fired_a) wpe_fd_poll(-1);
+ slept = wpe_fd_quiet_ms() > asked;
+ wpe_fd_del(p[0]);
+ close(p[0]); close(p[1]);
+ if (!late || !slept) { printf("FAIL: the quiet moment: after work %d, after a sleep %d\n", late, slept); return 1; }
+ return 0;
+}
+
 /* --- re-entry: a callback may poll again, as a dialog's key loop does. */
 
 static int nested_ret = -1;
@@ -2988,6 +3026,7 @@ int main(void)
  rc |= test_late_timer_does_not_burst();
  rc |= test_callback_deletes_itself_and_adds_another();
  rc |= test_timer_and_fd_in_one_poll();
+ rc |= test_quiet_moment_of_what_came();
  rc |= test_nested_poll_runs_each_due_timer_once();
  rc |= test_nested_poll_does_not_refire_the_running_timer();
  rc |= test_nested_poll_from_an_fd_callback();

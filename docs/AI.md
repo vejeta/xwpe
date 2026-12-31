@@ -1463,7 +1463,8 @@ In the session `r` leaves a file that was changed while none of the assistant's
 commands or tools ran and that its write tools did not leave: it is listed as
 `by it or by you`, and `f` asks you. A turn of a hosted engine that reports no
 tool counts as at work as a whole. What you save in another program while a
-command runs counts as the assistant's. The times are read on local disks:
+command runs counts as the assistant's, also in the moment before the editor
+reads of a command that a hosted engine starts by itself. The times are read on local disks:
 ext4, btrfs, xfs and tmpfs on Linux, APFS on macOS, UFS, ZFS and tmpfs on
 FreeBSD, FFS and tmpfs on NetBSD. On other file systems (network folders among
 them, HFS+ on macOS) and on OpenBSD nothing is dated. An editor that

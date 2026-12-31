@@ -1650,6 +1650,43 @@ static void wpe_fd_note_ready(const struct pollfd *pfd, const int *map, int n)
   fd_table[map[i]].pending = pfd[i].revents;
 }
 
+/* The longest a sleeping loop takes to be woken and run, on a busy machine. */
+#define WPE_FD_WAKE_LAG_MS 100
+
+static int64_t fd_woke_ms;      /* when the last wait ended */
+static int64_t fd_quiet_ms;     /* the latest moment before all that this wait reported */
+
+/** wpe_fd_quiet_ms - See we_fdloop.h. */
+int64_t wpe_fd_quiet_ms(void)
+{
+ return fd_quiet_ms;
+}
+
+/**
+ * wpe_fd_sleep - poll(), and remember since when what it reports can have been there.
+ * @pfd, @n: the set; @bound: the longest wait, as poll() takes it.
+ *
+ * What is there at once came while the loop was at other work, so at any time since the last wait ended.  What ended
+ * a sleep came just before the loop ran again.
+ * Return: as poll().
+ */
+static int wpe_fd_sleep(struct pollfd *pfd, int n, int bound)
+{
+ int64_t asked = wpe_clock_ms(), quiet = fd_woke_ms ? fd_woke_ms : asked;
+ int ready = poll(pfd, n, WPE_POLL_NOW);
+
+ if (ready == 0 && bound != WPE_POLL_NOW)
+ {
+  ready = poll(pfd, n, bound);
+  quiet = wpe_clock_ms() - WPE_FD_WAKE_LAG_MS;
+  if (quiet < asked)
+   quiet = asked;
+ }
+ fd_quiet_ms = quiet;
+ fd_woke_ms = wpe_clock_ms();
+ return ready;
+}
+
 /**
  * wpe_fd_serve - Act on what poll() reported for one fd.
  * @e: the entry; @re: its report.
@@ -1849,7 +1886,7 @@ int wpe_fd_poll(int timeout_ms)
  if (n + nw == 0 && !wpe_timer_pending() && !wpe_loop_owed_pending())
   return 0;
  ns = wpe_signal_collect(pfd, n + nw);
- ready = poll(pfd, n + nw + ns, wpe_fd_poll_bound(timeout_ms));
+ ready = wpe_fd_sleep(pfd, n + nw + ns, wpe_fd_poll_bound(timeout_ms));
  if (ready < 0)
   return ready;
  wpe_fd_note_ready(pfd, map, n);

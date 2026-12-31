@@ -1310,7 +1310,9 @@ a file that was changed while none of the assistant's commands or tools ran and
 that its write tools did not leave: it is listed as @samp{by it or by you}, and
 @kbd{f} asks.  A turn of a hosted engine that reports no tool counts as at work
 as a whole.  A file you save in another program while a command of the run is at
-work counts as the run's, and @kbd{r} takes it back.  @kbd{c} leaves a file
+work counts as the run's, and @kbd{r} takes it back; so does one you save in the
+moment before the editor reads of a command that a hosted engine starts by
+itself.  @kbd{c} leaves a file
 listed as @samp{changed since} or @samp{by it or by you} out of the commit and
 names it.
 The times are read on local disks: ext4, btrfs, xfs and tmpfs on Linux, APFS

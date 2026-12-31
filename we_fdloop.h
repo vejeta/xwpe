@@ -44,6 +44,8 @@ void wpe_fd_dispatch(int fd);
 int  wpe_fd_poll(int timeout_ms);
 int  wpe_fd_poll_held(int bound_ms);
 int64_t wpe_clock_ms(void);
+/* For a callback: what it reads now was written no earlier than this moment of wpe_clock_ms, as far as the loop can tell. */
+int64_t wpe_fd_quiet_ms(void);
 void wpe_fd_refusal(const char *what, int fd, char *line, size_t sz);
 int  wpe_timer_add(long interval_ms, int repeat, wpe_timer_callback cb, void *data);
 void wpe_timer_del(int id);

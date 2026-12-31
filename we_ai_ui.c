@@ -32431,13 +32431,13 @@ static int host_work_at(const char *id)
  return -1;
 }
 
-/** host_work_begins - The call @id of @tool is at work from now on. */
-static void host_work_begins(const char *tool, const char *id)
+/** host_work_begins - The call @id of @tool is at work; the engine may have begun it @ago_ms milliseconds ago. */
+static void host_work_begins(const char *tool, const char *id, long ago_ms)
 {
  if (!host_tool_changes_files(tool) || !id || !id[0] || host_work_at(id) >= 0 || g_host_nworks >= HOST_WORKS_MAX) return;
  (void)WPE_FMT_SHOWN(g_host_works[g_host_nworks], "%s", id);
  g_host_nworks++;
- wpe_ai_checkpoint_work(1);
+ wpe_ai_checkpoint_work_told(ago_ms);
 }
 
 /** host_work_over - The call @id is not at work: its result came, or a question about it waits. */
@@ -32554,6 +32554,7 @@ static void host_ev_tool_result(const char *id, void *ud)
 
 static void host_ev_text(const char *text, void *ud)
 {
+ wpe_ai_mock_hold("engine-says");
  host_answer_add(text);
  ai_pane_multiline((FENSTER *)ud, text, AI_ROLE_ASSISTANT, 0);
 }
@@ -32562,7 +32563,7 @@ static void host_ev_tool(const char *tool, const char *arg, void *ud)
 {
  ai_taint_use_host();
  wpe_ai_checkpoint_turn(WPE_AI_TURN_REPORTS);
- host_work_begins(tool, g_host_cur_id);
+ host_work_begins(tool, g_host_cur_id, wpe_host_said_ago_ms(g_host));
  if (!strcmp(tool, HOST_TOOL_BASH) && g_host_cur_id[0])       /* its output is not a read before its result */
   host_call_remember(g_host_cur_id, arg ? arg : "");
  else
@@ -34080,7 +34081,7 @@ static int host_ev_permission(const char *tool, const char *arg, const wpe_host_
   ok = host_permission_answer(f, cls, name, shown, act, why, whysz);
  ok = host_taint_settles(f, tool, shown, host, owed, ok);
  if (ok) host_taint_learns(cls, tool, shown, act);
- if (ok && act) host_work_begins(tool, act->tool_use_id);
+ if (ok && act) host_work_begins(tool, act->tool_use_id, 0);      /* it waited for this yes */
  if (ok && g_approval_user_yes && act && act->tool_use_id && !strcmp(name, HOST_TOOL_BASH))
   host_call_user_allowed(act->tool_use_id);
  g_host_in_prompt = 0;

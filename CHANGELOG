@@ -289,6 +289,11 @@ Bugs fixed in 1.6.x:
   goes on to your next line.  A breakpoint, a signal or a Pause that stops at
   such a place marks your caller's line, never line 1.
   Rows: tests/test_stop_without_source.py.
+* Assistant: a short command that a hosted engine starts by itself can be
+  over before the editor reads of it.  What it changed was then listed as
+  "by it or by you" and r left it, most of all on macOS.  r takes it back
+  now.
+  Rows: tests/test_ai_open_run_after.py.
 * Assistant: after r in a review, Alt-A O and r once more bring the
   assistant's links back too, not only its files, and r after that makes
   yours again.  A link you led elsewhere in between is named and left.

@@ -410,6 +410,39 @@ def test_after_a_turn_the_review_is_that_turns_and_in_the_next_one_the_runs(tmp_
         ws.nothing_left()
 
 
+# @scenario SC-ai-open-run-11
+@requires("enable-ai-agent-host")
+def test_a_command_that_is_over_before_the_editor_reads_of_it_is_the_runs(tmp_path):
+    """The editor is at other work while the engine tells of a command and the command ends: its files are dated from
+    the moment the word can have come, so r takes them back and asks nothing."""
+    ws = Cut(tmp_path, "hosted", then=TURN_ENDS + READS_ON, reports=True, XWPE_AI_BACKEND="mock")   # its hold
+    fifo = tmp_path / "stop"
+    os.mkfifo(fifo)
+    ws.env["XWPE_AI_MOCK_HOLD"] = "engine-says=%s" % fifo
+    with ws.start() as s:
+        ws.ask()
+        assert wait_until(s, lambda: "mock hold engine-says" in ws.trace(), 60, what="the busy editor"), ws.trace()[-800:]
+        assert wait_until(s, (ws.dir / "began").exists, 60, what="the command"), ws.now()
+        written = (ws.dir / "cmd.txt").stat().st_mtime_ns
+        assert wait_until(s, lambda: _stamp_now(tmp_path / "clock") > written, 10, what="a later stamp")
+        fifo.write_text("\n")
+        assert wait_until(s, lambda: "\nq 1\n" in ws.open_file().read_text(), 60, what="the look at the turn's end"), \
+            ws.trace()[-800:]
+        ws.end("SIGKILL")
+    del ws.env["XWPE_AI_MOCK_HOLD"]
+    with ws.start() as s:
+        assert wait_screen(s, "for your review", 20), shown(s)
+        ws.open_it()
+        _reverts(ws, *HIS, "made.txt")
+        ws.nothing_left()
+
+
+def _stamp_now(path):
+    """The stamp a file gets that is written now."""
+    path.write_text("now\n")
+    return path.stat().st_mtime_ns
+
+
 # @scenario SC-ai-open-run-16
 @requires("enable-ai-agent-host")
 def test_the_second_checkpoint_of_a_session_names_its_engine_too(tmp_path):

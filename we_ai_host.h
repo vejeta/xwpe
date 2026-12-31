@@ -188,6 +188,10 @@ int         wpe_host_send(wpe_host *h, const char *user_text);
 void        wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
                           int *turn_done, int *hup);
 
+/* For a callback of wpe_host_pump: at most how many milliseconds ago the engine wrote what is told now.  0 for a line
+   that waited behind a held request. */
+long        wpe_host_said_ago_ms(const wpe_host *h);
+
 /* Is a request of the engine held (holds_request said so)?  Its stream is not to be
    read until wpe_host_go_on. */
 int         wpe_host_holds(const wpe_host *h);

@@ -61,6 +61,7 @@ ENGINE = textwrap.dedent('''\
         write(name, text, name)
     ran = {"type": "tool_use", "id": "sh", "name": "Bash", "input": {"command": "change cmd.txt and gone.txt"}}
     if @REPORTS@:
+        emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Now the command."}]}})
         emit({"type": "assistant", "message": {"content": [ran]}})
     with open("cmd.txt", "w") as fh:
         fh.write("by a command\\n")

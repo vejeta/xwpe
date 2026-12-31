@@ -182,6 +182,8 @@ int  wpe_seen_changed_by_then(const WpeSeen *s, const WpeSeen *mark);
 /* A moment, as the kernel stamps new objects with it. */
 typedef struct { struct timespec moment_at; } WpeSeenMoment;
 void wpe_seen_moment_now(WpeSeenMoment *m);
+/* The moment @ms milliseconds before it. */
+void wpe_seen_moment_back(WpeSeenMoment *m, long ms);
 /* 1 when the object of @s was last changed no later than @m. */
 int  wpe_seen_changed_no_later(const WpeSeen *s, const WpeSeenMoment *m);
 /* The moment the object of @s was made; when the system does not tell it, a moment that nothing was made before.  For
