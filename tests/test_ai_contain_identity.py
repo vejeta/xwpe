@@ -497,6 +497,48 @@ def test_git_work_honours_the_settings_he_exported(tmp_path, request, how):
     assert author_of(tmp_path, ws) == own_git_answer(ws, home, settings), trace[-400:]
 
 
+def exported_include(folder, how):
+    """His exported settings that include a file of his (@how), in the order his git reads them."""
+    text = "[user]\n\tname = %s\n\temail = %s\n" % (EXPORTED_NAME, OTHER_EMAIL)
+    named = os.path.join(str(folder), "work-identity")
+    include = ("include.path", named)
+    if how == "blank-author-in-file":
+        text += "[author]\n\tname =\n"
+    with open(named, "w") as fh:
+        fh.write(text)
+    return {
+        "count": counted(include),
+        "parameters": {"GIT_CONFIG_PARAMETERS": "'include.path'='%s'" % named},
+        "the-file-wins-over-before": counted(("user.email", REPO_EMAIL), include),
+        "a-later-one-wins-over-the-file": counted(include, ("user.email", REPO_EMAIL)),
+        "only-elsewhere": counted(("includeIf.gitdir:/nowhere/.path", named)),
+        "blank-author-in-file": counted(include),
+    }[how]
+
+
+# @scenario SC-ai-contain-identity-env-include
+@pytest.mark.parametrize("how", ["count", "parameters", "the-file-wins-over-before", "a-later-one-wins-over-the-file",
+                                 "only-elsewhere", "blank-author-in-file"])
+def test_the_c_of_the_review_follows_the_file_an_exported_setting_includes(tmp_path, request, how):
+    """The commit at `c` carries what his own git gives when an exported include.path names the file with it."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    home = user_home(tmp_path, request, CONFIGURED)
+    settings = exported_include(home, how)
+    want = own_git_answer(ws, home, settings)
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT, _c_env(home, settings))
+    assert author_of(tmp_path, ws) == want, trace[-400:]
+
+
+# @scenario SC-ai-contain-identity-env-include-git-work
+def test_git_work_follows_the_file_an_exported_setting_includes(tmp_path, request):
+    home = user_home(tmp_path, request, CONFIGURED)
+    settings = exported_include(home, "the-file-wins-over-before")
+    outs, trace, ws = run(tmp_path, home, [COMMIT], env=dict(EXPORTED_EMPTY, **settings))
+    assert "commit=0" in outs[0], outs[0]
+    assert author_of(tmp_path, ws) == own_git_answer(ws, home, settings), trace[-400:]
+
+
 # @scenario SC-ai-contain-identity-env-settings-own-word
 def test_what_the_command_says_itself_wins_over_the_exported_settings(tmp_path, request):
     home = user_home(tmp_path, request, CONFIGURED)
@@ -540,11 +582,16 @@ def planted_programs(ws, form):
     pairs = [("core.hooksPath", str(hooks)), ("core.fsmonitor", str(monitor)), ("user.email", OTHER_EMAIL)]
     if form == "count":
         return counted(*pairs)
+    if form == "included":
+        named = ws.parent / "his-settings"
+        named.write_text("[core]\n\thooksPath = %s\n\tfsmonitor = %s\n[user]\n\temail = %s\n"
+                         % (hooks, monitor, OTHER_EMAIL))
+        return counted(("include.path", str(named)))
     return {"GIT_CONFIG_PARAMETERS": " ".join("'%s'='%s'" % p for p in pairs)}
 
 
 # @scenario SC-ai-contain-identity-env-programs
-@pytest.mark.parametrize("form", ["count", "parameters"])
+@pytest.mark.parametrize("form", ["count", "parameters", "included"])
 def test_an_exported_setting_that_names_a_program_runs_nothing(tmp_path, request, form):
     """Only the identity keys come through to git work: not the hooks folder, not the monitor program."""
     ws = tmp_path / "ws"
@@ -562,7 +609,7 @@ def test_an_exported_setting_that_names_a_program_runs_nothing(tmp_path, request
 
 
 # @scenario SC-ai-contain-identity-env-programs-c
-@pytest.mark.parametrize("form", ["count", "parameters"])
+@pytest.mark.parametrize("form", ["count", "parameters", "included"])
 def test_the_c_of_the_review_runs_no_program_an_exported_setting_names(tmp_path, request, form):
     ws = tmp_path / "ws"
     _repo(ws)

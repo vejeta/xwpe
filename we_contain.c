@@ -139,6 +139,7 @@ static int contain_network_in_force(const WpeContainProfile *p, const WpeContain
 static void contain_dns_probe(WpeContainDns *n, int forward);
 static void contain_dns_own_drop(void);
 static size_t contain_env_room(const WpeContainProfile *p);
+static size_t contain_exported_room(char *const *from);
 
 /* ---- the caches of hook managers (RC19) ------------------------------------------------------
    The user's hooks run with an empty home and no network, so a manager that keeps its installed
@@ -1112,7 +1113,7 @@ static int contain_env_name_skipped(const char *name)
 static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox)
 {
- char **vec = calloc(contain_env_count(from) + contain_env_room(p), sizeof *vec);
+ char **vec = calloc(contain_env_count(from) + contain_exported_room(from) + contain_env_room(p), sizeof *vec);
  char name[CONTAIN_VARNAME_LIMIT];
  size_t i, n = 0;
 
@@ -12974,27 +12975,79 @@ static int contain_runs_no_hooks(const WpeContainProfile *p, int in_sandbox)
 }
 
 /**
- * contain_exported_keep - Keep @value for @key when it is one of the identity's keys; a later one replaces it.
- * @last: one slot a key; @value: NULL for a key written alone, which only a switch takes.
+ * The settings of git the user exported, while they are read in git's order.
+ * @last: the value that wins so far, one slot a key of the identity; @vec, @n: the vector under construction;
+ * @at: the number of the next setting; @facts: they are for the git that is asked what the user's own git reads.
+ */
+typedef struct {
+ char *last[WPE_GIT_IDENTITY_VALUES];
+ char **vec;
+ size_t *n;
+ int at, facts;
+} ContainExported;
+
+/** contain_exported_give - Hand git the values that win so far, and start afresh; -1 out of memory. */
+static int contain_exported_give(ContainExported *e)
+{
+ int i, rc = 0;
+
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
+  if (rc == 0 && e->last[i])
+   rc = contain_env_add_setting(e->vec, e->n, e->at++, wpe_git_identity_keys[i], e->last[i]);
+  free(e->last[i]);
+  e->last[i] = NULL;
+ }
+ return rc;
+}
+
+/**
+ * contain_exported_include - The user exported a setting that includes a file: @key names the condition, @value the file.
  * Return: 0, or -1 out of memory.
  *
- * Only these keys pass: every other one is left behind, so none that names a program gets through.
+ * What the user gets: a name and an address they keep in a file of their own are the commit's.  The git that is
+ * asked reads the file where it stands among the settings, and its answer is the identity handed to the commit.
+ * The git that commits is never told of the file, which could name a program: what was exported before it gives
+ * way to what was handed.
  */
-static int contain_exported_keep(char *last[WPE_GIT_IDENTITY_VALUES], const char *key, const char *value)
+static int contain_exported_include(ContainExported *e, const char *key, const char *value)
+{
+ int i;
+
+ if (e->facts)
+  return contain_exported_give(e) != 0 ? -1 : contain_env_add_setting(e->vec, e->n, e->at++, key, value);
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
+  if (contain_identity[i]) {
+   free(e->last[i]);
+   e->last[i] = NULL;
+  }
+ return 0;
+}
+
+/**
+ * contain_exported_keep - Keep @value for @key when it is one of the identity's keys; a later one replaces it.
+ * @e: the settings read so far; @value: NULL for a key written alone, which only a switch takes.
+ * Return: 0, or -1 out of memory.
+ *
+ * Only these keys pass, and to the git that is asked the file a setting includes: every other one is left behind,
+ * so none that names a program gets through.
+ */
+static int contain_exported_keep(ContainExported *e, const char *key, const char *value)
 {
  int i;
 
  for (i = 0; i < WPE_GIT_IDENTITY_VALUES && strcasecmp(key, wpe_git_identity_keys[i]) != 0; i++)
   ;
+ if (i == WPE_GIT_IDENTITY_VALUES && value && wpe_git_key_is_include(key))
+  return contain_exported_include(e, key, value);
  if (i == WPE_GIT_IDENTITY_VALUES || (!value && i != WPE_GIT_USER_CONFIG_ONLY))
   return 0;
- free(last[i]);
- last[i] = strdup(value ? value : CONTAIN_GIT_SWITCH_ON);
- return last[i] ? 0 : -1;
+ free(e->last[i]);
+ e->last[i] = strdup(value ? value : CONTAIN_GIT_SWITCH_ON);
+ return e->last[i] ? 0 : -1;
 }
 
 /** contain_exported_counted - The identity's keys among the GIT_CONFIG_KEY_n of @from, as far as git reads them. */
-static int contain_exported_counted(char *const *from, char *last[WPE_GIT_IDENTITY_VALUES])
+static int contain_exported_counted(char *const *from, ContainExported *e)
 {
  const char *count = contain_env_value(from, CONTAIN_GIT_SETTING_COUNT), *key, *value;
  char name[CONTAIN_VARNAME_LIMIT], *end;
@@ -13014,7 +13067,7 @@ static int contain_exported_counted(char *const *from, char *last[WPE_GIT_IDENTI
   value = contain_env_value(from, name);
   if (!key || !value)
    break;
-  if (contain_exported_keep(last, key, value) != 0)
+  if (contain_exported_keep(e, key, value) != 0)
    return -1;
  }
  return 0;
@@ -13081,7 +13134,7 @@ static int contain_parameter_next(const char **at, char *key, char *value, const
 }
 
 /** contain_exported_parameters - The identity's keys among what `git -c` exported in GIT_CONFIG_PARAMETERS. */
-static int contain_exported_parameters(const char *text, char *last[WPE_GIT_IDENTITY_VALUES])
+static int contain_exported_parameters(const char *text, ContainExported *e)
 {
  const char *value_at;
  char *key, *value;
@@ -13098,7 +13151,7 @@ static int contain_exported_parameters(const char *text, char *last[WPE_GIT_IDEN
    text++;
   if (!*text || !contain_parameter_next(&text, key, value, &value_at))
    break;
-  rc = contain_exported_keep(last, key, value_at);
+  rc = contain_exported_keep(e, key, value_at);
  }
  free(key);
  free(value);
@@ -13106,8 +13159,23 @@ static int contain_exported_parameters(const char *text, char *last[WPE_GIT_IDEN
 }
 
 /**
+ * contain_exported_room - The entries that what `git -c` exported in @from can become: a key and a value for each setting.
+ * Those of GIT_CONFIG_COUNT are entries of @from already.
+ */
+static size_t contain_exported_room(char *const *from)
+{
+ const char *text = contain_env_value(from, CONTAIN_GIT_PARAMETERS);
+ size_t quotes = 0;
+
+ for (; text && *text; text++)
+  quotes += *text == '\'';
+ return quotes;                          /* no setting is written with fewer than two */
+}
+
+/**
  * contain_env_add_exported_identity - The identity among the settings of git the user exported.
- * @vec, @n: the vector, the sandbox's and the handed settings in it already; @from: the editor's environment.
+ * @vec, @n: the vector, the sandbox's and the handed settings in it already; @from: the editor's environment;
+ * @facts: they are for the git that is asked what the user's own git reads.
  * Return: 0, or -1 out of memory.
  *
  * What the user gets: with GIT_CONFIG_COUNT or `git -c` exported, a commit of the assistant or of the review
@@ -13115,22 +13183,22 @@ static int contain_exported_parameters(const char *text, char *last[WPE_GIT_IDEN
  * GIT_CONFIG_PARAMETERS after GIT_CONFIG_COUNT, so what wins in their terminal wins here.  An empty value is
  * passed as it is: it sends git back to user.*.
  */
-static int contain_env_add_exported_identity(char **vec, size_t *n, char *const *from)
+static int contain_env_add_exported_identity(char **vec, size_t *n, char *const *from, int facts)
 {
- char *last[WPE_GIT_IDENTITY_VALUES] = { NULL };
- int i, rc, added = 0, settings = contain_env_settings(vec);
+ const int settings = contain_env_settings(vec);
+ ContainExported e = { { NULL }, vec, n, settings, facts };
+ int i, rc;
 
- rc = contain_exported_counted(from, last);
+ rc = contain_exported_counted(from, &e);
  if (rc == 0)
-  rc = contain_exported_parameters(contain_env_value(from, CONTAIN_GIT_PARAMETERS), last);
- for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++) {
-  if (rc == 0 && last[i])
-   rc = contain_env_add_setting(vec, n, settings + added++, wpe_git_identity_keys[i], last[i]);
-  free(last[i]);
- }
- if (rc != 0 || added == 0)
+  rc = contain_exported_parameters(contain_env_value(from, CONTAIN_GIT_PARAMETERS), &e);
+ if (rc == 0)
+  rc = contain_exported_give(&e);
+ for (i = 0; i < WPE_GIT_IDENTITY_VALUES; i++)
+  free(e.last[i]);
+ if (rc != 0 || e.at == settings)
   return rc;
- return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_COUNT "=%d", settings + added));
+ return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_COUNT "=%d", e.at));
 }
 
 /** contain_commits - Is @p a git that commits for the user: git work of the assistant, or the review's own commit and its hooks? */
@@ -13230,7 +13298,7 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
   return -1;
  if (contain_env_add_identity(vec, n, p, in_sandbox) != 0)
   return -1;
- if ((p->facts || contain_commits(p)) && contain_env_add_exported_identity(vec, n, from) != 0)
+ if ((p->facts || contain_commits(p)) && contain_env_add_exported_identity(vec, n, from, p->facts) != 0)
   return -1;
  if (contain_runs_no_hooks(p, in_sandbox) && contain_env_add_hooks_off(vec, n) != 0)   /* after the settings above */
   return -1;

@@ -37,6 +37,8 @@ typedef struct WpeGitPlace {
 enum { WPE_GIT_USER_NAME, WPE_GIT_USER_EMAIL, WPE_GIT_AUTHOR_NAME, WPE_GIT_AUTHOR_EMAIL, WPE_GIT_COMMITTER_NAME,
        WPE_GIT_COMMITTER_EMAIL, WPE_GIT_USER_CONFIG_ONLY, WPE_GIT_IDENTITY_VALUES };
 extern const char *const wpe_git_identity_keys[WPE_GIT_IDENTITY_VALUES];
+/** wpe_git_key_is_include - Is the setting @key one whose value names a config file (include.path, includeIf.*.path)? */
+int wpe_git_key_is_include(const char *key);
 
 typedef struct WpeGitFacts {
  WpeGitPlace *v;

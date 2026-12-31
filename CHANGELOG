@@ -45,6 +45,9 @@ Bugs fixed in 1.6.x:
 * When the folder for the editor's own records cannot be written, every F9 builds
   everything. The word about it was gone when the build ended; Messages says it
   now beside the count, with the folder.
+* With an include.path among the git settings exported in your shell, the review's
+  commit and the assistant's git work now carry the name and address of the file
+  it includes, as your own git does. They were made as somebody else before.
 * When a debugging session was ended while the editor waited for the debugger,
   "waiting for gdb to answer" stayed on the bottom row. The keys are named again.
 * F9 in a project whose CMP line names no compiler says "No Compiler specified".
