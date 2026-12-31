@@ -959,6 +959,9 @@ static int write_mode_change(const char *path, const WpeSeen *shown, const WpeNa
   write_mode_refresh_record(&t, refresh);
  k->replaced = t.replaced;
  k->replaced_kind = t.replaced_kind;
+ /* A link that took the place of the file a link leads to did not take the name the user was shown. */
+ if (S_ISLNK(t.replaced_kind) && seen != NULL && wpe_seen_known(&seen->seen))
+  k->replaced_kind = write_mode_shown_kind(path, seen);
  k->replaced_unsure = t.replaced_unsure;
  write_mode_target_close(&t);
  return(after);

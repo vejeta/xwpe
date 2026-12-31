@@ -96,6 +96,7 @@ typedef struct {
  int             src_kept;                 /* the source is as it was */
  int             dst_kept;                 /* an existing destination is as it was */
  int             replaced_by_link;         /* STEP_CHANGED of a chmod: a link now holds the name */
+ int             leads_elsewhere;          /* STEP_CHANGED of a chmod: the name is a link, and another file is behind it */
  int             replaced_unsure;          /* STEP_CHANGED of a chmod: not proven to be the file shown, nor another */
  long            done, skipped, total;     /* a folder: entries done, left alone by the policy, all */
  int             tree;                     /* a folder operation: the counts above are its own, 0 entries included */

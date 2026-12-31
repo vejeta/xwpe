@@ -1894,6 +1894,14 @@ int wpe_fileop_rmdir(const char *path, WpeFileOpOutcome *o)
  return(0);
 }
 
+/** fileop_name_is_link - Is what stands under @name a link, whatever it leads to? */
+static int fileop_name_is_link(const char *name)
+{
+ struct stat st;
+
+ return(lstat(name, &st) == 0 && S_ISLNK(st.st_mode));
+}
+
 /**
  * fileop_chmod_failed - Record why the permissions of a name were not changed.
  * @o: the outcome; @k: what the mode owner said; @err: its errno.
@@ -1914,6 +1922,7 @@ static int fileop_chmod_failed(WpeFileOpOutcome *o, const WpeModeKept *k, int er
  if (k->replaced)
  {
   o->replaced_by_link = S_ISLNK(k->replaced_kind);
+  o->leads_elsewhere = !o->replaced_by_link && fileop_name_is_link(o->src);
   o->replaced_unsure = k->replaced_unsure;
   return(fileop_fail(o, WPE_FILEOP_STEP_CHANGED, err));
  }
@@ -3029,6 +3038,10 @@ static void fileop_replaced_words(char *out, size_t n, const WpeFileOpOutcome *o
  else if (o->replaced_by_link)
   snprintf(out, n, "%s was replaced by a link while its permissions were being changed; "
            "what held the name may have been changed", o->src);
+ else if (o->leads_elsewhere && o->src_kept)
+  (void)wpe_fmt_shown(out, n, "%s now leads to another file", o->src);
+ else if (o->leads_elsewhere)
+  (void)wpe_fmt_shown(out, n, "%s now leads to another file, whose permissions may have been changed", o->src);
  else if (o->src_kept)
   snprintf(out, n, "%s was replaced by another file", o->src);
  else

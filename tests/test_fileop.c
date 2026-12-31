@@ -3108,8 +3108,8 @@ static void test_attributes_on_a_touched_file_without_a_birth_says_changed_or_re
 
 /* Attributes is opened on a link z -> t and shows t; t is then replaced by an
    atomic save before Ok.  z was a link the whole time, so the sentence says
-   another file took the name, never that a link did, and nothing was
-   changed.  Red on a tree that says "a link" for any name that is a link. */
+   it leads to another file, never that something took the name, and nothing
+   was changed.  Red on a tree that says "a link" for any name that is a link. */
 static void test_attributes_on_a_named_link_whose_target_was_replaced_says_another_file(void)
 {
  WpeFileOpOutcome o;
@@ -3128,8 +3128,42 @@ static void test_attributes_on_a_named_link_whose_target_was_replaced_says_anoth
  chk_int("as changed", o.step, WPE_FILEOP_STEP_CHANGED);
  chk_int("the file now at t is as it was", mode_of("t"), 0644);
  chk_str("the sentence", said(&o),
-         "Cannot change the permissions of z: z was replaced by another file.  Nothing was changed.");
+         "Cannot change the permissions of z: z now leads to another file.  Nothing was changed.");
  chk_lacks("not a link", said(&o), "by a link");
+ clean();
+}
+
+/* The same dialog on z -> t, and a link takes the place of t just before the
+   change itself.  z is the link it was: the sentence does not say that a link
+   took its name. */
+static void test_attributes_on_a_named_link_whose_target_became_a_link(void)
+{
+ WpeFileOpOutcome o;
+ WpeNameSeen seen;
+ WpeSeen shown;
+ char real[PATH_MAX];
+
+ make_dir();
+ chdir(dir);
+ if (!test_premise(test_premise_file_0200_is_unreadable(dir), "attributes on a link whose target became a link",
+                   "this user opens a file with no permission")) {
+  clean();
+  return;
+ }
+ put("t", "x\n", 0000);
+ put("other", "y\n", 0644);
+ symlink("t", "z");
+ wpe_seen_look_name("z", 1, &shown);
+ wpe_write_name_seen("z", &seen);
+ chk_int("the place of t", realpath("t", real) != NULL, 1);
+ fakechmod_swap_at(real, "other");
+ chk_int("refused", wpe_fileop_chmod_shown("z", &shown, &seen, 0600, &o), -1);
+ chk_int("the link came in between", fakechmod_swap_name[0], 0);
+ fakechmod_swap_at("", "");
+ chk_int("as changed", o.step, WPE_FILEOP_STEP_CHANGED);
+ chk_int("the file behind the new link is as it was", mode_of("other"), 0644);
+ chk_has("the sentence", said(&o), "z now leads to another file");
+ chk_lacks("nothing took the name", said(&o), "was replaced");
  clean();
 }
 
@@ -3388,6 +3422,7 @@ int main(void)
  test_attributes_refuses_a_name_that_changed_hands_after_the_dialog();
  test_attributes_on_a_touched_file_without_a_birth_says_changed_or_replaced();
  test_attributes_on_a_named_link_whose_target_was_replaced_says_another_file();
+ test_attributes_on_a_named_link_whose_target_became_a_link();
  fails += test_dir_failures;
  if (fails) {
   printf("test_fileop: %d failure(s)\n", fails);
