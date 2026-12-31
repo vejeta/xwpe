@@ -75,7 +75,7 @@ tests/test_describe_children.py HO 2 children of pytest whose wait the row contr
 tests/test_gui_owner.py HO 17 the owner's own rows start stand-ins and canaries to prove what the owner does with them
 tests/test_harness_tmp.py HO 2 sessions of the harness folder owner that the row kills or keeps alive
 tests/test_host_tools.py HO 1 the private /tmp room of the named-process fact, read through its pipes
-tests/test_procinfo.py HO 12 stand-ins of the process-table rows: children whose state, parent and descriptors the row reads
+tests/test_procinfo.py HO 13 stand-ins of the process-table rows: children whose state, parent, descriptors and memory the row reads
 tests/test_procwitness.py HO 1 the witness the rows start, with the options the row names
 tests/wayland/test_clipboard_slow_peer.py HO 1 wl-paste whose output nobody reads, to stall the editor's pipe
 # Rule HT: a run without a deadline.
