@@ -30,9 +30,10 @@ TYPED = "X"
 # A Save of this many rows takes about thirty seconds with save-slow:100.
 LONG_ROWS = 20000
 SLOW_MS = 100
-# A Save of this many rows takes about three seconds with save-slow:30, inside
-# the end's five.
-SHORT_ROWS = 6400
+# A Save of this many rows takes about 1.2 seconds with save-slow:30, inside the
+# end's five also where each pause lasts twice as long (a loaded macOS runner
+# made 77 pauses of 30 ms in five seconds).
+SHORT_ROWS = 2560
 SHORT_SLOW_MS = 30
 # A file of this many rows takes about seven seconds to back up with save-slow:100.
 BACKUP_ROWS = 100000
@@ -157,11 +158,13 @@ def test_with_no_room_for_the_copy_the_next_start_says_so(tmp_path):
 
 # @scenario SC-editor-end-100
 def test_a_save_that_ends_in_time_takes_its_copy_away(tmp_path):
-    """The end is asked for, the Save needs three of the five seconds: the file
-    is whole, no .ESV is left and the next start has nothing to say."""
+    """The end is asked for while the Save writes, and the Save needs one of the
+    five seconds: the file is whole, no .ESV is left and the next start has
+    nothing to say."""
     old = _rows(SHORT_ROWS)
     with WpeSession(str(tmp_path), old, env_extra=_slow(SHORT_SLOW_MS), cols=100) as w:
         _start_save(w)
+        assert os.path.getsize(w.path) < len(old) + len(TYPED), "the Save was done at once"
         os.kill(w.proc.pid, signal.SIGTERM)
         _ended_by(w, signal.SIGTERM)
     assert _read(tmp_path / "t.c") == TYPED + old
