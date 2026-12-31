@@ -895,19 +895,21 @@ def _word_at(s, x):
 
 class Rows:
     """A working copy of the rows as C buffers: content, then the line
-    break of a hard row, then NUL, in a buffer of width + 2 bytes."""
+    break of a hard row, then NUL, in a buffer with room for the bytes that
+    Max. Columns columns may take."""
 
     def __init__(self, st):
         self.st = st
         self.mx = st.width
+        self.most = 4 * self.mx + 256       # the bytes a row of @mx columns may hold
         self.bufs = [self._buf(r.data, r.end == HARD) for r in st.rows]
         self.ids = [r.ident for r in st.rows]
 
     def _buf(self, data, hard):
-        b = bytearray(self.mx + 2)
-        n = min(len(data), self.mx)
+        b = bytearray(self.most + 2)
+        n = min(len(data), self.most)
         b[:n] = data[:n]
-        if hard and n <= self.mx:
+        if hard:
             b[n] = WR
         return b
 
@@ -1088,8 +1090,8 @@ class Rows:
             return
         src = self.cstr(y)
         head = self._buf(src[:x], True)
-        tail = bytearray(self.mx + 2)
-        t = src[x:x + self.mx + 1]          # a full row's text and its break
+        tail = bytearray(self.most + 2)
+        t = src[x:]                         # the row's text and its break
         tail[:len(t)] = t
         m = self.marks()
         moved = [None] * len(m)
@@ -1109,6 +1111,10 @@ class Rows:
         self.set_marks(m)
         self.count(3 * SAVE_PER_LINE)
 
+    def fits(self, data):
+        """Is @data one row, drawn within Max. Columns cells?"""
+        return blocks.wrap_cut(data, self.mx, self.st.options.tabn) == len(data)
+
     # -- the character primitives -------------------------------------------------
     def ins_nchar(self, s, xa, ya):
         """e_ins_nchar: insert the bytes @s at (ya, xa), wrapping the row at
@@ -1121,13 +1127,14 @@ class Rows:
                 return
             self.st.fired.append("open_row_past_text")
             self.insert_blank(ya)
-        if self.str_len(ya) > self.mx:
+        if self.str_len(ya) > self.most:
             return
-        if n > self.mx:
+        if not self.fits(s):
             self._ins_long(s, xa, ya)
             return self.st.x
         self.count(n)
-        if self.str_len(ya) + n > self.mx:
+        row = self.content(ya)
+        if not self.fits(row[:xa] + s + row[xa:]):
             self.st.fired.append("wrap_at_max_columns")
             self._ins_wrapped(s, xa, ya)
         else:
@@ -1149,7 +1156,7 @@ class Rows:
         hard = self.hard(ya)
         data = self.content(ya)
         text = data[:xa] + s + data[xa:]
-        rows = blocks.wrap_reader(text, self.mx, hard)
+        rows = blocks.wrap_reader(text, self.mx, hard, self.st.options.tabn)
         m = self.marks()
         behind = [p[1] if (p[0] == ya and p[1] >= xa) else None for p in m]
         self.bufs[ya:ya + 1] = [self._buf(d, e == HARD) for d, e in rows]
@@ -1182,24 +1189,36 @@ class Rows:
         self.st.y = ya
         self.snap_row(ya)
 
-    def _wrap_point(self, xa, ya, n):
+    def _wrap_point(self, xa, ya, s):
         """e_ins_wrap_point: after the last blank or dash that leaves room for
-        the run, else the owner's cut, but never before the cursor."""
-        buf = self.bufs[ya]
-        room = self.mx - n
+        the run @s, else the owner's cut, but never before the cursor."""
+        row, tabn = self.content(ya), self.st.options.tabn
+        room = self.mx
+        at = self._end_col(row[:xa], 0, tabn)
+        room -= self._end_col(s, at, tabn) - at
         if room < 1:
             return xa
-        c = blocks.wrap_cut(buf, room)
-        if c > 0 and buf[c - 1] in (SPACE, DASH):
-            return c
-        if c <= xa or (buf[c] & UTF8_CONT_MASK) == UTF8_CONT:
+        c = blocks.wrap_cut(row, room, tabn)
+        if not (c > 0 and row[c - 1] in (SPACE, DASH)) and c <= xa:
+            return xa
+        if xa < c and not self.fits(row[:xa] + s + row[xa:c]):
             return xa
         return c
+
+    @staticmethod
+    def _end_col(data, col, tabn):
+        """The column @data ends at when it is drawn from column @col."""
+        at = 0
+        while at < len(data):
+            cells, size = unit_cells(data, at, col, tabn)
+            col += cells
+            at += size
+        return col
 
     def _ins_wrapped(self, s, xa, ya):
         """e_ins_wrapped_run: cut the row, move its tail down, then put the
         run in on this row or, at or after the cut, on the row below."""
-        c = self._wrap_point(xa, ya, len(s))
+        c = self._wrap_point(xa, ya, s)
         self._cut_row(ya, c)
         if xa < c or c == 0:
             self._ins_here(s, xa, ya)
@@ -1261,16 +1280,11 @@ class Rows:
         elif y < self.nlines - 1 and buf[ln - n - 1] != WR:
             nxt = self.bufs[y + 1]
             nlen = self.str_len(y + 1)
-            room = self.mx + n - ln
-            if room >= nlen:
-                i = nlen
-            else:
-                # e_del_pull_bytes: the line is cut as the file reader cuts it, after the last blank or dash
-                # that fits in Max. Columns, so a word is pulled up whole or stays down whole
-                kept = ln - n
-                joined = bytes(buf[:kept]) + bytes(nxt[:nlen]) + bytes(NUL for _ in range(2))
-                cut = blocks.wrap_cut(joined, self.mx)
-                i = cut - kept if cut > kept else 0
+            # e_del_pull_bytes: the line is cut as the file reader cuts it, after the last blank or dash
+            # that fits in Max. Columns, so a word is pulled up whole or stays down whole
+            kept = ln - n
+            cut = blocks.wrap_cut(bytes(buf[:kept]) + bytes(nxt[:nlen]), self.mx, self.st.options.tabn)
+            i = cut - kept if cut > kept else 0
             if nxt[i] == WR:
                 i += 1
             if i > 0:
@@ -1430,6 +1444,17 @@ def _char_width(data, i):
             # slice tried: the byte count is the real length
             return w, len(piece)
     return INVALID_BYTE_COLS, 1
+
+
+def unit_cells(data, i, col, tabn):
+    """(columns, bytes) of the character at data[i] drawn at column @col."""
+    if data[i] == TAB:
+        return tabn - col % tabn, 1
+    if data[i] <= CONTROL_MAX:
+        return 2, 1
+    if data[i] >= UTF8_CONTINUATION_MIN:
+        return _char_width(data, i)
+    return 1, 1
 
 
 def visual_col(data, x, tabn):
@@ -1821,9 +1846,9 @@ def line_layouts(rows):
     return out
 
 
-def reader_layout(layout, width):
+def reader_layout(layout, width, tabn=DEFAULT_TABN):
     """The rows the file reader makes of the line with this layout: from its bytes alone."""
-    return tuple(blocks.wrap_reader(b"".join(data for data, _end in layout), width, layout[-1][1] == HARD))
+    return tuple(blocks.wrap_reader(b"".join(data for data, _end in layout), width, layout[-1][1] == HARD, tabn))
 
 
 def _fill_the_rows(st, before, name):
@@ -1835,7 +1860,7 @@ def _fill_the_rows(st, before, name):
     points = {"cursor": (st.y, st.x), "mb": st.mb, "me": st.me}
     points.update((n, p) for n, p in enumerate(st.pt))
     for first, last, layout in line_layouts(st.rows):
-        want = layout if layout in old else reader_layout(layout, st.width)
+        want = layout if layout in old else reader_layout(layout, st.width, st.options.tabn)
         made = [Row(data, end, st.rows[first + k].ident if first + k <= last else 0) for k, (data, end) in enumerate(want)]
         for k, row in enumerate(made):
             if first + k > last:

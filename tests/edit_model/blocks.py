@@ -33,8 +33,8 @@ BLOCK_ACTIONS = BLOCK_MARKS + BLOCK_EDITS + CLIPBOARD + MARKERS + DIALOGS + COMM
 import re  # noqa: E402
 
 from . import model  # noqa: E402
-from .model import (HARD, SOFT, NUL, SPACE, TAB, DASH, SAVE_PER_CHAR, Rows, Row,  # noqa: E402
-                    Snapshot, UTF8_CONT_MASK, UTF8_CONT)
+from .model import (HARD, SOFT, SPACE, TAB, DASH, SAVE_PER_CHAR, Rows, Row,  # noqa: E402
+                    Snapshot)
 
 # What Ctrl-O U, M and H put around a block inside one row (keys.h).
 HELP_END = 0x05
@@ -275,34 +275,40 @@ def editor_constant(name, source="we_block.c"):
 SOFT_ABOVE_MAX = editor_constant("WPE_BLK_SOFT_ABOVE_MAX")
 
 
-def wrap_cut(piece, maxc):
-    """Where the file reader breaks a piece that does not fit: just after a
-    blank or a dash, else before the limit, never inside a UTF-8 character
-    (we_buffer.c, buffer_wrap_cut)."""
-    brk = maxc
-    while brk > 0 and piece[brk - 1] not in (SPACE, DASH):
-        brk -= 1
-    if brk > 0:
-        return brk
-    cut = maxc
-    while cut > 1 and (piece[cut] & UTF8_CONT_MASK) == UTF8_CONT:
-        cut -= 1
-    return cut
+def wrap_fit(piece, cols, tabn=model.DEFAULT_TABN):
+    """The bytes of the whole characters at the start of @piece drawn within
+    @cols cells; one character wider than that stays whole."""
+    at = col = 0
+    while at < len(piece):
+        cells, size = model.unit_cells(piece, at, col, tabn)
+        col += cells
+        if col > cols and at > 0:
+            return at
+        at += size
+    return at
 
 
-def wrap_reader(piece, width, terminated):
+def wrap_cut(piece, cols, tabn=model.DEFAULT_TABN):
+    """Where the file reader breaks a piece: nowhere when it is drawn within
+    @cols cells, else just after a blank or a dash, else behind the last
+    character that fits (editor chapter, Max. Columns)."""
+    piece = bytes(piece)
+    fit = wrap_fit(piece, cols, tabn)
+    if fit == len(piece):
+        return fit
+    return max(piece.rfind(b" ", 0, fit), piece.rfind(b"-", 0, fit)) + 1 or fit
+
+
+def wrap_reader(piece, width, terminated, tabn=model.DEFAULT_TABN):
     """The rows the file reader makes of one logical line: every row but the
-    last soft, the last hard when the line ends with a break.  A row holds
-    up to Max. Columns bytes, so a line exactly that long is one row."""
+    last soft, the last hard when the line ends with a break.  A row is drawn
+    in up to Max. Columns cells, so a line exactly that wide is one row."""
     maxc = max(1, width)
     out = []
     start = 0
     while True:
-        seg = len(piece) - start
-        hard = True
-        if seg > maxc:
-            seg = wrap_cut(piece[start:], maxc)
-            hard = False
+        seg = wrap_cut(piece[start:], maxc, tabn)
+        hard = start + seg == len(piece)
         end = HARD if (hard and terminated) else SOFT
         out.append((piece[start:start + seg], end))
         start += seg
@@ -351,7 +357,7 @@ def splice_text(st, a, b, ins, first_row=None):
     new_rows = []
     counts = []
     for data, term in _pieces(new_seg):
-        made = wrap_reader(data, st.width, term)
+        made = wrap_reader(data, st.width, term, st.options.tabn)
         counts.append(len(made))
         new_rows.extend(made)
     if not new_rows:

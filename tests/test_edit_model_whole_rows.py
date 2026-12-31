@@ -25,7 +25,7 @@ TEXTS = {
     "full-rows": ("above\n%s\nbelow\n" % ("abcdefghijklmnopqrstuvwxy" * 2), 3),
     "one-row": ("above\none two\nbelow\n", 1),
     "beside-wrapped-lines": ("%s\naa bb cc dd ee ff gg hh\n%s\n" % (WORDS[:33], WORDS[:33]), 2),
-    "two-byte-letters": ("above\n%s\nbelow\n" % ("é ü ñ " * 8), 4),
+    "two-byte-letters": ("above\n%s\nbelow\n" % ("é ü ñ " * 12), 4),
 }
 
 

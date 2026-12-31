@@ -172,8 +172,8 @@ def test_undo_and_redo_give_back_the_text_around_each_action(seed):
 def test_typing_keeps_every_byte_and_every_row_within_the_width(seed):
     """Typing anywhere in a window narrower than its lines wraps them, soft
     rows and full rows included: the text, read with soft rows joined, is
-    the old text with the typed bytes at the cursor, every row holds at most
-    Max. Columns bytes (help.xwpe_eng 1578-1580) and no character is cut."""
+    the old text with the typed bytes at the cursor, every row is drawn in at
+    most Max. Columns cells and no character is cut."""
     rng = random.Random(seed)
     lines = [("S", b"one two three four "), ("H", b"five six"),
              ("S", b"seven-eight nine "), ("H", b"ten"),
@@ -190,7 +190,7 @@ def test_typing_keeps_every_byte_and_every_row_within_the_width(seed):
         st = model.apply(st, model.Action("type", typed))
         text = render.render_disk(st.lines())
         assert text == before[:offset] + typed + before[offset:], (before, text)
-        assert all(len(d) <= NARROW for _e, d in st.lines()), st.lines()
+        assert all(model.visual_col(d, len(d), st.options.tabn) <= NARROW for _e, d in st.lines()), st.lines()
         if _utf8(text):
             assert all(_utf8(d) for _e, d in st.lines()), st.lines()
 

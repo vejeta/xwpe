@@ -22,11 +22,11 @@ WORDS = "aa bbbb cccc dddd eeee ffff\n"
 
 # (name, text, width, letters Right over in the wide window, (rows Down, letters Right over) in the narrow one, keys)
 CASES = [
-    ("delete_the_wide_letter", EURO, 8, 7, (1, 0), [DELETE]),
-    ("overwrite_the_wide_letter", EURO_H, 8, 7, (1, 0), [INSERT, "Z"]),
-    ("overwrite_the_wide_letter_before_a_long_word", EURO, 8, 7, (1, 0), [INSERT, "Z"]),
-    ("select_and_type_over_the_wide_letter", EURO_H, 8, 7, (1, 0), [SHIFT_RIGHT, "Z"]),
-    ("select_and_delete_the_wide_letter", EURO, 8, 7, (1, 0), [SHIFT_RIGHT, DELETE]),
+    ("delete_the_wide_letter", EURO, 7, 7, (1, 0), [DELETE]),
+    ("overwrite_the_wide_letter", EURO_H, 7, 7, (1, 0), [INSERT, "Z"]),
+    ("overwrite_the_wide_letter_before_a_long_word", EURO, 7, 7, (1, 0), [INSERT, "Z"]),
+    ("select_and_type_over_the_wide_letter", EURO_H, 7, 7, (1, 0), [SHIFT_RIGHT, "Z"]),
+    ("select_and_delete_the_wide_letter", EURO, 7, 7, (1, 0), [SHIFT_RIGHT, DELETE]),
     ("backspace_on_the_blank_before_a_word", WORDS, 10, 8, (1, 0), [BACKSPACE]),
     ("delete_the_blank_before_a_word", WORDS, 10, 7, (0, 7), [DELETE]),
     ("backspace_in_the_first_word_of_a_row", WORDS, 12, 9, (1, 1), [BACKSPACE]),

@@ -346,12 +346,12 @@ def test_backspace_below_a_soft_row_takes_its_last_character_whole(tmp_path):
     """Backspace at the start of the row below a row that goes on without a
     line break takes the whole last character of that row: an `é` at the
     margin is not cut in two."""
-    seed = "x" * 18 + "é" + "tail\n"
+    seed = "x" * 19 + "é" + "tail\n"
     with _session(tmp_path, seed, filename="t.txt", xwperc=NARROW_RC) as s:
         w = s.send([DOWN, HOME]).win
         assert [r[0] for r in w.lines[:2]] == ["S", "H"], "the row was not cut at the margin"
         w = s.send([BACKSPACE]).win
-        assert w.disk().decode("utf-8") == "x" * 18 + "tail\n"
+        assert w.disk().decode("utf-8") == "x" * 19 + "tail\n"
         _assert_on_glyphs(w, s)
 
 

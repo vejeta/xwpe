@@ -595,8 +595,6 @@ static int buffer_marks(BUFFER *b, POINT **m)
 
 /* ---- positions: one rule for where the cursor and the marks stand ---- */
 
-/* The tab width a buffer with no editor behind it counts (a shell). */
-#define BUFFER_TAB_DEFAULT 8
 /* What a position that is not set holds in its row and its column. */
 #define BUFFER_POS_UNSET (-1)
 /* The marker whose highlight Ctrl-K and Ctrl-O n set: the numbers there are. */
@@ -771,7 +769,7 @@ static int buffer_tab_width(const BUFFER *b)
   return(b->f->ed->tabn);
  if (b->cn != NULL && b->cn->tabn > 0)
   return(b->cn->tabn);
- return(BUFFER_TAB_DEFAULT);
+ return(E_BUFFER_TABN_DEFAULT);
 }
 
 /**
@@ -4859,9 +4857,7 @@ WpeRowWidth e_buffer_row_width(const BUFFER *b)
  WpeRowWidth w;
 
  w.cols = b->mx.x;
- w.tabn = E_BUFFER_TABN_DEFAULT;
- if (b->cn != NULL)
-  w.tabn = b->cn->tabn;
+ w.tabn = buffer_tab_width(b);
  w.bytes_are_cells = wpe_row_is_latin1_text(b);
  return(w);
 }

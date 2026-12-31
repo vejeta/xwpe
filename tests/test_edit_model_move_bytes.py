@@ -75,7 +75,7 @@ def test_undo_and_redo_of_a_block_on_a_wrapped_line_keep_the_file(tmp_path, what
 # Steps made one after the other: the second is recorded on the rows the first
 # left, and an Undo that gave the bytes back in other rows sent the record of
 # the step before it to the wrong text.
-TWO_LINES = "aword (x)bc aone two three \tword \n\n"
+TWO_LINES = "aword (x)bc aone two \tthree word \n\n"
 WIDE = "one two three bc (x)a\u4e2d\u6587word one two three \u4e2d\u6587\n" \
        "abc \u4e2d\u6587word word bc aa\n\u00e9\nbc \u00e9(x)\n\n\n"
 FOUR_ROWS = "ab\n" + "x" * 41 + "\ncde\nab\n"

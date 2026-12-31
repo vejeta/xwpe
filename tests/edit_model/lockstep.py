@@ -351,14 +351,14 @@ def rows_the_reader_does_not_make(before, w, seen):
     old, left_before, out = set(), set(), []
     for _first, _last, layout in model.line_layouts(before.rows):
         old.add(layout)
-        want = model.reader_layout(layout, w.mx)
+        want = model.reader_layout(layout, w.mx, before.options.tabn)
         if want != layout:      # its rows from the first that is not the reader's on: an earlier key left them so
             same = next((k for k, (a, b) in enumerate(zip(want, layout)) if a != b), 0)
             left_before.update(layout[same:])
     for _first, _last, layout in model.line_layouts(now):
         if len(layout) < 2 or layout in old or layout in seen:
             continue
-        want = model.reader_layout(layout, w.mx)
+        want = model.reader_layout(layout, w.mx, before.options.tabn)
         if want != layout:
             seen.add(layout)
             first_other = next((b for a, b in zip(want, layout) if a != b), layout[-1])
@@ -535,7 +535,8 @@ class Walk:
                 w = s.last.win
                 now = [model.Row(data, end, 0) for end, data in w.lines]
                 self.reader_rule_wrong = [layout for _a, _b, layout in model.line_layouts(now)
-                                          if model.reader_layout(layout, w.mx) != layout]
+                                          if model.reader_layout(layout, w.mx,
+                                                                 model.Options.from_xwperc(rc).tabn) != layout]
         finally:
             shutil.rmtree(wd, ignore_errors=True)
 

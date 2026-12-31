@@ -31,9 +31,9 @@ def _block_delete():
 CASES = [
     ("delete_an_emoji", EMOJI, 8, 7, (1, 0), [DELETE]),
     ("delete_a_wide_letter", CJK, 8, 7, (1, 0), [DELETE]),
-    ("delete_a_letter_with_its_accent", ACCENT, 8, 7, (1, 0), [DELETE]),
+    ("delete_a_letter_with_its_accent", ACCENT, 7, 7, (1, 0), [DELETE]),
     ("overwrite_an_emoji", EMOJI, 8, 7, (1, 0), [INSERT, "Z"]),
-    ("overwrite_a_letter_with_its_accent", ACCENT, 8, 7, (1, 0), [INSERT, "Z"]),
+    ("overwrite_a_letter_with_its_accent", ACCENT, 7, 7, (1, 0), [INSERT, "Z"]),
     ("backspace_from_the_rows_start", EMOJI, 8, 7, (1, 0), [BACKSPACE]),
     ("cut_an_emoji", EMOJI, 8, 7, (1, 0), [SHIFT_RIGHT, SHIFT_DEL]),
     ("delete_a_marked_block", EMOJI, 8, 7, (1, 0), _block_delete()),
