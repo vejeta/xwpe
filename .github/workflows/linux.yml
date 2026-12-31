@@ -183,7 +183,7 @@ jobs:
         if: ${{ !cancelled() }}
         # What a packager does with a release: a header or a source that is in
         # the tree and not in the tarball ends the build here.  The tarball's
-        # whole suite (make distcheck) takes over a quarter of an hour, and the
+        # whole suite (make distcheck) takes about a quarter of an hour, and the
         # shards below run the same rows, so it is not repeated.  The tarball
         # and its folder are not left in the tree that is packed for them.
         timeout-minutes: 10

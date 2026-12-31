@@ -45,7 +45,6 @@ tests/x11/test_child_exec.py HP 2 thread names of a child, a Linux-only question
 tests/x11/test_child_fds.py HP 2 descriptors of a child
 tests/x11/test_font_query.py HP 1 a /proc read of the X client
 tests/x11/test_signal_threads.py HP 4 thread signal masks of the editor, not answerable from outside
-tests/harness/harness.py HC 1 a collection-only run started with cwd at the top of the repository, where tests/conftest.py loads without --rootdir
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
 tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
 tests/ways_out_probe.py HP 3 an attempt from inside the sandbox to read another program through /proc, and the descriptors of the probe itself: what the sandbox refuses is the question
@@ -82,7 +81,7 @@ tests/wayland/test_clipboard_slow_peer.py HO 1 wl-paste whose output nobody read
 # Rule HT: a run without a deadline.
 tests/harness/skew.py HT 1 a whole pytest run at one wait scale; its length is the caller's, and the workflow bounds the job
 # Rule HE: a copy of the machine's environment.
-tests/harness/harness.py HE 1 a collection-only run outside pytest, which needs the machine's python environment
+tests/harness/suite_plan.py HE 1 a collection-only run outside pytest, which needs the machine's python environment
 tests/harness/job_cut.py HE 1 the environment of the run the job's cut tool starts, outside pytest
 tests/harness/skew.py HE 1 the environment of a whole pytest run at one scale, outside pytest
 tests/macos_gui_smoke.py HE 4 the standalone smoke runs outside pytest on the Mac's own session and XQuartz display

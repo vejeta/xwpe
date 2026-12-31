@@ -20,7 +20,6 @@ import subprocess
 
 import pytest
 
-import engine_guard
 from host_tools import needs
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import WpeSession, wait_screen
@@ -383,8 +382,7 @@ def _library_canary(folder, marker):
     user's HOME, must fire the library's script; else skip naming the probe."""
     (folder.ws / "main.rs").write_text(LIB_SEED_RS)
     subprocess.run(["rustc", "-g", "-o", str(folder.ws / "canary"), str(folder.ws / "main.rs")],
-                   check=True, timeout=CANARY_S, cwd=str(folder.ws),
-                   env=dict(os.environ, **engine_guard.rust_folders()))
+                   check=True, timeout=CANARY_S, cwd=str(folder.ws))
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(folder.home),
            "TERM": "dumb"}
     subprocess.run(["gdb", "-q", "-batch", "-ex", "run", str(folder.ws / "canary")],

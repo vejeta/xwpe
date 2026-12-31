@@ -149,7 +149,7 @@ def tool_usable(name, *args):
         return True
     try:
         return subprocess.run(
-            [path, *probe], env=dict(os.environ, **engine_guard.rust_folders()),
+            [path, *probe],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL, timeout=PROBE_TIMEOUT_S,
         ).returncode == 0

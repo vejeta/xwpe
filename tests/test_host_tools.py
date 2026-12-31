@@ -171,8 +171,11 @@ def test_a_toolchain_of_the_account_is_found_under_a_scratch_home(tmp_path, monk
         want = tmp_path / "said"
         (want / ".rustup" / "toolchains").mkdir(parents=True)
         monkeypatch.setenv("RUSTUP_HOME", str(want / ".rustup"))
+    assert host_tools.tool_usable("rustc") == (told != "by nothing")
+    folders = engine_guard.rust_folders()
+    assert folders["RUSTUP_HOME"] == str(want / ".rustup")
+    monkeypatch.setenv("RUSTUP_HOME", folders["RUSTUP_HOME"])      # as the session does at its start
     assert host_tools.tool_usable("rustc")
-    assert engine_guard.rust_folders()["RUSTUP_HOME"] == str(want / ".rustup")
 
 
 # @scenario SC-platform-host-tools-03

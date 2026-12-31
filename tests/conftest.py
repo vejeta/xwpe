@@ -19,6 +19,7 @@ import sys
 import pytest
 
 import build_config
+import engine_guard
 import gui_owner
 import host_tools
 import program_gate
@@ -191,6 +192,8 @@ def pytest_configure(config):
     if wrong:
         raise pytest.UsageError(wrong)         # before a worker or a row starts, for the display suites too
     register_cut_stacks()
+    # For what a row or a probe of a tool starts itself; an owned process gets the same from its owner.
+    os.environ.update(engine_guard.rust_folders())
     config.addinivalue_line(
         "markers",
         "wpe_requires(*words): skip, by name, unless the binary under test was "
