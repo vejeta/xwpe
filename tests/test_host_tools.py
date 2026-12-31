@@ -412,14 +412,14 @@ def test_a_gdb_that_refuses_a_command_and_ends_well_is_told(owner, monkeypatch, 
 
 # @scenario SC-platform-host-tools-05
 @pytest.mark.parametrize("text,said", [
-    ("#!/bin/sh\nexit 0\n", "yes"),
-    ("#!/bin/sh\necho \"ModuleNotFoundError: No module named 'Xlib'\" >&2\nexit 1\n",
-     "no: ModuleNotFoundError: No module named 'Xlib'"),
-], ids=["has-it", "has-none"])
+    ("exec %s -S \"$@\"", "no: No module named 'Xlib'"),     # no site folders: only the standard library
+    ("exec %s -c 'print(\"yes\")'", "yes"),
+    (": %s; exit 1", "no: %s does not run"),
+], ids=["has-none", "has-it", "does-not-run"])
 def test_a_system_python_without_python_xlib_is_told_with_its_own_words(owner, monkeypatch, tmp_path, text, said):
-    planted = plant_program(tmp_path / "bin", "python3", text)
+    planted = plant_program(tmp_path / "bin", "python3", "#!/bin/sh\n%s\n" % (text % sys.executable))
     monkeypatch.setattr(owner, "SYSTEM_PYTHON", os.path.join(str(planted), "python3"))
-    assert owner.fact("python-xlib") == said
+    assert owner.fact("python-xlib") == said.replace("%s", owner.SYSTEM_PYTHON)
 
 
 # @scenario SC-platform-host-tools-05

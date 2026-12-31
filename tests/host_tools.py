@@ -484,6 +484,14 @@ UNKNOWN_FORMAT = "unknown (%s)"
 
 #: The Python of the system, not the suite's own: the X11 stand-in programs run by it (fact:python-xlib).
 SYSTEM_PYTHON = "/usr/bin/python3"
+PYTHON_XLIB_QUESTION = """try:
+    from Xlib import X, display
+    from Xlib.protocol import event
+    print("yes")
+except ImportError as why:
+    print("no: %s" % why)
+"""
+PYTHON_XLIB_ANSWER = re.compile(r"yes|no: .*")
 Fact = collections.namedtuple("Fact", "ask tells")
 _fact_answers = {}
 
@@ -1516,11 +1524,8 @@ def _ask_bubblewrap():
 
 def _ask_python_xlib():
     """`yes` when SYSTEM_PYTHON loads the modules the X11 stand-in programs are written with."""
-    ran = subprocess.run([SYSTEM_PYTHON, "-c", "from Xlib import X, display; from Xlib.protocol import event"],
-                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=FACT_TIMEOUT_S)
-    if ran.returncode == 0:
-        return YES
-    return "no: %s" % (ran.stderr.strip().splitlines() or ["it ended with %d" % ran.returncode])[-1]
+    return _first_line_of([SYSTEM_PYTHON, "-c", PYTHON_XLIB_QUESTION], PYTHON_XLIB_ANSWER) \
+        or "no: %s does not run" % SYSTEM_PYTHON
 
 
 def _ask_glibc():
