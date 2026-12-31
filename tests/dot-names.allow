@@ -7,6 +7,7 @@ we_ai_ws.c|function|ws_source_like|file extensions
 we_ai_ws.c|define|WS_ATTRIBUTES_FILE|the attributes file a run may change (D175)
 we_gitscan.c|define|GS_DOTGIT|the enumerator's own name for a git entry
 we_ai_ckrec.c|function|ck_listed_is_hidden|the folder "." for a path with no slash
+we_contain.c|walker|contain_layer_past|the editor's own folder in memory, to add up what commands downloaded
 we_contain.c|walker|contain_mask_claude|the tool's own configuration folder, to hide credentials from a command
 we_contain.c|walker|contain_mask_probe_home|the tool's own configuration folder, to make a private probe copy
 we_contain.c|walker|contain_path_links_add|one listed folder, to add its entries to a contained view
