@@ -155,6 +155,24 @@ class KthGit(GitStandin):
             return sum(1 for line in fh if line.startswith(TOOL_START_LINE))
 
 
+class GitAtText(GitStandin):
+    """A git that waits when it is asked for one stored text, named by its object id, and otherwise is the
+    real one.  A row that ends the editor while it copies old texts stops the copying there, however quick
+    the machine is."""
+    SCRIPT = ("#!/bin/sh\n" + WAIT_ON_THE_HOLD +
+              "if [ -p %(fifo)s ]; then\n"
+              "  m=$(cat %(match)s 2>/dev/null)\n"
+              "  for a in \"$@\"; do if [ \"$a\" = \"$m\" ]; then wait_on_the_hold; break; fi; done\n"
+              "fi\n"
+              "exec %(real)s \"$@\"\n")
+
+    def hold_text(self, object_id):
+        """Hold every git that is asked for @object_id.  Called before the editor starts."""
+        self.match_file.write_text(object_id)
+        os.mkfifo(self.fifo)
+        self.writer = os.open(self.fifo, os.O_RDWR)
+
+
 def descends_from(pid, ancestor):
     """True when @ancestor is @pid or one of its parents (procinfo.parent_of: /proc or ps)."""
     seen = set()
