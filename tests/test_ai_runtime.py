@@ -1144,8 +1144,7 @@ def test_text_typed_while_the_model_is_chosen_lands_in_the_file(tmp_path):
             s.key(ALT.AI, delay=0.5); s.key("e", delay=0.8)
             s.key("do it", delay=0.3)
             s.key_at_his_pace("\r", pace=0)
-            wait_screen(s, "choosing a model from", MODELS_BASE_S)
-            waiting = screen(s, 0)
+            assert wait_screen(s, "choosing a model from", MODELS_BASE_S), "the check did not wait:\n" + screen(s, 0)
             s.key_at_his_pace("TYPED")
             os.write(s.master_fd, ESC.encode())
             seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
@@ -1155,7 +1154,6 @@ def test_text_typed_while_the_model_is_chosen_lands_in_the_file(tmp_path):
             text = s.text()
     finally:
         srv.stop()
-    assert "choosing a model from" in waiting, "the check did not wait:\n" + waiting
     assert "TYPED" in text and "MORE" in text, \
         "keys typed while the model was chosen did not reach the file:\n" + repr(text)
     assert not srv.chats, "a request went out: %r" % srv.chats

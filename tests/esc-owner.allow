@@ -139,6 +139,7 @@ K4|claim|the build server|we_debug.c|E_D_BSP_BUSY_FMT|1|the same waiting line on
 K4|claim|the build server|we_debug.c|E_D_BSP_WAIT_FMT|1|the build server's waiting line
 K4|claim|the compile for debug|we_debug.c|E_D_COMPILE_LINE|1|the compile's waiting line, and the refusal said when it is asked again
 K4|claim|the debugger's answer|we_debug.c|E_D_GA_WAIT_FMT|1|the answer wait's line on the bottom row
+K4|claim|the debugger's answer|we_debug.c|E_D_GA_WAIT_SHORT_FMT|1|the same line where the command has no room
 K4|claim|the debugger start|we_debug.c|E_D_START_BUSY_LINE|1|the refusal of a debugger command while the debugger starts
 K4|claim|the debugger start|we_debug.c|E_D_START_PHASE_FMT|1|the start's waiting line, named by its phase
 K4|claim|the debugger start|we_debug.c|E_D_START_WAIT_FMT|1|the start's waiting line

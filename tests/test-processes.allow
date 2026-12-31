@@ -33,7 +33,7 @@ tests/test_box_layout.py HP 1 reads a /proc entry of the editor
 tests/test_child_exec.py HP 3 thread names of a child, a Linux-only question
 tests/test_child_fds.py HP 2 descriptors of a child
 tests/test_child_signals.py HP 1 signal sets of a child
-tests/test_debugger_integration.py HP 4 signal masks printed by the debuggee and a /proc read of the debugger
+tests/test_debugger_integration.py HP 2 the signal mask printed by the C debuggee and a /proc read of the debugger
 tests/test_file_manager_copy.py HP 3 the file manager copies /proc files as its subject
 tests/test_gui_owner_log.py HP 2 core-file limit of a stand-in
 tests/test_host_tools.py HP 1 the plant of a fake /proc file for the signal fact
