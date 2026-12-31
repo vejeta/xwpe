@@ -48,6 +48,7 @@ tests/x11/test_signal_threads.py HP 4 thread signal masks of the editor, not ans
 tests/harness/harness.py HC 1 a collection-only run started with cwd at the top of the repository, where tests/conftest.py loads without --rootdir
 tests/x11/test_session_owner.py HC 1 a nested run started with cwd at the top of the repository (TOP), where tests/conftest.py loads without --rootdir
 tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under test and sends SIGCONT to a pid the row names, to see that the sandbox refuses it; it never ends anything
+tests/ways_out_probe.py HP 3 an attempt from inside the sandbox to read another program through /proc, and the descriptors of the probe itself: what the sandbox refuses is the question
 tests/contain_lock_probe.py HD 1 the same probe for the lock rows: SIGCONT to a pid outside the sandbox, which must be refused
 tests/test_child.c HD 3 stops and continues the group of the command the row started, which holds only that command's processes while its keeper lives
 tests/keep_walk.py HD 3 the walk ends the stand-ins of the user's programs it made itself, in a namespace of its own where it is the first process: no number can be anybody else's

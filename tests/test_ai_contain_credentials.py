@@ -19,7 +19,6 @@ the commands wrote, never what is under HOME.
 """
 import os
 import re
-import shutil
 import subprocess
 import textwrap
 
@@ -528,7 +527,7 @@ def _commit_env_of_review(tmp_path, sign_lines):
     seen = tmp_path / ".git" / "FETCH_HEAD"
     gbin = tmp_path.parent / (tmp_path.name + ".gbin")
     gbin.mkdir()
-    real_git = shutil.which("git")           # /usr/local/bin on FreeBSD, /usr/pkg/bin on NetBSD
+    real_git = host_git.real_path()          # /usr/local/bin on FreeBSD, /usr/pkg/bin on NetBSD
     (gbin / "git").write_text(GIT_STUB % (seen, real_git, real_git))
     (gbin / "git").chmod(0o755)
     # A signing repository makes the real git of a system with no sandbox call gpg, and the row never

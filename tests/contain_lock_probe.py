@@ -171,7 +171,7 @@ def probe_others(args):
     param = ctypes.c_int(0)
     attr = ctypes.create_string_buffer(struct.pack("=IIQ", SCHED_ATTR_BYTES, 0, SCHED_KEEP_POLICY_AND_PARAMS),
                                        SCHED_ATTR_BYTES)
-    nice = os.getpriority(os.PRIO_PROCESS, pid)
+    nice = libc.getpriority(PRIO_PROCESS, pid)
     for name, call in (
             ("prlimit64", (pid, resource.RLIMIT_CORE, ctypes.byref(limits), None)),
             ("setpriority", (PRIO_PROCESS, pid, nice)),

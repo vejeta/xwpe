@@ -6,12 +6,12 @@ bubblewrap), through the editor's own command.  Each has its control: the same a
 sandbox works, so a refusal is the sandbox's and not the machine's."""
 import os
 import shutil
-import subprocess
 
 import pytest
 
+import gui_owner
 from build_config import requires
-from contain_support import FORCE_VARIABLE, home_outside_emptied, run_commands, stand_in_python
+from contain_support import home_outside_emptied, run_commands, stand_in_python, start_owned
 from host_tools import needs
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
@@ -19,6 +19,7 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = "ways_out_probe.py"
 FORMS = {"bubblewrap": {}, "helper alone": {"XWPE_AI_CONTAIN_FORCE": "no-bwrap"}}
+PROBE_S = 60
 WORD = "a file of the user outside the project"
 WITNESS_WORD = "XWPE_WITNESS=a-word-of-another-program"
 
@@ -44,8 +45,8 @@ def place(request):
 
 @pytest.fixture
 def witness():
-    name, _, value = WITNESS_WORD.partition("=")
-    running = subprocess.Popen(["sleep", "300"], env={"PATH": os.environ["PATH"], name: value})
+    """`env` becomes the `sleep`, so the word is in the environment of the one process there is."""
+    running = start_owned(["env", WITNESS_WORD, "sleep", "300"], gui_owner.PIPES)
     yield running
     running.kill()
     running.wait()
@@ -66,17 +67,14 @@ def _held(tmp_path, place, form, *args):
 
 def _free(place, *args):
     """The control: the same probe with no sandbox."""
-    done = subprocess.run([stand_in_python(), PROBE, *map(str, args)], cwd=place.workspace,
-                          capture_output=True, text=True, timeout=60)
-    return _lines(done.stdout)
+    done = gui_owner.run_tool([stand_in_python(), PROBE, *map(str, args)], PROBE_S, cwd=place.workspace)
+    return _lines(done.stdout.decode("utf-8", "replace"))
 
 
 # @scenario SC-ai-contain-ways-out-link
 @pytest.mark.parametrize("form", sorted(FORMS))
 def test_a_command_makes_no_second_name_for_a_file_outside(tmp_path, place, form):
     """A name of its own inside the project would let it write the file outside."""
-    if os.environ.get(FORCE_VARIABLE):
-        pytest.skip("the suite's own seam chooses the form")
     held = _held(tmp_path, place, form, "link", place.outside, "held-name")
     assert held["link"] != "ok", held
     assert not os.path.exists(os.path.join(place.workspace, "held-name"))

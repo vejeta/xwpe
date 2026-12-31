@@ -357,39 +357,38 @@ def test_a_process_left_in_its_own_session_ends_with_its_command(helper, tmp_pat
     assert not alive, "a process the command left in a session of its own outlived the command"
 
 
-def test_a_start_that_ends_leaves_no_other_program_of_the_user_touched(helper, tmp_path):
+@pytest.fixture
+def outsider():
+    """A program of the user that runs outside the command meanwhile."""
+    running = subprocess.Popen(["sleep", "30"])
+    yield running
+    running.kill()
+    running.wait()
+
+
+def test_a_start_that_ends_leaves_no_other_program_of_the_user_touched(helper, tmp_path, outsider):
     """The end of a command ends the command's own processes; a program of the user outside is not one."""
     need_floor_kernel(helper)
     place, options = step_view(tmp_path)
-    outsider = subprocess.Popen(["sleep", "30"])
-    try:
-        run_held(helper, stepped(options, "--rw", str(tmp_path)), ["/bin/sh", "-c", "true"])
-        assert outsider.poll() is None, "a program of the user outside the command was ended"
-    finally:
-        outsider.kill()
-        outsider.wait()
+    run_held(helper, stepped(options, "--rw", str(tmp_path)), ["/bin/sh", "-c", "true"])
+    assert outsider.poll() is None, "a program of the user outside the command was ended"
 
 
 # The calls that change how the process with a given number runs.
 RUN_CHANGES = ["prlimit64", "setpriority", "ioprio_set", "sched_setscheduler", "sched_setparam", "sched_setattr"]
 
 
-def test_a_command_cannot_change_how_another_program_of_the_user_runs(helper, tmp_path):
+def test_a_command_cannot_change_how_another_program_of_the_user_runs(helper, tmp_path, outsider):
     """A limit on processor time ends a program as surely as a signal: no limit, priority or
     schedule of a process outside can be set, and the command still sets its own."""
     need_floor_kernel(helper)
     place, options = step_view(tmp_path)
-    outsider = subprocess.Popen(["sleep", "30"])
-    try:
-        for target, refused in ((outsider.pid, True), (0, False)):
-            control = unrestricted(lock_probe(place, "others", target)).lines()
-            held = run_held(helper, stepped(options), lock_probe(place, "others", target))
-            for name in RUN_CHANGES:
-                assert control[name] == "ok", "the control proves nothing: %r" % control
-                assert held.lines().get(name) == ("EPERM" if refused else "ok"), (name, target, held.out)
-    finally:
-        outsider.kill()
-        outsider.wait()
+    for target, refused in ((outsider.pid, True), (0, False)):
+        control = unrestricted(lock_probe(place, "others", target)).lines()
+        held = run_held(helper, stepped(options), lock_probe(place, "others", target))
+        for name in RUN_CHANGES:
+            assert control[name] == "ok", "the control proves nothing: %r" % control
+            assert held.lines().get(name) == ("EPERM" if refused else "ok"), (name, target, held.out)
     held = run_held(helper, stepped(options), lock_probe(place, "kind"))
     assert held.lines() == {"setpriority user": "EPERM", "ioprio_set user": "EPERM"}, held.out
 
