@@ -3856,7 +3856,7 @@ static void ai_unreachable_hint(int backend, char *errbuf, size_t errsz)
  if (!errbuf || !errsz) return;
  if (backend == WPE_AI_OLLAMA) {
   (void) wpe_fmt_shown(errbuf, errsz,
-           "No model server answers at %s - is it running? (Ollama: `ollama serve`; another one: Alt-M in "
+           "No model server answers at %s - is it running? (Ollama: `ollama serve`; another one: Model in "
            "Options > AI looks for it)",
            e_ai_endpoint ? e_ai_endpoint : "?");
   return;

@@ -21521,7 +21521,7 @@ static int e_ai_opt_pick_model(FENSTER *f)
  {
   ai_opt_server_picked(g_ai_opt_dlg);
   if (!e_ai_model)
-   e_error("This server wants a key: type it in API key (Alt-K), then press Alt-M", 0, f->fb);
+   e_error("This server wants a key: type it in API key, then press Model again", 0, f->fb);
  }
  ai_opt_mark_row(g_ai_opt_dlg);                  /* an address on another machine is no local server */
  ai_opt_mlabel();
