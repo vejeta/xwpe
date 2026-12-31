@@ -196,7 +196,8 @@ def test_a_led_start_that_breaks_becomes_a_plain_one(tmp_path, how):
     require("cc", "fact:ld-preload")
     (tmp_path / "breaks.c").write_text(BREAKS)
     library = str(tmp_path / "breaks.so")
-    subprocess.run(["cc", "-w", "-shared", "-fPIC", "-o", library, str(tmp_path / "breaks.c")], check=True)
+    subprocess.run(["cc", "-w", "-shared", "-fPIC", "-o", library, str(tmp_path / "breaks.c")], check=True,
+                   timeout=RUN_END_S)
     body = " FILE *f = fopen(\"starts\", \"a\");\n fputc('x', f);\n fclose(f);\n facts();"
     with _run(tmp_path, body, env=dict(LED, LD_PRELOAD=library, BREAKS=how)) as w:
         w.key(CTRL_F9, delay=0.5)
