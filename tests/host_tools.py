@@ -992,6 +992,45 @@ def _ask_sanitizers():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+LEAK_SOURCE = ("#include <stdlib.h>\nstatic void *volatile kept;\n"
+               "int main(void) { kept = malloc(4321); kept = NULL; return 0; }\n")
+LEAK_WORDS = "4321 byte(s) leaked"
+FAULT_SOURCE = ("#include <stdlib.h>\nint main(int argc, char **argv)\n{\n (void)argv;\n"
+                " volatile char *p = malloc(4);\n return p[argc + 7];\n}\n")
+FAULT_WORDS = "probe.c:6"
+
+
+def _sanitizer_says(source_text, words, lacking):
+    """`yes` when the sanitizer's report on the program @source_text holds
+    @words, else `no: ` and @lacking."""
+    cc = shutil.which("gcc")
+    if not cc:
+        return "no: no gcc on this host"
+    with tempfile.TemporaryDirectory(prefix="xwpe-fact-") as folder:
+        source = os.path.join(folder, "probe.c")
+        program = os.path.join(folder, "probe")
+        with open(source, "w") as fh:
+            fh.write(source_text)
+        if _run_status([cc] + list(SANITIZER_FLAGS) + ["-o", program, source]) != 0:
+            return "no: gcc did not build a program with its sanitizer libraries"
+        try:
+            done = subprocess.run([program], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                  stdin=subprocess.DEVNULL, timeout=FACT_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return UNKNOWN_FORMAT % "the probe did not run"
+    return YES if words.encode() in done.stderr else "no: " + lacking
+
+
+def _ask_sanitizer_leaks():
+    """`yes` when the address checker reports memory a program lost (Apple's compiler has no such check)."""
+    return _sanitizer_says(LEAK_SOURCE, LEAK_WORDS, "a program that loses memory ends with no report of it")
+
+
+def _ask_sanitizer_lines():
+    """`yes` when a report names the file and line of a fault, which needs a symbolizer that starts."""
+    return _sanitizer_says(FAULT_SOURCE, FAULT_WORDS, "the report of a fault does not name its file and line")
+
+
 KILLED_PROGRAM = ("#include <signal.h>\n#include <unistd.h>\n"
                   "int main(void) { kill(getpid(), SIGKILL); return 0; }\n")
 GDB_KILL_IS_THE_END = "Program terminated with signal SIGKILL"
@@ -1606,6 +1645,8 @@ FACTS = collections.OrderedDict([
     ("ld-preload", Fact(_ask_ld_preload, "a program started with LD_PRELOAD loads the library it names")),
     ("glibc", Fact(_ask_glibc, "the C library is glibc, with its preloadable heap checker")),
     ("sanitizers", Fact(_ask_sanitizers,"gcc builds a program with the address and undefined-behaviour checkers")),
+    ("sanitizer-leaks", Fact(_ask_sanitizer_leaks, "the sanitizer reports memory a program lost")),
+    ("sanitizer-lines", Fact(_ask_sanitizer_lines, "the sanitizer's report names the file and line of a fault")),
     ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
     ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("port-rules", Fact(_ask_port_rules, "a namespace of one's own takes a route rule that refuses a port")),
@@ -1643,6 +1684,8 @@ DECLARABLE = {
     "ld-preload": "this host's loader does not honour LD_PRELOAD (a row that interposes a library cannot run): %s",
     "glibc": "this host's C library has no preloadable heap checker: %s",
     "sanitizers": "this host's gcc cannot build and run a program with the sanitizers: %s",
+    "sanitizer-leaks": "this host's sanitizer has no leak check: %s",
+    "sanitizer-lines": "this host's sanitizer finds no symbolizer for its report: %s",
     "long-program-name": "this system's cc cannot write a program named by 252 bytes: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "port-rules": "this host takes no route rule that refuses a port (ip rule): %s",

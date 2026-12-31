@@ -13,6 +13,20 @@
 #define WPE_PATH_MIB ((size_t)1 << 20)
 
 /**
+ * wpe_path_fits - Can a path of @len bytes be kept in @n bytes and opened here?
+ *
+ * The editor's buffers are as long as the longest path of any system it is
+ * built on.  Where the system stops earlier (1024 bytes on macOS and the
+ * BSDs) a longer path would fit the buffer and then be refused at every use,
+ * each place in words of its own or in none, so it is refused here.
+ * Return: 1 when it fits with its terminator, else 0.
+ */
+int wpe_path_fits(size_t len, size_t n)
+{
+ return len < n && len < WPE_PLATFORM_PATH_MAX;
+}
+
+/**
  * wpe_path_copy - Copy a path whole into a buffer, or not at all.
  * @out/@n: the buffer and its size; @src: the path.
  *
@@ -30,7 +44,7 @@ int wpe_path_copy(char *out, size_t n, const char *src)
  if (!src)
   return -1;
  len = strlen(src);
- if (len >= n)
+ if (!wpe_path_fits(len, n))
   return -1;
  memcpy(out, src, len + 1);
  return 0;
@@ -58,15 +72,17 @@ int wpe_path_folder(char *out, size_t n, const char *file)
 }
 
 /**
- * wpe_path_join - Write "dir/name" into a buffer, or nothing.
+ * wpe_path_join_walked - "dir/name" of an entry reached through open folders.
  * @out/@n: the buffer and its size; @dir: a folder with or without its
- * trailing separator, or NULL or "" for none; @name: the file's name.
+ * trailing separator, or NULL or "" for none; @name: the entry's name.
  *
- * A folder and a name that each fit can still be too long joined; the caller
- * then tells the user, it does not open a shorter file.
- * Return: 0, or -1 with @out empty when the result does not fit.
+ * A walk that opens each folder from the one above it reaches entries whose
+ * whole path the system would refuse, so a deep tree can still be copied or
+ * removed on a system with a short limit.  The path is for the words about
+ * the entry; the caller never opens it.
+ * Return: 0, or -1 with @out empty when the result does not fit the buffer.
  */
-int wpe_path_join(char *out, size_t n, const char *dir, const char *name)
+int wpe_path_join_walked(char *out, size_t n, const char *dir, const char *name)
 {
  size_t dlen, nlen, sep, total;
 
@@ -90,7 +106,27 @@ int wpe_path_join(char *out, size_t n, const char *dir, const char *name)
 }
 
 /**
- * wpe_path_cat - Add a suffix to the path in a buffer, or empty the buffer.
+ * wpe_path_join - Write "dir/name" into a buffer, or nothing.
+ * @out/@n: the buffer and its size; @dir: a folder with or without its
+ * trailing separator, or NULL or "" for none; @name: the file's name.
+ *
+ * A folder and a name that each fit can still be too long joined; the caller
+ * then tells the user, it does not open a shorter file.
+ * Return: 0, or -1 with @out empty when the result does not fit the buffer
+ * or is longer than the system allows.
+ */
+int wpe_path_join(char *out, size_t n, const char *dir, const char *name)
+{
+ if (wpe_path_join_walked(out, n, dir, name) != 0)
+  return -1;
+ if (wpe_path_fits(strlen(out), n))
+  return 0;
+ out[0] = '\0';
+ return -1;
+}
+
+/**
+ * wpe_path_cat- Add a suffix to the path in a buffer, or empty the buffer.
  * @out/@n: the buffer holding a path, and its size; @tail: ".o", "/xwperc".
  * Return: 0, or -1 with @out empty when the result does not fit.
  */
@@ -104,7 +140,7 @@ int wpe_path_cat(char *out, size_t n, const char *tail)
   return -1;
  len = strnlen(out, n);
  tlen = strlen(tail);
- if (len >= n || len + tlen >= n)
+ if (!wpe_path_fits(len + tlen, n))
  {
   out[0] = '\0';
   return -1;

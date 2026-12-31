@@ -23,6 +23,11 @@ Bugs fixed in 1.6.x:
 * After 65536 different letters with combining accents in one run, new ones
   show without their accents. A box now says so once, and that your file keeps
   them; before, nothing was said.
+* On macOS and the BSDs, which take a path of 1024 bytes and not of 4096, a
+  folder or file longer than that is refused with "longer than the system
+  allows" and the number. Before, Show Definition passed over an include
+  folder that long without a word, and a configuration folder or a new project
+  that long was tried first and then refused in the system's words.
 * On macOS, an error from a make that make ran in a sub folder opens the file of
   that folder. Before, a file of the same name in the folder above was opened,
   because the system's make does not say which folder it works in. Execute Make

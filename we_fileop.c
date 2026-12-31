@@ -2244,8 +2244,8 @@ static int fileop_level_child(WalkLevel *c, const WalkLevel *lv, const char *nam
  c->dpfd = lv->dfd;
  snprintf(c->sname, sizeof c->sname, "%s", name);
  snprintf(c->dname, sizeof c->dname, "%s", name);
- bad = wpe_path_join(c->spath, sizeof c->spath, lv->spath, name);
- if (lv->dpath[0] != '\0' && wpe_path_join(c->dpath, sizeof c->dpath, lv->dpath, name) != 0)
+ bad = wpe_path_join_walked(c->spath, sizeof c->spath, lv->spath, name);
+ if (lv->dpath[0] != '\0' && wpe_path_join_walked(c->dpath, sizeof c->dpath, lv->dpath, name) != 0)
   bad = 1;
  return(bad != 0 ? -1 : 0);
 }

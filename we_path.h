@@ -79,9 +79,9 @@
 /** wpe_path_say_too_long - The sentence a user reads when the editor refuses
  *  a path; @what names it ("project", "include folder").
  *
- *  The number is the system's own limit, because every path the editor
- *  refuses is longer than the editor's room, which is never smaller than the
- *  system's: the user is told the bound their system really has (1024 on
+ *  The number is the system's own limit, because the writers below refuse a
+ *  path at that limit (wpe_path_fits), also where the editor's room is
+ *  longer: the user is told the bound their system really has (1024 on
  *  macOS and the BSDs), not the editor's 4096.
  *  @out holds @n bytes, WPE_PATH_MSG_MAX is enough. */
 static inline void wpe_path_say_too_long(char *out, size_t n, const char *what)
@@ -96,12 +96,19 @@ static inline void wpe_path_say_name_too_long(char *out, size_t n, const char *w
   (void)wpe_fmt_shown(out, n, WPE_PATH_TOO_LONG_FMT, what, (int)WPE_PLATFORM_NAME_MAX);
 }
 
+/* 1 when a path of @len bytes and its terminator fit @n bytes and the system
+   takes a path that long; the writers below ask it. */
+int wpe_path_fits(size_t len, size_t n);
+
 /* The only writers of a path into fixed storage.  Each returns 0, or -1 and
    leaves @out empty when the result would not fit: a path is whole or it is
    nothing, never a prefix of itself. */
 int wpe_path_copy(char *out, size_t n, const char *src) WPE_PATH_RESULT;
 /* @dir, one separator unless @dir ends in one or is empty, @name. */
 int wpe_path_join(char *out, size_t n, const char *dir, const char *name) WPE_PATH_RESULT;
+/* The same for an entry reached through open folder descriptors: only the
+   buffer bounds it.  For words about the entry, never for an open. */
+int wpe_path_join_walked(char *out, size_t n, const char *dir, const char *name) WPE_PATH_RESULT;
 /* @out already holds a path; @tail (".o", "/xwperc") is added to it.  On a
    refusal @out is left empty. */
 int wpe_path_cat(char *out, size_t n, const char *tail) WPE_PATH_RESULT;

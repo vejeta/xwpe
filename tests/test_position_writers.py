@@ -55,6 +55,10 @@ STRING_THEN_TOKEN_C = ("int main(void)\n"
                        "    char *s = \"ééé\" undef_q;\n"
                        "    return 0;\n"
                        "}\n")
+# The same for the rows that run the machine's own compiler: a name nobody
+# declared is blamed at the name by gcc and by clang.  Of the line above clang
+# says that a ';' is missing right behind the string.
+UNDECLARED_AFTER_ACCENTS_C = STRING_THEN_TOKEN_C.replace('" undef_q', '"; s = undef_q')
 
 
 def _wide_for_gcc_row(tmp_path):
@@ -66,11 +70,11 @@ def _wide_for_gcc_row(tmp_path):
 
 # @scenario SC-edit-model-83
 def test_the_compiler_column_after_accented_letters_lands_on_the_token(tmp_path):
-    """gcc counts a screen column, so on a row with three `é` before the
-    blamed token the column is three less than the byte.  F9 puts the cursor on
+    """gcc counts a screen column and clang a byte, so on a row with three `é`
+    before the blamed token the two numbers are three apart.  F9 puts the cursor on
     the token; a letter typed there goes before it and the file stays UTF-8."""
     _need_gcc()
-    with WpeSession(str(tmp_path), STRING_THEN_TOKEN_C, filename="t.c",
+    with WpeSession(str(tmp_path), UNDECLARED_AFTER_ACCENTS_C, filename="t.c",
                     cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
         w.key(F9, delay=4.0)
         assert wait_screen(w, "1 error", tmo=20), "\n".join(w.display())
@@ -79,7 +83,7 @@ def test_the_compiler_column_after_accented_letters_lands_on_the_token(tmp_path)
         with open(w.path, "rb") as fh:
             data = fh.read()
     text = data.decode("utf-8")
-    assert text.splitlines()[2] == '    char *s = "ééé" Zundef_q;', text
+    assert text.splitlines()[2] == '    char *s = "ééé"; s = Zundef_q;', text
 
 
 ALT_K = "\033k"            # Run > Execute Make
@@ -305,7 +309,7 @@ def test_a_click_in_messages_after_quotes_lands_on_the_character_clicked(tmp_pat
     click on the `u` of `undef_q` puts the Messages cursor on that letter, not
     between the bytes of a quote before it."""
     _need_gcc()
-    with EditSession(str(tmp_path), STRING_THEN_TOKEN_C, cols=_wide_for_gcc_row(tmp_path),
+    with EditSession(str(tmp_path), UNDECLARED_AFTER_ACCENTS_C, cols=_wide_for_gcc_row(tmp_path),
                      rows=60) as s:
         s.send([F9])
         time.sleep(5.0)

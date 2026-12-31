@@ -108,6 +108,10 @@ BASELINE_TOOLS = (
     # and no breakpoint is ever verified.  Linux hosts have none of the three
     # and the farm skips a name the machine does not have.
     "dsymutil", "xcrun", "xcode-select",
+    # what a sanitizer's report asks on macOS for the file and line of an
+    # address; denied, the report has bare addresses and the row that read it
+    # is failed for the denied program
+    "atos",
     # the compilers and runtimes of the Run menu's other languages (the rows
     # of test_ga68, test_run_kind and the Compile menu run them), and the
     # option and system probes of the debugger stand-ins
