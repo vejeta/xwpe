@@ -508,7 +508,9 @@ def test_a_server_that_wants_a_key_has_its_row_beside_one_that_lists_models(tmp_
         screen = _ask(s, _listed)
         s.key("\033[B", delay=0.3)
         s.key("\r", delay=0.5)
-        after = _await(s, lambda t: "wants a key: type it" in t, "what to do")
+        _await(s, lambda t: "wants a key: type it" in t, "what to do")
+        s.key("\r", delay=0.4)
+        after = _await(s, lambda t: "wants a key: type it" not in t, "the dialog behind the box")
     assert MODEL in screen and "http://127.0.0.1:%d/v1 (wants a key)" % gateway.port in screen, screen
     assert "127.0.0.1:%d/v1" % gateway.port in after and not any(gateway.authorization), after
 
