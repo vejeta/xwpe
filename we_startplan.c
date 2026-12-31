@@ -4652,12 +4652,18 @@ int wpe_startplan_is_gdb_pin(const char *line)
    one byte that is not UTF-8 ends its reader for good, and the program blocks
    on a full pipe.  This gives the reader a stream that replaces such a byte,
    and an empty line so that a read already waiting moves to it.  A gdb built
-   another way is left as it is. */
+   another way is left as it is.
+
+   The first stream is kept on the server object, not on the module: the two
+   share one buffer, whose lock the waiting reader holds for good.  Python
+   empties the modules as it shuts down, and a stream freed there closes that
+   buffer, cannot take the lock and aborts gdb.  The server object is held by
+   the reader's own thread and is never freed. */
 #define STARTPLAN_GDB_READ_ANY_BYTE \
  "python import io, os, gdb.dap as d; s = d.server; " \
- "hasattr(s, '_child_stream') and (setattr(d, 'wpe_strict', s._child_stream), " \
- "setattr(s, '_child_stream', io.TextIOWrapper(d.wpe_strict.buffer, " \
- "encoding=d.wpe_strict.encoding, errors='replace')), os.write(1, b'\\n'))"
+ "hasattr(s, '_child_stream') and (setattr(s, 'wpe_strict', s._child_stream), " \
+ "setattr(s, '_child_stream', io.TextIOWrapper(s.wpe_strict.buffer, " \
+ "encoding=s.wpe_strict.encoding, errors='replace')), os.write(1, b'\\n'))"
 /* gdb's words about the child processes it lets go, and about threads that
    come and go, are not the program's. */
 #define STARTPLAN_GDB_QUIET_CHILDREN "set print inferior-events off"

@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Every debug session with gdb's own adapter (gdb --interpreter=dap) ended
+  with gdb crashing as it shut down, and left a core file with the system.
+  gdb now exits cleanly.
 * F9 said "nothing to build" after a change of a header that the compile
   reached through @file (a response file), -Wp, or a long option such as
   --include= or --include-directory=, or after a change of the response file
