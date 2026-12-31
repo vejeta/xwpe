@@ -24,6 +24,9 @@ Bugs fixed in 1.6.x:
   (or \1 to \9) is what that group found, $0 the whole hit and $$ a dollar, so
   (\w+)=(\w+) replaced by $2=$1 changes the two sides over. Before, "$1" was
   written into the text.
+* In a graphical window the cursor left a speck beside some characters it had gone
+  over: a circled digit taken from a wider font, or an accented letter under
+  subpixel smoothing. Each character now stays inside its own cell.
 * Under Wayland, when the program you copied from stopped sending half way, the
   part that had come was pasted as if it were all of it. Now nothing is pasted and
   the status row says how much came. Esc stops a paste that takes too long.

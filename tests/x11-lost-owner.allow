@@ -107,10 +107,11 @@ we_render_cairo.c|cr_ix_put_rect|1|below|one rectangle the guarded indexed prese
 # --- that includes it, so its calls are the including file's.
 we_render_glyphs.h|wpe_glyph_acs|26|below|a box glyph of one cell, drawn by cr_draw_acs
 we_render_glyphs.h|wpe_glyph_lock|19|below|the padlock of one cell, drawn by cr_draw_lock
-we_render_glyphs.h|wpe_glyph_show_text|7|below|one glyph of the guarded refresh, the call the crash was in, drawn by cr_draw_text_pango
-we_render_glyphs.h|wpe_glyph_show_letter|8|below|one ASCII letter of that refresh, drawn by wpe_glyph_show_text
-we_render_glyphs.h|wpe_glyph_needs_gray|1|below|the smoothing of that glyph, asked by wpe_glyph_show_text
-we_render_glyphs.h|wpe_glyph_smooth_gray|1|below|gray smoothing for that glyph, set by wpe_glyph_show_text
+we_render_glyphs.h|wpe_glyph_show_text|1|below|one glyph of the guarded refresh, the call the crash was in, drawn by cr_draw_text_pango
+we_render_glyphs.h|wpe_glyph_show_placed|5|below|that glyph at its place, drawn by wpe_glyph_show_text
+we_render_glyphs.h|wpe_glyph_show_cut|4|below|a glyph that reaches the edge of its cell, drawn by wpe_glyph_show_text
+we_render_glyphs.h|wpe_glyph_letter_clipped|0|below|one ASCII letter that reaches the edge, drawn by wpe_glyph_show_cut through wpe_glyph_show_placed
+we_render_glyphs.h|wpe_glyph_on_own_surface|15|below|that glyph on a surface of the size of the cell, drawn by wpe_glyph_show_cut
 
 # --- we_render_cairo.c: start-up with no caller in these four files ---
 we_render_cairo.c|wpe_render_cairo_start_threads|1|startup|pango's font map, made once by we_unix.c before the display opens
