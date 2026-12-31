@@ -61,6 +61,7 @@ while True:
         signal.pause()
     if mode == "ask-later":
         open(os.path.join(OUT, "go"), "rb").read()      # waits until the row lets it go on
+        note("let-go.txt", "read")
     if mode.startswith("ask"):
         given = {"command": "echo ASKED-COMMAND"}
         emit({"type": "control_request", "request_id": "r1", "request": {
@@ -198,6 +199,18 @@ def test_the_web_switched_off_in_the_middle_of_a_turn_ends_the_session(tmp_path)
     assert "--resume " + WORD in second and "--disallowedTools WebSearch WebFetch" in second, second
 
 
+def _types_on_until(s, he, stand, happened, what):
+    """He types line after line until @happened; else the row says how far the engine and the editor came."""
+    def another_line():
+        he.line()
+        return happened()
+
+    assert wait_until(s, another_line, WAIT_S, what=what), \
+        "%s did not come through %d lines typed; engine %s, let go: %r\n%s\n%s" % (
+            what, len(he.lines), procinfo.run_state(int(stand.noted("pid.txt").split()[-1])),
+            stand.noted("let-go.txt"), stand.traced()[-1500:], "\n".join(s.display()))
+
+
 # @scenario SC-ai-sandbox-webswitch-3
 def test_the_web_switched_off_with_a_question_up_lets_the_question_go(tmp_path):
     stand = Stand(tmp_path, web=True, mode="ask-later")
@@ -208,7 +221,9 @@ def test_the_web_switched_off_with_a_question_up_lets_the_question_go(tmp_path):
         he = Typist(s)
         he.line()
         (stand.out / "go").write_text("")
-        he.until(lambda: WAITS in stand.traced(), "the request")
+        _types_on_until(s, he, stand, lambda: stand.noted("let-go.txt"), "the engine to read that it may go on")
+        _types_on_until(s, he, stand, lambda: WAITS in stand.traced(), "the request in the editor")
+        he.until(lambda: WAITS in stand.traced(), "the request")   # and some lines more, over the question
         assert "approve question open" not in stand.traced(), "the question took the keys:\n" + "\n".join(s.display())
         _turn_the_web(s, stand, "off")
         _ended_and_gone(s, stand)
