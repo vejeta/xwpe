@@ -1049,6 +1049,7 @@ WAITING_QUESTION ="a question waits for you"
 WAITING_REVIEW = "the review waits for you"
 ASKS_ROW = "The assistant asks: "        # the bottom row while a question waits
 REVIEW_ROW = "The review waits: "        # and while what a run changed waits to be seen
+REVIEW_AWAY_ROW = "Review waits: "       # its short form, where a box or a list has to be left first
 
 
 def open_the_waiting_question(session, tmo=6):

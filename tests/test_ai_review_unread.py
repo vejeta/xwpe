@@ -18,13 +18,13 @@ from git_standin import KthGit
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, Ws
-from wpe_driver import ALT, go_to_messages, go_to_the_pane, wait_screen, wait_trace, wait_until
+from wpe_driver import (ALT, ASKS_ROW, REVIEW_ROW, go_to_messages, go_to_the_pane, wait_screen, wait_trace,
+                        wait_until)
 
 ESC = "\x1b"
 pytestmark = pytest.mark.wpe_row_budget(240)
 
 STAYS = "changeset review stays"
-ASKS = "The assistant asks: "
 LIMIT_S = 4                        # AIToolTimeout: a git that hangs is ended after it
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"
 PGDN = "\x1b[6~"
@@ -80,7 +80,7 @@ def test_a_review_git_gave_no_answer_for_stays_his(tmp_path, copy, how, k):
             s.key(ESC, delay=0.3)
         assert wait_trace(s, held.trace_path, STAYS, 90), ws.trace()[-1500:]
         held.release()
-        assert wait_until(s, lambda: ASKS in shown(s).splitlines()[-1], 20, what="the bottom row"), shown(s)
+        assert wait_until(s, lambda: REVIEW_ROW in shown(s).splitlines()[-1], 20, what="the bottom row"), shown(s)
         assert "this review is not over" in shown(s), shown(s)
         assert (ws.dir / "old.txt").read_text() == "the run's\n", "something was put back unasked"
         if k == 1:
@@ -111,7 +111,7 @@ def test_the_bottom_row_goes_on_naming_the_key_of_a_review_that_stays(tmp_path, 
         ws.answer(key)
         assert wait_trace(s, ws.ai, STAYS, 40), ws.trace()[-1200:]
         s._drain(6.0)                          # the line "The assistant has finished" stands for a few seconds
-        assert ASKS in shown(s).splitlines()[-1], shown(s)
+        assert REVIEW_ROW in shown(s).splitlines()[-1], shown(s)
         assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 1, "it opened again by itself"
 
 
@@ -128,7 +128,7 @@ def test_the_review_of_a_run_never_opens_by_itself(tmp_path, kind, window):
         elif window == "pane":
             go_to_the_pane(s)
         ws.ask()
-        assert wait_until(s, lambda: ASKS in shown(s).splitlines()[-1], 60, what="the bottom row"), shown(s)
+        assert wait_until(s, lambda: REVIEW_ROW in shown(s).splitlines()[-1], 60, what="the bottom row"), shown(s)
         after = (ws.dir / "old.txt").read_text()
         s._drain(2.0)
         for key in ("a", "r", "\r"):
@@ -155,7 +155,7 @@ def test_a_review_left_for_later_waits_for_his_key_in_every_window(tmp_path):
         for window in ("\x1b2", "\x1b1", "\x1b3"):
             s.key(window, delay=0.8)
             s.key(PGDN, delay=1.2)
-            assert ASKS in shown(s).splitlines()[-1], shown(s)
+            assert REVIEW_ROW in shown(s).splitlines()[-1], shown(s)
         assert ws.trace().count(gui_owner.REVIEW_SETTLED) == 1, "it opened by itself:\n" + ws.trace()[-1200:]
         s.open_question_by_key()
         ws.opens(count=2)
@@ -288,4 +288,4 @@ def test_a_review_with_nothing_changed_still_ends_in_silence(tmp_path):
         ws.ask()
         assert wait_trace(s, ws.ai, "agent done", 60), ws.trace()[-1500:]
         s._drain(2.0)
-        assert ASKS not in shown(s) and STAYS not in ws.trace(), shown(s)
+        assert not [w for w in (ASKS_ROW, REVIEW_ROW) if w in shown(s)] and STAYS not in ws.trace(), shown(s)

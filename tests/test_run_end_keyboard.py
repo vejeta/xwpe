@@ -22,9 +22,10 @@ from git_standin import GitStandin
 from host_tools import needs
 from test_ai_changeset import _git_repo
 from test_ai_queue import SLOW, _start_agent
-from test_ai_typed_through import (AUTO, CLOSE_WINDOW, F6, FINISHED, QUESTION, SEED, WRITE_THEN_DONE,
+from test_ai_typed_through import (AUTO, CLOSE_WINDOW, F6, FINISHED, REVIEW, SEED, WRITE_THEN_DONE,
                                    environment, front, goto, reader, shown, status_row)
-from wpe_driver import ALT, OwnWaySession, go_to_the_pane, wait_screen, wait_until
+from wpe_driver import (ALT, ASKS_ROW, REVIEW_ROW, OwnWaySession, go_to_the_pane, wait_screen,
+                        wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -36,7 +37,6 @@ STOPPED = "The assistant has stopped: Alt-A A to go to it"
 REFUSED = "The assistant stopped: model m not found - Alt-A A to go to it"
 READING = "The assistant is reading the changes"
 BACK_IN_A_TEXT_WINDOW = "back in a text window"
-ASKS = "The assistant asks: "
 
 
 def run_ends(s, trace, count=1):
@@ -173,7 +173,7 @@ def test_under_a_zoomed_file_the_status_row_speaks_and_the_review_waits_for_its_
         assert "Alt-A A shows the pane" in status_row(s), "nothing says the run started:\n" + shown(s)
         assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait"), shown(s)
         assert "t.c" in front(s), shown(s)
-        assert QUESTION in status_row(s), shown(s)
+        assert REVIEW in status_row(s), shown(s)
         s.open_question_by_key()
         assert wait_screen(s, "answer the review first", 20), shown(s)
         assert "Messages" in front(s), shown(s)
@@ -200,11 +200,12 @@ def test_alt_a_o_in_a_text_window_never_says_to_go_back_to_one(tmp_path):
 
 
 @needs("git")
-@pytest.mark.parametrize("dial,settles", [(AUTO, "changeset review settled"), ({}, "question settled")],
+@pytest.mark.parametrize("dial,settles,waits", [(AUTO, "changeset review settled", REVIEW_ROW),
+                                                ({}, "question settled", ASKS_ROW)],
                          ids=["review", "write"])
-def test_the_row_asks_no_more_for_a_key_he_has_pressed(tmp_path, dial, settles):
-    """The row says "The assistant asks: Alt-A O to answer" and he presses it.  From the first look after the
-    key until the question has settled the row does not ask again: a second Alt-A O, pressed because it did, is
+def test_the_row_asks_no_more_for_a_key_he_has_pressed(tmp_path, dial, settles, waits):
+    """The row names Alt-A O for a review or a question that waits, and he presses it.  From the first look after
+    the key until it has settled the row does not name it again: a second Alt-A O, pressed because it did, is
     typed in front of the question, and one pressed after the answer leaves the assistant's menu open."""
     _git_repo(tmp_path)
     env, trace = environment(tmp_path, WRITE_THEN_DONE, dial)
@@ -212,7 +213,7 @@ def test_the_row_asks_no_more_for_a_key_he_has_pressed(tmp_path, dial, settles):
     with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
         _start_agent(s, "TASKONE")
         s.key("\033[C", delay=0.3)              # he goes on in his file: the question waits for its key
-        assert wait_until(s, lambda: ASKS in status_row(s), 60, what="the question to wait"), shown(s)
+        assert wait_until(s, lambda: waits in status_row(s), 60, what="the question to wait"), shown(s)
         s.key(ALT.AI, delay=0.3)
         s.key("o", delay=0.1)
 
@@ -221,7 +222,7 @@ def test_the_row_asks_no_more_for_a_key_he_has_pressed(tmp_path, dial, settles):
             return settles in trace()
 
         assert wait_until(s, settled, 30, what="the question"), shown(s)
-    assert not [row for row in rows if ASKS in row], rows
+    assert not [row for row in rows if waits in row], rows
 
 
 @needs("git")
@@ -234,7 +235,7 @@ def test_a_review_waits_for_a_user_who_pressed_nothing_and_the_answer_takes_him_
         _start_agent(s, "TASKONE")
         assert wait_until(s, lambda: "question waits for the user" in trace(), 60, what="the review to wait"), shown(s)
         s._read_for(2.5, 2.5)
-        assert QUESTION in status_row(s) and "t.c" in front(s), shown(s)
+        assert REVIEW in status_row(s) and "t.c" in front(s), shown(s)
         s.key("r", delay=0.8)
         assert (tmp_path / "ONE").exists(), "a letter typed in his file reverted the run"
         s.open_question_by_key()

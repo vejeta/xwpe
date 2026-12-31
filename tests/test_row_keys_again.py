@@ -1,6 +1,6 @@
 """A click on the bottom row is the key that stood there when he aimed.
 
-A click on "Alt-A O to answer" opens the review, whose line has "r = REVERT all" under the same pointer: whoever
+A click on "Alt-A O to open it" opens the review, whose line has "r = REVERT all" under the same pointer: whoever
 clicked twice, or once more because the review takes its time, reverted every file.  A row that changed under a
 pointer that rests takes no click, however late it comes, until he has clicked somewhere else or typed a key.  A key
 that costs something (a, r, y, n) is not taken from the first click on a line that has just come.  Here too the rows of the lines that the debugger, the language server and a copy say.
@@ -20,7 +20,7 @@ from test_file_manager_copy import ALT_O, BIG, DEFAULT, _open_files_panel, _open
 from test_lsp_on_the_loop import ALT_Q, SEED as LSP_SEED, _ask, _end_the_stub, _server_env, _started
 from test_row_keys import KEEP, PRESS, RELEASE, REVERT, SETTLED, click, place_of
 from test_work_filemanager import HELD, _held
-from wpe_driver import WpeSession, release_fifo_hold, wait_trace, wait_until
+from wpe_driver import REVIEW_ROW, WpeSession, release_fifo_hold, wait_trace, wait_until
 
 pytestmark = pytest.mark.wpe_row_budget(150)
 
@@ -37,7 +37,7 @@ def at_rest(r):
     r.ws.ask()
     r.ws.owed()
     r.s._drain(1.5)
-    x, y = place_of(r.s, "to answer")
+    x, y = place_of(r.s, "to open it")
     return x, y
 
 
@@ -61,12 +61,12 @@ def test_a_second_click_on_the_key_answers_nothing_and_leaves_the_review_open(tm
             s.burst(PRESS % (x, y) + RELEASE % (x, y), PRESS % (x, y) + RELEASE % (x, y), delay=0.8)
         assert wait_until(s, lambda: SETTLED in r.ws.trace(), 40, what="the review"), shown(s)
         s._read_for(1.5, 1.5)
-        assert "to answer" not in shown(s).split("\n")[-1], "a double click left the review asleep:\n" + shown(s)
+        assert REVIEW_ROW not in shown(s).split("\n")[-1], "a double click left the review asleep:\n" + shown(s)
         assert "question opens unarmed" not in r.ws.trace(), r.ws.trace()[-800:]
         tap(s, x + 1, y, 1.6)                   # and a third, impatient, beside it, and a fourth
         tap(s, x, y, 0.8)
         assert not r.answered(), "a repeated click answered the review:\n" + shown(s)
-        assert "to answer" not in shown(s).split("\n")[-1], "the review was left:\n" + shown(s)
+        assert REVIEW_ROW not in shown(s).split("\n")[-1], "the review was left:\n" + shown(s)
         assert (r.ws.dir / "many101.txt").exists()
 
 

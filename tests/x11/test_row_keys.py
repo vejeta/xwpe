@@ -1,8 +1,8 @@
 """A click on a key the bottom row names is that key, under X11/Xft (and native Wayland through the twin).
 
 The terminal's rows go through the lines and their keys (tests/test_row_keys.py).  Here: a click beside the
-key of the line that says a question waits does nothing, a click in the File Manager on "Esc, then Alt-A O"
-leaves it, and a click on "Alt-A O to answer" opens the review.
+key of the line that says a review waits does nothing, a click in the File Manager on "Esc, then Alt-A O"
+leaves it, and a click on "Alt-A O to open it" opens the review.
 """
 import pytest
 
@@ -36,7 +36,7 @@ def test_a_click_on_the_key_the_row_names_is_that_key(xwpe):
     xwpe.key("Return", delay=1.0)
     xwpe.type("x")                             # he goes on typing in his file: the question waits for his key
     wait_for(lambda: _last_words(xwpe) == HERE, "the row to name the key in his file", WAIT_S)
-    _click(xwpe, HERE, "The assistant")
+    _click(xwpe, HERE, "The review")
     assert CLICKED not in _read(xwpe, UI_TRACE), "a click beside the key was taken for it"
     xwpe.key("alt+o")                          # Options > File Manager
     xwpe.key("r", delay=0.6)
@@ -45,10 +45,10 @@ def test_a_click_on_the_key_the_row_names_is_that_key(xwpe):
     wait_for(lambda: _last_words(xwpe) == HERE, "the click to leave the File Manager", WAIT_S)
     assert gui_owner.REVIEW_SETTLED not in _read(xwpe, AI_TRACE)
     gui_owner.hold_for(0.5, "he reads the new line")
-    _click(xwpe, HERE, "Alt-A O to answer")    # the spot of the click before, where the row has changed since
+    _click(xwpe, AWAY, "Esc, then Alt-A O")    # the spot of the click before, where the row has changed since
     wait_for(lambda: _read(xwpe, UI_TRACE).count(DROPPED) == 1, "the click on the resting spot to be dropped", WAIT_S)
-    _click(xwpe, HERE, "Alt-A O")
+    _click(xwpe, HERE, "to open it")           # elsewhere on the line's key, away from the resting spot
     wait_for(lambda: gui_owner.REVIEW_SETTLED in _read(xwpe, AI_TRACE), "the click to open the review", WAIT_S)
-    _click(xwpe, HERE, "Alt-A O")              # one more, as an impatient hand does
+    _click(xwpe, HERE, "to open it")           # one more, as an impatient hand does
     wait_for(lambda: _read(xwpe, UI_TRACE).count(DROPPED) == 2, "the second click to be dropped", WAIT_S)
     assert _read(xwpe, UI_TRACE).count(CLICKED) == 2, "the second click was taken for a key"

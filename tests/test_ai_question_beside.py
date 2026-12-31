@@ -18,7 +18,7 @@ from test_ai_question_mouse import COPY, HELD_MOVES, WORD, YES, answers_yes, bar
 from test_ai_question_mouse import PASTE as PASTE_KEY
 from test_ai_question_typed_text import HIS_FILE, OVER_HIS_FILE, PACE_S, QUESTION_S, SEED, asked_while_he_types
 from test_ai_second_kinds import Run
-from wpe_driver import ALT, wait_until
+from wpe_driver import ALT, WAITING_REVIEW, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -140,7 +140,7 @@ def test_no_paste_goes_into_a_file_that_an_answer_would_write(tmp_path, kind):
         r.ask()
         s.key_at_his_pace(HIS_FILE, pace=PACE_S)
         words = "Write t.c ?" if kind == "write" else "keep all"
-        waits = words if kind == "write" else "question waits for you"
+        waits = words if kind == "write" else WAITING_REVIEW
         assert wait_until(s, lambda: waits in r.scr(), QUESTION_S, what="the question"), r.scr() + r.ai()[-900:]
         if kind == "review":
             s.key(ALT.AI)
