@@ -3404,6 +3404,8 @@ typedef struct {
                                     a tty_fd: that descriptor is the caller's */
  char slave_name[WPE_CHILD_TTY_PATH_SIZE];  /* what the child opens, as a
                                     session leader; empty when unknown */
+ int led;                        /* in the child: a process of the editor's leads
+                                    the session and has taken the terminal */
 } WpeChildPty;
 
 /**
@@ -3651,6 +3653,7 @@ static int wpe_child_tty_prepare(const WpeChildSpec *spec, WpeChildPty *t)
 {
  t->master = t->slave = WPE_CHILD_NO_FD;
  t->slave_name[0] = '\0';
+ t->led = 0;
  if (!wpe_child_spec_wants_tty(spec))
   return(0);
  if (spec->group != WPE_CHILD_OWN_SESSION)
@@ -4494,7 +4497,7 @@ static void wpe_child_tty_take(const WpeChildSpec *spec, WpeChildPty *t,
   close(carrier);
  t->slave = WPE_CHILD_NO_FD;
 #ifdef TIOCSCTTY               /* AIX has none: the open above gave it */
- if (ioctl(WPE_CHILD_FD_IN, TIOCSCTTY, 0) != 0)
+ if (!t->led && ioctl(WPE_CHILD_FD_IN, TIOCSCTTY, 0) != 0)
   wpe_child_tty_refuse(spec, w, errno);
  else
 #endif
@@ -4573,6 +4576,21 @@ static void wpe_child_take_group(const WpeChildSpec *spec)
   setpgid(0, 0);
  else if (spec->group == WPE_CHILD_OWN_SESSION)
   wpe_child_apart_from_terminal();
+}
+
+/**
+ * wpe_child_take_led_group - In a child whose terminal another process leads
+ * (wpe_child_fork_led): a group of its own, in the terminal's foreground.
+ *
+ * It leads its group as it would lead a session, so Ctrl-C reaches it and
+ * what it starts, and a setsid of its own is refused as it always was.
+ */
+static void wpe_child_take_led_group(void)
+{
+ setpgid(0, 0);
+ signal(SIGTTOU, SIG_IGN);       /* it is still in the background here */
+ tcsetpgrp(WPE_CHILD_FD_IN, getpgrp());
+ signal(SIGTTOU, SIG_DFL);
 }
 
 /* The descriptors a child may keep above 0, 1 and 2, and the numbers its
@@ -5017,7 +5035,10 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
  int exec_err, i, denied = 0;
 
  wpe_child_default_signals();
- wpe_child_take_group(spec);
+ if (t->led)
+  wpe_child_take_led_group();
+ else
+  wpe_child_take_group(spec);
  wpe_child_put_keeper(spec->keeper, keeper_end, k->ceiling, w->tag);
  if (spec->die_with_editor && wpe_child_die_with_editor(editor) != 0)
   wpe_child_stop(w, WPE_CHILD_STAGE_EDITOR_GONE);
@@ -5149,6 +5170,7 @@ static void wpe_child_drop_ends(WpeChild *c)
  wpe_child_close_fd(c->command_errors_fd);
  wpe_child_close_fd(c->pty_fd);
  wpe_child_close_fd(c->ctl_fd);
+ wpe_child_terminal_let_go(c);
  wpe_child_places_drop(c);
  wpe_child_reset(c);
 }
@@ -5428,6 +5450,307 @@ static void wpe_child_fork_gate_open(const sigset_t *held)
  pthread_sigmask(SIG_SETMASK, held, NULL);
 }
 
+/* ---- a terminal that outlives its program ---------------------------------- */
+
+/* When the leader of a terminal's session ends, FreeBSD throws away what
+   nobody has read from the terminal yet: at once when another process still
+   has it open, else after a second.  There a process of the editor's leads
+   the session, and it ends only after the editor has read the terminal.  The
+   program is not that process's child but the editor's: the one that forked
+   it ends at once and the system gives it to the editor
+   (wpe_platform_adopt_begin).  So its exit code and signals, its group, its
+   setsid and a Ctrl-Z (which does nothing: its group's parent is outside the
+   session) are what they are without a leader. */
+
+/* The pipes between the four. */
+#define WPE_CHILD_LED_LIFE   0      /* editor -> leader: its end is the leader's end */
+#define WPE_CHILD_LED_NAMED  1      /* the forker -> leader: the program's number */
+#define WPE_CHILD_LED_TOLD   2      /* leader -> editor: the same, once the forker is gone */
+#define WPE_CHILD_LED_GO     3      /* leader -> program: it is the editor's child now */
+#define WPE_CHILD_LED_N      4
+#define WPE_CHILD_NOT_LED    (-1)
+
+/* In the leader: the program, for its SIGHUP handler. */
+static volatile sig_atomic_t wpe_child_led_program;
+
+/**
+ * wpe_child_led_read - Read one process number, over any signal.
+ * Return: the number, or 0 when the other end closed without one.
+ */
+static pid_t wpe_child_led_read(int fd)
+{
+ pid_t pid = 0;
+ ssize_t n;
+
+ while ((n = read(fd, &pid, sizeof pid)) < 0 && errno == EINTR)
+  ;
+ return(n == (ssize_t)sizeof pid ? pid : 0);
+}
+
+/**
+ * wpe_child_led_hangup - In the leader: the terminal hung up, which the
+ * system tells the leader alone; the program is told, as when it led.
+ * @sig: SIGHUP.
+ *
+ * Only a process still in the leader's own session: once the program has
+ * ended its number may be another one's.
+ */
+static void wpe_child_led_hangup(int sig)
+{
+ pid_t program = (pid_t)wpe_child_led_program;
+
+ if (program > 0 && getsid(program) == getpid())
+ {
+  kill(program, sig);
+  kill(program, SIGCONT);
+ }
+}
+
+/**
+ * wpe_child_led_stay - In the leader: hold the terminal open until the editor
+ * lets go of it or is gone, and end.
+ * @program: the program; @life: the pipe whose closing says so; @ceiling: the
+ * highest descriptor there may be.
+ */
+static WPE_CHILD_NORETURN void wpe_child_led_stay(pid_t program, int life, int ceiling)
+{
+ wpe_child_led_program = (sig_atomic_t)program;
+ signal(SIGHUP, wpe_child_led_hangup);
+ if (life > WPE_CHILD_FD_FIRST)
+  wpe_child_close_span(WPE_CHILD_FD_FIRST, life - 1, ceiling);
+ wpe_child_close_span(life + 1, WPE_CHILD_FD_TO_END, ceiling);
+ (void)wpe_child_led_read(life);
+ wpe_child_led_hangup(SIGHUP);
+ _exit(0);
+}
+
+/**
+ * wpe_child_led_take - In the leader to be: a session of its own, with the
+ * program's terminal as its controlling one and on its 0, 1 and 2.
+ * Return: 1, or 0 when the system refuses it.
+ */
+static int wpe_child_led_take(const WpeChildSpec *spec, const WpeChildPty *t)
+{
+ int carrier = wpe_child_tty_carrier(spec, t), fd;
+
+ wpe_child_apart_from_terminal();
+ fd = wpe_child_tty_open_named(t->slave_name, carrier);
+ if (fd < 0)
+  fd = carrier;
+ if (dup2(fd, WPE_CHILD_FD_IN) < 0 || dup2(fd, STDOUT_FILENO) < 0 ||
+     dup2(fd, STDERR_FILENO) < 0)
+  return(0);
+ if (fd != carrier)
+  close(fd);
+#ifdef TIOCSCTTY
+ if (ioctl(WPE_CHILD_FD_IN, TIOCSCTTY, 0) != 0)
+  return(0);
+#endif
+ return(tcgetpgrp(WPE_CHILD_FD_IN) == getpgrp());
+}
+
+/**
+ * wpe_child_led_drop - Let go of one end of a pipe.
+ * @ends: the pipe; @end: which of its two.
+ */
+static void wpe_child_led_drop(int *ends, int end)
+{
+ if (ends[end] >= 0)
+  close(ends[end]);
+ ends[end] = WPE_CHILD_NO_FD;
+}
+
+/** wpe_child_led_reap - Wait for the end of one of the start's processes. */
+static void wpe_child_led_reap(pid_t pid)
+{
+ while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+  ;
+}
+
+/**
+ * wpe_child_led_await - In the program to be: wait until it is the editor's
+ * child.
+ * @t: its terminal; @p: the pipes.
+ * Return: 0, as the fork that made it.  A leader that is gone before it says
+ * so ends the program unrun.
+ */
+static pid_t wpe_child_led_await(WpeChildPty *t, int (*p)[2])
+{
+ wpe_child_led_drop(p[WPE_CHILD_LED_NAMED], WPE_CHILD_PIPE_WR);
+ if (wpe_child_led_read(p[WPE_CHILD_LED_GO][WPE_CHILD_PIPE_RD]) == 0)
+  _exit(WPE_CHILD_EXEC_FAILED);
+ wpe_child_pipes_close(p, WPE_CHILD_LED_N);
+ t->led = 1;
+ return(0);
+}
+
+/**
+ * wpe_child_led_fork_program - In the leader's child: fork the program, tell
+ * the leader its number and end, so the system gives it to the editor.
+ * @t: the program's terminal; @p: the pipes.
+ * Return: 0, in the program alone.
+ */
+static pid_t wpe_child_led_fork_program(WpeChildPty *t, int (*p)[2])
+{
+ pid_t program;
+
+ wpe_child_led_drop(p[WPE_CHILD_LED_GO], WPE_CHILD_PIPE_WR);
+ program = fork();
+ if (program == 0)
+  return(wpe_child_led_await(t, p));
+ if (program > 0)
+  wpe_child_write_all(p[WPE_CHILD_LED_NAMED][WPE_CHILD_PIPE_WR], (const char *)&program,
+                      sizeof program);
+ _exit(0);
+}
+
+/**
+ * wpe_child_led_lead - In the editor's first fork: become the leader and have
+ * the program forked.
+ * @spec: the child; @t: its terminal; @p: the pipes; @k: the descriptors it
+ * keeps, for the highest there may be.
+ *
+ * Only system calls are made here and in what it calls, as between any fork
+ * and its exec (tests/check-child-exec.sh starts here for the led start).
+ * Return: 0, in the program alone, once it is the editor's child; the leader
+ * stays in wpe_child_led_stay.
+ */
+static WPE_CHILD_NOINLINE pid_t
+wpe_child_led_lead(const WpeChildSpec *spec, WpeChildPty *t, int (*p)[2],
+                   const WpeChildKeep *k)
+{
+ pid_t forker, program;
+
+ wpe_child_default_signals();
+ wpe_child_led_drop(p[WPE_CHILD_LED_LIFE], WPE_CHILD_PIPE_WR);
+ if (!wpe_child_led_take(spec, t))
+  _exit(0);
+ forker = fork();
+ if (forker == 0)
+  return(wpe_child_led_fork_program(t, p));
+ wpe_child_led_drop(p[WPE_CHILD_LED_NAMED], WPE_CHILD_PIPE_WR);
+ program = wpe_child_led_read(p[WPE_CHILD_LED_NAMED][WPE_CHILD_PIPE_RD]);
+ if (forker > 0)
+  wpe_child_led_reap(forker);
+ if (program == 0)
+  _exit(0);
+ wpe_child_write_all(p[WPE_CHILD_LED_TOLD][WPE_CHILD_PIPE_WR], (const char *)&program,
+                     sizeof program);
+ wpe_child_write_all(p[WPE_CHILD_LED_GO][WPE_CHILD_PIPE_WR], (const char *)&program,
+                     sizeof program);
+ wpe_child_led_stay(program, p[WPE_CHILD_LED_LIFE][WPE_CHILD_PIPE_RD], k->ceiling);
+}
+
+/**
+ * wpe_child_led_pipes - The pipes of a led start, all above 2 and closed on
+ * exec.
+ * Return: 1, or 0 with nothing open.
+ */
+static int wpe_child_led_pipes(int (*p)[2])
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_LED_N; i++)
+  p[i][WPE_CHILD_PIPE_RD] = p[i][WPE_CHILD_PIPE_WR] = WPE_CHILD_NO_FD;
+ for (i = 0; i < WPE_CHILD_LED_N; i++)
+  if (wpe_child_report_open(&p[i][WPE_CHILD_PIPE_RD], &p[i][WPE_CHILD_PIPE_WR]) < 0)
+  {
+   p[i][WPE_CHILD_PIPE_RD] = p[i][WPE_CHILD_PIPE_WR] = WPE_CHILD_NO_FD;
+   wpe_child_pipes_close(p, WPE_CHILD_LED_N);
+   return(0);
+  }
+ for (i = 0; i < WPE_CHILD_LED_N; i++)
+ {
+  fcntl(p[i][WPE_CHILD_PIPE_RD], F_SETFL, 0);     /* its reader waits */
+  fcntl(p[i][WPE_CHILD_PIPE_WR], F_SETFD, FD_CLOEXEC);
+ }
+ return(1);
+}
+
+/**
+ * wpe_child_led_open - Is this start to be a led one, and can it be?
+ * @spec: the child; @p: receives the pipes.
+ * Return: 1 with the pipes open and the editor adopting, else 0 with neither.
+ */
+static int wpe_child_led_open(const WpeChildSpec *spec, int (*p)[2])
+{
+ if (!spec->terminal_outlives || !wpe_child_spec_wants_tty(spec) ||
+     !wpe_child_led_pipes(p))
+  return(0);
+ if (wpe_platform_adopt_begin())
+  return(1);
+ wpe_child_pipes_close(p, WPE_CHILD_LED_N);
+ return(0);
+}
+
+/**
+ * wpe_child_led_told - In the editor: wait for the program's number.
+ * @p: the pipes.
+ *
+ * The editor lets go of every end the others write on first: one it kept
+ * would hide from them that a process of the start has ended, and all would
+ * wait for ever.
+ * Return: the number, or 0 when the start failed.
+ */
+static pid_t wpe_child_led_told(int (*p)[2])
+{
+ int i;
+
+ for (i = WPE_CHILD_LED_NAMED; i < WPE_CHILD_LED_N; i++)
+  wpe_child_led_drop(p[i], WPE_CHILD_PIPE_WR);
+ return(wpe_child_led_read(p[WPE_CHILD_LED_TOLD][WPE_CHILD_PIPE_RD]));
+}
+
+/**
+ * wpe_child_fork_led - Fork the program on a terminal that a process of the
+ * editor's leads.  Every signal is held.
+ * @spec: the child; @c: the caller's record, which receives the editor's hold
+ * on the leader; @t: its terminal; @k: the descriptors it keeps.
+ *
+ * The leader is reaped by the SIGCHLD handler like any child nobody follows;
+ * one that failed is waited for here, so it has let go of the terminal when
+ * the plain start takes it.
+ * Return: as fork, or WPE_CHILD_NOT_LED when nobody need lead, or this system
+ * or this moment does not allow it: the program is then forked the plain way.
+ */
+static pid_t wpe_child_fork_led(const WpeChildSpec *spec, WpeChild *c,
+                                WpeChildPty *t, const WpeChildKeep *k)
+{
+ int p[WPE_CHILD_LED_N][2];
+ pid_t leader, program;
+
+ if (!wpe_child_led_open(spec, p))
+  return(WPE_CHILD_NOT_LED);
+ leader = fork();
+ if (leader == 0)
+  return(wpe_child_led_lead(spec, t, p, k));
+ program = wpe_child_led_told(p);
+ wpe_platform_adopt_end();
+ if (program > 0)
+ {
+  c->terminal_hold = p[WPE_CHILD_LED_LIFE][WPE_CHILD_PIPE_WR];
+  p[WPE_CHILD_LED_LIFE][WPE_CHILD_PIPE_WR] = WPE_CHILD_NO_FD;
+ }
+ wpe_child_pipes_close(p, WPE_CHILD_LED_N);
+ if (program > 0)
+  return(program);
+ if (leader > 0)
+  wpe_child_led_reap(leader);
+ return(WPE_CHILD_NOT_LED);
+}
+
+/**
+ * wpe_child_terminal_let_go - The program's terminal has been read to its
+ * end: the process that led it for the editor ends.
+ * @c: the child, ended or let go of; nothing when it had no such leader.
+ */
+void wpe_child_terminal_let_go(WpeChild *c)
+{
+ if (c->terminal_hold > 0)
+  close(c->terminal_hold);
+ c->terminal_hold = 0;
+}
+
 /**
  * wpe_child_prepare_words - In the parent, before the fork: the bytes the
  * child carries and the pipe it reports on.
@@ -5469,6 +5792,18 @@ static void wpe_child_slot_fill(WpeChildSlot *w, WpeChild *c,
  w->what = spec->what;
  w->group = c->leads_group;
  w->pid = pid;
+}
+
+/**
+ * wpe_child_start_forked - After the fork, in the editor: what only the child
+ * needs is let go of, for it has its own copy.
+ * @w: the words; @kv: the pair of the group's keeper.
+ */
+static void wpe_child_start_forked(WpeChildWords *w, int *kv)
+{
+ wpe_child_words_free(w);
+ close(w->report_wr);
+ wpe_child_keeper_forked(kv);
 }
 
 /**
@@ -5533,13 +5868,13 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  channel = sv[1];
  keeper_end = wpe_child_keeper_open(spec, kv);
  wpe_child_fork_gate_close(&held);
- pid = fork();
+ pid = wpe_child_fork_led(spec, c, &t, &keep);
+ if (pid == WPE_CHILD_NOT_LED)
+  pid = fork();
  if (pid == 0)
   wpe_child_exec(spec, p, &t, &keep, &words, editor, channel, keeper_end);
  wpe_child_fork_gate_open(&held);
- wpe_child_words_free(&words);   /* the child has its own copy */
- close(words.report_wr);
- wpe_child_keeper_forked(kv);
+ wpe_child_start_forked(&words, kv);
  if (pid < 0)
  {
   wpe_child_channel_close(kv);
@@ -6126,6 +6461,7 @@ static WpeChild *wpe_child_detach(WpeChild *c)
  if (!d)
   return(NULL);
  *d = *c;
+ d->terminal_hold = 0;      /* stays the caller's, who reads the terminal */
  wpe_child_move_descriptors(c);
  w->child = d;
  w->child_ended = wpe_child_detached_ended;

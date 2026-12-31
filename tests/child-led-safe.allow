@@ -1,0 +1,12 @@
+# child-led-safe.allow -- what the led start of we_child.c calls between its
+# first fork and the program's wpe_child_exec, or the end of its leader,
+# besides the lines of child-exec-safe.allow (tests/check-child-exec.sh, which
+# starts at wpe_child_led_lead).  The plain start may not use these.
+#
+#   symbol|mark|reason[|fact]     as in child-exec-safe.allow
+
+fork|SAFE|in the list until POSIX.1-2024; the C library's own locks it takes were taken and given back by the fork that made this process, whose only thread this is, so none is held by another
+getsid|SYSCALL|one system call: is the program still in the leader's session, before a signal is sent to it
+kill|SAFE|in the list
+read|SAFE|in the list
+wpe_child_led_program|DATA|the leader's own copy of the program's number, set before the handler that reads it

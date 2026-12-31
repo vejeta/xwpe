@@ -31,6 +31,9 @@ Bugs fixed in 1.6.x:
   mostly missing from Messages under gdb. The program is now held at its end
   until its text is read. gdb needs Python for it, and a program that makes
   the exit system call itself, not through the C library, is not held.
+* On FreeBSD a program run with Ctrl-F9 or under jdb could lose its last text
+  when the editor read it late, or when the program left a child running. Its
+  terminal now stays until the text is read.
 * Debugger: "Source changed since it was built" was not said for a source when
   32 others had been opened before it.
 * Every debug session with gdb's own adapter (gdb --interpreter=dap) ended

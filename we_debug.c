@@ -4755,6 +4755,8 @@ static void e_d_drain_pty_to_messages(int open_messages)
  e_d_output_catch_up(open_messages);
 }
 
+static void e_d_jdb_vm_terminal_let_go(void);
+
 /* Close pty fds but KEEP the output buffer.
    The buffer is preserved so Ctrl-G P can show program output
    even after the debugger session ends. It is freed when a
@@ -4766,6 +4768,7 @@ void e_d_pty_close(void)
   e_d_pty_drain();  /* capture any remaining output before closing */
   e_d_close_fd(&e_d_pty_master);   /* keys typed and not read go with it */
  }
+ e_d_jdb_vm_terminal_let_go();
  if (e_d_pty_slave >= 0)
  {
   close(e_d_pty_slave);
@@ -12348,6 +12351,12 @@ static void e_d_jdb_vm_forget(void)
  wpe_child_release(&e_d_jdb_vm.child);
 }
 
+/** e_d_jdb_vm_terminal_let_go - The program's terminal is read and closed: nobody need lead it. */
+static void e_d_jdb_vm_terminal_let_go(void)
+{
+ wpe_child_terminal_let_go(&e_d_jdb_vm.child);
+}
+
 /**
  * e_d_jdb_vm_note_end - Keep how the VM ended, for the end line, and
  * forget its PID.
@@ -12542,6 +12551,7 @@ static int e_d_jdb_vm_fork(int port)
  io.tty_path = e_d_tty;
  io.say_failed = 1;
  io.side_pty_slave = WPE_CHILD_NO_FD;
+ io.terminal_outlives = (e_d_pty_slave != WPE_CHILD_NO_FD && wpe_startplan_terminal_outlives());
  io.what = e_d_jdb_vm.main_class;
  io.said_cwd = e_d_jdb_vm_said_folder(folder);
  rc = wpe_startplan_start_words(plan, &io, &e_d_jdb_vm.child, e_d_jdb_vm_on_end, NULL);
@@ -32335,35 +32345,15 @@ static int e_d_gdb_sync_on_loop(ECNT *cn)
 #define E_D_HOLD_HIT_WORDS "already hit "
 
 /**
- * e_d_ask_last_words_kept - Ask the system, with a plan like every other
- * question the editor asks a tool.
- * Return: as wpe_child_last_words_kept; -1 too when out of memory.
- */
-static int e_d_ask_last_words_kept(void)
-{
- WpeStartPlan *plan = wpe_startplan_fixed(WPE_START_PROBE, "last words",
-                                          wpe_child_last_words_argv);
- int kept = plan ? wpe_child_last_words_kept(plan) : -1;
-
- wpe_startplan_free(plan);
- return(kept);
-}
-
-/**
  * e_d_hold_wanted - Does the user lose a program's last words here unless it
- * is held at its exit?  The system is asked at the first session of the
- * editor, and again at the next when it gave no answer; a test asks for the
- * hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
+ * is held at its exit?  A test asks for the hold with
+ * XWPE_TEST_FAULT=gdb-holds-the-end:1.
  */
 static int e_d_hold_wanted(void)
 {
- static int kept = -1;
-
  if (wpe_test_fault_count(WPE_TEST_FAULT_GDB_HOLDS_THE_END) != 0)
   return(1);
- if (kept < 0)
-  kept = e_d_ask_last_words_kept();
- return(kept == 0);
+ return(wpe_startplan_last_words_lost());
 }
 
 /** e_d_gu_hold_cmd - A new gdb: have it hold the program at its exit, where that is needed. */
