@@ -35,6 +35,9 @@ Bugs fixed in 1.6.x:
   now. A program with more than one thread names its exit code at the end again.
 * On systems where gdb holds the program at its exit so that its last text is read,
   a thread with "hit" as a word of its name made that hidden stop show.
+* An emoji of several characters (a family, a flag, a woman at a laptop) typed or
+  picked right in front of another emoji was mixed up with it: a flag before a
+  flag came out as two other flags. It now goes in as it was typed.
 * Execute Make with nothing to do ended with "the build failed (exit status 0)",
   in every language make speaks, and so did a build whose linker only warned
   ("ld: warning: ..."). Both are a success now. A compiler that a signal ended

@@ -2813,6 +2813,41 @@ static int e_window_overwrites(const FENSTER *f)
  return(f->ins == 0 || f->ins == 2);
 }
 
+/** e_typed_half_sequence - Do the bytes of @b's row @y before column @x end in
+    what an emoji sequence goes on from: a joiner, or a letter of a flag? */
+static int e_typed_half_sequence(BUFFER *b, int y, int x)
+{
+ const unsigned char *row = wpe_row_from(b, y, 0);
+ int cp = 0, len = wpe_row_len(b, y);
+
+ if (x <= 0 || x > len)
+  return(0);
+ if (e_utf8_ends_in_joiner(row, 0, x))
+  return(1);
+ x = e_utf8_glyph_floor(row, len, x - 1);
+ return(e_utf8_scalar_at(row + x, len - x, &cp) > 0 && e_utf8_is_regional(cp));
+}
+
+/**
+ * e_typed_column - The column of the cursor's row the next letter typed goes
+ * in at.
+ *
+ * What the user gets: an emoji of several characters (a family, a flag) typed
+ * or picked in front of another emoji comes out as it was typed.  Its first
+ * half joins the emoji behind it for a moment, and the cursor, which never
+ * stands inside a place, is then behind both; the rest still goes in where
+ * the first half ended.  Any other key in between ends that.
+ */
+static int e_typed_column(BUFFER *b)
+{
+ int x = b->key_inside;
+
+ b->key_inside = 0;
+ if (x > 0 && x < b->b.x && e_typed_half_sequence(b, b->b.y, x))
+  return(x);
+ return(b->b.x);
+}
+
 /**
  * e_key_insert - Put the character key @c in at the cursor, as typed in the
  * insert mode.
@@ -2827,13 +2862,16 @@ static void e_key_insert(FENSTER *f, BUFFER *b, SCHIRM *s, int c)
 {
  unsigned char run[E_PASTE_RUN_MAX + E_UTF8_CHAR_MAX];
  int n = e_codepoint_to_utf8(c, run), more = 0;
+ int x = e_typed_column(b), y = b->b.y;
 
  if (e_paste_text_streams() && e_u_paste_text_take != NULL && !e_window_limited(f) &&
      !e_window_overwrites(f))     /* there each character takes a place of its own */
   more = e_u_paste_text_take(run + n, e_paste_run_room(f, b) - n);
  if (e_paste_text_streams())
   wpe_ui_trace("paste stretch %d", n + more);
- e_ins_nchar(b, s, run, b->b.x, b->b.y, n + more);
+ e_ins_nchar(b, s, run, x, y, n + more);
+ if (b->b.y == y && b->b.x > x + n + more)
+  b->typed_inside = x + n + more;
  if (more > 0)
   e_buffer_paste_stretch(b);
 }

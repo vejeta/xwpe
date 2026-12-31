@@ -9806,7 +9806,9 @@ void e_buffer_key_begin(BUFFER *b)
 {
  b->key_held = 1;
  b->key_at = b->b;
- if (!b->paste_join)            /* the rows of a paste's keys are filled once, at its end */
+ b->key_inside = b->typed_inside;
+ b->typed_inside = 0;
+ if (!b->paste_join)           /* the rows of a paste's keys are filled once, at its end */
   b->key_first = b->key_last = -1;
  buffer_block_get(b, b->key_blk);
  b->key_blk_kind = buffer_block_kind(b);

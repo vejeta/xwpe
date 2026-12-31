@@ -1480,6 +1480,20 @@
    "layer": "ncurses",
    "test": "tests/test_cluster_steps.py::test_a_place_longer_than_the_row_is_cut_between_its_characters",
    "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-25",
+   "requirement": "An emoji of several characters typed in front of another emoji keeps the order it was typed in",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_an_emoji_sequence_typed_before_an_emoji_keeps_its_order",
+   "status": "new"
+  },
+  {
+   "id": "SC-cluster-steps-25",
+   "requirement": "Undo and Redo of such an emoji give the row back as it was and as it was typed",
+   "layer": "ncurses",
+   "test": "tests/test_cluster_steps.py::test_undo_and_redo_of_a_sequence_typed_before_an_emoji",
+   "status": "new"
   }
  ]
 }
