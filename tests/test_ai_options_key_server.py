@@ -8,6 +8,7 @@ name moves address, model and key at once.  The stand-in servers record every ke
 import json
 import os
 import resource
+import shlex
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -912,6 +913,33 @@ def test_a_refused_key_file_changes_nothing(tmp_path, server, button):
         again = "\n".join(s.screen.display)
         _cancel(s)
     assert server.hostport not in again and server.sent == [], (again, server.sent)
+
+
+# @scenario SC-ai-options-key-server
+@needs("fact:bind-mount", "unshare")
+def test_a_key_file_that_cannot_be_replaced_is_said_after_the_settings_were_saved(tmp_path, monkeypatch):
+    """The key file is a mount of its own, as in a container that is handed its secrets: it takes no other file in
+    its place, which shows only when the settings are on the disk.  The box says both halves."""
+    config = Config(tmp_path, keys=[(None, SAVED)])
+    starter = tmp_path / "starter" / "wpe"
+    starter.parent.mkdir()
+    starter.write_text("#!/bin/sh\nexec unshare -Urm /bin/sh -c 'mount --bind \"$0\" \"$0\" && exec \"$@\"' %s %s \"$@\"\n"
+                       % (shlex.quote(str(config.key_path())), shlex.quote(os.path.abspath(wpe_driver.WPE_BIN))))
+    starter.chmod(0o755)
+    monkeypatch.setattr(wpe_driver, "WPE_BIN", str(starter))
+    env = config.env()
+    env["XWPE_TEST_TOOLS"] = "unshare mount"
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _new_address_and_key(s, NEW_URL, "ok")
+        _box(s, "openai-api-key")
+        _box(s, "The settings were saved, the key was not.")
+        s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: BOX not in "\n".join(s.screen.display), tmo=SEEN_WAIT_S), s.screen.display
+    files = _files(config)
+    assert files["openai-api-key"].decode().startswith(SAVED), files
+    assert NEW_PORT.encode() in files["xwperc"], files
+    assert KEY.encode() not in b"".join(files.values()), files
 
 
 # @scenario SC-ai-options-key-server
