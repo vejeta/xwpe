@@ -2184,6 +2184,23 @@ int wpe_paint_keys_look(int esc_stops, int *dropped)
 }
 
 /**
+ * wpe_paint_keys_look_whole - The last look of a long work, before it changes anything: wpe_paint_keys_look, and a
+ * key that has half arrived is waited for.
+ *
+ * What the user gets: an Esc typed while a slow folder held the editor stops the work, though its byte is read only
+ * now and could still be the beginning of an arrow.
+ */
+int wpe_paint_keys_look_whole(int esc_stops, int *dropped)
+{
+ int esc = 0;
+
+ do
+  esc |= wpe_paint_keys_look(esc_stops, dropped);
+ while (!esc && paint_desk_known && paint_hold_depth <= 0 && paint_await_half_key());
+ return esc;
+}
+
+/**
  * paint_keys_drop_typed_during - Drop the kept keys a work's user typed during it.
  *
  * The keys typed before the work began stay: they are the next reader's, as

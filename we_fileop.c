@@ -464,6 +464,20 @@ static int fileop_job_dst_is_folder(FileJob *j, int pfd, const char *name)
 }
 
 /**
+ * fileop_go_on - Between two steps, before anything of the operation shows: does the user want it still?
+ * Return: 0 to go on, -1 when he stopped it (outcome set).
+ *
+ * What the user gets: in a folder that takes long over each step the bottom row says what is
+ * going on after the first of them, and Esc ends the operation there, not after the last.
+ */
+static int fileop_go_on(FileJob *j)
+{
+ if (wpe_write_work_step != NULL && wpe_write_work_step())
+  return(fileop_fail(j->o, WPE_FILEOP_STEP_STOPPED, 0));
+ return(0);
+}
+
+/**
  * fileop_job_open_dst_path - Open the destination the user typed.
  * Return: 0, or -1 (outcome set).
  *
@@ -477,10 +491,14 @@ static int fileop_job_open_dst_path(FileJob *j)
  char base[WPE_NAME_SIZE], folder[WPE_PATH_SIZE], joined[WPE_PATH_SIZE];
  int pfd, err, rc;
 
+ if (fileop_go_on(j) != 0)
+  return(-1);
  err = fileop_parent_open(j->dst, &pfd, j->name, sizeof j->name);
  if (err != 0)
   return(fileop_fail(j->o, WPE_FILEOP_STEP_CREATE, err));
- rc = fileop_job_dst_is_folder(j, pfd, j->name);
+ rc = fileop_go_on(j);
+ if (rc == 0)
+  rc = fileop_job_dst_is_folder(j, pfd, j->name);
  if (rc < 0)
  {
   close(pfd);
@@ -541,11 +559,13 @@ static int fileop_job_judge_dst(FileJob *j)
 {
  struct stat st;
 
+ if (fileop_go_on(j) != 0)
+  return(-1);
  if (fstatat(j->dirfd, j->name, &st, AT_SYMLINK_NOFOLLOW) != 0)
  {
   if (errno != ENOENT)
    return(fileop_fail(j->o, WPE_FILEOP_STEP_CREATE, errno));
-  return(0);
+  return(fileop_go_on(j));
  }
  j->dst_exists = 1;
  if (st.st_dev == j->sst.st_dev && st.st_ino == j->sst.st_ino)
@@ -1167,7 +1187,7 @@ static int fileop_job_copy_in(FileJob *j, int sfd, int durable)
 
  if (fileop_job_make_temp(j, tmp, sizeof tmp, &fd) != 0)
   return(-1);
- if (fileop_job_fill_temp(j, sfd, fd, durable) != 0)
+ if (fileop_job_fill_temp(j, sfd, fd, durable) != 0 || fileop_go_on(j) != 0)
  {
   unlinkat(j->dirfd, tmp, 0);
   return(-1);

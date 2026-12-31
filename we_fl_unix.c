@@ -63,14 +63,24 @@ struct dirfile *e_make_win_list(FENSTER * f);
 #define FM_TREE_LABEL     "DirTree:"
 #define FM_TREE_STOPPED_LABEL "DirTree (stopped):"
 #define FM_TREE_STOPPED   "Stopped: the folders list only the names read so far."
+#define FM_ASK_WHAT       "Asking the folder"
+#define FM_MKDIR_WHAT     "MKdir"
+#define FM_ATTR_WHAT      "Attributes"
+#define FM_ENTER_WHAT     "ChDir"
+#define FM_LOOK_STOPPED   "Stopped: nothing was changed."
+#define FM_ENTER_STOPPED  "Stopped: the folder is the one it was."
 
 /* The file operations below, in the order they are used (the owner of names
    is we_fileop.c; this file is its File Manager side). */
 static WpeFileOpKind fm_kind_of_transfer(int sw);
-static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt);
+/** What the caller of an operation knows of its source; one it has not looked at is looked at in the work. */
+typedef enum { FM_SOURCE_UNSEEN, FM_SOURCE_FILE, FM_SOURCE_FOLDER } FmSourceIs;
+static int fm_run_as(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt, FmSourceIs as);
 static void fm_say(FENSTER *f, const WpeFileOpOutcome *o);
 static void fm_say_dropped(FENSTER *f, const WpeFileOpOutcome *o, int dropped);
-static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt);
+static int fm_look_first(FENSTER *f, const char *what, const char *path, int follow, struct stat *buf);
+static int fm_look_ends(FENSTER *f, WpeWork *work);
+static const char *fm_work_words(WpeFileOpKind kind);
 static int fm_remove_dir(char *dirct, FENSTER * f, int opt);
 static char *WpeWastebasketDir(ECNT *cn);
 
@@ -1286,13 +1296,21 @@ static int fm_acts_in_the_folder(int c)
  * What the user gets: Enter, Remove, Move and the other actions do nothing to a
  * file of another folder and never put the editor to sleep.
  * Return: @c, or AltC (and the name field in *@back) to read the list again,
- * for the folder now stood in.
+ * for the folder now stood in; *@back when Esc stopped the question to a slow
+ * folder, so that the action is not begun.
  */
 static int fm_heed_silent_folder(ECNT *cn, FENSTER *f, int c, int *back)
 {
-  char *was;
+  WpeWork work;
+  char   *was;
 
-  if(!fm_acts_in_the_folder(c) || (was = fm_step_out_of_silent_folder(cn)) == NULL)
+  if(!fm_acts_in_the_folder(c))
+    return(c);
+  e_work_begin(&work, FM_ASK_WHAT, WPE_WORK_DROPS_KEYS);
+  was =fm_step_out_of_silent_folder(cn);
+  if(fm_look_ends(f, &work) && was == NULL)
+    return(*back);
+  if(was == NULL)
     return(c);
   e_say_path_refused(f, "folder", was, ETIMEDOUT);
   FREE(was);
@@ -1351,11 +1369,21 @@ static char *fm_folder_to_return_to(ECNT *cn, FENSTER *f, const FLBFFR *b)
 static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
 {
   FENSTER *over = f;
-  int err;
+  WpeWork  work;
+  int      err, answers;
 
   if(over == NULL)
     over = cn->f[cn->mxedt];
-  if(!wpe_far_answers_asked(dir, WPE_FAR_ANSWER_MS))
+  e_work_begin(&work, FM_ENTER_WHAT, WPE_WORK_DROPS_KEYS | (f == NULL ? WPE_WORK_WHOLE : 0));
+  answers = wpe_far_answers_asked(dir, WPE_FAR_ANSWER_MS);
+  if(e_work_finish())
+  {
+    e_work_end(&work);
+    e_work_say_end(over, 1, FM_ENTER_STOPPED);
+    return;
+  }
+  e_work_end(&work);
+  if(!answers)
   {
     /* it stays where it is: going to sleep on the folder would take the unsaved text along */
     e_say_path_refused(over, "folder", dir, ETIMEDOUT);
@@ -2962,6 +2990,71 @@ int WpeGrepFile(char *file, const FIND *fd)
  * byte before the name).
  * Return: 0 when the folder exists or was made, else 1 or the refusal.
  */
+/**
+ * fm_look_first - Look at @path before a command acts on it, as a work the user can stop.
+ * @f: the window; @what: the command in the user's words; @follow: a link is followed; @buf: what was seen.
+ * Return: 0 seen; the errno when it cannot be; -1 when Esc stopped it, which has been said.
+ *
+ * What the user gets: in a folder that answers slowly an Esc typed after the command is
+ * its stop: nothing has been done yet, and nothing is.
+ */
+static int fm_look_first(FENSTER *f, const char *what, const char *path, int follow, struct stat *buf)
+{
+  WpeWork work;
+  int     err, stopped;
+
+  e_work_begin(&work, what, WPE_WORK_DROPS_KEYS);
+  err = (follow ? stat(path, buf) : lstat(path, buf)) != 0 ? errno : 0;
+  stopped = fm_look_ends(f, &work);
+  return(stopped ? -1 : err);
+}
+
+/**
+ * fm_look_ends - The looks before a command are over: the work @work ends, and a stop is said.
+ * Return: 1 when the user stopped it, else 0.
+ */
+static int fm_look_ends(FENSTER *f, WpeWork *work)
+{
+  int stopped;
+
+  /* looks that took long are said, also at their end: the keys pressed again meanwhile, because
+     nothing seemed to happen, then go, where a second Remove would take the next file */
+  (void)e_work_step();
+  stopped = e_work_finish();
+  (void)e_work_end(work);
+  if(stopped)
+    e_work_say_end(f, stopped, FM_LOOK_STOPPED);
+  else
+    e_work_keys_carry();
+  return(stopped);
+}
+
+/**
+ * fm_look_for_attributes - Look at the file @filen for the Attributes box, as fm_look_first does.
+ * @shown, @name: what tells later that the name still stands for the file; @st: what the box shows.
+ * Return: as fm_look_first.
+ *
+ * The record of the file the dialog shows (a link followed) is taken BEFORE
+ * the stat whose mode the dialog shows: if the name changes hands between
+ * the two, the record is of the old file, the nine switches show the new
+ * one, and Ok is refused instead of changing a file nobody was shown.
+ * What the name itself is decides whether a later refusal may say a link
+ * took it.
+ */
+static int fm_look_for_attributes(FENSTER *f, const char *filen, WpeSeen *shown, WpeNameSeen *name,
+                                  struct stat *st)
+{
+  WpeWork work;
+  int     err;
+
+  e_work_begin(&work, FM_ATTR_WHAT, WPE_WORK_DROPS_KEYS);
+  (void)wpe_seen_look_name(filen, 1, shown);
+  if(!e_work_stop())
+    wpe_write_name_seen(filen, name);
+  err = (!e_work_stop() && stat(filen, st) != 0) ? errno : 0;
+  return(fm_look_ends(f, &work) ? -1 : err);
+}
+
 int WpeMakeNewDir(FENSTER *f)
 {
   char           *dirct;
@@ -2978,7 +3071,12 @@ int WpeMakeNewDir(FENSTER *f)
     e_error(e_msg[ERR_LOWMEM], 1, f->ed->fb);
 
   /* check existence and status (whether it is directory) */
-  if(stat(dirct, &buf))
+  if((ret = fm_look_first(f, FM_MKDIR_WHAT, dirct, 1, &buf)) < 0)
+  {
+    FREE(dirct);
+    return(ret);
+  }
+  if(ret != 0)
   {
     if((ret = wpe_fileop_mkdir(dirct, mode, &o)) != 0)
       fm_say(f, &o);
@@ -3001,29 +3099,21 @@ int WpeMakeNewDir(FENSTER *f)
 
 int WpeFileDirAttributes(char *filen, FENSTER * f)
 {
-  struct stat     buf[1];
+  struct stat     buf;
   WpeSeen         shown;
   WpeNameSeen     seen;
   int             mode, ret, rc;
-  W_OPTSTR       *o = e_init_opt_kst(f);
+  W_OPTSTR       *o;
   WpeFileOpOutcome fo;
 
-  /* the record of the file the dialog shows (a link followed), taken BEFORE
-     the stat whose mode the dialog shows: if the name changes hands between
-     the two, the record is of the old file, the nine switches show the new
-     one, and Ok is refused instead of changing a file nobody was shown.
-     What the name itself is decides whether a later refusal may say a link
-     took it */
-  (void)wpe_seen_look_name(filen, 1, &shown);
-  wpe_write_name_seen(filen, &seen);
-  /* if cannot access or error */
-  if(stat(filen, buf))
+  if((ret = fm_look_for_attributes(f, filen, &shown, &seen, &buf)) != 0)
   {
-    e_say_path_refused(f, "file", filen, errno);
+    if(ret > 0)
+      e_say_path_refused(f, "file", filen, ret);
     return 1;
   }
-  mode = buf->st_mode;
-  if(o == NULL)
+  mode = buf.st_mode;
+  if((o = e_init_opt_kst(f)) == NULL)
     return(1);
   o->xa = 14;
   o->ya = 4;
@@ -3752,7 +3842,7 @@ static int fm_dir_into_wastebasket(char *dirct, FENSTER *f, int opt)
     fm_say(f, &o);
     return(1);
   }
-  return(fm_run_tree(f, WPE_FILEOP_MOVE, dirct, slot, opt));
+  return(fm_run_as(f, WPE_FILEOP_MOVE, dirct, slot, opt, FM_SOURCE_FOLDER));
 }
 
 /**
@@ -3784,7 +3874,7 @@ static int fm_remove_dir(char *dirct, FENSTER * f, int opt)
     else
       opt &= ~FM_REMOVE_PROMPT;
   }
-  return(fm_run_tree(f, WPE_FILEOP_REMOVE, dirct, NULL, opt));
+  return(fm_run_as(f, WPE_FILEOP_REMOVE, dirct, NULL, opt, FM_SOURCE_FOLDER));
 }
 
 /**
@@ -3821,9 +3911,10 @@ int WpeRemove(char *file, FENSTER * f)
   int             ret;
   int             into_wb;
 
-  if(lstat(file, &lbuf))
+  if((ret = fm_look_first(f, fm_work_words(WPE_FILEOP_REMOVE), file, 0, &lbuf)) != 0)
   {
-    e_say_path_refused(f, "file", file, errno);
+    if(ret > 0)
+      e_say_path_refused(f, "file", file, ret);
     return 1;
   }
 
@@ -3832,7 +3923,7 @@ int WpeRemove(char *file, FENSTER * f)
   if(S_ISDIR(lbuf.st_mode))
     ret = fm_remove_dir(file, f, wpe_fm_flopt(f));
   else
-    ret = fm_run(f, WPE_FILEOP_REMOVE, file, NULL, wpe_fm_flopt(f));
+    ret = fm_run_as(f, WPE_FILEOP_REMOVE, file, NULL, wpe_fm_flopt(f), FM_SOURCE_FILE);
   WpeMouseRestoreShape();
   /* 0 is also the answer No, which leaves the file: only what is gone is said to be. */
   if(ret == 0 && lstat(file, &lbuf) != 0 && errno == ENOENT)
@@ -3999,17 +4090,68 @@ static const char *fm_work_words(WpeFileOpKind kind)
   }
 }
 
+/** fm_do_file - The owner's operation @kind on one file (@dst unused by Remove).  Return: the owner's. */
+static int fm_do_file(WpeFileOpKind kind, const char *src, const char *dst, const WpeFileOpPolicy *p,
+                      WpeFileOpOutcome *o)
+{
+  switch(kind)
+  {
+    case WPE_FILEOP_COPY:
+      return(wpe_fileop_copy(src, dst, p, o));
+    case WPE_FILEOP_MOVE:
+      return(wpe_fileop_move(src, dst, p, o));
+    case WPE_FILEOP_LINK:
+      return(wpe_fileop_link(src, dst, p, o));
+    default:
+      return(wpe_fileop_remove(src, p, o));
+  }
+}
+
+/** fm_do_tree - The owner's operation @kind on a folder, whole (@dst unused by Remove).  Return: the owner's. */
+static int fm_do_tree(WpeFileOpKind kind, const char *src, const char *dst, const WpeFileOpPolicy *p,
+                      WpeFileOpOutcome *o)
+{
+  switch(kind)
+  {
+    case WPE_FILEOP_COPY:
+      return(wpe_fileop_copy_tree(src, dst, p, o));
+    case WPE_FILEOP_MOVE:
+      return(wpe_fileop_move_tree(src, dst, p, o));
+    case WPE_FILEOP_LINK:
+      return(wpe_fileop_link_tree(src, dst, p, o));
+    default:
+      return(wpe_fileop_remove_tree(src, p, o));
+  }
+}
+
 /**
- * fm_run - One file operation under a copy of the options, then tell the user.
+ * fm_goes_whole - Is @src a folder that the operation @kind takes whole?
+ *
+ * A moved link is a file and moves as a link, whatever it leads to.
+ */
+static int fm_goes_whole(WpeFileOpKind kind, const char *src)
+{
+  struct stat buf;
+
+  if(kind == WPE_FILEOP_MOVE && lstat(src, &buf) == 0 && S_ISLNK(buf.st_mode))
+    return(0);
+  return(stat(src, &buf) == 0 && S_ISDIR(buf.st_mode));
+}
+
+/**
+ * fm_run_as - One operation under a copy of the options, then tell the user.
  * @f: the window; @kind: what to do; @src, @dst: the names (@dst unused by
- * Remove); @opt: the FM_ flags this operation runs under.
+ * Remove); @opt: the FM_ flags this operation runs under; @as: whether @src is
+ * a file or a folder, or is to be looked at.
  * Return: 0 when it is done or the policy left things alone, 1 when it
  * failed or the user stopped it.
  *
- * The one place a Copy, Move, Link or Remove of a file starts, from the
- * panels, the mouse and the folder walk alike.
+ * The one place a Copy, Move, Link or Remove starts, from the panels, the
+ * mouse and the folder walk alike.  The look at @src is part of the work: in a
+ * folder that answers slowly an Esc typed during it stops the operation.  The
+ * owner takes a folder whole and says how far it got when it stops.
  */
-static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt)
+static int fm_run_as(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt, FmSourceIs as)
 {
   WpeFileOpPolicy p;
   WpeFileOpOutcome o;
@@ -4018,63 +4160,15 @@ static int fm_run(FENSTER *f, WpeFileOpKind kind, const char *src, const char *d
 
   fm_policy(&p, f, opt);
   e_work_begin(&work, fm_work_words(kind), WPE_WORK_DROPS_KEYS);
-  switch(kind)
-  {
-    case WPE_FILEOP_COPY:
-      rc = wpe_fileop_copy(src, dst, &p, &o);
-      break;
-    case WPE_FILEOP_MOVE:
-      rc = wpe_fileop_move(src, dst, &p, &o);
-      break;
-    case WPE_FILEOP_LINK:
-      rc = wpe_fileop_link(src, dst, &p, &o);
-      break;
-    default:
-      rc = wpe_fileop_remove(src, &p, &o);
-      break;
-  }
+  if(as == FM_SOURCE_UNSEEN)
+    as = fm_goes_whole(kind, src) ? FM_SOURCE_FOLDER : FM_SOURCE_FILE;
+  if(as == FM_SOURCE_FOLDER)
+    rc = fm_do_tree(kind, src, dst, &p, &o);
+  else
+    rc = fm_do_file(kind, src, dst, &p, &o);
   e_work_end(&work);
-  fm_say_dropped(f, &o, e_work_keys_dropped());
-  return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
-}
-
-/**
- * fm_run_tree - One folder operation under a copy of the options, then tell the user.
- * @f: the window; @kind: what to do; @src, @dst: the folder and where it goes
- * (@dst unused by Remove); @opt: the FM_ flags this operation runs under.
- * Return: 0 when it is done or the policy left entries alone, 1 when it
- * failed or the user stopped it.
- *
- * The one place a folder is copied, moved, linked or removed, from the
- * panels and the mouse alike.  The owner takes the folder whole and says
- * how far it got when it stops.
- */
-static int fm_run_tree(FENSTER *f, WpeFileOpKind kind, const char *src, const char *dst, int opt)
-{
-  WpeFileOpPolicy p;
-  WpeFileOpOutcome o;
-  WpeWork         work;
-  int             rc;
-
-  fm_policy(&p, f, opt);
-  e_work_begin(&work, fm_work_words(kind), WPE_WORK_DROPS_KEYS | WPE_WORK_OWN_ROW);
-  switch(kind)
-  {
-    case WPE_FILEOP_COPY:
-      rc = wpe_fileop_copy_tree(src, dst, &p, &o);
-      break;
-    case WPE_FILEOP_MOVE:
-      rc = wpe_fileop_move_tree(src, dst, &p, &o);
-      break;
-    case WPE_FILEOP_LINK:
-      rc = wpe_fileop_link_tree(src, dst, &p, &o);
-      break;
-    default:
-      rc = wpe_fileop_remove_tree(src, &p, &o);
-      break;
-  }
-  e_work_end(&work);
-  fm_progress_done(f);
+  if(as == FM_SOURCE_FOLDER)
+    fm_progress_done(f);
   fm_say_dropped(f, &o, e_work_keys_dropped());
   return(rc != 0 && o.status == WPE_FILEOP_FAILED ? 1 : 0);
 }
@@ -4095,7 +4189,7 @@ static WpeFileOpKind fm_kind_of_transfer(int sw)
 /**
  * fm_transfer - Copy, move or link what the user named onto the name typed.
  * @file, @newname: the names; @f: the window; @sw: the transfer.
- * Return: 0 or 1 as fm_run.
+ * Return: 0 or 1 as fm_run_as.
  *
  * A folder goes through the owner's folder operation, whole; a moved link
  * is a file and moves as a link.  Everything else is one file operation
@@ -4103,17 +4197,10 @@ static WpeFileOpKind fm_kind_of_transfer(int sw)
  */
 static int fm_transfer(char *file, char *newname, FENSTER *f, int sw)
 {
-  struct stat     buf;
-  struct stat     lbuf;
-  int             moved_link = 0, ret;
+  int ret;
 
   WpeMouseChangeShape(WpeWorkingShape);
-  if(sw == FM_TRANSFER_MOVE && lstat(file, &lbuf) == 0 && S_ISLNK(lbuf.st_mode))
-    moved_link = 1;
-  if((stat(file, &buf) == 0) && S_ISDIR(buf.st_mode) && !moved_link)
-    ret = fm_run_tree(f, fm_kind_of_transfer(sw), file, newname, wpe_fm_flopt(f));
-  else
-    ret = fm_run(f, fm_kind_of_transfer(sw), file, newname, wpe_fm_flopt(f));
+  ret = fm_run_as(f, fm_kind_of_transfer(sw), file, newname, wpe_fm_flopt(f), FM_SOURCE_UNSEEN);
   WpeMouseRestoreShape();
   return(ret);
 }

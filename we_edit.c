@@ -3539,6 +3539,7 @@ void e_paint_desk_ready(void)
  wpe_write_work_begin = e_write_work_begin;
  wpe_write_work_end = e_write_work_end;
  wpe_write_work_stop = e_write_work_stop;
+ wpe_write_work_step = e_work_step;
  if (wpe_test_fault_count(WPE_TEST_FAULT_DESK_WORK) != 0)
   wpe_paint_hold_watch(E_TEST_DESK_HOLD, e_paint_test_desk_work);
  e_test_says_ready();

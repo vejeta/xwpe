@@ -4166,6 +4166,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_far_walks.py \
   tests/test_quick_open_limits.py \
   tests/test_slow_folder_end.py \
+  tests/test_slow_folder_files.py \
   tests/test_delete_word_over_a_wrap.py \
   tests/test_rows_filled.py \
   tests/test_debugged_output_whole.py \

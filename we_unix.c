@@ -3147,14 +3147,18 @@ int e_compstr(char *a, char *b)
  *
  * The folder is opened as a folder and judged on the descriptor, so a name
  * that holds a pipe or a terminal gives an empty list and never a wait.
+ * When the opening itself took long the bottom row says the folder is being
+ * read, before the first of its names has come.
  * Return: the folder (closedir it), or NULL.
  */
 static DIR *e_find_open_folder(const char *sdir)
 {
  WpeReadAsk ask = WPE_READ_ASK_FOLDER(E_FIND_FOLDER_WHAT);
  WpeReadOutcome o;
+ DIR *dirp = wpe_read_folder(sdir, &ask, &o);
 
- return(wpe_read_folder(sdir, &ask, &o));
+ (void)e_work_step();                    /* a stop stays: the caller's loop asks at its first name */
+ return(dirp);
 }
 
 /**

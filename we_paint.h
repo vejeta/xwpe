@@ -319,6 +319,7 @@ int  wpe_paint_take_is_hold(void);
 #define WPE_AHEAD_CTRL_C  2   /* and a Ctrl-C */
 int  wpe_paint_keys_take_ahead(void);
 int  wpe_paint_keys_look(int esc_stops, int *dropped);
+int  wpe_paint_keys_look_whole(int esc_stops, int *dropped);   /* the last look: a half arrived key is waited for */
 int  wpe_paint_keys_hand_back(int drop_all);
 void wpe_paint_loop_enter(const WpeLoop *loop);
 void wpe_paint_loop_leave(const WpeLoop *loop);

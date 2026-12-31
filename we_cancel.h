@@ -110,7 +110,8 @@ typedef struct WpeWork
  const char     *what;          /* in the user's words: "Undo" */
  unsigned        flags;
  struct WpeWork *outer;         /* the work this one began inside */
- long            begun_ms, looked_ms, said_ms;
+ long            begun_ms, looked_ms, said_ms, asked_ms;
+ int             blocked;       /* one step of it held the editor for longer than the quiet time */
  int             armed;         /* an Esc may stop it: a look found none first */
  int             finished;      /* e_work_finish answered 0 */
  int             held;          /* a test holds the first look */
@@ -127,6 +128,8 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags);
 /* May the work go on?  1: the user asked to stop it (or the editor must end),
    give up.  With no work open it is 0 after one comparison. */
 int e_work_stop(void);
+/* The same between two single calls into a folder: it looks only when they are slow. */
+int e_work_step(void);
 /* The last ask, just before the change is made.  1: stopped, give up and
    change nothing.  0: from here the answer is 0 until the end. */
 int e_work_finish(void);
@@ -139,6 +142,8 @@ int e_work_end(WpeWork *w);
 #define E_WORK_KEYS_LINE_MAX 160
 int e_work_keys_dropped(void);
 void e_work_keys_dropped_line(char *out, size_t n, int count);
+/* The command goes on with another work, whose line tells these keys too. */
+void e_work_keys_carry(void);
 /* The command's sentence of a stop, whole, and "N keys not used." after it when it fits the row. */
 void e_work_stopped_line(char *out, size_t n, const char *said);
 /* The command says its own row (WPE_WORK_OWN_ROW): the work counts as showing it from now.  Keys

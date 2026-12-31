@@ -416,12 +416,21 @@ static WpeWork *e_work_top;
 static int e_work_stopped;
 static int e_work_dropped;
 static int e_work_last_dropped;      /* what the last outermost work dropped, for its command's line */
+static int e_work_carried;           /* and what the works before it in the same command did */
 static int e_work_closed;
+static int e_work_slow_place;        /* the last File Manager work had a step that blocked: the next says its row at once */
 
 /** e_work_clock - The clock of the asks, in milliseconds. */
 static long e_work_clock(void)
 {
  return((long)wpe_clock_ms());
+}
+
+/** e_work_note_step - A step of the work @o ended at @now: note whether it held the editor for long. */
+static void e_work_note_step(WpeWork *o, long now)
+{
+ if (now - o->asked_ms >= WORK_QUIET_MS)
+  o->blocked = 1;
 }
 
 /**
@@ -495,9 +504,9 @@ static void e_work_hints_back(void *data)
  * @w: the innermost work; @now: the clock; @esc_stops: this level may stop.
  *
  * An Esc found while the work is not armed is a key like any other: the first
- * look that finds none arms it.
+ * look that finds none arms it.  The @last look has the key that is arriving whole.
  */
-static void e_work_look(WpeWork *w, long now, int esc_stops)
+static void e_work_look(WpeWork *w, long now, int esc_stops, int last)
 {
  int dropped = 0, esc, mode;
 
@@ -510,7 +519,10 @@ static void e_work_look(WpeWork *w, long now, int esc_stops)
  mode = 0;
  if (esc_stops && w->armed)
   mode = (w->flags & WPE_WORK_DROPS_KEYS) ? WPE_LOOK_ESC_OR_CTRL_C : WPE_LOOK_ESC_ONLY;
- esc = wpe_paint_keys_look(mode, &dropped);
+ if (last)
+  esc = wpe_paint_keys_look_whole(mode, &dropped);
+ else
+  esc = wpe_paint_keys_look(mode, &dropped);
  if (!esc)
   w->armed = 1;
  if (esc && esc_stops && w->armed && !e_work_stopped)
@@ -545,6 +557,10 @@ static void e_work_take_ahead(WpeWork *w)
  * What was typed before it is kept for the editor: an Esc among it never
  * stops the work, so Ctrl-U then Esc typed together, or an Esc held down
  * since before, cannot cut the Undo.
+ *
+ * A call into a slow folder cannot be looked into, so nothing is said until it
+ * returns.  A command of the File Manager that follows one held up that way
+ * therefore says its row before its first call.
  */
 void e_work_begin(WpeWork *w, const char *what, unsigned flags)
 {
@@ -568,6 +584,9 @@ void e_work_begin(WpeWork *w, const char *what, unsigned flags)
  if (w->held && (flags & WPE_WORK_WHOLE))
   w->held = 1;                       /* a work that never finishes has no last look */
  e_work_top = w;
+ w->asked_ms = w->begun_ms;
+ if (w->outer == NULL && (flags & WPE_WORK_DROPS_KEYS) && !(flags & WPE_WORK_OWN_ROW) && e_work_slow_place)
+  e_work_say(w, w->begun_ms, e_work_shielded(w));
 }
 
 /**
@@ -592,17 +611,35 @@ int e_work_stop(void)
  if (!shield && wpe_end_requested())
   e_work_stopped = 1;
  now = e_work_clock();
+ e_work_note_step(o, now);
  if (!e_work_stopped && now - o->looked_ms >= WORK_LOOK_MS)
  {
-  e_work_look(o, now, !shield);
+  e_work_look(o, now, !shield, 0);
   now = e_work_clock();             /* a test's hold may have lasted */
  }
+ o->asked_ms = now;
  if (e_work_stopped && !shield)
   return(1);
  if (!(o->flags & WPE_WORK_OWN_ROW) && now - o->begun_ms >= WORK_QUIET_MS &&
      now - o->said_ms >= WORK_SAY_MS)
   e_work_say(o, now, shield);
  return(0);
+}
+
+/**
+ * e_work_step - e_work_stop between two single calls into a folder.
+ *
+ * Nothing is looked at while the calls are quick, as on a local disk; once the
+ * quiet time has gone by without a look the folder is slow, and this is one.
+ * Return: as e_work_stop.
+ */
+int e_work_step(void)
+{
+ if (e_work_top == NULL)
+  return(0);
+ if (!e_work_stopped && e_work_clock() - e_work_outermost(e_work_top)->looked_ms < WORK_QUIET_MS)
+  return(0);
+ return(e_work_stop());
 }
 
 /**
@@ -623,7 +660,7 @@ int e_work_finish(void)
   if (wpe_end_requested())
    e_work_stopped = 1;
   if (!e_work_stopped)
-   e_work_look(e_work_outermost(w), e_work_clock(), 1);
+   e_work_look(e_work_outermost(w), e_work_clock(), 1, 1);
   if (e_work_stopped)
    return(1);
  }
@@ -652,9 +689,15 @@ int e_work_end(WpeWork *w)
               e_work_clock() - w->begun_ms);
  if (w->outer != NULL)
   return(stopped);
+ if (w->flags & WPE_WORK_DROPS_KEYS)
+ {
+  e_work_note_step(w, e_work_clock());
+  e_work_slow_place = w->blocked;
+ }
  if (w->said && e_status_drop_held_line(w->row))
   wpe_paint_show(e_work_hints_back, NULL, WORK_HINTS_WHAT);   /* only the work's own line goes */
- e_work_last_dropped = e_work_dropped;
+ e_work_last_dropped = e_work_dropped + e_work_carried;
+ e_work_carried = 0;
  /* The rule: the keys waiting when the work began are the user's and are kept, always.  The
     keys that came while the work's row was shown are dropped and told (a key replayed into a
     list the user has not seen could remove a file); with no row shown, all are kept.  A work
@@ -673,11 +716,27 @@ int e_work_end(WpeWork *w)
  return(stopped);
 }
 
+/**
+ * e_work_keys_carry - The command goes on with another work: its line tells the keys this one dropped.
+ *
+ * What the user gets: one line at the end of what he asked for, and not one now that would hide the row
+ * of the work that follows.
+ */
+void e_work_keys_carry(void)
+{
+ e_work_carried = e_work_last_dropped;
+}
+
 /** e_work_row_shown - The command of the running work says its own row. */
 void e_work_row_shown(void)
 {
- if (e_work_top != NULL)
-  e_work_outermost(e_work_top)->said = 1;
+ WpeWork *o;
+
+ if (e_work_top == NULL)
+  return;
+ o = e_work_outermost(e_work_top);
+ o->said = 1;
+ o->flags |= WPE_WORK_OWN_ROW;        /* and from now on nobody paints over it */
 }
 
 /**
@@ -712,6 +771,7 @@ void e_work_resume(void)
   return;
  o = e_work_outermost(o);
  o->begun_ms = e_work_clock();
+ o->asked_ms = o->begun_ms;
  o->said_ms = 0;
  o->said = 0;
  if (!e_work_stopped)
