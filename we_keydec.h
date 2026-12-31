@@ -67,9 +67,15 @@ typedef enum {
  WPE_KEYDEC_REPLY        /* the terminal's answer: .reply_kind, .reply_value */
 } WpeKeyDecKind;
 
-/** What a REPLY tells: kitty's keyboard flags, modifyOtherKeys' level. */
+/** What a REPLY tells: kitty's keyboard flags, modifyOtherKeys' level, and
+    whether the terminal joins emoji sequences (one of WPE_KEYDEC_MODE_*). */
 #define WPE_KEYDEC_REPLY_KITTY_FLAGS 1
 #define WPE_KEYDEC_REPLY_MOK_LEVEL   2
+#define WPE_KEYDEC_REPLY_JOINING     3
+
+/** The one state of a private mode the editor acts on: it is on and can be
+    switched off.  (0: not known, 2: off, 3 and 4: fixed on and off.) */
+#define WPE_KEYDEC_MODE_ON 1
 
 /** One thing the machine decoded. */
 typedef struct {
@@ -82,7 +88,7 @@ typedef struct {
  int button, x, y;       /* for MOUSE: the report's three numbers */
  int final;              /* for MOUSE: 'M' for a press or motion, 'm' for a release */
  int reply_kind;         /* for REPLY: WPE_KEYDEC_REPLY_* */
- int reply_value;        /* for REPLY: the flags or the level */
+ int reply_value;        /* for REPLY: the flags, the level or the mode's state */
 } WpeKeyDecEvent;
 
 /** The machine.  Plain data: reset it with wpe_keydec_reset before use. */

@@ -136,7 +136,7 @@ static void e_t_install_suspend_handler(void);
 #ifdef NCURSES
 /* The private modes are on at the terminal: e_t_private_modes_off writes the
    "off" strings only for modes e_t_private_modes_on switched on. */
-static int s_t_private_modes_set = 0;
+static volatile sig_atomic_t s_t_private_modes_set = 0;
 #endif
 static int e_t_read_key(int mode);
 static void e_t_key_facts(WpeKeyFacts *facts);
@@ -1848,6 +1848,83 @@ static void e_t_keyboard_protocol_off(void)
  fflush(stdout);
 }
 
+/* The terminal joined emoji sequences when the editor came, and can be told
+   not to: the mode is off while the editor has the terminal and on again
+   whenever somebody else has it.  Read by the signal handlers. */
+static volatile sig_atomic_t s_t_joining_was_on = 0;
+
+/**
+ * e_t_joining_ask - Ask the terminal, once, whether it joins emoji sequences.
+ *
+ * The answer is read as an event (e_t_joining_learned), never waited for; a
+ * terminal that does not answer is left as it is.  Asked before the first
+ * picture, which wipes the letter a terminal that cannot parse the question
+ * may show.
+ */
+static void e_t_joining_ask(void)
+{
+ static int asked = 0;
+
+ if (asked || e_t_is_linux_console())
+  return;
+ asked = 1;
+ fputs(E_T_JOINING_ASK, stdout);
+ fflush(stdout);
+}
+
+/**
+ * e_t_joining_set - Have the terminal draw a family as its parts, or as it did before the editor came.
+ * @on: non-zero to give the terminal's own way back.
+ *
+ * What the user gets: the editor counts the cells of the parts, so the cursor
+ * and the rest of the row stand where he types.  Nothing is written to a
+ * terminal that did not join, or that cannot be told.
+ */
+static void e_t_joining_set(int on)
+{
+ if (!s_t_joining_was_on)
+  return;
+ fputs(on ? E_T_JOINING_ON : E_T_JOINING_OFF, stdout);
+ fflush(stdout);
+}
+
+/**
+ * e_t_joining_write - e_t_joining_set for a signal handler: one write, no stdio.
+ * @on: non-zero to give the terminal's own way back.
+ */
+static void e_t_joining_write(int on)
+{
+ const char *mode = on ? E_T_JOINING_ON : E_T_JOINING_OFF;
+ ssize_t n;
+
+ if (!s_t_joining_was_on)
+  return;
+ n = write(STDOUT_FILENO, mode, sizeof E_T_JOINING_ON - 1);
+ (void)n;
+}
+
+/**
+ * e_t_joining_learned -The terminal said whether it joins emoji sequences.
+ * @state: the mode's state, WPE_KEYDEC_MODE_ON for on and to be switched.
+ *
+ * What was drawn until now was drawn joined, so the screen is painted whole
+ * once more.  An answer read while a program has the terminal counts from
+ * when the editor takes it back.
+ */
+static void e_t_joining_learned(int state)
+{
+ if (state != WPE_KEYDEC_MODE_ON || s_t_joining_was_on)
+  return;
+ s_t_joining_was_on = 1;
+#ifdef NCURSES
+ if (!s_t_private_modes_set)
+  return;
+ e_t_joining_set(0);
+ clearok(stdscr, TRUE);
+ e_t_flush();
+#endif
+}
+
 /**
  * e_t_private_modes_on - Switch on what the editor needs from the terminal.
  *
@@ -1868,6 +1945,7 @@ static void e_t_private_modes_on(void)
  e_t_focus_learn();
  e_t_focus_reports(1);
  e_t_keyboard_protocol_on();
+ e_t_joining_ask();
 #endif
 }
 
@@ -1875,7 +1953,8 @@ static void e_t_private_modes_on(void)
  * e_t_private_modes_off - Give the terminal back its modes.
  *
  * The reverse of e_t_private_modes_on, run before the editor leaves its
- * screen: the keyboard protocol first, then bracketed paste, then the mouse.
+ * screen: the joining of emoji and the keyboard protocol first, then bracketed
+ * paste, then the mouse.
  * A program started from the editor, the shell after a quit and the user's
  * prompt see an ordinary terminal.  What was never switched on is not
  * switched off: a terminal the editor refused at start gets no mode
@@ -1887,6 +1966,7 @@ static void e_t_private_modes_off(void)
  if (!s_t_private_modes_set)
   return;
  s_t_private_modes_set = 0;
+ e_t_joining_set(1);
  e_t_keyboard_protocol_off();
  e_t_bracketed_paste_disable();
  e_t_focus_reports(0);
@@ -1901,6 +1981,63 @@ static struct sigaction e_t_ncurses_tstp;
 static struct sigaction e_t_our_tstp;
 
 /**
+ * e_t_on_continue - The stopped editor goes on: emoji are drawn as their parts again.
+ * @sig: SIGCONT.
+ *
+ * Runs before ncurses' own handler goes on, which paints the whole screen at
+ * once.  An editor continued in the background (the shell's bg) writes
+ * nothing to the shell's terminal; it is stopped again and comes here once
+ * more when it is brought to the front.
+ */
+static void e_t_on_continue(int sig)
+{
+ (void)sig;
+ if (tcgetpgrp(STDIN_FILENO) == getpgrp())
+  e_t_joining_write(0);
+}
+
+/**
+ * e_t_stop_as_curses_does - Let ncurses' own handler stop the process, with e_t_on_continue in place meanwhile.
+ * @sig: SIGTSTP.
+ */
+static void e_t_stop_as_curses_does(int sig)
+{
+ struct sigaction ours, before;
+
+ memset(&ours, 0, sizeof ours);
+ ours.sa_handler = e_t_on_continue;
+ sigemptyset(&ours.sa_mask);
+ sigaction(SIGCONT, &ours, &before);
+ e_t_ncurses_tstp.sa_handler(sig);
+ sigaction(SIGCONT, &before, NULL);
+}
+
+/**
+ * e_t_stop_and_write_nothing - Stop as a program without a screen does.
+ * @sig: SIGTSTP.
+ *
+ * For a Ctrl-Z while a program has the terminal: ncurses' handler would paint
+ * the editor's screen over the program when both go on.  Returns when the
+ * process continues.
+ */
+static void e_t_stop_and_write_nothing(int sig)
+{
+ struct sigaction plain;
+ sigset_t stop, before;
+
+ memset(&plain, 0, sizeof plain);
+ plain.sa_handler = SIG_DFL;
+ sigemptyset(&plain.sa_mask);
+ sigemptyset(&stop);
+ sigaddset(&stop, sig);
+ sigaction(sig, &plain, NULL);
+ kill(getpid(), sig);
+ sigprocmask(SIG_UNBLOCK, &stop, &before);   /* it stops here */
+ sigprocmask(SIG_SETMASK, &before, NULL);
+ sigaction(sig, &e_t_our_tstp, NULL);
+}
+
+/**
  * e_t_on_suspend - The editor is stopped (SIGTSTP): give the shell its
  * modes, and take them again when it continues.
  * @sig: SIGTSTP.
@@ -1909,17 +2046,25 @@ static struct sigaction e_t_our_tstp;
  * modes, so a stopped editor left the shell with mouse reports, paste
  * markers and the keyboard protocol on.  This writes the modes off, lets
  * ncurses' handler stop the process, and writes them on when that call
- * returns, which is when the process continues.  Only write() is used.
+ * returns, which is when the process continues.  Only write() is used.  While
+ * a program has the terminal the modes are not the editor's: it only stops.
  */
 static void e_t_on_suspend(int sig)
 {
  ssize_t n;
 
+ if (!s_t_private_modes_set)
+ {
+  e_t_stop_and_write_nothing(sig);
+  return;
+ }
+ e_t_joining_write(1);
  n = write(STDOUT_FILENO, E_T_PRIVATE_MODES_OFF_STR,
            sizeof E_T_PRIVATE_MODES_OFF_STR - 1);
  (void)n;
- e_t_ncurses_tstp.sa_handler(sig);
+ e_t_stop_as_curses_does(sig);
  sigaction(SIGTSTP, &e_t_our_tstp, NULL);   /* ncurses put its own back */
+ e_t_joining_write(0);                      /* a stop that was ignored had no SIGCONT */
  n = write(STDOUT_FILENO, E_T_MOUSE_PASTE_ON_STR,
            sizeof E_T_MOUSE_PASTE_ON_STR - 1);
  if (s_t_focus_told)
@@ -2138,8 +2283,9 @@ static void e_t_terminal_release(void)
  * handler that ends the editor at once.
  *
  * Installed as the terminal's WpeDisplayReleaseFromHandler.  Runs only what a
- * signal handler may: one write of the string built at start-up, to stdout
- * where curses paints (so the bytes follow the picture), and tcsetattr.  The
+ * signal handler may: a write of the joining of emoji where it was on, one of
+ * the string built at start-up, both to stdout where curses paints (so the
+ * bytes follow the picture), and tcsetattr.  The
  * line settings go back before the write and again after it: a terminal whose
  * output is stopped holds the write for ever, and the shell the user gets back
  * must still echo and read lines.  When the terminal is handed over or already
@@ -2156,6 +2302,7 @@ static void e_t_terminal_release_from_handler(void)
  e_t_term_state = E_T_TERM_RELEASED;   /* a call that comes while this one writes writes nothing */
  if (owned && len > 0)
  {
+  e_t_joining_write(1);
   n = write(STDOUT_FILENO, e_t_release_str, (size_t)len);
   (void)n;
  }
@@ -2774,6 +2921,7 @@ static void e_t_terminal_take_back(void)
  tcsetattr(0, TCSADRAIN, &ttermio);
  fcntl( 0, F_SETFL, svflgs );
 #ifdef NCURSES
+ e_t_joining_set(0);        /* before the picture: what is drawn joined stays joined */
  clearok(stdscr, TRUE);
 #endif
  e_abs_refr();
@@ -3328,11 +3476,12 @@ static int e_t_curses_key(int ch, unsigned extra_mods);
 static mmask_t e_t_sgr_bstate(int b, int final);
 
 /**
- * e_t_reply_noted - Remember what the terminal said about its keyboard.
+ * e_t_reply_noted - Remember what the terminal said about its keyboard and its emoji.
  * @ev: a REPLY event.
  *
  * Kitty's flags and modifyOtherKeys' level are what the key-codes view tells
- * the user the terminal answered.  An answer is no key.
+ * the user the terminal answered.  A terminal that joins emoji sequences is
+ * told not to.  An answer is no key.
  */
 static void e_t_reply_noted(const WpeKeyDecEvent *ev)
 {
@@ -3340,6 +3489,8 @@ static void e_t_reply_noted(const WpeKeyDecEvent *ev)
   e_t_kitty_flags = ev->reply_value;
  else if (ev->reply_kind == WPE_KEYDEC_REPLY_MOK_LEVEL)
   e_t_mok_level = ev->reply_value;
+ else if (ev->reply_kind == WPE_KEYDEC_REPLY_JOINING)
+  e_t_joining_learned(ev->reply_value);
 }
 
 /**

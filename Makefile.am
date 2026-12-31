@@ -3565,6 +3565,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_keys_modified.py \
   tests/test_keymap_terminal.py \
   tests/test_private_modes.py \
+  tests/test_joined_emoji.py \
   tests/test_terminal_focus.py \
   tests/test_terminal_owner.py \
   tests/test_wayland_keysym.py \

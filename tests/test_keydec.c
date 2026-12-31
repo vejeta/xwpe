@@ -492,6 +492,8 @@ static const Sequence sequences[] = {
 	{ "focus out",       "\x1b[O",              NO_SPLIT, WPE_KEYDEC_FOCUS_OUT,   0 },
 	{ "kitty flags",     "\x1b[?1u",           3,        WPE_KEYDEC_REPLY, WPE_KEYDEC_REPLY_KITTY_FLAGS * SIG_REPLY_MUL + 1 },
 	{ "mok level",       "\x1b[>4;2m",          3,        WPE_KEYDEC_REPLY, WPE_KEYDEC_REPLY_MOK_LEVEL * SIG_REPLY_MUL + 2 },
+	{ "joins emoji",     "\x1b[?2027;1$y",      3,        WPE_KEYDEC_REPLY, WPE_KEYDEC_REPLY_JOINING * SIG_REPLY_MUL + 1 },
+	{ "knows no joining", "\x1b[?2027;0$y",     3,        WPE_KEYDEC_REPLY, WPE_KEYDEC_REPLY_JOINING * SIG_REPLY_MUL },
 	{ "mouse press",     "\x1b[<0;5;3M",       3,        WPE_KEYDEC_MOUSE,
 	  'M' * SIG_FINAL_MUL + 0 * SIG_BUTTON_MUL + 5 * SIG_X_MUL + 3 },
 	{ "mouse release",   "\x1b[<2;10;20m",     3,        WPE_KEYDEC_MOUSE,

@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* In a terminal that draws a family or an emoji with a skin tone as one picture
+  (foot), the text behind it stood to the left of the cursor, so a letter
+  went in beside the place you saw. The terminal is now asked to draw the pieces
+  while xwpe has the screen, and gets its own way back for a program you start,
+  after Ctrl-Z and at the end. Kitty cannot be asked: there it is as it was.
+* Ctrl-Z in a program started from the editor, then fg, no longer paints the
+  editor's screen over that program or switches its mouse reports on.
 * With a subfolder of a repository open, the assistant is no longer told that
   the rest of the repository is hidden from its commands when you have allowed
   it already, or when the sandbox is off: it was told so whenever git ran in a
