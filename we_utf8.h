@@ -902,6 +902,31 @@ static inline int e_utf8_last_scalar(const unsigned char *s, int pos, int len)
  return(e_utf8_char_before(s, pos, len));
 }
 
+/* The lead byte of the letters U+00C0 to U+00FF: two bytes, one cell each. */
+#define E_UTF8_ACCENTED_LEAD 0xC3
+
+/**
+ * e_utf8_plain_letter - The bytes of the letter at @s when one look tells that
+ * it is a character by itself of one cell: printable ASCII or an accented
+ * Latin letter, with no mark behind it (a mark has another lead byte).
+ * @avail: the bytes that may be read, 1 or more.
+ * Return: 1 or 2, the bytes e_utf8_cluster_at gives; 0 when that must be asked.
+ *
+ * What the user gets: a large file with accents opens as fast as a plain one.
+ */
+static inline int e_utf8_plain_letter(const unsigned char *s, int avail)
+{
+ int n = 1;
+
+ if (s[0] == E_UTF8_ACCENTED_LEAD && avail > 1 && (s[1] & 0xC0) == 0x80)
+  n = 2;
+ else if (s[0] < 0x20 || s[0] >= 0x7f)
+  return(0);
+ if (n < avail && s[n] >= 0x7f && s[n] != E_UTF8_ACCENTED_LEAD)
+  return(0);
+ return(n);
+}
+
 /* The shown-form owner's unit of a text asks the cluster rule above, so it is
    defined once this header is complete: we_shown.h is included again here,
    and a file that included we_shown.h first gets its unit from this include. */
