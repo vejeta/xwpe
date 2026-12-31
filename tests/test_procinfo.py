@@ -458,6 +458,26 @@ def test_a_binary_is_known_by_its_executable_not_its_comm(tmp_path):
     assert not impostor_runs, impostor.describe()
 
 
+def test_openbsds_fstat_confirms_the_file_a_program_was_started_from(tmp_path, monkeypatch):
+    """The kernel keeps no path there: the inode of the text row decides, not the name."""
+    first, second = tmp_path / "first" / "tool", tmp_path / "second" / "tool"
+    for file in (first, second):
+        file.parent.mkdir()
+        file.write_text("x")
+    monkeypatch.setenv("PATH", "%s:%s" % (first.parent, second.parent))
+    mount = str(tmp_path)               # any folder of the same file system stands for its mount point
+    listing = ("USER     CMD          PID   FD MOUNT        INUM  MODE          R/W    SZ|DV\n"
+               "me       my tool    86972 text %s  %d  -r-xr-xr-x      r   157888\n"
+               "me       my tool    86972   wd /home    17651762  drwxr-xr-x      r      512\n"
+               % (mount, second.stat().st_ino))
+    identity = procinfo._text_identity(listing)
+    assert identity == (mount, second.stat().st_ino)
+    assert procinfo._confirmed_exe("tool", None, identity) == os.path.realpath(second)
+    assert procinfo._confirmed_exe("second/tool", str(tmp_path), identity) == os.path.realpath(second)
+    assert procinfo._confirmed_exe(str(first), None, identity) is None      # the same name, another file
+    assert procinfo._text_identity("") is None
+
+
 def test_without_an_exe_a_bare_argv0_is_looked_up_on_the_editors_path(
         tmp_path, monkeypatch):
     """The BSDs print a base name as the command column and ship no lsof; the
