@@ -70,9 +70,9 @@ with open(count_path, "w") as fh:
     fh.write(str(count))
 note("START " + str(count))
 if count <= %(ends)d:
-    if %(gives_up_after)d:     # it waits for a server somebody else starts
+    if %(gives_up_after)r:     # it waits for a server somebody else starts
         import time
-        time.sleep(%(gives_up_after)d)
+        time.sleep(%(gives_up_after)r)
     sys.stderr.write(%(words)r + "\n")
     sys.stderr.flush()
     if %(late_exit)d:          # its streams close now, its end is reported later
@@ -309,7 +309,9 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
     are download lines on its error stream, not log lines.  @closes: it
     closes its error stream and keeps running.  @gives_up_after: the starts
     that end do so after that many seconds without a word, as scala-cli does
-    while the shared build server is being started for another session."""
+    while the shared build server is being started for another session; they
+    are stretched by the wait scale like @launch_s, whose share tells the
+    editor a launcher that waited from one that failed."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     server = str(bindir / "fake-bsp")
@@ -326,7 +328,7 @@ def _project(tmp_path, ends=0, words="", answers=0, launch_from=1,
                                           "on_stderr": int(on_stderr),
                                           "closes": int(closes),
                                           "late_exit": late_exit,
-                                          "gives_up_after": gives_up_after})
+                                          "gives_up_after": gui_owner.scaled(gives_up_after)})
     _write_executable(str(bindir / "scala-cli"), FAKE_SCALA_CLI)
     if instant:
         # The launcher is gone before the editor has written its first

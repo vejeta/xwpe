@@ -453,6 +453,31 @@ AC_SEARCH_LIBS([floor], [m],
 LIBS="$ace_save_LIBS"
 AC_SUBST([LIBM])
 
+# iconv: which letter a byte of an 8-bit locale is.  A wide character is
+# Unicode in every locale on glibc and musl only, so the C library cannot be
+# asked on macOS and the BSDs.  glibc, musl, FreeBSD and NetBSD have iconv in
+# libc; macOS has it in a library of its own.  The program includes the header
+# because GNU libiconv's renames the functions: header and library must match.
+# OpenBSD has no iconv, and no locale that would need it.
+ace_save_LIBS="$LIBS"
+LIBICONV=
+xwpe_say_iconv="no (letters of an 8-bit locale are the C library's wide characters)"
+for xwpe_iconv_lib in "" "-liconv"; do
+  LIBS="$xwpe_iconv_lib $ace_save_LIBS"
+  AC_MSG_CHECKING([for iconv with "$xwpe_iconv_lib"])
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <iconv.h>]],
+      [[iconv_t cd = iconv_open("UTF-8", "ISO-8859-15");
+        return iconv_close(cd);]])],
+    [AC_MSG_RESULT([yes])
+     AC_DEFINE([HAVE_ICONV], [1], [Define to 1 if iconv converts between codesets.])
+     LIBICONV="$xwpe_iconv_lib"
+     xwpe_say_iconv="yes $xwpe_iconv_lib"
+     break],
+    [AC_MSG_RESULT([no])])
+done
+LIBS="$ace_save_LIBS"
+AC_SUBST([LIBICONV])
+
 # --- Optional: documentation tools ---
 AC_CHECK_PROG([TEXI2ANY], [texi2any], [texi2any], [:])
 AC_CHECK_PROG([PANDOC], [pandoc], [pandoc], [:])
@@ -1304,6 +1329,7 @@ AC_MSG_RESULT([
 
     platform:
       math library:      $xwpe_say_libm
+      iconv:             $xwpe_say_iconv
       warning flags:     $xwpe_say_warn
       format checks:     $XWPE_FORMATFLAGS
       declaration check: $xwpe_say_decl

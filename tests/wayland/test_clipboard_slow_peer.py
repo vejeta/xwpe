@@ -126,6 +126,15 @@ def _pipe_fds(pid):
     return sorted(t for t in targets if t.startswith("pipe:"))
 
 
+def _reader_state(xwpe, reader):
+    """What became of the reader, for a row that found no pipe: whether it runs, else its exit status and the bytes
+    it was given (none: the compositor or the editor closed its pipe unwritten), and the editor's keyboard turns."""
+    turns = "the editor lost and got the keyboard %s times" % (xwpe._keyboard_turns(),)
+    if reader.poll() is None:
+        return "the reader still runs, %s" % turns
+    return "the reader ended with status %d after %d bytes, %s" % (reader.returncode, len(reader.stdout.read()), turns)
+
+
 # @scenario SC-display-02
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": BIG_SOURCE}],
                          indirect=True)
@@ -142,7 +151,7 @@ def test_a_reader_that_never_reads_does_not_hold_the_editor_pipe_for_ever(xwpe):
         # The reader opens a window, waits for the focus and only then asks: on a slow machine that takes seconds.
         assert holds_within(lambda: len(_pipe_fds(xwpe.proc.pid)) > len(before),
                             "the editor to hold a pipe for the reader", OWNER_WAIT_S), \
-            "the editor holds no pipe for the reader (its exit status: %r): the row proves nothing" % reader.poll()
+            "the editor holds no pipe for the reader (%s): the row proves nothing" % _reader_state(xwpe, reader)
         _hold(ABANDON_HOLD_S, "the editor to give the pipe up")
         after = _pipe_fds(xwpe.proc.pid)
         assert xwpe.proc.poll() is None, "xwpe died while a reader stalled"

@@ -9,6 +9,7 @@
 #include "we_lsp.h"           /* e_lsp_sem_slot_rgb: semantic-token truecolor */
 #include "we_keymap.h"        /* the key table: curses codes and escape tails to editor keys */
 #include "we_keydec.h"        /* the decoder that keeps a half arrived character whole */
+#include "we_codeset.h"       /* the letters of an 8-bit locale's bytes */
 #include "we_cancel.h"        /* whether a long work is open: a size is only noted then */
 #include "we_testseam.h"      /* the crash a test asked for */
 #include "we_fmt.h"           /* the owner of a sentence written into storage */
@@ -696,24 +697,29 @@ static int s_t_assemble_utf8 = 1;
    It only ends the loop's sleep; the decoder gives its half arrived key up
    when the next read asks. */
 static int s_t_keydec_timer = WPE_TIMER_NONE;
-/* In an 8-bit locale, the letter of each byte from WPE_KEYDEC_HIGH_FIRST,
-   as the locale reads it. */
+/* In an 8-bit locale, the letter of each byte from WPE_KEYDEC_HIGH_FIRST. */
 static int s_t_byte_letters[WPE_KEYDEC_HIGH_BYTES];
 
 /**
- * e_t_learn_byte_letters - Read from the locale which letter each byte
- * above ASCII is in its 8-bit set.
+ * e_t_learn_byte_letters - Read which letter each byte above ASCII is in the
+ * locale's 8-bit set.
+ * @codeset: the set's name.
  *
  * What the user gets: a Cyrillic letter typed in a KOI8-R terminal is that
  * letter in the text, the same one the screen shows it as, since the screen
- * is written through the same locale.  A byte the set has no letter for is
- * the replacement character.
+ * is written with the same table.  A byte the set has no letter for is the
+ * replacement character.  Where the system cannot convert from the set, the
+ * C library's own wide characters are taken: Unicode on glibc and musl, the
+ * byte's number on macOS and the BSDs.
  */
-static void e_t_learn_byte_letters(void)
+static void e_t_learn_byte_letters(const char *codeset)
 {
  int i;
  wint_t letter;
 
+ if (wpe_codeset_letters(codeset, WPE_KEYDEC_HIGH_FIRST, s_t_byte_letters,
+                         WPE_KEYDEC_HIGH_BYTES, WPE_TEXT_REPLACEMENT))
+  return;
  for (i = 0; i < WPE_KEYDEC_HIGH_BYTES; i++)
  {
   letter = btowc(WPE_KEYDEC_HIGH_FIRST + i);
@@ -722,6 +728,45 @@ static void e_t_learn_byte_letters(void)
   else
    s_t_byte_letters[i] = (int)letter;
  }
+}
+
+/**
+ * e_t_locale_wchar - The wide character the C library has for a letter.
+ * @cp: the letter's code point.
+ *
+ * What the user gets: a letter of his 8-bit set is drawn as that letter also
+ * where a wide character of the locale is not Unicode, and a letter the set
+ * lacks is never drawn as the one that shares its number.
+ * Return: the wide character, or WEOF when the locale's set has no such letter.
+ */
+static wint_t e_t_locale_wchar(int cp)
+{
+ int i;
+
+ if (s_t_assemble_utf8 || cp < WPE_KEYDEC_HIGH_FIRST)
+  return((wint_t)cp);
+ if (cp == WPE_TEXT_REPLACEMENT)
+  return(WEOF);
+ for (i = 0; i < WPE_KEYDEC_HIGH_BYTES; i++)
+ {
+  if (s_t_byte_letters[i] == cp)
+   return(btowc(WPE_KEYDEC_HIGH_FIRST + i));
+ }
+ return(WEOF);
+}
+
+/**
+ * e_t_locale_cols - The columns the terminal gives a letter, or -1 when it
+ * cannot show it.
+ * @cp: the letter's code point.
+ */
+static int e_t_locale_cols(int cp)
+{
+ wint_t wc = e_t_locale_wchar(cp);
+
+ if (wc == WEOF)
+  return(-1);
+ return(e_utf8_scalar_cols((int)wc));
 }
 
 /**
@@ -752,9 +797,11 @@ static void e_t_keydec_reset(void)
  */
 static void e_t_detect_codeset(void)
 {
- s_t_assemble_utf8 = !wpe_keydec_codeset_is_8bit(nl_langinfo(CODESET), (int)MB_CUR_MAX);
+ const char *codeset = nl_langinfo(CODESET);
+
+ s_t_assemble_utf8 = !wpe_keydec_codeset_is_8bit(codeset, (int)MB_CUR_MAX);
  if (!s_t_assemble_utf8)
-  e_t_learn_byte_letters();
+  e_t_learn_byte_letters(codeset);
  e_t_keydec_reset();
 }
 
@@ -2435,13 +2482,19 @@ static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
 {
  int scalars[WPE_CELL_SCALARS_MAX];
  int n = wpe_cell_scalars(ch, scalars);
- int i;
+ int i, kept = 1;
+ wint_t mark;
 
  if (n > CCHARW_MAX)
   n = CCHARW_MAX;
- for (i = 0; i < n; i++)
-  wc[i] = (wchar_t)scalars[i];
- wc[n] = 0;
+ wc[0] = (wchar_t)e_t_locale_wchar(scalars[0]);
+ for (i = 1; i < n; i++)
+ {
+  mark = e_t_locale_wchar(scalars[i]);
+  if (mark != WEOF)
+   wc[kept++] = (wchar_t)mark;
+ }
+ wc[kept] = 0;
 }
 #endif
 
@@ -2623,7 +2676,7 @@ int e_t_refresh()
      int fb = e_t_chrome_ascii(c);
      if (fb)
       c = fb;
-     else if (e_utf8_scalar_cols(c) < 0)
+     else if (e_t_locale_cols(c) < 0)
       c = '?';   /* text the terminal cannot show: a mark, never a blank */
     }
     /* Sanitise: reject values that xwpe cannot have produced.
@@ -2633,7 +2686,7 @@ int e_t_refresh()
        Fix schirm in place so the garbage is not saved by e_open_view
        and propagated through pic->p save/restore cycles. */
     if (c < 0 || (c >= NSPCHR && c < 32) ||
-        (c > 127 && e_utf8_scalar_cols(c) < 0))
+        (c > 127 && e_t_locale_cols(c) < 0))
     {
      c = ' ';
      cell_ch = ' ';
@@ -2647,9 +2700,9 @@ int e_t_refresh()
      /* A character above ASCII, or one with its marks: add_wch positions it */
      cchar_t cc;
      wchar_t wc[E_T_CELL_WCHARS];
-     int cw = e_utf8_scalar_cols(c);
+     int cw = e_t_locale_cols(c);
      e_t_cell_wchars_of(cell_ch, wc);
-     wc[0] = (wchar_t)c;
+     wc[0] = (wchar_t)e_t_locale_wchar(c);
      setcchar(&cc, wc, A_NORMAL, 0, NULL);
      add_wch(&cc);
      /* Skip placeholder cells for wide chars (emoji, CJK = 2 columns) */

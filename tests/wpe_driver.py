@@ -163,6 +163,25 @@ COLS, ROWS = 80, 30
 # build code starts, and its Run it key (see WpeSession answer_server_start).
 SERVER_START_HEADING = "Opening this file starts its language server:"
 SERVER_START_RUN_IT = "\033r"
+# The editor's trace of that box: it is asked about, and it has dropped the
+# keys typed before it was drawn, so the next key is an answer.
+SERVER_START_ASKED = "startcmd ask lsp/"
+SERVER_START_READS = gui_owner.asked("Command from this folder")
+
+
+def server_start_reads_keys(ui_trace):
+    """True once the start box on the screen takes a key as its answer.
+
+    Its heading reaches the terminal before that: the editor drops what was
+    typed before the whole box was drawn, so an answer sent on the sight of
+    the heading is lost where the terminal hands the box over in pieces.  The
+    trace at @ui_trace says when; a session without one is taken at its
+    screen."""
+    if not ui_trace:
+        return True
+    _, asked, since = gui_owner.trace_text(ui_trace).rpartition(SERVER_START_ASKED)
+    return bool(asked) and SERVER_START_READS in since
+
 
 # Pasting more than a pty holds.  The text goes in chunks, each written only
 # when the editor's terminal takes it, so a blocked editor blocks the paste
@@ -2560,14 +2579,15 @@ class WpeSession(HisPace, procinfo.ChildAsker):
     def _answer_server_box(self):
         """Run it, when the language server's start box is up and this
         session was made to answer it (see answer_server_start).  Called
-        from _drain as the screen changes, so a key sent with a long delay
-        (a server's cold start) is answered at once, not after the delay."""
+        from _drain at every look, so a key sent with a long delay (a
+        server's cold start) is answered at once, not after the delay."""
         if not getattr(self, "answer_server_start", False):
             return
         if SERVER_START_HEADING not in "\n".join(self.screen.display):
             self._server_box_answered = False
             return
-        if not getattr(self, "_server_box_answered", False):
+        if (not getattr(self, "_server_box_answered", False)
+                and server_start_reads_keys(getattr(self, "ui_trace", None))):
             self._server_box_answered = True     # once per box, until it closes
             os.write(self.input_fd, SERVER_START_RUN_IT.encode())
 
@@ -2618,9 +2638,9 @@ class WpeSession(HisPace, procinfo.ChildAsker):
             settle = 0
         deadline = time.time() + seconds
         last_output = None
-        self._answer_server_box()       # a box the owner's reads painted
         while time.time() < deadline:
             gui_owner.ROW_CLOCK.check()
+            self._answer_server_box()
             # Asked BEFORE the look at the terminal: whatever the editor
             # wrote has reached the terminal by the time it has ended, so a
             # look that then finds nothing has found all of it.
@@ -2649,7 +2669,6 @@ class WpeSession(HisPace, procinfo.ChildAsker):
                     break
                 self._take_output(data)
                 last_output = time.time()
-                self._answer_server_box()
             elif ended:
                 self._release_slave()
 

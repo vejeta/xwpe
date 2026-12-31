@@ -3484,6 +3484,38 @@ static void test_a_kept_trace_record_past_a_size_limit_costs_the_record(void)
 	trace_end();
 }
 
+/* macOS holds a write against the size limit at the descriptor's own place,
+   also where it appends, so a trace just opened must stand at the end of the
+   file when it writes.  Seen on every system by where a refused record leaves
+   it: a write that went through would have moved it anyway. */
+static void test_a_refused_record_was_tried_at_the_end_of_the_file(void)
+{
+	struct rlimit limit, saved;
+	long size;
+	off_t at;
+	int fd;
+
+	reset();
+	trace_begin();
+	fd = wpe_trace_open(TRACE_FILE);
+	kept_trace_put(fd, "a record before the limit\n");
+	close(fd);
+	size = trace_file_size();
+	fd = wpe_trace_open(TRACE_FILE);
+	getrlimit(RLIMIT_FSIZE, &saved);
+	limit = saved;
+	limit.rlim_cur = (rlim_t)size;
+	fflush(NULL);
+	setrlimit(RLIMIT_FSIZE, &limit);
+	kept_trace_put(fd, "a record past the limit\n");
+	at = lseek(fd, 0, SEEK_CUR);
+	setrlimit(RLIMIT_FSIZE, &saved);
+	close(fd);
+	chk("the file before the refused record is not empty", size > 0, 1);
+	chk("a refused record was tried at the end of the file", (int)at, (int)size);
+	trace_end();
+}
+
 /* ---- a long work looks at the keys (we_cancel.c) ---- */
 
 /* An Esc among the keys stops the work: the presses before it go and are
@@ -3790,6 +3822,7 @@ int main(void)
 	test_a_trace_line_leaves_no_descriptor_of_the_file();
 	test_the_trace_open_flags_close_the_descriptor_on_exec();
 	test_a_kept_trace_record_past_a_size_limit_costs_the_record();
+	test_a_refused_record_was_tried_at_the_end_of_the_file();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;
