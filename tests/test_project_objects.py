@@ -458,8 +458,9 @@ def test_a_file_named_main_stays_out_of_the_library(tmp_path):
     """Also when a second one of its name gives its object a longer name."""
     p = Project(tmp_path, TWO_MAINS, "main.c sub/main.c lib.c", LIB)
     assert p.returns() == 23
-    held = gui_owner.run_tool(["ar", "t", str(p.ws / "libx.a")], 10).stdout.split()
-    assert [os.fsdecode(name) for name in held] == ["lib.o"]
+    held = os.fsdecode(gui_owner.run_tool(["ar", "t", str(p.ws / "libx.a")], 10).stdout).splitlines()
+    # Apple's ar lists the archive's own index too: "__.SYMDEF SORTED", which is no member.
+    assert [name for name in held if not name.startswith("__.SYMDEF")] == ["lib.o"]
 
 
 MANY = 400
