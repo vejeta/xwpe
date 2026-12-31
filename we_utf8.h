@@ -852,12 +852,17 @@ static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
  * The cursor, a block mark and a hit stand only on places this returns, so
  * none of them sits inside an emoji sequence or between a letter and its
  * accent.
+ * A search asks this twice for each hit of a line, so a byte below 0x80 is
+ * answered at once: it is no mark and no emoji, and starts a place.
  * Return: the column of the place's first byte, 0 to @len.
  */
 static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
 {
- int u = e_utf8_cluster_floor(s, len, x), cand = u, pq, cb, pb, p, n, before;
+ int u, cand, pq, cb, pb, p, n, before;
 
+ if (x > 0 && x < len && s[x] < E_UTF8_MIN_2_BYTES)
+  return(x);
+ u = cand = e_utf8_cluster_floor(s, len, x);
  if (u <= 0 || u >= len)
   return(u);
  cb = e_utf8_unit_base(s, len, u);
