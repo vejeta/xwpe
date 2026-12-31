@@ -224,11 +224,13 @@ def test_enter_follows_a_frame_whose_path_wraps_over_several_lines(
 
 # @scenario SC-debug-13
 @needs("gcc")
-@pytest.mark.parametrize("backend,xwpe", BACKEND_SESSIONS, indirect=["xwpe"],
-                         ids=BACKENDS)
+@pytest.mark.parametrize("backend,xwpe",
+                         [each for each in BACKEND_SESSIONS if each[0] != "dbx"],
+                         indirect=["xwpe"],
+                         ids=[name for name in BACKENDS if name != "dbx"])
 def test_finish_says_the_debugger_has_no_such_command(backend, chosen, xwpe):
-    """Finish function (Ctrl-G F) under sdb, dbx and xdb says that the
-    debugger has no such command, and nothing is sent to it."""
+    """Finish function (Ctrl-G F) under sdb and xdb says that the debugger has
+    no such command, and nothing is sent to it; dbx has "return"."""
     _stopped_on_the_break_line(backend, xwpe)
     before = len(_sent(backend))
     xwpe.key("ctrl+g", "f", delay=0.8)
