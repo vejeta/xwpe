@@ -37,7 +37,9 @@ Bugs fixed in 1.6.x:
   It now draws the letters and frame lines that the X server's font has, and
   '?' for a letter the font lacks.
 * In a graphical editor built without Xft, lines of the message or buttons
-  shown before no longer run through the words of the bottom row.
+  shown before no longer run through the words of the bottom row, and a very
+  large window with more than a thousand button outlines no longer writes past
+  the room kept for them.
 * On a terminal of eight colours (TERM=xterm) the line the debugger stopped
   on was black text on black.
 * On FreeBSD the last text of a program that printed and ended at once was

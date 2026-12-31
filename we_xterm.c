@@ -265,6 +265,8 @@ int WpeDllInit(int *argc, char **argv)
 
 #else				/* cached  a.r. */
 
+static void e_x_core_flush(void);
+
 #define WPE_MAXSEG 1000
 int nseg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 XSegment seg[8][WPE_MAXSEG];
@@ -284,16 +286,28 @@ void e_flush_xrect()
   }
 }
 
+/* Has one kind of outline no room for another line? */
+static int e_xrect_no_room(void)
+{
+ int i;
+
+ for (i = 0; i < 8; i++)
+  if (nseg[i] >= WPE_MAXSEG)
+   return 1;
+ return 0;
+}
+
 void e_print_xrect(int x, int y, int n)
 {
  int c = extbyte[n] & 16 ? 4 : 0;
 
  if (extbyte[n])
  {
-  if ((nseg[0] > WPE_MAXSEG) || (nseg[1] > WPE_MAXSEG) || (nseg[2] > WPE_MAXSEG) ||
-    (nseg[3] > WPE_MAXSEG) || (nseg[4] > WPE_MAXSEG) || (nseg[5] > WPE_MAXSEG) ||
-    (nseg[6] > WPE_MAXSEG) || (nseg[7] > WPE_MAXSEG))
+  if (e_xrect_no_room())
+  {
+   e_x_core_flush();   /* the letters go under their outlines */
    e_flush_xrect();
+  }
   if (extbyte[n] & 2)
   {
    seg[c][nseg[c]].x1 = WpeXInfo.font_width*((x)+1)-1;
@@ -352,9 +366,10 @@ static const struct { unsigned short box; char ascii; } e_x_acs_glyph[] = {
 };
 #define X_ACS_GLYPHS ((int)(sizeof(e_x_acs_glyph) / sizeof(e_x_acs_glyph[0])))
 
-/* The two control ranges, which have no glyph to show. */
+/* Nothing is shown for the two control ranges and for the blanks that end
+   them. */
 #define X_DELETE_CODE    0x7F
-#define X_LATIN1_LETTERS 0xA0
+#define X_NO_BREAK_SPACE 0xA0
 /* The highest code an XChar2b holds. */
 #define X_CORE_CODE_LAST 0xFFFF
 /* What is shown for a character the core font lacks. */
@@ -426,7 +441,7 @@ int e_x_core_code(const XFontStruct *font, int reach, int sc)
  if (cp >= 0 && cp < X_ACS_GLYPHS)
   return e_x_core_can(font, reach, e_x_acs_glyph[cp].box)
          ? e_x_acs_glyph[cp].box : e_x_acs_glyph[cp].ascii;
- if (cp < ' ' || (cp >= X_DELETE_CODE && cp < X_LATIN1_LETTERS))
+ if (cp <= ' ' || (cp >= X_DELETE_CODE && cp <= X_NO_BREAK_SPACE))
   return ' ';
  if (e_x_core_can(font, reach, cp))
   best = cp;

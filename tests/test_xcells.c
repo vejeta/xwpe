@@ -158,6 +158,21 @@ int XDrawImageString16(Display *display, Drawable d, GC gc, int x, int y,
 	return 0;
 }
 
+/* The outlines of cells, which the editor holds back and sends together. */
+void e_print_xrect(int x, int y, int n);
+void e_flush_xrect();
+static int segments_drawn, segments_largest;
+
+int XDrawSegments(Display *display, Drawable d, GC gc, XSegment *segments,
+                  int count)
+{
+	(void)display; (void)d; (void)gc; (void)segments;
+	segments_drawn += count;
+	if (count > segments_largest)
+		segments_largest = count;
+	return 0;
+}
+
 int XSetForeground(Display *display, GC gc, unsigned long foreground)
 {
 	(void)display; (void)gc; (void)foreground;
@@ -623,11 +638,38 @@ static void case_core_font_choice(void)
 		e_x_core_code(&font, 0xFFFF, 6), '|');
 	chk("drawn: the close button's stand-in",
 		e_x_core_code(&font, 0xFFFF, 0x2715), 'x');
+	font_chars[' '].width = 0;
+	chk("drawn: a blank, of a font that lists none",
+		e_x_core_code(&font, 0xFFFF, ' '), ' ');
+	chk("drawn: a no-break space the font lacks",
+		e_x_core_code(&font, 0xFFFF, 0xA0), ' ');
 	font.max_byte1 = 0;
 	font.per_char = NULL;
 	font.max_char_or_byte2 = 0x2600;
 	chk("drawn: a frame as a line where the font has it",
 		e_x_core_code(&font, 0xFFFF, 6), 0x2502);
+}
+
+/* More outlines of one kind than the editor holds back: each is drawn, and no
+   request carries more than there is room for. */
+#define OUTLINES_HELD 1000
+#define OUTLINES_DRAWN (OUTLINES_HELD + 5)
+
+static void case_outlines_past_the_room(void)
+{
+	int i;
+
+	start_case(0);
+	segments_drawn = 0;
+	segments_largest = 0;
+	extbyte[0] = 2;
+	for (i = 0; i < OUTLINES_DRAWN; i++)
+		e_print_xrect(0, 0, 0);
+	e_flush_xrect();
+	extbyte[0] = 0;
+	chk("outlines: each is drawn", segments_drawn, OUTLINES_DRAWN);
+	chk("outlines: no more at once than there is room for",
+		segments_largest, OUTLINES_HELD);
 }
 
 int main(void)
@@ -658,6 +700,7 @@ int main(void)
 	case_core_paints_every_cell();
 	case_core_lost_mid_row();
 	case_core_lost_before();
+	case_outlines_past_the_room();
 
 	if (fails) {
 		printf("test_xcells: %d failure(s)\n", fails);
