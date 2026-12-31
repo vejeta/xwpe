@@ -14428,6 +14428,9 @@ int e_p_show_messages(FENSTER *f)
  if (pane == NULL)
   return(-1);
  e_window_raise(f->ed, pane);       /* the user asked to see it */
+#ifdef DEBUGGER
+ e_d_messages_asked_for();
+#endif
  f = pane;
  if (e_window_text(f)->mxlines == 1 && wpe_row_len(e_window_text(f), 0) == 0)
  {

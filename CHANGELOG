@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A watch made before the run shows its value at the first stop. Messages opened
+  over the Watches window when the debugger started and stayed there, so the
+  value was out of sight until F6; now the Watches come back at the stop, and F6
+  brings Messages up.
 * After 65536 different letters with combining accents in one run, new ones
   show without their accents. A box now says so once, and that your file keeps
   them; before, nothing was said.

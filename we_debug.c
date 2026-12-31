@@ -392,6 +392,7 @@ static int  e_d_pty_take(int max_reads);
    also when Messages opens, whoever opens it (e_d_output_messages_opened). */
 static int e_d_prog_shown = 0;
 static int e_d_prog_unseen = 0;
+static int  e_d_watches_window_open(ECNT *cn);
 extern BUFFER *e_p_m_buffer;
 static int  e_d_start_forget(void);       /* the start watcher (see e_run_debug) */
 static int  e_d_start_refused(FENSTER *f);
@@ -1710,16 +1711,53 @@ static FENSTER *e_d_output_open_messages(void)
  return(mf);
 }
 
+/* 1 while the Watches window is under a Messages that opened by itself. */
+static int e_d_watches_under_messages;
+
 /**
  * e_d_output_messages_opened - Messages has just opened: what the program
  * printed while it was closed is in front of the user now.
  *
  * Called by the one place that opens Messages, so a later stop does not open
- * it again for text the user has read.
+ * it again for text the user has read.  Messages opens over the Watches, which
+ * have the same strip: the next stop brings them back.
  */
 void e_d_output_messages_opened(void)
 {
  e_d_prog_unseen = 0;
+ e_d_watches_under_messages = e_d_watches_window_open(WpeEditor);
+}
+
+/** e_d_messages_asked_for - The user went to Messages himself: a stop leaves it over the Watches. */
+void e_d_messages_asked_for(void)
+{
+ e_d_watches_under_messages = 0;
+}
+
+/**
+ * e_d_watches_back_in_view - At a stop, bring the Watches over the Messages that opened on them.
+ * @cn: the desk, the source of the stop on top.
+ *
+ * What the user gets: a watch made before the run shows its value at the stop,
+ * as one made at a stop does.  Once for each time Messages opens, and he keeps
+ * his source and his keys; F6 brings Messages up.
+ */
+static void e_d_watches_back_in_view(ECNT *cn)
+{
+ FENSTER *source = cn->f[cn->mxedt];
+ int i;
+
+ if (!e_d_watches_under_messages)
+  return;
+ e_d_watches_under_messages = 0;
+ if (e_d_nwtchs < 1)
+  return;
+ for (i = cn->mxedt; i > 0 && e_window_pane(cn->f[i]) != WPE_PANE_WATCHES; i--)
+  ;
+ if (i < 1 || cn->f[i] == source)
+  return;
+ e_window_raise(cn, cn->f[i]);
+ e_window_raise(cn, source);
 }
 
 /**
@@ -26581,6 +26619,8 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
   b = e_window_text(cn->f[cn->mxedt]);
   s = e_window_screen(cn->f[cn->mxedt]);
  }
+ if (asked == E_D_SOURCE_STOP)
+  e_d_watches_back_in_view(cn);
  f = cn->f[cn->mxedt];
  b = e_window_text(cn->f[cn->mxedt]);
  s = e_window_screen(cn->f[cn->mxedt]);
