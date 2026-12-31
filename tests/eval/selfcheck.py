@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -170,6 +171,26 @@ class ScorerEnvironment(unittest.TestCase):
                 else:
                     os.environ[key] = value
         self.assertTrue(ok, note)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "commands are held on Linux only")
+    def test_a_makefile_of_the_model_cannot_write_outside_its_copy(self):
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as outside, \
+                tempfile.TemporaryDirectory() as work:
+            write(os.path.join(work, "Makefile"),
+                  "all:\n\techo in > in.txt\n\t-echo out > %s/out.txt\n" % outside)
+            ok, note = score.run_command(work, "make -B -f Makefile")
+            self.assertTrue(ok, note)
+            self.assertTrue(os.path.exists(os.path.join(work, "in.txt")))
+            self.assertEqual(os.listdir(outside), [])
+
+    def test_nothing_is_run_without_the_helper(self):
+        with tempfile.TemporaryDirectory() as work:
+            write(os.path.join(work, "Makefile"), "all:\n\techo ran > ran.txt\n")
+            with unittest.mock.patch.dict(os.environ, {score.CONTAIN_ENV: os.path.join(work, "none")}):
+                ok, note = score.run_command(work, "make -B -f Makefile")
+            self.assertFalse(ok)
+            self.assertIn("not run without it", note)
+            self.assertFalse(os.path.exists(os.path.join(work, "ran.txt")))
 
 
 class E02HeldOut(unittest.TestCase):

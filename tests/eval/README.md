@@ -139,8 +139,10 @@ denials cost_usd notes`
   wrote earlier in the pane. The reply is read with the pane's history (PgUp,
   up to 8 pages); a reply whose first line still cannot be seen is not scored
   and `notes` says so. Build and test commands run in a clean environment (no
-  inherited `CC`, `CFLAGS` or `MAKEFLAGS`). A different correct solution scores
-  the same as the reference one.
+  inherited `CC`, `CFLAGS` or `MAKEFLAGS`), held by `xwpe-contain` (build it
+  first, or name it in `XWPE_CONTAIN`): they write in the copy only and have no
+  network, because the model wrote what they run. A different correct solution
+  scores the same as the reference one.
 - `tool_calls`, `denials`: counted from the editor's trace today.
 - `turns`, `tok_in`, `tok_out`, `ctx_peak`, `folds`, `loop_stops`,
   `cut_retries`: read from `agent turn=` and `chat turn ` (E06's questions in

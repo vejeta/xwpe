@@ -85,6 +85,9 @@ FIXTURES = os.path.join(HERE, "fixtures")
 
 # One build or test command may not run longer than this.
 COMMAND_TIMEOUT_S = 90
+# The program that holds a model's build and test: $XWPE_CONTAIN, else the one built in this tree.
+CONTAIN_ENV = "XWPE_CONTAIN"
+CONTAIN_DEFAULT = os.path.normpath(os.path.join(HERE, "..", "..", "xwpe-contain"))
 # How much of a failing command's output goes into the notes.
 NOTE_TAIL_CHARS = 160
 
@@ -223,21 +226,42 @@ def check_answer(answer_text, checks):
     return "answer does not match %s" % spec["regex"]
 
 
-def clean_env(home):
+def clean_env():
     """The environment of a scoring command: a search path and a HOME of its
     own, so no ``CC``, ``CFLAGS`` or ``MAKEFLAGS`` of the caller's shell can
-    change what a build means."""
-    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
+    change what a build means.  The helper makes the home, empty, for the one
+    command; the copy cannot be it, for a home takes no new names."""
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent",
             "LANG": "C", "LC_ALL": "C"}
+
+
+def held(argv, cwd):
+    """``argv`` held by the editor's own helper: ``cwd`` to write in, no network.
+
+    What is built and run here was written by the model.  The run that wrote it
+    was held, and scoring it must not be the way out.  With no helper nothing
+    is run: the check fails and its note names the helper.  A held program
+    traces no other, which the sanitizer's leak check needs: that one is off."""
+    helper = os.environ.get(CONTAIN_ENV) or CONTAIN_DEFAULT
+    if not os.access(helper, os.X_OK):
+        raise FileNotFoundError("%s is not there, and a model's program is not run without it" % helper)
+    place = os.path.realpath(cwd)
+    return [helper, "--workspace", place, "--rw", place, "--shape", "tool", "--net", "off",
+            "--env", "ASAN_OPTIONS=detect_leaks=0", "--", *argv]
+
+
+def run_bounded(argv, cwd):
+    """The finished process of one held command, bounded, in a clean environment."""
+    return subprocess.run(held(argv, cwd), cwd=cwd, env=clean_env(),
+                          stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          timeout=COMMAND_TIMEOUT_S)
 
 
 def run_argv(argv, cwd, label):
     """(ok, note): run one command bounded, in a clean environment."""
     try:
-        done = subprocess.run(argv, cwd=cwd, env=clean_env(cwd),
-                              stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=COMMAND_TIMEOUT_S)
+        done = run_bounded(argv, cwd)
     except subprocess.TimeoutExpired:
         return False, "%s timed out" % label
     except OSError as exc:
@@ -270,10 +294,7 @@ def check_test_plan(repo, checks):
     argv = shlex.split(command)
     argv.insert(1, "-n")
     try:
-        done = subprocess.run(argv, cwd=repo, env=clean_env(repo),
-                              stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=COMMAND_TIMEOUT_S)
+        done = run_bounded(argv, repo)
     except (subprocess.TimeoutExpired, OSError) as exc:
         return False, "test plan: %s" % exc
     text = done.stdout.decode("utf-8", "replace")
