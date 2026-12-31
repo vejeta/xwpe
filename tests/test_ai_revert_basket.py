@@ -644,6 +644,38 @@ def test_many_files_of_another_branch_with_old_dates_come_back_at_once(tmp_path)
         assert len(_in_basket(ws)) == MANY, sorted(_in_basket(ws))[:5]
 
 
+COUNTED = 40                    # more files than one start of git fetches the texts of
+
+
+@pytest.mark.parametrize("names", ["plain", "odd"])
+def test_a_revert_of_many_files_starts_git_twice_a_file_at_most(tmp_path, monkeypatch, names):
+    """Each start of git costs a slow machine 20 ms and more, so what one git can say of all files is asked once.
+    Names that git writes in quotes are found too, and each file still comes back with its own line ends."""
+    monkeypatch.setenv("XWPE_TEST_CONTAIN_FORCE", "none")       # git runs beside the row and can write its count
+    odd = ["f %03d ñ 'x' $HOME: filter: a.txt", 'f"%03d.txt', "f\\%03d\t.txt", "f*%03d.txt"]
+    held = {(odd[i % len(odd)] if names == "odd" else "f%03d.txt") % i: b"old %d\r\n" % i for i in range(COUNTED)}
+    ws = _ws(tmp_path, "for f in f*; do echo run > \"$f\"; done")
+    (ws.dir / ".gitattributes").write_text("*.txt text eol=crlf\n")
+    for name, text in held.items():
+        (ws.dir / name).write_bytes(text)
+    ws.commit(".gitattributes", *held)
+    folder, count = tmp_path / "counting", tmp_path / "gits"
+    folder.mkdir()
+    (folder / "git").write_text("#!/bin/sh\necho \"$*\" >>'%s'\nexec '%s' \"$@\"\n" % (count, host_git.real_path()))
+    (folder / "git").chmod(0o755)
+    ws.env["PATH"] = "%s:%s" % (folder, ws.env.get("PATH", os.environ["PATH"]))
+    with ws.start() as s:
+        _review(ws)
+        before = len(count.read_text().splitlines())
+        screen = _r(ws)
+        assert wait_until(s, lambda: "changeset revert all failed=0" in ws.trace(), 60, what="the revert"), screen
+        gits = count.read_text().splitlines()[before:]
+    wrong = {n: (ws.dir / n).read_bytes() for n, text in held.items() if (ws.dir / n).read_bytes() != text}
+    assert wrong == {}, wrong
+    quoted = COUNTED // len(odd) * 2 if names == "odd" else 0        # git writes two of the odd names in quotes
+    assert len(gits) <= 2 * COUNTED + 20 + quoted, "%d starts of git:\n%s" % (len(gits), "\n".join(gits[:40]))
+
+
 def _killed_at(ws, hold, tmp_path):
     """r, and the editor is killed where it stands at @hold."""
     fifo = tmp_path / "stop"

@@ -44,6 +44,9 @@ MOCK_DELAY_MS = 6000         # each reply comes this late: he is typing by then
 LINES_AFTER = 3              # lines he types once the thing has happened
 TYPING_S = 60                # and how long he types on, waiting for it
 NEWS_HOLDS_S = 4.5           # inside the editor's five seconds: no key takes news off the row before this
+NEWS_GOES_S = 6.0            # past them: a key takes the news he has had before him
+RIGHT = "\033[C"             # a key that no window refuses
+READ_ONLY = "Read-only window: the text is unchanged"
 FINISHED = "The assistant has finished: Alt-A A to go to it"
 ANSWERED = "The assistant has answered: Alt-A A to go to it"
 QUESTION = "The assistant asks: Alt-A O to answer"
@@ -461,3 +464,27 @@ def test_he_stays_in_messages_when_a_run_ends(tmp_path, how):
         assert "Messages" in front(s), "he was taken out of Messages:\n" + shown(s)
         assert FINISHED in status_row(s), shown(s)
     assert not sent_of_his(trace()), "what he typed went to the model:\n" + "\n".join(sent_of_his(trace()))
+
+
+def test_the_end_of_a_run_covered_by_the_read_only_line_waits_until_he_has_read_it(tmp_path):
+    """Each letter in Messages puts the read-only line over the run's end.  That time is not time to read it: the
+    sentence is back when the read-only line goes, and leaves with a key only after he had it before him."""
+    env, trace = environment(tmp_path, "DONE ok", {})
+    env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", MOCK_DELAY_MS))
+    with OwnWaySession(str(tmp_path), SEED, env_extra=env, filename="t.c") as s:
+        s.key(RUN_KEY, delay=1.0)
+        assert wait_screen(s, "Messages", 30), shown(s)
+        s._read_for(1.0, 2.0)
+        goto(s, " t.c ")
+        _start_agent(s, "TASKONE")
+        goto(s, "Messages")
+        assert wait_until(s, lambda: "status row says " + FINISHED in trace(), 60, what="the run's end"), shown(s)
+        covered = gui_owner.Stopwatch()
+        while covered.took() < NEWS_GOES_S:
+            s.key("x", delay=0.3)
+            assert READ_ONLY in status_row(s), shown(s)
+        s.key(RIGHT, delay=0.5)
+        assert FINISHED in status_row(s), "the run's end was lost under the read-only line:\n" + shown(s)
+        s._read_for(NEWS_GOES_S, NEWS_GOES_S)
+        s.key(RIGHT, delay=0.5)
+        assert FINISHED not in status_row(s), "he has read it, and his key did not take it away:\n" + shown(s)

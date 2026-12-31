@@ -139,7 +139,7 @@ static char *e_status_stood_line;   /* a line that stays through the user's keys
 static int (*e_status_stood_still)(void);   /* is it still true?  NULL: until ended */
 static const char *(*e_status_stood_words)(void);   /* the words now, or NULL for none now; NULL here: fixed words */
 static int e_status_stood_hidden;           /* the words function said none: the line is off the row for now */
-static int64_t e_status_stood_since;        /* when it was first drawn, 0 before */
+static int64_t e_status_stood_since;        /* on the row without a break since then; 0 while it is not */
 #define E_STATUS_NEWS_MS 5000             /* how long news stays in sight before a key takes it away */
 static int e_status_stand_look(void);
 static int e_status_words_look(void);
@@ -180,6 +180,22 @@ static void e_status_frame(int cells)
 }
 
 /**
+ * e_status_stand_in_sight - Count how long the user has had the standing line before him.
+ * @text: the line the row is drawn with now.
+ *
+ * What the user gets: news he could not read is not taken for read.  In a
+ * read-only window each letter puts "the text is unchanged" over it, so its
+ * time starts again when it is back on the row.
+ */
+static void e_status_stand_in_sight(const char *text)
+{
+ if (e_status_stood_line == NULL || strcmp(text, e_status_stood_line) != 0)
+  e_status_stood_since = 0;
+ else if (e_status_stood_since == 0)
+  e_status_stood_since = wpe_clock_ms();
+}
+
+/**
  * e_status_paint - Write one line of text over the bottom row.
  * @fb: the colours; @text: the line.
  *
@@ -203,8 +219,7 @@ void e_status_paint(FARBE *fb, const char *text)
   text = e_status_stood_line;     /* the row is drawn at the width it has now: the words that fit it */
  if ((shown = MALLOC(size)) == NULL)
   return;
- if (e_status_stood_since == 0 && e_status_stood_line && strcmp(text, e_status_stood_line) == 0)
-  e_status_stood_since = wpe_clock_ms();         /* the standing line is in sight from now on */
+ e_status_stand_in_sight(text);
  /* A line too long for the screen keeps its end, where the part of a long
     file name the user knows is, and starts with "...". */
  fit = wpe_fit_end(shown, size, text, room);
