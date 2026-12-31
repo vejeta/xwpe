@@ -2325,6 +2325,11 @@ void fk_colset(int c)
  }
 #else
 #ifdef NCURSES
+ /* A terminal of eight colours has no bright backgrounds and no pair was made
+    for one: the debugger's line would be black on black.  It takes the plain
+    colour of the same hue. */
+ if (bg >= COLORS)
+  bg -= 8;
  if (c & 8)
   attrset(A_BOLD);
  else

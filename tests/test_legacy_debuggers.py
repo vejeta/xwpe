@@ -1548,3 +1548,21 @@ def test_enter_follows_a_frame_whose_path_wraps_over_several_lines(
     screen = _follow_the_frame(tmp_path, backend, WRAPPING_NAME_BYTES,
                                line_of_the_row)
     assert ERROR_BOX_WORDS not in screen, screen
+
+
+def test_the_stops_line_is_readable_on_a_terminal_of_eight_colours(tmp_path):
+    """TERM=xterm, the usual one on a commercial UNIX, has eight colours and
+    no bright ones: the debugger's line is drawn green with its text legible,
+    not black on black."""
+    with _session(tmp_path, "dbx", extra={"TERM": "xterm"}) as w:
+        _need("gcc")
+        _move_down(w, C_BREAK_LINE - 1)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: w.rows_with_bg("green"),
+                         START_TIMEOUT_S), _screen(w)
+        row = w.screen.buffer[w.rows_with_bg("green")[0]]
+        marked = [row[x] for x in range(1, w.screen.columns - 1)
+                  if row[x].data.strip() and row[x].bg == "green"]
+        assert marked and all(cell.fg != cell.bg for cell in marked), \
+            _screen(w)
