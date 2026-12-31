@@ -21,6 +21,7 @@ import shutil
 
 import gui_owner
 import procinfo
+from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until, wait_screen, wait_trace, ui_trace_tail
 from test_ai_async import _start_edit
 
@@ -700,6 +701,7 @@ def test_G11b_ctrl_c_ends_nothing_else(tmp_path):
 
 
 # @scenario SC-esc-owner-12
+@needs("gdb")
 def test_G12_esc_not_program_text(tmp_path):
     """Esc while debugged program takes typed text: nothing reaches the program.
     The program prints READY, does ONE read(stdin), logs every byte it reads,
