@@ -749,7 +749,7 @@ def test_an_editor_killed_between_the_two_starts_leaves_the_review_as_it_was(tmp
 # signs like the stand-in above, once the row has written to the pipe
 SIGNS_WHEN_TOLD = SSH_SIGNER.replace("echo ran", 'read go < "${GIT_DIR:-.git}/xwpe-test-held"\necho ran', 1)
 LIMIT_S = 20    # what a git of the row may take: the run and the review need far less
-NOT_IN_TIME = "commit the changeset: git did not finish within %d s (Command limit in" % LIMIT_S
+NOT_IN_TIME = "commit the changeset: git did not finish within %d s (Command limit in"
 NO_ROOM = "No space left on device"
 
 
@@ -801,7 +801,7 @@ class Stopped:
             if signing:
                 self.tell(s, signing)
             _end_of_commit(s, trace)
-            pane = " ".join(" ".join(pane_text_with_history(s, [NOT_COMMITTED])).split())
+            pane = " ".join(" ".join(pane_text_with_history(s, [NOT_COMMITTED, says])).split())
             _review_again(s, trace, 2)
             assert self.stands() == was, _trace_text(trace)[-800:]
             assert not (self.ws / ".git" / "index.lock").exists()
@@ -814,8 +814,8 @@ def test_the_time_limit_while_the_signer_waits_commits_nothing(tmp_path):
     """A signer that waits for a password nobody gives: the limit ends it, and the pane says that."""
     row = Stopped(tmp_path)
     row.signs_when_told()
-    row.more["XWPE_AI_TOOL_TIMEOUT"] = str(LIMIT_S)
-    row.stops(NOT_IN_TIME, starts=2)
+    row.more.update(gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S))
+    row.stops(NOT_IN_TIME % gui_owner.product_option_seconds("AIToolTimeout", LIMIT_S), starts=2)
 
 
 # @scenario SC-ai-signing-stopped-2

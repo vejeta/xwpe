@@ -6,6 +6,7 @@
 # (a path, a variable).  Each line says why it is sound; a line that matches
 # no site is stale and fails.
 tests/test_ai_contain_host_git_held.py _pane the one needle is `word`, the phrase each row hands in and asserts
+tests/test_ai_contain_signing_program.py stops the second needle is `says`, the phrase each row hands in and asserts
 tests/test_ai_git_question_write.py commit the one needle is `said`, the phrase the row asserts, one for each way git gave no answer
 tests/test_ai_revert_basket.py test_his_text_that_the_run_moved_over_a_tracked_file_is_kept the one needle is `named`, the phrase the row asserts by that name
 tests/test_ai_revert_trees.py test_an_empty_folder_of_his_in_one_of_the_runs_is_named the one needle is `said`, the phrase the row asserts, built once from the test's folder
