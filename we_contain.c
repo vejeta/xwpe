@@ -3061,6 +3061,15 @@ static int contain_argv_hosted_check(ContainVec *a, const WpeContainView *v)
         contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
 }
 
+/**
+ * contain_lock_bind - Show the lock of the session's layer, the editor's own file @src, at the fixed
+ * name the helper opens: the sandbox holds it, so no other sandbox mounts the layer meanwhile.
+ */
+static int contain_lock_bind(ContainVec *a, const char *src)
+{
+ return contain_vec_add3(a, CONTAIN_BW_RO, src, CONTAIN_LAYER_LOCK_INSIDE);
+}
+
 /** contain_argv_program - The helper as the sandbox's first process, then the command. */
 static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *const *program)
 {
@@ -3068,7 +3077,7 @@ static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *co
   return -1;
  if (v->hosted_check && v->hosted_check[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->hosted_check, v->hosted_check))
   return -1;
- if (v->layer_lock[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->layer_lock, CONTAIN_LAYER_LOCK_INSIDE))
+ if (v->layer_lock[0] && contain_lock_bind(a, v->layer_lock))
   return -1;
  if (v->chdir[0] && contain_vec_add2(a, CONTAIN_BW_CHDIR, v->chdir))
   return -1;
