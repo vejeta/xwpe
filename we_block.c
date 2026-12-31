@@ -4053,7 +4053,24 @@ static void e_replace_show_hit(FENSTER *f, int y)
 }
 
 /**
- * e_rep_search_past_hit - Search on behind the occurrence in @s->fa that
+ * e_replace_show_last - Show the last occurrence Change All replaced, on row @y.
+ *
+ * No question is asked about it, so nothing has to be moved out from under a
+ * box: a text that shows the row already stays where the user was reading it,
+ * and a short file is not left scrolled to its last rows.
+ */
+static void e_replace_show_last(FENSTER *f, int y)
+{
+ int top = e_window_screen(f)->c.y;
+
+ if (y >= top && y < top + NUM_LINES_ON_SCREEN - 1)
+  e_schirm(f, 1);
+ else
+  e_replace_show_hit(f, y);
+}
+
+/**
+ * e_rep_search_past_hit- Search on behind the occurrence in @s->fa that
  * stays in the text, never at it again.
  */
 static void e_rep_search_past_hit(BUFFER *b, SCHIRM *s, FIND *fd)
@@ -4776,7 +4793,7 @@ static void e_change_all_whole(FENSTER *f, FIND *fd, EReplaceReport *r,
  r->found = p.found;
  r->replaced = p.replaced;
  WPE_FMT_SHOWN(r->refusal, "%s", p.refusal);
- e_replace_show_hit(f, p.last_y);
+ e_replace_show_last(f, p.last_y);
  e_replace_fill_rows(f, fd);
 }
 

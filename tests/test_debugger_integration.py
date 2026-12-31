@@ -78,6 +78,7 @@ GDB_STAND_IN_ROWS = frozenset((
     "test_gdb_f8_f8_typed_during_the_watches_steps_twice",
     "test_gdb_finish_after_pause_with_an_owed_interrupt_steps_once",
     "test_gdb_keys_reach_the_editor_while_it_answers",
+    "test_the_waiting_line_leaves_the_row_when_he_ends_the_session",
     "test_gdb_keys_typed_during_the_start_are_kept_or_refused",
     "test_gdb_refusal_read_with_its_prompt_says_why_while_running",
     "test_gdb_stalled_answer_ends_with_a_message_and_quit_works",
@@ -14804,6 +14805,22 @@ def test_gdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert _mark_line(w) == GDB_GLOBAL_BREAK_LINE, \
             "once gdb answers the stop should be marked (mark on %s):\n%s" \
             % (_mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-49
+def test_the_waiting_line_leaves_the_row_when_he_ends_the_session(tmp_path):
+    """gdb has not answered `where` and he ends the session: the row names
+    the keys again, not a debugger that is gone."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), GDB_GLOBAL_PROG, filename="p.c",
+                    wait=1.5, env_extra=_gdb_stub_env("where")) as w:
+        _where_held_at_the_first_stop(w, tmp_path)
+        assert _status_row_says(w, WAITING_FOR_GDB, STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "q", delay=0.5)
+        if "Quit" in _screen(w) and "y/n" in _screen(w).lower():
+            w.key("y", delay=0.5)
+        assert _wait_for(w, lambda: "F2 Save" in _bottom_bar(w), STEP_TIMEOUT_S), \
+            "the row should name the keys once the session is over:\n%s" % _screen(w)
 
 
 # ---- a breakpoint below a line the user adds moves in the debugger too ----

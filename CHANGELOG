@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When a debugging session was ended while the editor waited for the debugger,
+  "waiting for gdb to answer" stayed on the bottom row. The keys are named again.
+* Change All in a short file left it scrolled to its last rows. The text now moves
+  only when the last change is out of sight.
+* On a Wayland desktop without Xwayland, File > Shell and the run of a script did
+  nothing: they open an xterm, which needs an X server. A box now says so.
 * A watch made before the run shows its value at the first stop. Messages opened
   over the Watches window when the debugger started and stayed there, so the
   value was out of sight until F6; now the Watches come back at the stop, and F6

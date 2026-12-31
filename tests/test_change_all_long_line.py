@@ -198,3 +198,16 @@ def test_the_selected_text_ends_the_change_inside_a_line(tmp_path):
             s.send([key])
         win = change_all(s, "qz", "Z", ["\033s"])
         assert win.disk() == (text[:40].replace("qz", "Z") + text[40:]).encode()
+
+
+@pytest.mark.parametrize("count, seen, gone", [(15, "row 0 ", None), (90, "row 89 ", "row 0 ")],
+                         ids=["a file that fits the window", "a file that does not"])
+def test_the_text_moves_only_when_the_last_change_is_out_of_sight(tmp_path, count, seen, gone):
+    """A short file stays where he was reading it; in a long one the last change comes into view."""
+    text = "".join("row %d qz\n" % n for n in range(count))
+    with EditSession(str(tmp_path), text) as s:
+        change_all(s, "qz", "Z", [])
+        shown = "\n".join(s.display())
+        assert seen in shown, shown
+        assert "row %d Z" % (count - 1) in shown, shown
+        assert gone is None or gone not in shown, shown
