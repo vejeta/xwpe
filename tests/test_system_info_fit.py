@@ -13,6 +13,7 @@ import unicodedata
 
 import pytest
 
+from mode_premise import names_may_be_any_bytes
 from wpe_driver import ALT, WpeSession
 
 WIDE_FOLDER = "\u65e5\u672c\u8a9e" * 22          # 66 letters of two cells: 132 cells
@@ -59,7 +60,9 @@ def test_a_folder_that_is_no_utf8_keeps_its_end_and_the_count_of_files(tmp_path,
     """Sixty bytes that are no character are shown as \\xe9, four cells each:
     the box is as tall as the rows it holds, so the end of the folder and the
     line of the number of files are both on the screen."""
-    folder = os.path.join(os.fsencode(str(tmp_path)), b"\xe9" * 60)
+    name = b"\xe9" * 60
+    names_may_be_any_bytes(str(tmp_path), name)
+    folder = os.path.join(os.fsencode(str(tmp_path)), name)
     os.mkdir(folder)
     with WpeSession(os.fsdecode(folder), "AAA\n", cols=cols, rows=ROWS) as w:
         w.menu(ALT.SYSTEM, "s")

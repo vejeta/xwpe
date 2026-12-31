@@ -25,7 +25,7 @@ import test_debugger_integration as dbg  # noqa: E402
 import wpe_driver  # noqa: E402
 from build_config import requires, skip_on_a_sanitizer_build  # noqa: E402
 from host_tools import limit_running, needs  # noqa: E402
-from mode_premise import folder_mode_is_obeyed  # noqa: E402
+from mode_premise import folder_mode_is_obeyed, names_may_be_any_bytes  # noqa: E402
 from procinfo import PROC_ROOT, command_line, open_descriptors  # noqa: E402
 from test_dead_mount import (CTRL_P, END_DEADLINE_S, ESC, ONE_WAIT_S, WALK_WAIT_S, _screen,  # noqa: E402
                              _seconds_to_show, _session, dead_mount)
@@ -224,10 +224,20 @@ def test_a_place_of_more_folders_than_are_looked_through(tmp_path):
         _leave(w)
 
 
-def test_odd_names_are_listed_and_opened(tmp_path):
+NO_UTF8_NAME = b"raw\xff\xfebytes.txt"
+ODD_NAMES = [
+    # (the name, what is typed to find it)
+    pytest.param([(b"line\nbreak.txt", "break.txt"), (b"n" * 251 + b".txt", "nnnnnn"),
+                  ("\u00e1\u00f1o.txt".encode(), "\u00f1o.txt")], id="utf8"),
+    pytest.param([(NO_UTF8_NAME, "bytes.txt")], id="not_utf8"),
+]
+
+
+@pytest.mark.parametrize("odd", ODD_NAMES)
+def test_odd_names_are_listed_and_opened(tmp_path, odd):
     folder_mode_is_obeyed(str(tmp_path), 0)
-    names = [b"line\nbreak.txt", b"raw\xff\xfebytes.txt", b"n" * 251 + b".txt", "\u00e1\u00f1o.txt".encode()]
-    for name in names:
+    for name, _ in odd:
+        names_may_be_any_bytes(str(tmp_path), name)
         with open(os.path.join(os.fsencode(str(tmp_path)), name), "wb") as fh:
             fh.write(b"inside the odd one\n")
     os.mkfifo(str(tmp_path / "pipe.txt"))
@@ -242,7 +252,7 @@ def test_odd_names_are_listed_and_opened(tmp_path):
         shown = _screen(w)
         assert "pipe.txt" not in shown and "round" not in shown, shown
         assert UNREAD not in shown and NOT_ANSWERING not in shown, shown
-        for typed in ("break.txt", "bytes.txt", "nnnnnn", "\u00f1o.txt"):
+        for _, typed in odd:
             w.key(typed, delay=0.4)
             w.key("\r", delay=0.6)
             assert wait_screen(w, "inside the odd one", ONE_WAIT_S), "%s\n%s" % (typed, _screen(w))

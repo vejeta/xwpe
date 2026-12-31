@@ -34,6 +34,7 @@ import sys
 import pytest
 
 from host_tools import gdb_program, needs
+from mode_premise import names_may_be_any_bytes
 from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, write_user_store
 from test_startplan_debug import (BOX_TEXT_W, CTRL_G, ENTER, ESC, RUN_IT, SEED_C,
                                   USE_MINE, RAN_WAIT, SETTLE, BOX_WAIT, GDB_SESSION_MARK,
@@ -713,6 +714,7 @@ def _latin1_folder(tmp_path, interface):
     """A start folder whose name is not UTF-8, holding a .gdbinit; the real
     gdb started in it directly must fire its marker (the canary is live, not
     skipped), and the program is then removed for the editor to build."""
+    names_may_be_any_bytes(str(tmp_path), os.fsencode(LATIN1_NAME))
     folder = GdbFolder(tmp_path, interface)
     folder.ws = tmp_path / LATIN1_NAME
     folder.ws.mkdir()

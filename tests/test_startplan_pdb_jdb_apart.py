@@ -29,6 +29,7 @@ import pytest
 
 import gui_owner
 from host_tools import needs
+from mode_premise import names_may_be_any_bytes
 from wpe_driver import ALT, WpeSession, wait_screen, write_user_store
 from test_startplan_debug import (CTRL_G, ESC, RUN_IT, USE_MINE, RAN_WAIT, SETTLE,
                                   BOX_WAIT, Folder, _debug_box, _plan_lines, _screen,
@@ -633,13 +634,20 @@ SEED_FIVE_PY = "a = 1\nb = 2\nc = 3\nd = 4\nprint('caf\u00e9 end')\n"
 F8 = "\033[19~"
 
 
+def _go_to_a_latin1_folder(folder, tmp_path):
+    """Give @folder a start folder whose name is not UTF-8, or skip where the
+    file system takes no such name."""
+    names_may_be_any_bytes(str(tmp_path), os.fsencode(LATIN1_NAME))
+    folder.ws = tmp_path / LATIN1_NAME
+    folder.ws.mkdir()
+
+
 def _latin1_pdb_folder(tmp_path):
     """A start folder whose name is not UTF-8, holding a .pdbrc; the real pdb
     started in it directly must run it (the canary is live, not skipped)."""
     folder = PdbFolder(tmp_path)
-    folder.ws = tmp_path / LATIN1_NAME
-    folder.ws.mkdir()
-    folder.ran = folder.ws / "ran"
+    _go_to_a_latin1_folder(folder, tmp_path)
+    folder.ran= folder.ws / "ran"
     title = folder.folder_rc()
     _pdb_canary(folder)
     return folder, title
@@ -673,8 +681,7 @@ def test_pdb_in_a_folder_that_is_not_utf8_runs_a_whole_session(tmp_path):
     second breakpoint set and hit, and the program's end, in a folder whose
     name pdb's strict output could not write."""
     folder = PdbFolder(tmp_path)
-    folder.ws = tmp_path / LATIN1_NAME
-    folder.ws.mkdir()
+    _go_to_a_latin1_folder(folder, tmp_path)
     with folder.session(seed=SEED_FIVE_PY, extra=PDB_STRICT) as s:
         s.key(DOWN, DOWN, delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)                     # line 3
@@ -730,8 +737,7 @@ def test_pdb_is_given_an_error_handler_only_for_a_folder_that_is_not_utf8(
     their own is left alone)."""
     folder = PdbFolder(tmp_path)
     if where == "latin1":
-        folder.ws = tmp_path / LATIN1_NAME
-        folder.ws.mkdir()
+        _go_to_a_latin1_folder(folder, tmp_path)
     fake = tmp_path / "bin"
     fake.mkdir()
     seen = tmp_path / "env-seen"
@@ -757,8 +763,7 @@ def test_jdb_in_a_folder_that_is_not_utf8_fails_in_the_build_and_says_so(tmp_pat
     maps file names through UTF-8), so the build fails before jdb is asked
     for: the failure is said in Messages and no session is shown."""
     folder = JdbFolder(tmp_path)
-    folder.ws = tmp_path / LATIN1_NAME
-    folder.ws.mkdir()
+    _go_to_a_latin1_folder(folder, tmp_path)
     with folder.session() as s:
         s.key(CTRL_G, "r", delay=1.0)
         said = wait_screen(s, "the build failed", tmo=STOP_S)
