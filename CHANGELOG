@@ -24,6 +24,8 @@ Bugs fixed in 1.6.x:
   Command limit (a signing program that waits, for instance), the pane says
   "git did not finish within 600 s" and where the limit is set, and no longer
   "TOOL ERROR: timed out".
+* xwpe no longer crashes when you switch the web off, or a time limit runs out,
+  at the very moment a command of the assistant's ends.
 * When you take back the assistant's work with r, the last line no longer names
   git reset for commits that may already be pushed: after a push of the
   assistant's, or where a push leaves no remote branch in your repository. It

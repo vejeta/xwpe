@@ -3328,7 +3328,7 @@ static WpeChildSlot *wpe_child_slot_take(int pid)
 
 /**
  * WpeChildEnded - Has the child @pid ended, and how?  Never waits.
- * @pid: a child of the editor; @status: receives its wait status.
+ * @pid: a child of the editor; @status: receives its wait status, or NULL when only the end matters.
  *
  * A watched child is answered from its slot, and its callback still comes.
  * Nothing is asked of the system: the SIGCHLD handler is the one reaper.
@@ -3343,7 +3343,8 @@ int WpeChildEnded(int pid, int *status)
   return(WPE_CHILD_ENDED_UNKNOWN);
  if (!w->ended)
   return(WPE_CHILD_RUNS);
- *status = w->status;
+ if (status)
+  *status = w->status;
  return(WPE_CHILD_ENDED);
 }
 

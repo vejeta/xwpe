@@ -2871,6 +2871,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_caches.py \
   tests/test_ai_contain_tool_caches.py \
   tests/test_ai_contain_session_caches.py \
+  tests/test_ai_contain_session_caches_starts.py \
   tests/test_ai_contain_tool_caches_edges.py \
   tests/test_ai_contain_hooks_own.py \
   tests/test_ai_yes_covers.py \
