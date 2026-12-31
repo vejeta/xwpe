@@ -33,7 +33,6 @@ we_contain.c|r22a:contain_sysctl_text|1|keep|a fixed system file under /proc/sys
 we_contain.c|r22c:contain_mask_in_installs|1|keep|lists a version manager's installs below the home, to hide the login each keeps; opens no file
 we_contain.c|r22c:contain_mask_virtualenvs|1|keep|lists the versions pyenv keeps below the home, to hide the login each virtualenv of one keeps; opens no file
 we_contain.c|r22c:contain_mask_probe_home|1|keep|lists the user's home for ~/.claude* names to find what the masks hide; opens no file
-xwpe-contain.c|r22b:helper_layer_option|1|keep|opens the editor's lock file to hold a lock on it for the sandbox's life; nothing is read through the descriptor
 xwpe-keep.c|r22c:keep_strays|1|keep|lists /proc for the numbers of the processes in the keeper's session; a fixed system folder, no file opened, and the helper holds no reader of we_read.c
 we_contain.c|r22a:contain_dns_file_holds|1|keep|the resolver file the editor made itself, a fixed file in its own folder, read at most 256 bytes to compare with its text
 we_contain.c|r22a:contain_dns_first_ipv4|1|keep|the system's resolver file, a fixed file under /etc (a test names its own), read line by line to name its first IPv4 name server

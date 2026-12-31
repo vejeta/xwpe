@@ -30,7 +30,6 @@ we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held f
 we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link
 we_contain.c|r2:contain_git_names_make|1|keep|makes, exclusively and never through a link, the empty files git reads as nothing, so they can be bound read-only: no text of the user's
-we_contain.c|r2:contain_layer_lock_take|1|keep|opens the lock file of the session's own folder in memory, never through a link, to lock it: nothing is written through the descriptor
 we_contain.c|r8:contain_git_names_make|1|keep|makes the empty folders of git's names, so they can be bound read-only: no text of the user's
 we_contain.c|r2:contain_layer_lock_take|1|keep|makes, never through a link, the empty lock file of the session's folder in memory, whose lock says that a sandbox mounts it: no text of the user's
 we_contain.c|r8:contain_told_take|1|keep|removes the editor's own file of the words a quit left unsaid, once it has read them
@@ -167,7 +166,6 @@ we_xterm.c|r8:e_x_system_script|1|keep|the external terminal's own script
 # a folder of ours the owner names itself, 0700 and checked before use.
 we_fileop.c|r11:wpe_fileop_heap_close|1|keep|removes the folder it made in the wastebasket when nothing is in it: the system keeps one that holds anything
 we_fileop.c|r11:fileop_parent_open|1|keep|the folder of a path the user typed, opened once
-we_fileop.c|r11:fileop_name_is_link|1|keep|looks, with no link followed, whether the typed name is a link, only to word what was changed
 we_fileop.c|r11:fileop_job_open_src_path|1|keep|a single file's typed source, through its one opener
 we_fileop.c|r11:fileop_job_open_dst_path|1|keep|a single file's typed destination, through its one opener
 we_fileop.c|r11:fileop_root_source_open|1|keep|the typed source folder, through its one opener
