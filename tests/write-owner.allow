@@ -298,7 +298,7 @@ we_wayland.c|r29a:e_w_getch|2|keep|a test's key and mouse dump
 we_wayland.c|r29a:wl_keytest|5|keep|the key table self test, run by a test
 we_wayland.c|r29a:wl_selftest|2|keep|the self test a test runs: its own numbers and the names of the protocol's globals
 we_wayland.c|r29a:wl_selftest_fill_grid|1|keep|the self test a test runs: numbers
-we_main.c|r29a:main|6|keep|the version, the usage with the program's name and the key style the user named on the command line
+we_main.c|r29a:main|7|keep|the version, the usage with the program's name, the key style the user named on the command line and an -sf with no name
 we_contain_face.c|r29a:face_run|1|keep|the system's words for why a program could not be started; its name goes through wpe_print_shown_units
 WeXterm.c|r29a:WpeXFontGet|3|keep|the font name the user named for this run
 WeXterm.c|r29a:WpeXInit|1|keep|the display name and the font specification the user named for this run

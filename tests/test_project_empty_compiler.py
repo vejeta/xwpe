@@ -35,12 +35,12 @@ def test_a_project_with_an_empty_compiler_line_starts_nothing(tmp_path, cmp_text
     with _session(tmp_path) as s:
         _open_project(s)
         s.key(F9)
-        wait_until(s, lambda: NO_COMPILER in _screen(s) or "Run it" in _screen(s), SAID_WAIT,
-                   what="the build's answer or its question")
+        assert wait_until(s, lambda: NO_COMPILER in _screen(s) or "Run it" in _screen(s), SAID_WAIT,
+                          what="the build's answer or its question"), _screen(s)
         if "Run it" in _screen(s):
             s.key(RUN_IT)
-        wait_until(s, lambda: NO_COMPILER in _screen(s) or (tmp_path / "ran").exists(), SAID_WAIT,
-                   what="the build's answer")
+        assert wait_until(s, lambda: NO_COMPILER in _screen(s) or (tmp_path / "ran").exists(), SAID_WAIT,
+                          what="the build's answer"), _screen(s)
         shown = _screen(s)
         assert s.proc.poll() is None, "the editor went down:\n" + shown
     assert not (tmp_path / "ran").exists(), "a word of the flags was started as the compiler:\n" + shown
@@ -59,11 +59,10 @@ def test_a_project_with_an_empty_switch_line_is_built(tmp_path):
     with _session(tmp_path, env_extra={"MALLOC_PERTURB_": "165"}) as s:
         _open_project(s)
         s.key(F9)
-        wait_until(s, lambda: "Run it" in _screen(s) or (tmp_path / "p").exists() or s.proc.poll() is not None,
-                   SAID_WAIT, what="the build's program or its question")
+        assert wait_until(s, lambda: "Run it" in _screen(s) or (tmp_path / "p").exists(), SAID_WAIT,
+                          what="the build's program or its question"), _screen(s)
         if "Run it" in _screen(s):
             s.key(RUN_IT)
-        wait_until(s, lambda: (tmp_path / "p").exists() or s.proc.poll() is not None, SAID_WAIT,
-                   what="the build's program")
+        assert wait_until(s, lambda: (tmp_path / "p").exists(), SAID_WAIT, what="the build's program"), _screen(s)
         assert s.proc.poll() is None, "the editor went down in the build"
     assert (tmp_path / "p").exists(), "nothing was built"
