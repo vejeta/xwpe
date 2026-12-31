@@ -1024,6 +1024,9 @@ int wpe_read_mount_silent(const char *path)
 #define READ_MOUNTS_KEPT 32       /* mount points whose last answer is remembered */
 #define READ_LINKS_MAX   40        /* links followed in one path, as the kernel does */
 
+/* What the mounts asked last have answered. */
+static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } read_mounts_kept[READ_MOUNTS_KEPT];
+
 /** read_mount_silent_lately - wpe_read_mount_silent, asked once a second for one mount.
  *
  * @path: the name; @asking: how hard.
@@ -1032,7 +1035,6 @@ int wpe_read_mount_silent(const char *path)
  */
 static int read_mount_silent_lately(const char *path, read_asking_t asking)
 {
- static struct { char path[WPE_PATH_SIZE]; time_t when; int silent; } kept[READ_MOUNTS_KEPT];
  static int next;
  int (*answers)(const char *folder, int ms) = asking == READ_ASKED ? read_folder_answers_asked : read_folder_answers;
  struct timespec now;
@@ -1041,22 +1043,22 @@ static int read_mount_silent_lately(const char *path, read_asking_t asking)
  if (read_folder_answers == NULL || !wpe_seen_is_mount_point(AT_FDCWD, path))
   return(0);
  (void)clock_gettime(CLOCK_MONOTONIC, &now);
- for (i = 0; i < READ_MOUNTS_KEPT && strcmp(kept[i].path, path); i++)
+ for (i = 0; i < READ_MOUNTS_KEPT && strcmp(read_mounts_kept[i].path, path); i++)
   ;
- if (i < READ_MOUNTS_KEPT && now.tv_sec - kept[i].when <= 1 && asking != READ_ASKED &&
-     !(asking == READ_AGAIN && kept[i].silent))
-  return(kept[i].silent);
+ if (i < READ_MOUNTS_KEPT && now.tv_sec - read_mounts_kept[i].when <= 1 && asking != READ_ASKED &&
+     !(asking == READ_AGAIN && read_mounts_kept[i].silent))
+  return(read_mounts_kept[i].silent);
  if (i == READ_MOUNTS_KEPT)
  {
   i = next;
   next = (next + 1) % READ_MOUNTS_KEPT;
  }
- kept[i].silent = !wpe_seen_mount_is_local(path) && !(*answers)(path, WPE_FAR_ANSWER_MS);
+ read_mounts_kept[i].silent = !wpe_seen_mount_is_local(path) && !(*answers)(path, WPE_FAR_ANSWER_MS);
  (void)clock_gettime(CLOCK_MONOTONIC, &now);         /* a silent mount took its time */
- kept[i].when = now.tv_sec;
- if (wpe_path_copy(kept[i].path, sizeof kept[i].path, path))
-  kept[i].path[0] = '\0';
- return(kept[i].silent);
+ read_mounts_kept[i].when = now.tv_sec;
+ if (wpe_path_copy(read_mounts_kept[i].path, sizeof read_mounts_kept[i].path, path))
+  read_mounts_kept[i].path[0] = '\0';
+ return(read_mounts_kept[i].silent);
 }
 
 /** read_link_target - Where the link @name of the folder @dirfd leads, into @target.
@@ -1105,6 +1107,12 @@ static struct {
  char path[WPE_PATH_SIZE];          /* "": none */
  struct timespec when;              /* when the look at its first part began */
 } read_above;
+
+void wpe_read_answers_forget(void)
+{
+ memset(read_mounts_kept, 0, sizeof read_mounts_kept);
+ read_above.path[0] = '\0';
+}
 
 /** read_above_covers - Was the folder above @path found good in this very second?
  *

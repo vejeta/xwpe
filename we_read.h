@@ -280,6 +280,13 @@ int wpe_read_mounts_below_silent(const char *top, void (*each)(const char *point
  */
 int wpe_read_path_silent_asked(const char *path);
 
+/** wpe_read_answers_forget - Ask every mount anew from here on, once each.
+ *
+ * What the user gets: a key that looks at many files at once is told of a
+ * folder that died a moment ago, and does not ask it once for each file.
+ */
+void wpe_read_answers_forget(void);
+
 /** wpe_read_real_name - @path without links, "." and "..", into @out, as realpath.
  *
  * What the user gets: a file of his is known by its real place, and one behind

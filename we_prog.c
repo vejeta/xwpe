@@ -619,6 +619,8 @@ int e_build_source_silent(FENSTER *f)
 {
  int i;
 
+ if (e_build_path_silent(f, "folder", e_prog.exedir))
+  return(1);
  if (e_project_is_open())
   return(e_build_path_silent(f, "project file", e_prog.project));
  i = e_build_source_place(f->ed);
@@ -4637,6 +4639,7 @@ static int e_p_pump_fd(int fd, char **acc, int *acclen, BUFFER *b)
 #define E_BUILD_RUNAWAY_MAX (16UL * 1024 * 1024)
 #define E_BUILD_WAIT_FMT "building ... %lds  (Esc cancels)"
 #define E_BUILD_CANCELLED_LINE "build cancelled"
+#define E_BUILD_LEFT_LINE "The compiler did not end. It may wait for a folder that is not answering."
 #define E_BUILD_RUNAWAY_LINE "xwpe: child output exceeded runaway cap, killed."
 #define E_BUILD_SUCCESS_LINE "Success"
 #define E_BUILD_BUSY_LINE " A build is running: Esc cancels it"
@@ -4666,6 +4669,8 @@ typedef struct {
  int is;                /* last output row Messages had when the step began */
  time_t start;
  int hb_timer;          /* the heartbeat timer, or WPE_TIMER_NONE          */
+ int let_go_timer;      /* ends a cancelled step whose output stays open   */
+ int left_running;      /* it did, and a process of the step lives on      */
  ECNT *cn;
  PIC *pic;
  char dir[WPE_PATH_SIZE];   /* where the child runs; its paths resolve there */
@@ -5129,6 +5134,32 @@ static void e_build_after_streams_closed(void)
 }
 
 /**
+ * e_build_let_go - End a cancelled step whose output a process still holds.
+ * @data: unused.
+ *
+ * What the user gets: Esc ends a build whose compiler sleeps in a folder that
+ * stopped answering, where not even SIGKILL reaches it, and F9 builds again.
+ */
+static void e_build_let_go(void *data)
+{
+ (void)data;
+ g_build.let_go_timer = WPE_TIMER_NONE;
+ g_build.left_running = 1;
+ e_build_close_stream(g_build.efd);
+ e_build_close_stream(g_build.wfd);
+ e_build_after_streams_closed();
+}
+
+/** e_build_let_go_later - e_build_let_go once the ladder that kills the build's group is over. */
+static void e_build_let_go_later(void)
+{
+ g_build.let_go_timer = wpe_timer_add(WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS, 0,
+                                      e_build_let_go, NULL);
+ if (g_build.let_go_timer < 0)
+  e_build_let_go(NULL);
+}
+
+/**
  * e_build_child_ended - The build's child ended (the children's owner, from
  * the loop).
  * @c: the child; @status: its wait status; @how: WPE_CHILD_ENDED, or
@@ -5137,14 +5168,15 @@ static void e_build_after_streams_closed(void)
  *
  * The status is kept for the step's verdict, so the user reads the build's
  * own exit code even when many processes ended at the same moment.  When
- * the output already ended, the step ends now.
+ * the output already ended, the step ends now.  When it is still open after
+ * Esc, a process that sleeps in the kernel may hold it for good: the step
+ * waits for it no longer than the ladder that kills it.
  */
 static void e_build_child_ended(WpeChild *c, int status, int how, void *data)
 {
  int pid = e_build_child_end.pid;
 
  (void)c;
- (void)how;
  (void)data;
  e_build_child_end.ended = 1;
  e_build_child_end.status = status;
@@ -5152,6 +5184,10 @@ static void e_build_child_ended(WpeChild *c, int status, int how, void *data)
   return;
  if (!e_build_streams_open())
   e_build_after_streams_closed();
+ else if (how == WPE_CHILD_ENDED_UNKNOWN)
+  e_build_let_go(NULL);
+ else if (g_build.cancelled && g_build.let_go_timer == WPE_TIMER_NONE)
+  e_build_let_go_later();
 }
 
 /**
@@ -5274,6 +5310,8 @@ void e_build_cancel(void)
   return;
  g_build.cancelled = 1;
  wpe_child_end(&e_build_child, SIGTERM);
+ if (e_build_try_reap() && e_build_streams_open())
+  e_build_let_go_later();         /* the child is gone, what it started is not */
 }
 
 /**
@@ -5474,7 +5512,7 @@ static FENSTER *e_build_step_end_window(ECNT *cn)
  */
 static int e_build_enter_dir(char *saved, size_t n)
 {
- if (!g_build.dir[0] || !getcwd(saved, n))
+ if (!g_build.dir[0] || wpe_read_path_silent(g_build.dir) || !getcwd(saved, n))
   return(0);
  return(chdir(g_build.dir) == 0);
 }
@@ -5493,6 +5531,8 @@ static int e_build_step_verdict(FENSTER *mf, int ret)
  if (g_build.cancelled)
  {
   e_view_append(b, E_BUILD_CANCELLED_LINE);
+  if (g_build.left_running)
+   e_view_append(b, E_BUILD_LEFT_LINE);
   g_build_chain_cancelled = 1;
   g_build_chain_list = E_LIST_NO_JUMP;
   return(WPE_ESC);
@@ -5542,6 +5582,8 @@ static void e_build_step_end(void)
  int result, cwd_chg;
 
  e_build_heartbeat_stop();
+ wpe_timer_del(g_build.let_go_timer);
+ g_build.let_go_timer = WPE_TIMER_NONE;
  e_build_close_stream(g_build.efd);
  e_build_close_stream(g_build.wfd);
  wpe_wait_end(&g_build_wait);
@@ -5572,8 +5614,8 @@ static void e_build_step_begin(ECNT *cn, FENSTER *mf, PIC *pic,
  g_build.active = 1;
  g_build.pid = e_save_pid;
  g_build.efd = g_build.wfd = E_BUILD_NO_FD;
- g_build.hb_timer = WPE_TIMER_NONE;
- g_build.cn = cn;
+ g_build.hb_timer = g_build.let_go_timer = WPE_TIMER_NONE;
+g_build.cn = cn;
  g_build.pic = pic;
  g_build.cont = cont;
  g_build.data = data;
@@ -12540,6 +12582,36 @@ static void e_prj_setup_words(struct dirfile *df, char ***arg, int *argc)
 }
 
 /**
+ * e_prj_files_silent - Is a file of the project just read on a mount that
+ * does not answer?
+ * @f: a window of the desktop.
+ *
+ * What the user gets: a project of his own disk that names one source, or its
+ * library, on a dead mount says which one it is, and he goes on typing.
+ * A mount is asked anew once at this key: an answer of a second ago may be
+ * from before it died, and a project has many files in one folder.
+ * Return: 1 when one is and the user has read so, else 0.
+ */
+static int e_prj_files_silent(FENSTER *f)
+{
+ static char *const holds[] = { "FILES", "LIBNAME", "EXENAME" };
+ struct dirfile *df;
+ size_t v;
+ int k, silent = 0;
+
+ wpe_read_answers_forget();
+ for (v = 0; v < sizeof holds / sizeof holds[0] && !silent; v++)
+ {
+  if ((df = e_p_get_var(holds[v])) == NULL)
+   continue;
+  for (k = 0; k < df->anz && !silent; k++)
+   silent = wpe_read_path_silent(df->name[k]) && e_build_path_silent(f, "file", df->name[k]);
+  freedf(df);
+ }
+ return(silent);
+}
+
+/**
  * e_prj_setup - Read the project and prepare its compile command.
  * @f: the window the key was pressed in.
  * Return: 0, or the result of a project that cannot be built (said in a box).
@@ -12566,7 +12638,7 @@ static int e_prj_setup(FENSTER *f)
  ret = e_read_var(f, &why);
  if (ret == E_PRJ_READ_NOT_OPENED)
   e_prj_say_not_opened(f, e_prog.project, &why);
- if (ret != 0)
+ if (ret != 0 || e_prj_files_silent(f))
   return(-1);
  e_prj_keep_setting(&e_s_prog.comp_str, E_PRJ_VAR_CMPFLAGS);
  e_prj_keep_setting(&e_s_prog.libraries, E_PRJ_VAR_LDFLAGS);
@@ -14399,9 +14471,10 @@ static int e_prj_file_there(const char *name)
  struct stat st;
 
  if (name[0] == DIRC)
-  return(stat(name, &st) == 0);
+  return(!wpe_read_path_silent(name) && stat(name, &st) == 0);
  e_prj_folder(folder, sizeof folder);
- return(!wpe_path_join(path, sizeof path, folder, name) && stat(path, &st) == 0);
+ return(!wpe_path_join(path, sizeof path, folder, name) && !wpe_read_path_silent(path) &&
+        stat(path, &st) == 0);
 }
 
 /**
