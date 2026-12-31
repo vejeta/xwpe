@@ -32,6 +32,10 @@ CUT_OFF = "The editor ended while the assistant worked"
 HEAD = "the editor ended while the assistant worked"
 HIS = {"old.txt": "his text\n", "cmd.txt": "his, for a command\n", "gone.txt": "his, to be removed\n"}
 RUNS = {"old.txt": "the run's text\n", "made.txt": "made by the run\n", "cmd.txt": "by a command\n"}
+ENDS = ("SIGTERM", "SIGHUP", "SIGKILL", "SIGSEGV")
+# A power cut, and the line of the editor's file on the run that it leaves half written.
+POWER_CUTS = {"power": r"^w \S+ .*made\.txt$",          # the run wrote made.txt
+              "power-at-work": r"^d a .*$"}             # the command is still at work: said many times
 IGNORED = "question ignored"        # the trace's line about a key a question did not take yet
 HOLDS = ": > began; read x < go"
 COMMAND = "echo by a command > cmd.txt; rm gone.txt; " + HOLDS
@@ -89,6 +93,24 @@ def wait_command_at_work(ws, s, path=None):
     refused = NO_NEW_NAME.search(ws.trace())
     premise.skip_unless(path.exists(), "the editor holds this command by Landlock alone, which lets it make no new "
                         "name at the top of the workspace: %s" % (refused and refused.group(0)))
+
+
+def _put_back(held, state):
+    """@state holds again what its copy @held does.  Its folders stay the ones they are, as after a power cut: the
+    next start tells by the time the checkpoint's folder was made what is older than the run, and a copy of that
+    folder is younger than what the run wrote."""
+    for at, folders, files in os.walk(state, topdown=False):
+        then = held / os.path.relpath(at, state)
+        for name in files:
+            os.unlink(os.path.join(at, name))
+        for name in folders:
+            path = os.path.join(at, name)
+            if os.path.islink(path):
+                os.unlink(path)
+            elif not (then / name).is_dir():
+                os.rmdir(path)
+    shutil.copytree(held, state, symlinks=True, dirs_exist_ok=True)
+    shutil.rmtree(held)
 
 
 class Cut(Ws):
@@ -159,18 +181,18 @@ class Cut(Ws):
         """The editor is gone in the middle of the work."""
         s = self.s
         state, held = self.top / "state", self.top / "as-the-power-left-it"
-        if how == "power":
+        if how in POWER_CUTS:
             shutil.copytree(state, held)
-        s.kill_editor(signal.SIGKILL if how == "power" else getattr(signal, how))
+        s.kill_editor(signal.SIGKILL if how in POWER_CUTS else getattr(signal, how))
         assert s.ended_within(30) is not None, "the editor did not end"
         self.engine_gone()
-        if how == "power":                  # the disk as it was at that moment, the last line cut in half
-            shutil.rmtree(state)
-            held.rename(state)
+        if how in POWER_CUTS:               # the disk as it was at that moment, one line cut in half and none after it
+            _put_back(held, state)
             file = self.open_file()
-            whole = file.read_bytes()
-            assert whole.endswith(b"\n")
-            file.write_bytes(whole[:len(whole) - max(2, len(whole.splitlines()[-1]) // 2)])
+            whole = file.read_text()
+            assert whole.endswith("\n")
+            cut = list(re.finditer(POWER_CUTS[how], whole, re.M))[-1]
+            file.write_text(whole[:(cut.start() + cut.end()) // 2])
 
     def offered(self):
         assert wait_screen(self.s, CUT_OFF, 20), shown(self.s) + self.trace()[-800:]
@@ -197,8 +219,9 @@ def _reverts(ws, *back):
 
 # @scenario SC-ai-open-run-01
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
-@pytest.mark.parametrize("kind", ["builtin", pytest.param("hosted", marks=requires("enable-ai-agent-host"))])
-@pytest.mark.parametrize("how", ["SIGTERM", "SIGHUP", "SIGKILL", "SIGSEGV", "power"])
+@pytest.mark.parametrize("how, kind", [
+    *[(how, "builtin") for how in (*ENDS, *POWER_CUTS)],
+    *[pytest.param(how, "hosted", marks=requires("enable-ai-agent-host")) for how in (*ENDS, "power")]])
 def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how, kind, git):
     ws = Cut(tmp_path, kind, git)
     with ws.start():
@@ -212,10 +235,10 @@ def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how
         assert "not seen" not in screen, screen
         for name in (*HIS, "made.txt"):
             assert name in screen, name + " is not named:\n" + screen
-        by_command = ["cmd.txt"] if kind == "builtin" else []   # written while the command was at work: the run's
-        if how == "power":                    # the line that was cut is the one that said the run wrote made.txt
-            _reverts(ws, "old.txt", *by_command)
+        if how == "power":                    # nothing after the line on old.txt is there: the others are not known
+            _reverts(ws, "old.txt")
         else:
+            by_command = ["cmd.txt"] if kind == "builtin" else []       # written while the command was at work
             _reverts(ws, "old.txt", "made.txt", *by_command)
         assert re.search(r"reverted; [2-9] kept", shown(s)), shown(s)      # the two, and what the row itself put there
         ws.nothing_left()

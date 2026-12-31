@@ -17,6 +17,7 @@ import pytest
 import gui_owner
 from build_config import requires
 from host_tools import needs
+from seen_premise import BIRTHS, proves_age
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import Ws
 from wpe_driver import pane_text_with_history,wait_screen, wait_until
@@ -320,12 +321,13 @@ def test_an_empty_folder_he_made_while_the_run_worked_is_named_when_r_takes_it(t
 
 # @scenario SC-ai-revert-tree-12
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
-@pytest.mark.parametrize("birth", [True, False], ids=["birth", "no-birth"])
+@pytest.mark.parametrize("birth", list(BIRTHS))
 def test_beside_a_closed_folder_of_his_no_folder_of_the_run_is_passed_over(tmp_path, birth, git):
-    """A folder he keeps closed leaves no whole list of the old ones: a time of birth tells the run's, and where
-    nothing tells, the folder stays and the last line does not say ALL."""
-    env = {} if birth else {"XWPE_TEST_FAULT": "seen-no-birth:1"}
-    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir made; echo run > b.txt@@TURN@@DONE ok", **env)
+    """A folder he keeps closed leaves no whole list of the old ones: a time of birth that only the kernel sets tells
+    the run's.  Where there is none, or its owner can set it, nothing tells: the folder stays and the last line does
+    not say ALL."""
+    told = proves_age(tmp_path, BIRTHS[birth])
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir made; echo run > b.txt@@TURN@@DONE ok", **BIRTHS[birth])
     (ws.dir / "b.txt").write_text("before\n")
     if git:
         ws.commit("b.txt")
@@ -339,7 +341,7 @@ def test_beside_a_closed_folder_of_his_no_folder_of_the_run_is_passed_over(tmp_p
             assert wait_until(s, lambda: "changeset revert all failed=" in ws.trace(), 60, what="r"), shown(s)
             assert wait_screen(s, "reverted", 20), shown(s)
             assert (ws.dir / "b.txt").read_text() == "before\n", shown(s)
-            assert (ws.dir / "made").exists() == (not birth), shown(s)
+            assert (ws.dir / "made").exists() == (not told), shown(s)
             assert "ALL changes" not in s.text(), shown(s)
             said = "\n".join(pane_text_with_history(s, ["Not every folder could be reached or dated"]))      # pages, so last
             assert "Not every folder could be reached or dated" in said, said
