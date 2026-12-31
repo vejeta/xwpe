@@ -63,6 +63,7 @@ tests/test_gui_owner.py HP 1 a stand-in enters the namespaces of a sandbox by th
 tests/test_gui_owner.py HS 18 fourteen forks run in the stand-in programs the owner starts (not in pytest), and four in pytest on purpose: a running child in a session of its own, an ended own child, the ended child of the leak-note row and the children of the direct-children row, none with a Popen to owe it a wait
 # Rule HO: a Popen outside the owner.  Each file holds the process itself for
 # the reason named; a count may only fall.
+tests/harness/job_cut.py HS 1 the guard that ends the run when the job's cut tool is killed, where the system has no parent-death signal; outside pytest, it ends with the tool
 tests/harness/job_cut.py HO 1 the job's cut tool runs outside pytest and starts the command it cuts
 tests/inner_job_cut.py HO 3 children of the commands the job-cut rows cut, started in sessions of their own to stand for what an owner starts
 tests/macos_gui_smoke.py HO 1 the standalone smoke runs outside pytest, where no row owner exists

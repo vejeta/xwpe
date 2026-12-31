@@ -112,7 +112,11 @@ STACK_DUMP_WAIT_S = 2
 KILL_BOUND_S = 30
 # The most the kill waits for a SIGCHLD between two rounds.
 KILL_ROUND_WAIT_S = 1
-NOW_FIFO_VARIABLE = "XWPE_JOB_CUT_NOW"
+# The most walks one round makes to stop the run: each finds only what was
+# forked since the last one, and what still forks after them waits for the next
+# round of the kill.
+STOP_WALKS = 20
+NOW_FIFO_VARIABLE ="XWPE_JOB_CUT_NOW"
 PR_SET_PDEATHSIG = 1
 PR_SET_CHILD_SUBREAPER = 36
 DURATION_PATTERN = re.compile(r"^([0-9]+)([sm]?)$")
@@ -500,23 +504,23 @@ def signal_of_the_run(job, pids, number):
             continue
 
 
-def stop_the_run(job, end):
+def stop_the_run(job):
     """Stop every process of the run, again until a walk finds none that was
-    not stopped, or until @end; returns them, a parent before its children.
+    not stopped, at most STOP_WALKS times; returns them, a parent before its
+    children.
 
     Without this a process that is killed leaves the children it had just
     started with another parent, and where there is no subreaper nothing
     leads to them any more: they would outlive the job."""
     stopped = []
-    while True:
+    for _walk in range(STOP_WALKS):
         new = [pid for pid in run_pids(job) if pid not in stopped]
         if not new:
-            return stopped
+            break
         job.known.update(new)
         signal_of_the_run(job, new, signal.SIGSTOP)
         stopped += new
-        if seconds_until(end) <= 0:
-            return stopped
+    return stopped
 
 
 def kill_the_group(job):
@@ -533,7 +537,7 @@ def kill_the_group(job):
     left = []
     while True:
         try:
-            left = stop_the_run(job, end)
+            left = stop_the_run(job)
             signal_of_the_run(job, reversed(left), signal.SIGKILL)
             procinfo.end_group(
                 job.proc.pid, why="the cut job's group",

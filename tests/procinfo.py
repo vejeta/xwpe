@@ -150,10 +150,18 @@ def _proc_comm(pid):
 
 
 def _ps_run(argv):
-    """Run one ps(1) command line and return the finished process: the one
-    place this file starts ps."""
-    return subprocess.run(argv, capture_output=True, text=True,
-                          timeout=TOOL_TIMEOUT_S)
+    """Run one ps(1) command line and return the finished process, with the pid
+    it had: the one place this file starts ps."""
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as asked:
+        try:
+            out, err = asked.communicate(timeout=TOOL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            asked.kill()
+            raise
+    result = subprocess.CompletedProcess(argv, asked.returncode, out, err)
+    result.pid = asked.pid
+    return result
 
 
 def _ps_field(pid, field, *options):
@@ -628,16 +636,10 @@ def _ps_table_rows():
     caller that waits until it has no descendant left waits for ever."""
     # One -o a column: FreeBSD's ps takes everything after "pid=" up to the end of
     # the word as that column's heading, so a comma list gives it one column only.
-    argv = ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "state=", "-o", "comm="]
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          text=True) as asked:
-        try:
-            listing, _none = asked.communicate(timeout=TOOL_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            asked.kill()
-            raise
+    asked = _ps_run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "state=",
+                     "-o", "comm="])
     rows = []
-    for line in listing.splitlines():
+    for line in asked.stdout.splitlines():
         parts = line.split(None, 3)
         if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit() \
                 and int(parts[0]) != asked.pid:

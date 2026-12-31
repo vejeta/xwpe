@@ -29,7 +29,6 @@ The file is in tests/ and its name does not begin with test_, so a plain run
 of tests/ never collects it.
 """
 import os
-import select
 import signal
 import subprocess
 import sys
@@ -146,13 +145,15 @@ def mode_burst(pids):
     its own.  The burst is still going when the kill is made, so some of its
     children are born after the kill has listed what to end."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1])
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1, signal.SIGALRM])
     note(pids, os.getpid())
     note(pids + FAMILY_UP_SUFFIX, "up")
     signal.sigwait([signal.SIGUSR1])
+    signal.setitimer(signal.ITIMER_REAL, BURST_STEP_S, BURST_STEP_S)
     for _ in range(BURST_SIZE):
         fork_a_burst_child(pids)
-        select.select([], [], [], BURST_STEP_S)   # the pace; macOS has no sigtimedwait
+        signal.sigwait([signal.SIGALRM])          # the pace; macOS has no sigtimedwait
+    signal.setitimer(signal.ITIMER_REAL, 0)
     wait_forever()
 
 
