@@ -2886,6 +2886,7 @@ static void test_a_command_into_a_file_takes_its_names_as_arguments(void)
 #define SLOW_WHAT            "the probe"
 #define SLOW_SAYS            "Waiting for the probe (at most 2 s)"
 #define SLOW_ENDS_MS         10000
+#define SAID_AFTER_MS        1000    /* a command is named once it takes this long */
 #define SLOW_ENDS_SAYS       "Waiting for the probe (at most 10 s)"
 
 static char taken_back[256];
@@ -2907,11 +2908,20 @@ static void test_a_slow_capture_is_named_with_its_deadline(void)
 	said[0] = '\0';
 	taken_back[0] = '\0';
 	wpe_child_say_over_set(on_over);
+	t0 = now_ms();
 	ran = wpe_child_capture(quick, out, sizeof out, SLOW_DEADLINE_MS,
 				&status, SLOW_WHAT);
+	took = now_ms() - t0;
 	chk("a quick one ends", ran, WPE_CAPTURE_ENDED);
-	chk_true("and says nothing", said[0] == '\0');
-	chk_true("and has nothing to take back", taken_back[0] == '\0');
+	/* A loaded machine can need the whole moment to start a program. */
+	if (took >= SAID_AFTER_MS)
+		printf("SKIP: the quick command took %ld ms here, so it may be named\n", took);
+	else
+	{
+		chk_true("and says nothing", said[0] == '\0');
+		chk_true("and has nothing to take back", taken_back[0] == '\0');
+	}
+	taken_back[0] = '\0';
 
 	ran = wpe_child_capture(slow, out, sizeof out, SLOW_ENDS_MS,
 				&status, SLOW_WHAT);
