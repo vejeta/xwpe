@@ -17567,6 +17567,8 @@ static int contain_journal_write(ContainRun *run)
 #define CONTAIN_LAYER_ENTRIES   150000L          /* ... nor more entries than a drop can remove */
 #define CONTAIN_LAYER_TINY      (1ULL << 20)     /* the bound a test asks for */
 #define CONTAIN_LAYER_WALK_FDS  16
+#define CONTAIN_LAYER_UPPER_HEAD 'u'             /* the room's `u<i>`: what commands wrote over the i-th cache */
+#define CONTAIN_LAYER_WORK_HEAD  'w'             /* ... and `w<i>`, the kernel's own folder for it */
 #define CONTAIN_LAYER_LOCK_NAME "lock"           /* the room's file whose lock a sandbox with the layer holds */
 #define CONTAIN_LAYER_LOCK_MODE 0600
 #define CONTAIN_LAYER_DROPPED_HEAD "[AI] what the assistant's commands had downloaded was dropped: "
@@ -18299,7 +18301,7 @@ int wpe_contain_layer_note_once(char *buf, size_t n)
 {
  static const char *const why[] = {
   [CONTAIN_LAYER_NOTE_RIGHTS] = "the folders they may read or write have changed.",
-  [CONTAIN_LAYER_NOTE_PAST] = "it grew past a quarter of /dev/shm, 4 GB or 150000 files."
+  [CONTAIN_LAYER_NOTE_PAST] = "it grew past a quarter of /dev/shm, 4 GB or 150000 files, or it could not be measured."
  };
  const int note = contain_layer.note;
 
@@ -18314,13 +18316,17 @@ static struct {
  long entries;
 } contain_layer_size;            /* the walk of contain_layer_past: nftw takes no argument of the caller's */
 
-/** contain_layer_count - One entry of the session's layer; stops the walk past a bound. */
+/**
+ * contain_layer_count - One entry of the session's layer; stops the walk past a bound, and at a folder that
+ * cannot be read or an entry that cannot be looked at: what they hold cannot be added up.
+ */
 static int contain_layer_count(const char *path, const struct stat *st, int type, struct FTW *at)
 {
  (void)path;
  (void)at;
- if (type != FTW_NS)
-  contain_layer_size.bytes += (unsigned long long)st->st_blocks * 512;
+ if (type == FTW_DNR || type == FTW_NS)
+  return 1;
+ contain_layer_size.bytes += (unsigned long long)st->st_blocks * 512;
  return ++contain_layer_size.entries > CONTAIN_LAYER_ENTRIES || contain_layer_size.bytes > contain_layer_size.most;
 }
 
@@ -18341,13 +18347,32 @@ static unsigned long long contain_layer_most(void)
  return share < CONTAIN_LAYER_MOST ? share : CONTAIN_LAYER_MOST;
 }
 
-/** contain_layer_past - Has what commands left in @room grown past its bound? */
+/**
+ * contain_layer_past - Has what commands left in @room grown past its bound, or can that not be told?
+ *
+ * What the user gets: downloads stay in memory only while they can be measured.  The upper folder of each
+ * cache is walked, not the room: the kernel's own work folders beside them have no rights at all.
+ */
 static int contain_layer_past(const char *room)
 {
+ char upper[WPE_PATH_SIZE];
+ struct dirent *e;
+ int past = 0;
+ DIR *d = opendir(room);
+
  contain_layer_size.bytes = 0;
  contain_layer_size.entries = 0;
  contain_layer_size.most = contain_layer_most();
- return nftw(room, contain_layer_count, CONTAIN_LAYER_WALK_FDS, FTW_PHYS) == 1;
+ if (!d)
+  return 1;
+ for (errno = 0; !past && (e = readdir(d)) != NULL; errno = 0)
+  if (e->d_name[0] == CONTAIN_LAYER_UPPER_HEAD)
+   past = wpe_path_join(upper, sizeof upper, room, e->d_name) != 0 ||
+          nftw(upper, contain_layer_count, CONTAIN_LAYER_WALK_FDS, FTW_PHYS) != 0;
+ if (!past && errno != 0)
+  past = 1;
+ closedir(d);
+ return past;
 }
 
 /**
@@ -18455,8 +18480,8 @@ static int contain_layer_place(WpeContainView *v, size_t i)
   return -1;
  for (at = 0; strcmp(contain_layer.caches.v[at], v->caches.v[i]) != 0; at++)
   ;
- if (contain_layer_folder(&v->cache_uppers, contain_layer.room, 'u', at) != 0 ||
-     contain_layer_folder(&v->cache_works, contain_layer.room, 'w', at) != 0)
+ if (contain_layer_folder(&v->cache_uppers, contain_layer.room, CONTAIN_LAYER_UPPER_HEAD, at) != 0 ||
+     contain_layer_folder(&v->cache_works, contain_layer.room, CONTAIN_LAYER_WORK_HEAD, at) != 0)
   return -1;
  return contain_overlay_fits(v->caches.v[i], v->cache_uppers.v[i], v->cache_works.v[i]) ? 0 : -1;
 }

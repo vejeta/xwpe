@@ -442,6 +442,24 @@ def test_a_killed_editor_s_many_files_go_at_the_next_first_command(tmp_path):
         _clear(first)
 
 
+# @scenario SC-ai-contain-session-caches-unreadable
+def test_a_folder_nobody_can_look_into_makes_the_downloads_go(tmp_path):
+    closed = ("cd ~/%s && mkdir closed && dd if=/dev/zero of=closed/big bs=1000 count=2000 2>/dev/null"
+              " && chmod 0 closed && echo made" % NPM)
+    with Asked(tmp_path, ["(%s) > got.txt" % closed, "ls ~/%s > again.txt" % NPM],
+               env_more={"XWPE_TEST_FAULT": "contain-layer-small-bound:1"}) as a:
+        assert a.run("got.txt") == "made\n"
+        rooms = a.rooms()
+        try:
+            assert rooms and not rooms[0].exists(), "downloads nobody could measure are still in memory"
+            assert a.run("again.txt") == "a.jar\n"
+            assert _pane_told(a.s), "the user is not told"
+            rooms = a.rooms()
+        finally:
+            _clear(rooms)
+    _gone(rooms)
+
+
 # @scenario SC-ai-contain-session-caches-little-room
 def test_little_room_keeps_the_layer_of_one_command(tmp_path):
     with Asked(tmp_path, ["echo ADDED > ~/%s/new && echo wrote > got.txt" % NPM, "ls ~/%s > again.txt" % NPM],
