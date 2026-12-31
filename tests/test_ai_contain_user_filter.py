@@ -93,6 +93,7 @@ def test_a_git_lfs_that_is_a_link_to_another_folder_is_named_and_works_once_list
     pane, trace = _run_with_a_changed_file(tmp_path / "one", home, LINKED)
     assert CHECKPOINT_BY_GIT not in trace, "the premise: the link is followed"
     assert pane_says(pane, "git could not save the workspace"), pane
+    assert pane_says(pane, "git said: fatal: a.dat: clean filter '%s' failed" % DRIVER), pane
     assert pane_says(pane, "(PATH link git-lfs)") and pane_says(pane, "AIContainRead"), pane
     pane, trace = _run_with_a_changed_file(tmp_path / "two", home, LINKED,
                                            {"XWPE_AI_CONTAIN_READ": str(home / "opt" / "git-lfs")})

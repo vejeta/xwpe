@@ -45,6 +45,8 @@ Bugs fixed in 1.6.x:
 * When the folder for the editor's own records cannot be written, every F9 builds
   everything. The word about it was gone when the build ended; Messages says it
   now beside the count, with the folder.
+* When git cannot save your files for the assistant's checkpoint, the pane now
+  says what git said, for instance which filter failed on which file.
 * With an include.path among the git settings exported in your shell, the review's
   commit and the assistant's git work now carry the name and address of the file
   it includes, as your own git does. They were made as somebody else before.

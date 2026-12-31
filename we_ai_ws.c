@@ -2443,6 +2443,7 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
 #define WS_CHECKPOINT_OBJECTS "ckobj"
 #define WS_CHECKPOINT_INDEX   "ckindex"
 #define WS_CHECKPOINT_BASE    "ckbase"
+#define WS_CHECKPOINT_WORDS   "ckwords"  /* what git and the user's filters say while the files are taken in */
 #define WS_CHECKPOINT_IDENTITY \
  "GIT_AUTHOR_NAME=xwpe GIT_AUTHOR_EMAIL=xwpe@localhost GIT_COMMITTER_NAME=xwpe GIT_COMMITTER_EMAIL=xwpe@localhost"
 #define WS_CHECKPOINT_LINE \
@@ -2453,7 +2454,8 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  "export GIT_INDEX_FILE=\"$S/" WS_CHECKPOINT_INDEX "\" GIT_OBJECT_DIRECTORY=\"$S/" WS_CHECKPOINT_OBJECTS "\" " \
  "GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$A\" " WS_CHECKPOINT_IDENTITY " && " \
  "{ " WS_GIT_WORD " update-index -q --refresh >/dev/null 2>&1; :; } && " \
- WS_GIT_WORD " add -u -- . >/dev/null 2>&1 && " \
+ "{ " WS_GIT_WORD " add -u -- . >/dev/null 2> \"$S/" WS_CHECKPOINT_WORDS "\" || " \
+ "{ tail -n 1 \"$S/" WS_CHECKPOINT_WORDS "\"; false; }; } && " \
  "T=$(" WS_GIT_WORD " write-tree) && C=$(" WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\") && " \
  "{ " WS_GIT_WORD " rev-list --objects --no-object-names \"$C\" --not HEAD 2>/dev/null | " \
  WS_GIT_WORD " pack-objects -q --stdout > \"$S/" WS_CHECKPOINT_BASE "\" 2>/dev/null; :; } && " \
@@ -2498,8 +2500,9 @@ static int ws_checkpoint_answer_read(const char *out, char *ref, size_t refsz, c
  * pass for a failure and silently turn the review's commit key off.
  * Return: YES with ck_ref set, REFUSED when the sandbox that holds git would not start (decided by the
  * exit number of the start, never by its words), UNANSWERED when git could not save the worktree.
+ * @why/@whysz: receive git's last words then, for the pane.
  */
-static WsGitReply ws_git_stash_ref(const char *q)
+static WsGitReply ws_git_stash_ref(const char *q, char *why, size_t whysz)
 {
  char cmd[WS_GIT_COMMAND_SIZE(1)], *out, ref[sizeof ck_ref], alt[WPE_PATH_SIZE];
  static const char *const folders[] = { WS_CHECKPOINT_OBJECTS, NULL };
@@ -2516,6 +2519,7 @@ static WsGitReply ws_git_stash_ref(const char *q)
  out = ws_git_run_with(WS_GITQ_CHECKPOINT, cmd, &status, WS_GIT_KIND_CHECKPOINT, WPE_CONTAIN_SIGN_NONE, &use);
  reply = ws_git_reply_of_done(status);
  if (reply != WS_GIT_YES || !out || ws_checkpoint_answer_read(out, ref, sizeof ref, alt, sizeof alt) != 0) {
+  ws_output_reason(out, status, why, whysz);
   free(out);
   ws_store_drop();
   return reply == WS_GIT_REFUSED ? WS_GIT_REFUSED : WS_GIT_UNANSWERED;
@@ -2726,6 +2730,11 @@ static void ws_say_checkpoint_copies_only(FENSTER *f, WsGitReply r)
  ws_git_tell(f, r, "checkpoint", WS_CHECKPOINT_COPIES_ONLY);
 }
 
+#define WS_CHECKPOINT_WHY_SIZE 256       /* what is shown of git's own words */
+#define WS_CHECKPOINT_NOT_SAVED_FMT \
+ "checkpoint: git could not save the workspace, so only the files open in the editor " \
+ "are kept. The review cannot see changes to other files. git said: %s"
+
 /**
  * ws_say_checkpoint_fell_back - Say that the checkpoint holds copies of the open files only.
  * @f: any window of the editor; @q: the shell-quoted workspace; @stash: what ws_git_stash_ref returned
@@ -2740,10 +2749,11 @@ static void ws_say_checkpoint_copies_only(FENSTER *f, WsGitReply r)
  * folder, which the review keeps out of reach, or git itself failed).  The
  * review then sees only the files open in the editor, and a change to any
  * other file is neither listed nor restored.  Said in the pane, never
- * silently.
+ * silently, with the last thing git said (@why), which names the file and the filter.
  */
-static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply stash)
+static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply stash, const char *why)
 {
+ char line[sizeof WS_CHECKPOINT_NOT_SAVED_FMT + WS_CHECKPOINT_WHY_SIZE];
  WsGitReply unborn;
 
  if (stash == WS_GIT_REFUSED || ws_git_last_silent) {    /* first: a refused sandbox must not be started again to look for a commit */
@@ -2763,8 +2773,8 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply st
   return;
  }
  wpe_ai_trace("checkpoint through git failed: snapshot copies of the open files only");
- wpe_ai_pane_error(f, "checkpoint: git could not save the workspace, so only the files open in the editor "
-                   "are kept. The review cannot see changes to other files.");
+ WPE_FMT_SHOWN(line, WS_CHECKPOINT_NOT_SAVED_FMT, why);
+ wpe_ai_pane_error(f, line);
 }
 
 /**
@@ -2776,13 +2786,14 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply st
 static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
 {
  WsGitReply listed = ws_git_record_untracked(WPE_CK_THEN);
+ char why[WS_CHECKPOINT_WHY_SIZE] = "";
  WsGitReply stash;
 
  if (listed != WS_GIT_YES) {
   ws_say_checkpoint_copies_only(f, listed);
   return 0;
  }
- stash = ws_git_stash_ref(q);
+ stash = ws_git_stash_ref(q, why, sizeof why);
  if (stash == WS_GIT_YES) {
   ck_mode = WS_CK_GIT;
   wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
@@ -2790,7 +2801,7 @@ static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
   return 1;
  }
  if (!wpe_ai_wait_scope_over())    /* a stopped git is not a git that failed: the stop is said by the caller */
-  ws_say_checkpoint_fell_back(f, q, stash);
+  ws_say_checkpoint_fell_back(f, q, stash, why);
  return 0;
 }
 

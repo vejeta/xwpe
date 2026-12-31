@@ -3377,6 +3377,8 @@ back, so a workspace you cannot lose files in belongs under git.
 When git cannot be asked (the sandbox that holds it could not be started on this
 system, or it did not answer), the pane says which and that only the files open
 in the editor are kept, so the review cannot see changes to other files.
+When git started and could not save the files (a filter of yours failed, for
+instance), the pane adds the last line that git said.
 The same when a folder mounted in the project, a network folder for instance, is
 not answering: git would wait for it, so it is not started, and the pane names
 the folder.  When the folder falls silent during the run, the review says that
