@@ -603,7 +603,7 @@
    "id": "SC-edit-model-90",
    "requirement": "A search backward finds the hits a look forward over the line takes, the last one first",
    "layer": "wayland",
-   "test": "tests/wayland/test_search_backward_same_hits.py::test_find_previous_goes_to_the_hit_before_under_x11",
+   "test": "tests/wayland/test_search_backward_same_hits.py::test_find_previous_goes_to_the_hit_before",
    "status": "new"
   },
   {
