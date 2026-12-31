@@ -1650,6 +1650,65 @@ static int wpe_child_leader_is_ours(int id)
  return((w && !w->ended) || wpe_child_unreaped_holds((pid_t)id));
 }
 
+/* A call on the keeper's socket that never waits.  AIX has no per-call flag
+   for that (no MSG_DONTWAIT): the socket is set not to wait for the call. */
+#ifdef MSG_DONTWAIT
+#define WPE_CHILD_DONTWAIT MSG_DONTWAIT
+static int wpe_child_nowait(int fd) { (void)fd; return(0); }
+static void wpe_child_nowait_over(int fd, int was) { (void)fd; (void)was; }
+#else
+#define WPE_CHILD_DONTWAIT 0
+/** wpe_child_nowait - Set @fd not to wait; return the flags it had. */
+static int wpe_child_nowait(int fd)
+{
+ int was = fcntl(fd, F_GETFL);
+
+ if (was >= 0)
+  (void)fcntl(fd, F_SETFL, was | O_NONBLOCK);
+ return(was);
+}
+
+/** wpe_child_nowait_over - Give @fd back the flags @was it had. */
+static void wpe_child_nowait_over(int fd, int was)
+{
+ int err = errno;
+
+ if (was >= 0)
+  (void)fcntl(fd, F_SETFL, was);
+ errno = err;
+}
+#endif
+
+/** wpe_child_send_now - Send one byte on @fd without waiting. */
+static ssize_t wpe_child_send_now(int fd, const unsigned char *order)
+{
+ int was = wpe_child_nowait(fd);
+ ssize_t n = send(fd, order, 1, MSG_NOSIGNAL | WPE_CHILD_DONTWAIT);
+
+ wpe_child_nowait_over(fd, was);
+ return(n);
+}
+
+/** wpe_child_sendmsg_now - sendmsg() on @fd without waiting. */
+static ssize_t wpe_child_sendmsg_now(int fd, const struct msghdr *m)
+{
+ int was = wpe_child_nowait(fd);
+ ssize_t n = sendmsg(fd, m, MSG_NOSIGNAL | WPE_CHILD_DONTWAIT);
+
+ wpe_child_nowait_over(fd, was);
+ return(n);
+}
+
+/** wpe_child_recv_now - recv() on @fd without waiting. */
+static ssize_t wpe_child_recv_now(int fd, void *into, size_t len)
+{
+ int was = wpe_child_nowait(fd);
+ ssize_t n = recv(fd, into, len, WPE_CHILD_DONTWAIT);
+
+ wpe_child_nowait_over(fd, was);
+ return(n);
+}
+
 /**
  * wpe_child_keeper_tell - Send one byte to the record's keeper: a signal for
  * the group, a question, or that the group is let go.  Never waits.
@@ -1669,7 +1728,7 @@ static int wpe_child_keeper_tell(const WpeChildRest *r, int byte)
 
  if (!r->kept || fd < 0)
   return(0);
- if (send(fd, &order, 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
+ if (wpe_child_send_now(fd, &order) != 1)
   return(0);
  if (byte != WPE_KEEP_ASK && byte != WPE_KEEP_NOTE && r->keep_pid > 0)
   kill((pid_t)r->keep_pid, SIGCONT);
@@ -1714,7 +1773,7 @@ static void wpe_child_keeper_note(const WpeChildRest *r)
  c->cmsg_type = SCM_RIGHTS;
  c->cmsg_len = CMSG_LEN(sizeof(int));
  memcpy(CMSG_DATA(c), &wpe_child_note_fd, sizeof wpe_child_note_fd);
- if (sendmsg(r->keep_fd, &m, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
+ if (wpe_child_sendmsg_now(r->keep_fd, &m) != 1)
   wpe_child_trace_note("child keeper: it could not be given its file");
 }
 
@@ -1800,7 +1859,7 @@ static int wpe_child_keeper_ask(WpeChildRest *r)
    return(said);
   r->keep_pid = (long)pid;
  }
- while (recv(r->keep_fd, heard, sizeof heard, MSG_DONTWAIT) > 0)
+ while (wpe_child_recv_now(r->keep_fd, heard, sizeof heard) > 0)
   ;                                     /* an answer that came too late */
  if (!wpe_child_keeper_tell(r, WPE_KEEP_ASK))
   return(WPE_CHILD_KEEPER_GONE);
@@ -3402,6 +3461,43 @@ static int wpe_child_tty_name_is(const char *name, int fd)
  * reported), on every system and without replacing a library function.  It
  * refuses the first N calls, so a test also sees that the next start works.
  */
+#ifndef HAVE_OPENPTY
+/**
+ * openpty - Both ends of a new pseudo terminal and the slave's name, from
+ * POSIX's calls, for a system that has no openpty (AIX).
+ * @master, @slave: receive the ends; @name: receives the slave's path, of at
+ * most WPE_CHILD_TTY_PATH_SIZE bytes; @termp, @winp: not used.
+ * Return: 0, or -1 with errno.
+ */
+static int openpty(int *master, int *slave, char *name,
+                   const struct termios *termp, const struct winsize *winp)
+{
+ const char *path = NULL;
+ size_t len;
+ int m, s = -1, err;
+
+ (void)termp;
+ (void)winp;
+ if ((m = posix_openpt(O_RDWR | O_NOCTTY)) < 0)
+  return(-1);
+ if (grantpt(m) == 0 && unlockpt(m) == 0 && (path = ptsname(m)) != NULL)
+  s = open(path, O_RDWR | O_NOCTTY);
+ if (s < 0 || (len = strlen(path)) >= WPE_CHILD_TTY_PATH_SIZE)
+ {
+  err = s < 0 ? errno : ENAMETOOLONG;
+  if (s >= 0)
+   close(s);
+  close(m);
+  errno = err;
+  return(-1);
+ }
+ memcpy(name, path, len + 1);
+ *master = m;
+ *slave = s;
+ return(0);
+}
+#endif
+
 static int wpe_child_openpty(int *master, int *slave, char *path)
 {
  static int refused;
@@ -4397,9 +4493,12 @@ static void wpe_child_tty_take(const WpeChildSpec *spec, WpeChildPty *t,
  if (carrier != fd && carrier > STDERR_FILENO)
   close(carrier);
  t->slave = WPE_CHILD_NO_FD;
+#ifdef TIOCSCTTY               /* AIX has none: the open above gave it */
  if (ioctl(WPE_CHILD_FD_IN, TIOCSCTTY, 0) != 0)
   wpe_child_tty_refuse(spec, w, errno);
- else if (tcgetpgrp(WPE_CHILD_FD_IN) != getpgrp())
+ else
+#endif
+ if (tcgetpgrp(WPE_CHILD_FD_IN) != getpgrp())
   wpe_child_tty_refuse(spec, w, ENOTTY);
 }
 

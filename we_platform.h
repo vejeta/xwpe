@@ -108,6 +108,9 @@
 #  define WPE_PLATFORM_MOUNT_LIST 0
 #  define WPE_PLATFORM_MOUNT_TABLE_NAME "/proc/self/mounts"
 #  define WPE_PLATFORM_MOUNT_NUMBERS_NAME "/proc/self/mountinfo"  /* the same, each with its number */
+# elif defined(_AIX)           /* no sys/mount.h: the table is not read */
+#  define WPE_PLATFORM_MOUNT_TABLE 0
+#  define WPE_PLATFORM_MOUNT_LIST 0
 # else
 #  include <sys/types.h>
 #  include <sys/param.h>

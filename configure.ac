@@ -881,16 +881,21 @@ AS_IF([test "x$with_gpm" != xno], [
 AC_SUBST([GPM_LIBS])
 AM_CONDITIONAL([HAVE_LIBGPM], [test "x$have_gpm" = xyes])
 
-# --- Required: openpty (debugger / program pty capture) ---
+# --- Required: a pseudo terminal (debugger / program pty capture) ---
 # openpty() lives in libutil on Linux and the BSDs, but is part of libc on
 # macOS (no separate -lutil).  AC_SEARCH_LIBS tries libc first, then -lutil, so
-# both platforms configure cleanly.  Save/restore LIBS so the link flag goes
-# through UTIL_LIBS (the existing we_LDADD slot), not the global LIBS.
+# both platforms configure cleanly.  A system without it (AIX) has POSIX's
+# posix_openpt(), from which we_child.c makes the pair.  Save/restore LIBS so
+# the link flag goes through UTIL_LIBS (the existing we_LDADD slot), not the
+# global LIBS.
 ace_save_LIBS="$LIBS"
+UTIL_LIBS=""
 AC_SEARCH_LIBS([openpty], [util],
-  [AS_IF([test "x$ac_cv_search_openpty" = "xnone required"],
-     [UTIL_LIBS=""], [UTIL_LIBS="$ac_cv_search_openpty"])],
-  [AC_MSG_ERROR([openpty() is required (libutil on Linux/BSD, libc on macOS).])])
+  [AC_DEFINE([HAVE_OPENPTY], [1], [Define to 1 if you have openpty().])
+   AS_IF([test "x$ac_cv_search_openpty" != "xnone required"],
+     [UTIL_LIBS="$ac_cv_search_openpty"])],
+  [AC_CHECK_FUNC([posix_openpt], [],
+     [AC_MSG_ERROR([openpty() or posix_openpt() is required.])])])
 LIBS="$ace_save_LIBS"
 AC_SUBST([UTIL_LIBS])
 
