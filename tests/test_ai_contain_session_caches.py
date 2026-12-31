@@ -8,10 +8,8 @@ that no folder of it is left in /dev/shm.
 import fcntl
 import os
 import pathlib
-import select
 import shutil
 import signal
-import time
 
 import pytest
 
@@ -32,7 +30,7 @@ SWEPT = "contain room left to the sweep "
 GONE_NOTE = "downloads kept for the commands of an editor that ended were removed"
 NPM, MAVEN = ".npm/_cacache", ".m2/repository"
 MANY = 210000           # more entries than one drop removes (WPE_TREE_DROP_MAX, 200000)
-SWEEP_S = 120           # the longest the removing process may take
+FILES_S = 120           # the longest a command may take to make that many files
 QUIT_S = 15             # Quit does not wait for it
 
 
@@ -167,9 +165,7 @@ def _lock(room, how):
 
 def _holders(room):
     """The processes /proc/locks names for a lock on the layer's lock file."""
-    at = os.stat(room / "lock")
-    want = "%02x:%02x:%d" % (os.major(at.st_dev), os.minor(at.st_dev), at.st_ino)
-    return [int(f[4]) for f in (line.split() for line in open("/proc/locks")) if f[1] == "FLOCK" and f[5] == want]
+    return procinfo.flock_holders(room / "lock")
 
 
 def _take_away(folder):
@@ -181,7 +177,7 @@ def _take_away(folder):
 
 # @scenario SC-ai-contain-session-caches-killed
 def test_the_command_after_a_killed_one_starts(tmp_path):
-    waits = "echo ADDED > ~/%s/new; echo up > up.txt; sleep 600" % NPM   # killed below; a command may make no fifo
+    waits = "echo ADDED > ~/%s/new; echo up > up.txt; tail -f /dev/null" % NPM   # killed below; a command may make no fifo
     held = []
     with Asked(tmp_path, [waits, "cat ~/%s/a.jar > got.txt; ls ~/%s >> got.txt" % (NPM, NPM),
                           "cat ~/%s/new > again.txt 2>&1; true" % NPM]) as a:
@@ -345,40 +341,19 @@ def test_downloads_past_their_bound_go_and_the_pane_says_it(tmp_path):
     _gone(rooms)
 
 
-def _sweeps_of(room):
-    """A descriptor for each process that is removing @room, to wait for its end."""
-    found = []
-    for proc in pathlib.Path("/proc").iterdir():
-        if not proc.name.isdigit():
-            continue
-        try:
-            words = (proc / "cmdline").read_bytes().split(b"\0")
-            if b"--sweep" in words and os.fsencode(str(room)) in words:
-                found.append(os.pidfd_open(int(proc.name)))
-        except OSError:
-            continue                    # it ended while it was looked at
-    return found
-
-
 def _wait_for_sweeps(room):
     """Wait for the end of whatever removes @room."""
-    for fd in _sweeps_of(room):
-        try:
-            assert select.select([fd], [], [], SWEEP_S)[0], "the removal of %s does not end" % room
-        finally:
-            os.close(fd)
+    procinfo.wait_for_the_end(["--sweep", room])
 
 
-def _quit(a):
-    """Quit the editor and return how long that took."""
+def _quit(a, within):
+    """Quit the editor: it has ended @within seconds, or the row fails."""
     if "AI changeset" in "\n".join(a.s.display()):
         for key in (ALT.AI, "o", "a"):          # keep what the command wrote in the workspace
             a.s.key(key, delay=0.6)
     a.s.key("\x1b", delay=0.6)
-    started = time.monotonic()
     a.s.key("\x1bx", delay=0.0)
-    assert a.s.ended_within(RUN_POLL_S) == 0, "\n".join(a.s.display())
-    return time.monotonic() - started
+    assert a.s.ended_within(within) == 0, "\n".join(a.s.display())
 
 
 def _clear(rooms):
@@ -399,7 +374,7 @@ def test_a_tree_of_400_folders_goes(tmp_path):
         rooms = a.rooms()
         assert rooms and rooms[0].is_dir(), a.traced()
         try:
-            _quit(a)
+            _quit(a, RUN_POLL_S)
             _wait_for_sweeps(rooms[0])
             _gone(rooms)
         finally:
@@ -414,7 +389,7 @@ def test_more_entries_than_one_drop_removes_still_go(tmp_path):
         rooms = a.rooms()
         assert rooms, a.traced()
         try:
-            assert _quit(a) < QUIT_S, "Quit waited for the removal"
+            _quit(a, QUIT_S)          # Quit does not wait for the removal
             _wait_for_sweeps(rooms[0])
             _gone(rooms)
         finally:
@@ -424,9 +399,9 @@ def test_more_entries_than_one_drop_removes_still_go(tmp_path):
 # @scenario SC-ai-contain-session-caches-many-killed
 def test_a_killed_editor_s_many_files_go_at_the_next_first_command(tmp_path):
     many = ("cd ~/%s && mkdir many && cd many && seq 1 %d | xargs touch && echo made" % (NPM, MANY))
-    with Asked(tmp_path, ["(%s) > got.txt; sleep %d" % (many, SWEEP_S)]) as a:
+    with Asked(tmp_path, ["(%s) > got.txt; tail -f /dev/null" % many]) as a:
         a.ask()                     # the command is still running when the editor is killed
-        assert wait_until(a.s, lambda: a.read("got.txt") == "made\n", SWEEP_S, what="the files"), a.traced()
+        assert wait_until(a.s, lambda: a.read("got.txt") == "made\n", FILES_S, what="the files"), a.traced()
         first = a.rooms()
         assert first and first[0].is_dir(), a.traced()
         a.s.kill_editor()

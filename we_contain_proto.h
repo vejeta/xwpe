@@ -528,4 +528,7 @@ static inline const char *wpe_contain_ipc_word(int abi)
  */
 int wpe_keep_main(int argc, char **argv);
 
+/** wpe_sweep_main - `--sweep`: start the removal of a folder of the editor's and answer at once (xwpe-sweep.c). */
+int wpe_sweep_main(int argc, char **argv);
+
 #endif /* WE_CONTAIN_PROTO_H */

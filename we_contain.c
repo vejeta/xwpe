@@ -17801,23 +17801,23 @@ static int contain_room_sweep(const char *path, dev_t dev, ino_t ino, long remov
 {
  char at[WPE_PATH_SIZE], devword[CONTAIN_LOCK_CAP_MAX * 2], inoword[CONTAIN_LOCK_CAP_MAX * 2], out[CONTAIN_PROBE_OUT];
  char *const env[] = { (char *)"PATH=/usr/bin:/bin", NULL };
- WpeContainSystem sys;
+ char helper[WPE_PATH_SIZE];
  WpeChildContain c;
  int status = 0, ran;
 
  if (removed < contain_drop_bound)
   return 0;
- wpe_contain_system(&sys);
- if (!sys.helper[0] || wpe_path_copy(at, sizeof at, path) != 0 ||
+ if (!contain_sys_valid || wpe_path_copy(helper, sizeof helper, contain_sys.helper) != 0 || !helper[0] ||
+     wpe_path_copy(at, sizeof at, path) != 0 ||
      WPE_FMT_WHOLE(devword, "%llu", (unsigned long long)dev) != WPE_FMT_OK ||
      WPE_FMT_WHOLE(inoword, "%llu", (unsigned long long)ino) != WPE_FMT_OK)
   return 0;
  {
-  char *argv[] = { sys.helper, (char *)WPE_CONTAIN_HELPER_SWEEP, devword, inoword, at, NULL };
+  char *argv[] = { helper, (char *)WPE_CONTAIN_HELPER_SWEEP, devword, inoword, at, NULL };
 
   memset(&c, 0, sizeof c);
   c.name = wpe_contain_probe.name;
-  c.prog = sys.helper;
+  c.prog = helper;
   c.envp = env;
   c.argv = argv;
   c.core_zero = 1;
@@ -18753,6 +18753,7 @@ static void contain_journal_replay_all(void)
  wpe_journal_kind("watch", contain_replay_watch);
  wpe_journal_kind(CONTAIN_ROOM_KIND, contain_room_replay);
  contain_told_take();
+ contain_system_probed();                /* a room with too many entries for one drop is left to the helper */
  contain_look_begin(WPE_CONTAIN_LOOK_REPLAY);      /* every record of an ended editor is one family: one Esc, one limit */
  wpe_journal_replay_all(dir, contain_journal_say, NULL);
  if (contain_look_end() != WPE_CONTAIN_LOOK_WHOLE && !contain_ending)

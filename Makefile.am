@@ -297,7 +297,7 @@ xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_con
   we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_contain_hold.c we_netroutes.c we_ai_egress.c we_treedrop.c we_gitscan.c we_githolder.c we_homehold.c we_gitwatch.c \
   we_journal.c we_procid.c we_ai_ownnames.c we_ai_path.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_fileop.c we_winkind.c \
   we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c we_testseam.c \
-  xwpe-keep.c we_ai_gone.c we_gitfront.c we_gitfront.h we_gitcopy.c we_gitcopy.h we_gitacts.c we_gitdoor.c
+  xwpe-keep.c xwpe-sweep.c we_ai_gone.c we_gitfront.c we_gitfront.h we_gitcopy.c we_gitcopy.h we_gitacts.c we_gitdoor.c
 xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
 xwpe_contain_LDADD = $(SECCOMP_LIBS) $(UTIL_LIBS) $(PTHREAD_LIBS)
 if WPE_AI_TLS
