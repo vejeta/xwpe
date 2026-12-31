@@ -432,7 +432,7 @@ static int e_aopen_in_folder(char *out, size_t n, const char *folder, size_t dle
  /* The folder is an exact slice of the path list: its byte count is kept. */
  if (wpe_fmt_whole(out, n, "%.*s/%s", (int)dlen, folder, name) != WPE_FMT_OK)
   return(-1);
- return(0);
+ return(wpe_path_fits(strlen(out), n) ? 0 : -1);
 }
 
 /* Has the search in progress told the user about an include folder that is

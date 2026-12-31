@@ -67,14 +67,38 @@ static void test_limits(void)
 		WPE_NAME_FIELD_MAX, WPE_NAME_SIZE - 1);
 }
 
+/* The system's limit bounds a path also in a buffer with room for more: on
+   macOS and the BSDs (1024) every buffer of the editor (4096) is such a one. */
+static void test_the_systems_limit(void)
+{
+	char out[2 * WPE_PATH_SIZE];
+	char *longest = run('a', WPE_PLATFORM_PATH_MAX - 1);
+	char *over = run('a', WPE_PLATFORM_PATH_MAX);
+	char *dir = run('d', WPE_PLATFORM_PATH_MAX - 2);
+
+	chk_int("the longest path of the system is copied", wpe_path_copy(out, sizeof out, longest), 0);
+	chk_int("one more letter is refused", wpe_path_cat(out, sizeof out, "b"), -1);
+	chk_int("and leaves nothing", out[0], 0);
+	chk_int("a path over the limit is refused", wpe_path_copy(out, sizeof out, over), -1);
+	chk_int("a join over the limit is refused", wpe_path_join(out, sizeof out, dir, "b"), -1);
+	chk_int("and leaves nothing either", out[0], 0);
+	chk_int("a join at the limit fits", wpe_path_join(out, sizeof out, dir + 1, "b"), 0);
+	chk_int("a walked entry is bounded by the buffer alone",
+	        wpe_path_join_walked(out, sizeof out, dir, "b"), 0);
+	chk_int("and is whole", (long)strlen(out), WPE_PLATFORM_PATH_MAX);
+	free(longest);
+	free(over);
+	free(dir);
+}
+
 static void test_copy(void)
 {
 	char out[WPE_PATH_SIZE];
-	char *fits = run('a', WPE_PATH_SIZE - 1);
+	char *fits = run('a', WPE_PLATFORM_PATH_MAX - 1);
 	char *over = run('a', WPE_PATH_SIZE);
 
-	chk_int("copy of SIZE-1 bytes fits", wpe_path_copy(out, sizeof out, fits), 0);
-	chk_int("copy keeps every byte", (long)strlen(out), WPE_PATH_SIZE - 1);
+	chk_int("copy of the longest path fits", wpe_path_copy(out, sizeof out, fits), 0);
+	chk_int("copy keeps every byte", (long)strlen(out), WPE_PLATFORM_PATH_MAX - 1);
 	memset(out, 'x', sizeof out);
 	chk_int("copy of SIZE bytes is refused", wpe_path_copy(out, sizeof out, over), -1);
 	chk_int("a refused copy leaves the buffer empty", out[0], 0);
@@ -290,6 +314,7 @@ int main(void)
 	test_folder();
 	test_join();
 	test_join_of_two_that_fit();
+	test_the_systems_limit();
 	test_cat();
 	test_dup();
 	test_search();
