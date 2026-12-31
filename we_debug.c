@@ -513,6 +513,8 @@ static void e_d_gp_pause_ask(ECNT *cn);
 static int  e_d_pdb_sync_on_loop(ECNT *cn);
 static int  e_d_ga_finish_ask(FENSTER *f);   /* pdb and jdb */
 static int  e_d_ga_finishes_on_loop(void);
+static int  e_d_cli_finishes(void);           /* dbx */
+static int  e_d_cli_finish(FENSTER *f);
 static int  e_d_ga_sets_cursor_brk(void);
 /* sdb's, dbx's and xdb's stops, steps and run lines, the same way. */
 static void e_d_cli_stopped(FENSTER *f);
@@ -24922,15 +24924,15 @@ static int e_d_cursor_brk_pending(void)
  * Go to cursor works with every debugger: gdb has "advance", the others get
  * a breakpoint of their own on the line.  Finish function works with gdb
  * ("finish"), pdb ("return", then "up" to the caller), jdb ("step up"),
- * a68g ("finish") and the debug adapters (stepOut); sdb, dbx and xdb keep
- * their old behaviour.
+ * a68g ("finish"), the debug adapters (stepOut) and dbx ("return"); sdb and
+ * xdb keep their old behaviour.
  * Return: 1 when it does.
  */
 static int e_d_goto_supported(int flag)
 {
  if (flag == E_D_GOTO_CURSOR)
   return(1);
- return(e_deb_type == DEB_GDB || e_d_frames_backend());
+ return(e_deb_type == DEB_GDB || e_d_frames_backend() || e_d_cli_finishes());
 }
 
 #define E_D_NO_COMMAND_FMT "%s has no %s command"
@@ -26113,6 +26115,8 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
   return(e_d_ga_finish_ask(cn->f[cn->mxedt]));
  if (flag == E_D_GOTO_CURSOR && e_deb_type != DEB_GDB)
   return(e_d_run_to_cursor_line(cn->f[cn->mxedt], line));
+ if (flag == E_D_GOTO_FINISH && e_d_cli_finishes())
+  return(e_d_cli_finish(cn->f[cn->mxedt]));
  if (flag == E_D_GOTO_FINISH && e_deb_type != DEB_GDB)
   return(e_d_finish_to_caller(cn->f[cn->mxedt]));
  if (flag == E_D_GOTO_CURSOR)
@@ -38078,6 +38082,7 @@ typedef struct
  const char *stack_cmd;         /* the stack listing: "where" or "t" */
  const char *step_cmd;          /* F7 */
  const char *next_cmd;          /* F8 */
+ const char *finish_cmd;        /* Finish function; NULL: it has none */
  const char *remove_all_cmd;    /* Remove all */
  int number_on_next_row;        /* a breakpoint's number comes on the row
                                    after the one that announces it (xdb) */
@@ -39297,6 +39302,25 @@ static int e_d_cli_step_go(FENSTER *f, int sw)
  return(e_d_ga_go_step(f, w->step_cmd, NULL));
 }
 
+/** Does sdb, dbx or xdb, whichever runs, have a Finish of its own? */
+static int e_d_cli_finishes(void)
+{
+ return(e_d_cli_this()->finish_cmd != NULL);
+}
+
+/**
+ * e_d_cli_finish - Finish function under dbx: run until the function
+ * returns, and mark the caller's line.
+ * @f: the source window.
+ * Return: 0, or the end of the session.
+ */
+static int e_d_cli_finish(FENSTER *f)
+{
+ e_d_step_prepare(f);
+ e_d_nstack = 0;
+ return(e_d_ga_go_step(f, e_d_cli_this()->finish_cmd, NULL));
+}
+
 /* ---- the tables ---- */
 
 /* The file or the place when the report did not name them, the Stack
@@ -39442,18 +39466,18 @@ static const E_D_STEP e_d_xdb_go_steps[] =
 
 static const E_D_CLI e_d_cli_sdb =
 {
- "t", "s\n", "S\n", "D", 0, E_D_CLI_RUN_SAYS_NOTHING, e_d_sdb_stop_steps
+ "t", "s\n", "S\n", NULL, "D", 0, E_D_CLI_RUN_SAYS_NOTHING, e_d_sdb_stop_steps
 };
 
 static const E_D_CLI e_d_cli_dbx =
 {
- "where", "step\n", "next\n", "delete all", 0, E_D_CLI_RUN_SAYS_RUNNING,
- e_d_dbx_stop_steps
+ "where", "step\n", "next\n", "return\n", "delete all", 0,
+ E_D_CLI_RUN_SAYS_RUNNING, e_d_dbx_stop_steps
 };
 
 static const E_D_CLI e_d_cli_xdb =
 {
- "t", "s\n", "S\n", E_D_XDB_DELETE_ALL, 1, E_D_CLI_RUN_SAYS_A_LINE,
+ "t", "s\n", "S\n", NULL, E_D_XDB_DELETE_ALL, 1, E_D_CLI_RUN_SAYS_A_LINE,
  e_d_xdb_stop_steps
 };
 

@@ -419,6 +419,9 @@ def answer_dbx(cmd):
     if cmd in ("next", "step"):
         step()
         return
+    if cmd == "return" and BACKEND == "dbx":    # AIX dbx: out to the caller
+        step()
+        return
     if cmd == "where":
         line('main(), line %d in "%s"' % (current[0], SOURCE))
         return
