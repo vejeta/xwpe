@@ -911,6 +911,27 @@ def test_end_pid_refuses_a_process_that_is_not_below_this_one(sent, monkeypatch)
     assert sent == []
 
 
+def test_an_orphan_is_vouched_for_by_the_session_it_was_started_in(sent, monkeypatch):
+    """A child ends and leaves a process behind, which the system's first
+    process takes (as macOS does): refused by its number alone, ended when it is
+    in the session of that child, refused again with another session."""
+    leader = subprocess.Popen(["sh", "-c", "sleep %d >/dev/null & echo $!" % SLEEP_S],
+                              stdout=subprocess.PIPE, text=True, start_new_session=True)
+    orphan = int(leader.communicate(timeout=10)[0])
+    try:
+        monkeypatch.setattr(procinfo, "process_table", lambda: {orphan: (1, "S")})
+        with pytest.raises(procinfo.RefusedEnd, match="the row"):
+            procinfo.end_pid(orphan, why="the row")
+        with pytest.raises(procinfo.RefusedEnd, match="the row"):
+            procinfo.end_pid(orphan, why="the row", vouched=procinfo.in_session(orphan, os.getsid(0)))
+        assert sent == []
+        assert procinfo.end_pid(orphan, why="the row", vouched=procinfo.in_session(orphan, leader.pid)) is True
+        assert sent == [("kill", orphan, signal.SIGKILL)]
+    finally:
+        monkeypatch.undo()
+        os.kill(orphan, signal.SIGKILL)
+
+
 @pytest.mark.parametrize("procfs", [True, False], ids=["procfs", "ps"])
 def test_end_group_ends_a_real_group_below_this_process(monkeypatch, procfs):
     if not procfs:

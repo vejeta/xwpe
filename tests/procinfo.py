@@ -1356,6 +1356,21 @@ def _is_below(pid, root, table):
     return False
 
 
+def in_session(pid, session):
+    """(pid,) when the process @pid belongs to @session, else (): what a row
+    vouches for of a process it knows by a number only.
+
+    A process whose parent ended is given to the system's first process where
+    nobody adopts orphans (macOS), and the walk from this process no longer
+    meets it.  Its session does not change, so a row that read the session of
+    a process of its own while that one was in its tree knows its orphan by it;
+    a stranger that got the number later is in another session."""
+    try:
+        return (pid,) if os.getsid(pid) == session else ()
+    except OSError:
+        return ()                    # it ended, or the system does not say
+
+
 def group_members_in_session(pgid, session):
     """The pids of the processes in group @pgid that belong to @session,
     zombies included; [] once the group has none.
@@ -1364,14 +1379,7 @@ def group_members_in_session(pgid, session):
     the system gives such an orphan to its first process and the walk from the
     tool no longer meets it.  The session tells the tool's own group from one
     another program made later under the same number."""
-    found = []
-    for pid in _group_pids(pgid):
-        try:
-            if os.getsid(pid) == session:
-                found.append(pid)
-        except OSError:
-            continue                 # it ended, or the system does not say
-    return found
+    return [pid for pid in _group_pids(pgid) if in_session(pid, session)]
 
 
 def _refuse(why, what):
