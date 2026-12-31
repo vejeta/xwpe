@@ -319,8 +319,9 @@ called it, so its outer frames show their declaration line and the main
 program shows no line.
 
 @cindex Finish function
-Finish function works with gdb, pdb, jdb, a68g and the debug adapters;
-sdb, dbx and xdb have no such command, and the status row says so.  The
+Finish function works with gdb, pdb, jdb, a68g, dbx (its @samp{return})
+and the debug adapters; sdb and xdb have no such command, and the status
+row says so.  The
 program runs until the
 current function returns and the green bar lands in the caller.  gdb
 runs @code{finish}; pdb runs @code{return} and then @code{up}, so the
@@ -658,6 +659,16 @@ typing:
 @example
 waiting for a68g to answer `evaluate x` ... 3s  (Esc cancels)
 @end example
+
+@cindex AIX
+@cindex dbx
+dbx has been run through a whole session on AIX 7.3 with an editor built
+there.  sdb and xdb have only been tried against programs that stand in
+for them.  What AIX's dbx can show depends on the compiler: a program
+built with IBM's @command{ibm-clang -g} has the right values and lines,
+and dbx finds the caller of a function only when that function calls
+another one; with GCC 13 the stack is whole and the values of local
+variables can be wrong.
 
 @noindent
 sdb, dbx and xdb work the same way: at a stop each is asked the file or
