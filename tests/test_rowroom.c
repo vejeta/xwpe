@@ -279,6 +279,15 @@ static void text_old_rows(const char *t, int cols, char *rows)
  rows[m] = '\0';
 }
 
+/* Ends the unit, red, when a step the texts stand on did not work. */
+static void text_need(int held, const char *what)
+{
+ if (held)
+  return;
+ printf("FAIL: the texts could not be played: %s\n", what);
+ exit(1);
+}
+
 /* Types @t at the cursor, one character a key. */
 static void text_type(TextWin *w, const char *t)
 {
@@ -289,8 +298,7 @@ static void text_type(TextWin *w, const char *t)
   if (t[k] == '\n') {
    int y = w->b.b.y;
 
-   if (e_car_ret_split(&w->b, &w->s) != E_BUFFER_OK)
-    abort();
+   text_need(e_car_ret_split(&w->b, &w->s) == E_BUFFER_OK, "Enter");
    if (y + 1 >= w->b.mxlines)
     e_buffer_insert_blank(&w->b, y + 1, E_BUFFER_STEP_NEW);
    e_buffer_cursor_set(&w->b, y + 1, 0);
@@ -319,18 +327,16 @@ static void text_read_and_write(TextWin *w, const char *t, int n, char *out)
  long len;
 
  memset(&info, 0, sizeof(info));
- if (fp == NULL ||
-     e_eol_read_bytes_into((const unsigned char *) t, (size_t) n, &w->b, 0, 0, 0, &info, &end))
-  abort();
+ text_need(fp != NULL &&
+           !e_eol_read_bytes_into((const unsigned char *) t, (size_t) n, &w->b, 0, 0, 0, &info, &end),
+           "reading");
  if (w->b.mxlines > 1 && w->b.bf[w->b.mxlines - 1].s[0] == 0)
   e_buffer_delete_lines(&w->b, w->b.mxlines - 1, 1, E_BUFFER_STEP_COVERED);
  e_eol_buffer_adopt(&w->b, &cn, &info);
- if (e_eol_write(fp, &w->b, 0, 0, w->b.mxlines - 1, E_BUFFER_ROW_END(&w->b), 1))
-  abort();
+ text_need(!e_eol_write(fp, &w->b, 0, 0, w->b.mxlines - 1, E_BUFFER_ROW_END(&w->b), 1), "writing");
  len = ftell(fp);
  rewind(fp);
- if (len >= ROOM_TEXT || fread(out, 1, (size_t) len, fp) != (size_t) len)
-  abort();
+ text_need(len < ROOM_TEXT && fread(out, 1, (size_t) len, fp) == (size_t) len, "reading back");
  out[len] = '\0';
  fclose(fp);
 }
