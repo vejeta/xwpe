@@ -17581,6 +17581,7 @@ enum { CONTAIN_LAYER_NOTE_NONE, CONTAIN_LAYER_NOTE_RIGHTS, CONTAIN_LAYER_NOTE_PA
 #define CONTAIN_ROOM_NOT_THERE WPE_TREE_NOT_THERE  /* nothing at the name is the folder that was made: nothing was touched */
 #define CONTAIN_TRACE_DEFERRED "contain room drop deferred"
 #define CONTAIN_TRACE_DROPPED  "contain room dropped"
+#define CONTAIN_TRACE_SWEEP    "contain room left to the sweep"
 #define CONTAIN_TRACE_LINE_MAX (WPE_PATH_SIZE + 64)
 
 static long contain_drop_bound = WPE_ROOM_DROP_MAX;   /* the most entries a drop removes; a test lowers it */
@@ -17771,16 +17772,60 @@ static ContainRoomRec *contain_room_rec_new(const char *path)
 
 /**
  * contain_room_remove_path - Remove a room's folder from its path, if it is still the folder that was made.
- * @path: the room; @dev, @ino: its identity as it was made; @lost: receives the path that stopped the walk.
+ * @path: the room; @dev, @ino: its identity as it was made; @lost: receives the path that stopped the walk;
+ * @removed: receives how many entries of the drop's bound were used (NULL when the caller does not ask).
  * Return: CONTAIN_ROOM_REMOVED when it is gone, CONTAIN_ROOM_NOT_THERE when the name leads to nothing, a link
  * or a folder that is not the one that was made (nothing is touched), -1 when something stayed.
  *
  * What the user gets: a room is removed only when the name still leads to the folder the editor
  * made: a link put there, a folder of another owner or another folder at that name is left alone.
  */
-static int contain_room_remove_path(const char *path, dev_t dev, ino_t ino, char *lost, size_t lostn)
+static int contain_room_remove_path(const char *path, dev_t dev, ino_t ino, char *lost, size_t lostn, long *removed)
 {
- return wpe_tree_drop(path, dev, ino, CONTAIN_ROOM_DIR_MODE, contain_drop_bound, lost, lostn, NULL);
+ return wpe_tree_drop(path, dev, ino, CONTAIN_ROOM_DIR_MODE, contain_drop_bound, lost, lostn, removed);
+}
+
+static void contain_room_trace(const char *word, const char *path);
+
+/**
+ * contain_room_sweep - Have the rest of a room removed by a process of its own, after a drop used its whole bound.
+ * @path, @dev, @ino: the room; @removed: the entries that drop removed.
+ * Return: 1 when that process is at work, 0 when the drop stopped for another reason or none can be started.
+ *
+ * What the user gets: downloads of any number of files leave memory, and neither a command nor Quit waits
+ * for them.  The room's record stays, so a later editor takes the room up if the process is ended.
+ */
+static int contain_room_sweep(const char *path, dev_t dev, ino_t ino, long removed)
+{
+ char at[WPE_PATH_SIZE], devword[CONTAIN_LOCK_CAP_MAX * 2], inoword[CONTAIN_LOCK_CAP_MAX * 2], out[CONTAIN_PROBE_OUT];
+ char *const env[] = { (char *)"PATH=/usr/bin:/bin", NULL };
+ WpeContainSystem sys;
+ WpeChildContain c;
+ int status = 0, ran;
+
+ if (removed < contain_drop_bound)
+  return 0;
+ wpe_contain_system(&sys);
+ if (!sys.helper[0] || wpe_path_copy(at, sizeof at, path) != 0 ||
+     WPE_FMT_WHOLE(devword, "%llu", (unsigned long long)dev) != WPE_FMT_OK ||
+     WPE_FMT_WHOLE(inoword, "%llu", (unsigned long long)ino) != WPE_FMT_OK)
+  return 0;
+ {
+  char *argv[] = { sys.helper, (char *)WPE_CONTAIN_HELPER_SWEEP, devword, inoword, at, NULL };
+
+  memset(&c, 0, sizeof c);
+  c.name = wpe_contain_probe.name;
+  c.prog = sys.helper;
+  c.envp = env;
+  c.argv = argv;
+  c.core_zero = 1;
+  ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status,
+                                  "the removal of kept downloads");
+ }
+ if (!wpe_capture_succeeded(ran, status))
+  return 0;
+ contain_room_trace(CONTAIN_TRACE_SWEEP, path);
+ return 1;
 }
 
 /**
@@ -17823,7 +17868,7 @@ int wpe_contain_room_make(WpeContainRoom *r, WpeRoomKind kind)
   int full = errno == ENOSPC || errno == EDQUOT ? errno : 0;      /* he can mend that one: the caller tells him */
 
   if (rec) {
-   contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost);
+   contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost, NULL);
    rec->live = 0;
   }
   errno = full ? full : EIO;
@@ -18092,16 +18137,21 @@ static void contain_room_trace(const char *word, const char *path)
 /**
  * contain_room_remove - Remove the room of @rec now, and say what became of it.
  * @rec: a room that is not busy.
- * Return: 0 when it is gone with its record, -1 when it stays: its record stays too, its place in the
- * table is free, and the loss is said at once.
+ * Return: 0 when it is gone with its record, -1 when it stays: its record stays too and its place in the
+ * table is free.  The session's layer with more entries than one drop removes is left to the sweep;
+ * of anything else that stays, the loss is said at once.
  */
 static int contain_room_remove(ContainRoomRec *rec)
 {
  char lost[WPE_PATH_SIZE];
+ long removed = 0;
 
- if (contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost) < 0) {
-  contain_room_say_lost(lost, rec->layer);
-  contain_room_give_up(rec);
+ if (contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost, &removed) < 0) {
+  const ContainRoomRec was = *rec;
+
+  contain_room_give_up(rec);                /* first: the start of the sweep serves the loop */
+  if (!was.layer || !contain_room_sweep(was.path, was.dev, was.ino, removed))
+   contain_room_say_lost(lost, was.layer);
   return -1;
  }
  contain_room_trace(CONTAIN_TRACE_DROPPED, rec->path);
@@ -18602,6 +18652,7 @@ static int contain_room_replay(const char *path, char *text, size_t len, WpeJour
  char *lines[6], *w[8], room[WPE_PATH_SIZE], lost[WPE_PATH_SIZE], *copy, *base;
  unsigned long long dev, ino, kind;
  size_t i, nl = 0, nw;
+ long removed = 0;
  int rc;
 
  (void)path;
@@ -18622,9 +18673,10 @@ static int contain_room_replay(const char *path, char *text, size_t len, WpeJour
  base = strrchr(room, '/') + 1;
  if (strncmp(base, CONTAIN_ROOM_PREFIX, strlen(CONTAIN_ROOM_PREFIX)) != 0)
   return WPE_JOURNAL_DONE;
- rc = contain_room_remove_path(room, (dev_t)dev, (ino_t)ino, lost, sizeof lost);
+ rc = contain_room_remove_path(room, (dev_t)dev, (ino_t)ino, lost, sizeof lost, &removed);
  if (rc < 0) {
-  contain_room_say_lost(lost, kind == WPE_ROOM_LAYER);
+  if (kind != WPE_ROOM_LAYER || !contain_room_sweep(room, (dev_t)dev, (ino_t)ino, removed))
+   contain_room_say_lost(lost, kind == WPE_ROOM_LAYER);
   return WPE_JOURNAL_KEEP;
  }
  if (rc == CONTAIN_ROOM_REMOVED && say)

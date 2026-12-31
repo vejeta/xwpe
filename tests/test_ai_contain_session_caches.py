@@ -28,9 +28,12 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 LAYER = "contain session cache layer "
 NOT_USED = "contain session cache layer not used: "
 TRY = "contain session cache try "
+SWEPT = "contain room left to the sweep "
 GONE_NOTE = "downloads kept for the commands of an editor that ended were removed"
 NPM, MAVEN = ".npm/_cacache", ".m2/repository"
+MANY = 210000           # more entries than one drop removes (WPE_TREE_DROP_MAX, 200000)
 SWEEP_S = 120           # the longest the removing process may take
+QUIT_S = 15             # Quit does not wait for it
 
 
 class Asked:
@@ -401,6 +404,42 @@ def test_a_tree_of_400_folders_goes(tmp_path):
             _gone(rooms)
         finally:
             _clear(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-many
+def test_more_entries_than_one_drop_removes_still_go(tmp_path):
+    many = ("cd ~/%s && mkdir many && cd many && seq 1 %d | xargs touch && echo made" % (NPM, MANY))
+    with Asked(tmp_path, ["(%s) > got.txt" % many]) as a:
+        assert a.run("got.txt") == "made\n"
+        rooms = a.rooms()
+        assert rooms, a.traced()
+        try:
+            assert _quit(a) < QUIT_S, "Quit waited for the removal"
+            _wait_for_sweeps(rooms[0])
+            _gone(rooms)
+        finally:
+            _clear(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-many-killed
+def test_a_killed_editor_s_many_files_go_at_the_next_first_command(tmp_path):
+    many = ("cd ~/%s && mkdir many && cd many && seq 1 %d | xargs touch && echo made" % (NPM, MANY))
+    with Asked(tmp_path, ["(%s) > got.txt; sleep %d" % (many, SWEEP_S)]) as a:
+        a.ask()                     # the command is still running when the editor is killed
+        assert wait_until(a.s, lambda: a.read("got.txt") == "made\n", SWEEP_S, what="the files"), a.traced()
+        first = a.rooms()
+        assert first and first[0].is_dir(), a.traced()
+        a.s.kill_editor()
+        a.s.ended_within(RUN_POLL_S)
+    try:
+        with Asked(tmp_path, ["true"]) as b:
+            b.ask()                     # the first request takes up what the killed editor left
+            assert wait_until(b.s, lambda: SWEPT + str(first[0]) in b.traced(), RUN_POLL_S,
+                              what="the start of the removal"), b.traced()
+            _wait_for_sweeps(first[0])
+            _gone(first)
+    finally:
+        _clear(first)
 
 
 # @scenario SC-ai-contain-session-caches-little-room

@@ -39,6 +39,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +59,12 @@
 #include "we_contain_face.h"
 #include "we_gitcopy.h"
 #include "we_gitfront.h"
+#include "we_path.h"
+#include "we_treedrop.h"
+
+#define HELPER_SWEEP_MODE 0700          /* the bits of the folders --sweep is asked to remove */
+#define HELPER_SWEEP_NICE 19
+#define HELPER_SWEEP_FDS  65536L        /* the descriptors looked at when the system names no limit */
 #endif
 
 #define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] [--err-out|--err-null|--err-own] -- PROGRAM [ARGUMENT...]\n" \
@@ -629,8 +636,72 @@ static int helper_layer_option(HelperPlaces *places, char **argv, int argc, int 
  return 1;
 }
 
+#ifdef WPE_CONTAIN_FACE
 /**
- * helper_wait_go - Tell the editor the sandbox is ready and wait for its one order.
+ * helper_sweep_apart - Leave the editor's session and keep none of its streams and descriptors.
+ * @keep: the one descriptor that stays.
+ *
+ * What the user gets: the removal outlives the editor and holds nothing of it: no terminal, no lock, no pipe.
+ */
+static void helper_sweep_apart(int keep)
+{
+ long fd, most = sysconf(_SC_OPEN_MAX);
+ int nul;
+
+ setsid();
+ nul = open("/dev/null", O_RDWR);
+ if (nul >= 0) {
+  dup2(nul, STDIN_FILENO);
+  dup2(nul, STDOUT_FILENO);
+  dup2(nul, STDERR_FILENO);
+ }
+ if (most < 0 || most > HELPER_SWEEP_FDS)
+  most = HELPER_SWEEP_FDS;
+ for (fd = STDERR_FILENO + 1; fd < most; fd++)
+  if (fd != keep)
+   close((int)fd);
+}
+
+/** helper_sweep_alone - The process that removes @path and ends; it says one byte on @said once it stands apart. */
+static void helper_sweep_alone(const char *path, dev_t dev, ino_t ino, int said)
+{
+ char lost[WPE_PATH_SIZE];
+
+ helper_sweep_apart(said);
+ if (chdir("/") != 0 || write(said, "", 1) != 1)
+  _exit(EXIT_FAILURE);
+ close(said);
+ (void)setpriority(PRIO_PROCESS, 0, HELPER_SWEEP_NICE);   /* the user's own work comes first */
+ _exit(wpe_tree_drop(path, dev, ino, HELPER_SWEEP_MODE, LONG_MAX, lost, sizeof lost, NULL) < 0);
+}
+
+/**
+ * helper_sweep - `--sweep DEV INO PATH`: start the removal of a folder of the editor's and answer at once.
+ * Return: 0 when the removing process runs on its own, else 1.
+ *
+ * What the user gets: a folder with more entries than the editor removes while he waits still leaves
+ * memory, also when he has quit meanwhile.
+ */
+static int helper_sweep(int argc, char **argv)
+{
+ int said[2];
+ char byte;
+ pid_t pid;
+
+ if (argc != 5 || pipe(said) != 0)
+  return 1;
+ pid = fork();
+ if (pid == 0) {
+  close(said[0]);
+  helper_sweep_alone(argv[4], (dev_t)strtoull(argv[2], NULL, 10), (ino_t)strtoull(argv[3], NULL, 10), said[1]);
+ }
+ close(said[1]);
+ return pid > 0 && read(said[0], &byte, 1) == 1 ? 0 : 1;
+}
+#endif
+
+/**
+ * helper_wait_go -Tell the editor the sandbox is ready and wait for its one order.
  * Return: 1 for GO; 0 for ABORT, for the end of the channel (the editor is gone) or a failed write.
  *
  * What the user gets: an overlay's lower folder, which no check inside the sandbox can identify, is
@@ -1033,6 +1104,8 @@ int main(int argc, char **argv)
 #ifdef WPE_CONTAIN_FACE
  int hook;
 
+ if (argc >= 2 && strcmp(argv[1], WPE_CONTAIN_HELPER_SWEEP) == 0)
+  return helper_sweep(argc, argv);
  if (argc >= 1 && wpe_gitfront_wanted(argv[0]))
   return helper_become_git(argc, argv);
  if (argc >= 1 && (hook = wpe_gitcopy_hook(argv)) != 0)

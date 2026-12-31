@@ -140,6 +140,10 @@
 /* Where the editor binds that lock file inside the sandbox. */
 #define CONTAIN_LAYER_LOCK_INSIDE    "/dev/.xwpe-layer-lock"
 
+/* --sweep DEV INO PATH   outside any sandbox: remove the folder at PATH, the one with that device and
+              inode, however many entries it holds.  The program answers at once and goes on by itself. */
+#define WPE_CONTAIN_HELPER_SWEEP     "--sweep"
+
 /* A hosted engine's start.  The engine keeps its own standard input, output and signals, so the
    helper has no channel to it and does not stand between it and its parent:
 

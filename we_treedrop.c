@@ -159,6 +159,8 @@ static int tree_entry(TreeDropFrame *frames, int *depth, dev_t dev, const char *
  if (*depth >= WPE_TREE_DROP_DEPTH)
   return tree_move_up(frames, *depth, dev, name) == 0 ? 0 : tree_lost(lost, lostn, name);
  fd = tree_step_into(parentfd, name, dev);
+ if (fd == -1 && errno == ENOENT)
+  return 0;                                  /* another removal of this tree took it */
  if (fd < 0 || tree_frame_push(frames, depth, fd, name) != 0)
   return tree_lost(lost, lostn, name);
  return 0;
