@@ -32320,12 +32320,15 @@ static int e_d_gdb_sync_on_loop(ECNT *cn)
 /* The look by name misses a library the program loads later, so the frame of
    each stop is judged too: in a shared object that is neither the C library
    nor the loader the function is the user's, and gdb does not stop at all.
-   No shared object: the program's own file, a static C library's place. */
+   No shared object: the program's own file, a static C library's place; when
+   a C library is loaded beside it, that function is the user's too. */
 #define E_D_HOLD_LIBS     "('libc.', 'libsys.', 'libsystem_', 'ld-', 'ld.')"
 #define E_D_HOLD_SET      "python print('xwpe-hold', 0 if gdb.lookup_global_symbol('_exit') or " \
                           "gdb.lookup_static_symbol('_exit') else " \
                           "type('XwpeHold', (gdb.Breakpoint,), {'stop': lambda s: " \
-                          "(gdb.solib_name(gdb.newest_frame().pc()) or '/libc.')" \
+                          "(gdb.solib_name(gdb.newest_frame().pc()) or " \
+                          "('/his' if any('/libc.' in (o.filename or '') for o in gdb.objfiles())" \
+                          " else '/libc.'))" \
                           ".rsplit('/', 1)[-1].startswith(" E_D_HOLD_LIBS ")})" \
                           "('-qualified _exit', internal=True).number)"
 #define E_D_HOLD_LIST     "info breakpoints"
@@ -32349,17 +32352,18 @@ static int e_d_ask_last_words_kept(void)
 /**
  * e_d_hold_wanted - Does the user lose a program's last words here unless it
  * is held at its exit?  The system is asked at the first session of the
- * editor; a test asks for the hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
+ * editor, and again at the next when it gave no answer; a test asks for the
+ * hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
  */
 static int e_d_hold_wanted(void)
 {
- static int lost = -1;
+ static int kept = -1;
 
  if (wpe_test_fault_count(WPE_TEST_FAULT_GDB_HOLDS_THE_END) != 0)
   return(1);
- if (lost < 0)
-  lost = (e_d_ask_last_words_kept() == 0);
- return(lost);
+ if (kept < 0)
+  kept = e_d_ask_last_words_kept();
+ return(kept == 0);
 }
 
 /** e_d_gu_hold_cmd - A new gdb: have it hold the program at its exit, where that is needed. */

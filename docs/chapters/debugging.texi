@@ -838,7 +838,8 @@ Program exited with code 3
 What the program printed last stands above that line.  Some systems, FreeBSD
 among them, drop the text a program printed just before its end; there the
 editor has gdb hold the program at its end until the text is read, which needs
-a gdb with Python.
+a gdb with Python.  A program that makes the exit system call itself, not
+through the C library, is not held.
 
 gdb gives the code for every program; pdb gives it when the script
 calls @code{sys.exit}, and 0 when the script runs off its end; a debug

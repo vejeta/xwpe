@@ -40,6 +40,15 @@ int main(void)
  return 3;
 }
 """
+HIS_WITHOUT_LINES = """#include <stdio.h>
+extern void _exit(int n);
+int main(void)
+{
+ _exit(1);
+ printf("last words\\n");
+ return 3;
+}
+"""
 OWN_METHOD = """#include <cstdio>
 struct Door
 {
@@ -282,6 +291,44 @@ def test_his_breakpoint_on_exit_stops_as_his_own(tmp_path, interface):
         _start(w)
         _run_on_to_the_end(w, tmp_path)
     assert LET_GO not in _trace(tmp_path), _trace(tmp_path)     # taken for his stop, not the editor's
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_his_breakpoint_set_behind_the_hold_is_found_in_gdbs_list(tmp_path, interface):
+    """gdb names the hold alone when both stop at one place: his is in "info breakpoints" only."""
+    require("gdb", "gcc")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gdbinit").write_text("set breakpoint pending on\ndefine hook-run\nbreak _exit\nend\n")
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-holds-the-end:1",
+           "XWPE_UI_TRACE": str(tmp_path / "trace"), "HOME": str(home)}
+    with WpeSession(str(tmp_path), PRINTS, filename="hold.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        _run_on_to_the_end(w, tmp_path)
+    assert LET_GO not in _trace(tmp_path), _trace(tmp_path)     # taken for his stop, not the editor's
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_his_own_exit_built_without_lines_is_stepped_over(tmp_path, interface):
+    """gdb has no symbol of the language for it, only the linker's name: the editor cannot know it before the run."""
+    require("gdb", "gcc")
+    mine = tmp_path / "mine.o"
+    (tmp_path / "mine.c").write_text("int puts(const char *);\nvoid _exit(int n)\n{\n puts(\"his own\");\n}\n")
+    subprocess.run(["gcc", "-w", "-c", "-fno-builtin", "-o", str(mine), str(tmp_path / "mine.c")],
+                   check=True, timeout=START_S)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    gcc = bindir / "gcc"                # his Makefile's link line: the object goes in with the program
+    gcc.write_text("#!/bin/sh\ncase \" $* \" in *\" -c \"*) exec %s -fno-builtin \"$@\";; esac\nexec %s \"$@\" %s\n"
+                   % (shutil.which("gcc"), shutil.which("gcc"), mine))
+    gcc.chmod(0o755)
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-holds-the-end:1",
+           "XWPE_UI_TRACE": str(tmp_path / "trace"), "PATH": "%s:%s" % (bindir, os.environ["PATH"])}
+    with WpeSession(str(tmp_path), HIS_WITHOUT_LINES, filename="own.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        assert "_exit(1);" in _marked(w), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: "printf(\"last words" in _marked(w), START_S, what="the next line"), _text(w)
 
 
 @pytest.mark.parametrize("interface", INTERFACES)
