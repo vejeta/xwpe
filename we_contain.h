@@ -612,8 +612,12 @@ typedef struct WpeContainView {
  const char *profile_name;       /* the profile's name ("tool", "git"): the test swap seam asks it, nothing else does */
  WpeContainList overlays;       /* git folders shown as read-only with a private upper layer: a write (a filter's
                                     own store, as git-lfs keeps) lands in the upper and is dropped with it */
- WpeContainList caches;          /* the build tools' caches, each shown with a layer in the sandbox's own memory over it: what
-                                    a command writes there goes with the command (contain_caches_make) */
+ WpeContainList caches;          /* the build tools' caches, each shown with a layer in memory over it (contain_caches_make) */
+ WpeContainList cache_uppers;    /* the session's upper layer of each cache, same order; none: the layer is the sandbox's own
+                                    memory and what a command writes there goes with the command */
+ WpeContainList cache_works;     /* the work folder of each of those uppers, same order */
+ char layer_lock[WPE_PATH_SIZE]; /* the lock file of the session's layer the helper holds while this sandbox
+                                    lives, "" without the layer */
  WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
  WpeContainList overlay_works;   /* the work folder of each overlay, same order */
  int overlay_deep;               /* an overlay the hooks' form asked for has options past the mount page
@@ -903,8 +907,39 @@ int wpe_contain_journal_path(const char *prefix, char *out, size_t n);
 
    START: made for one start, dropped after that start was reaped and its answer read.
    STORE: a start room that was sealed: its `out/` is read-only to every later start.
-   HELD: a room only the editor writes (its `in/`), shown read-only to several starts. */
-typedef enum { WPE_ROOM_START, WPE_ROOM_STORE, WPE_ROOM_HELD } WpeRoomKind;
+   HELD: a room only the editor writes (its `in/`), shown read-only to several starts.
+   LAYER: the session's layer over the build tools' caches; it lies in memory, not under the run folder,
+   holds `u<i>` and `w<i>` for the i-th cache, and only the editor makes one (contain_layer_take). */
+typedef enum { WPE_ROOM_START, WPE_ROOM_STORE, WPE_ROOM_HELD, WPE_ROOM_LAYER } WpeRoomKind;
+
+/* ---- the session's layer over the build tools' caches ------------------------------------ */
+
+/* What is known when a command's view is made. */
+typedef struct {
+ int asked;                      /* the view is that of a command this editor is starting */
+ int held;                       /* a run that is not over has the layer */
+ int has_room;                   /* the folder in memory has enough free */
+ int made;                       /* a layer exists */
+ int same_rights;                /* ... and was made for the same folders to write and to read */
+ int unsure;                     /* ... and its last use was not seen to end cleanly */
+} WpeContainLayerFacts;
+
+typedef enum {
+ WPE_CONTAIN_LAYER_ONE_COMMAND,  /* a layer that goes with the command */
+ WPE_CONTAIN_LAYER_SESSION,      /* the session's */
+ WPE_CONTAIN_LAYER_ASK,          /* the session's, if a try with its folders starts */
+ WPE_CONTAIN_LAYER_ANEW          /* a new session layer: the command may write or read other folders now */
+} WpeContainLayerForm;
+
+/* Which layer a command gets over the caches.  Every doubt is the layer of one command, never a refusal. */
+WpeContainLayerForm wpe_contain_layer_form(const WpeContainLayerFacts *f);
+/* The words of the try that asks whether a sandbox starts with the layers @v names (wpe_contain_env_free). */
+char **wpe_contain_layer_try_words(const WpeContainView *v);
+/* What is still to be said about downloads that were dropped: 1 with the sentence in @buf, once, else 0. */
+int wpe_contain_layer_note_once(char *buf, size_t n);
+/* 1 once, when the command that just ended never ran and the downloads it was given are dropped: its owner
+   starts it once more. */
+int wpe_contain_layer_again(void);
 typedef struct {
  char path[WPE_PATH_SIZE];       /* the room's real path, "" when it is not made */
  WpeRoomKind kind;

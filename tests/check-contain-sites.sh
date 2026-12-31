@@ -23,7 +23,8 @@
 #     &wpe_contain_<kind> or the name `profile`, never NULL or nothing.
 #  4. ai_capture_spawn( is called only by ai_capture_start_with, which is
 #     reached from ai_capture_start and the door ai_run_capture, and passes the
-#     `profile` it was given; ai_capture_start( and
+#     `profile` it was given (ai_capture_again alone calls it a second time,
+#     with what the run kept of that start); ai_capture_start( and
 #     ai_run_capture( are called only by the capture faces, each with a
 #     &wpe_contain_<kind>; host_spawn( is called only by wpe_host_start, with
 #     host_profile( or a &wpe_contain_<kind>.
@@ -173,7 +174,7 @@ scan_bind_sites() {
   awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
     line ~ /^(static|int|void)[^;]*\(/ && line !~ /;[[:space:]]*$/ { fn = line }
     line ~ /CONTAIN_BW_(BIND|RO)/ && line !~ /#define/ {
-      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program|argv_dns_bind|argv_git_front|swap_bind|argv_swap|argv_swap_masks)\(/)
+      if (fn !~ /contain_(argv_system|argv_host_files|argv_masks|bind_take|argv_binds|argv_places|argv_program|argv_dns_bind|argv_git_front|lock_bind|swap_bind|argv_swap|argv_swap_masks)\(/)
         print $0
     }'
 }
@@ -250,6 +251,8 @@ scan_bind_names() {
       rest = stmt
       # a swap shows a folder at a second name: its one bind is contain_swap_bind, called by the two swap functions only
       swap_body = fn ~ /(^|[^A-Za-z0-9_])contain_swap_bind[[:space:]]*\(/
+      # the lock of the session layer is a file of the editor shown at one fixed name: contain_lock_bind, for the program only
+      lock_body = fn ~ /(^|[^A-Za-z0-9_])contain_lock_bind[[:space:]]*\(/
       while (match(rest, /contain_vec_add3[[:space:]]*\(/)) {
         after = substr(rest, RSTART + RLENGTH)
         n = call_args(after, arg)
@@ -257,10 +260,11 @@ scan_bind_names() {
         front = fn ~ /(^|[^A-Za-z0-9_])contain_argv_git_front[[:space:]]*\(/ && arg[2] == "CONTAIN_BW_RO" &&
                 ((arg[3] == "v->git_over" && arg[4] == "WPE_GITFRONT_REAL") || (arg[3] == "v->git_front" && (arg[4] == "v->git_over" || arg[4] == "v->git_inner")) ||
                  (arg[3] == "v->git_door" && arg[4] == "WPE_GITDOOR_PATH"))
-        if (!(front || arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst")) && arg[3] != arg[4]) { print $0; break }
+        if (!(front || arg[2] == "CONTAIN_BW_SYMLINK" || arg[3] == "CONTAIN_NULL_DEVICE" || (arg[2] == "CONTAIN_BW_RO" && arg[3] == "v->dns.file") || (swap_body && arg[2] == "opt" && arg[3] == "src" && arg[4] == "dst") || (lock_body && arg[2] == "CONTAIN_BW_RO" && arg[3] == "src" && arg[4] == "CONTAIN_LAYER_LOCK_INSIDE")) && arg[3] != arg[4]) { print $0; break }
         rest = after
       }
       if (stmt ~ /(^|[^A-Za-z0-9_])contain_swap_bind[[:space:]]*\(/ && fn !~ /(^|[^A-Za-z0-9_])contain_argv_swap(_masks)?[[:space:]]*\(/) print $0
+      if (stmt ~ /(^|[^A-Za-z0-9_])contain_lock_bind[[:space:]]*\(/ && fn !~ /(^|[^A-Za-z0-9_])contain_argv_program[[:space:]]*\(/) print $0
       if (stmt ~ /contain_vec_add2?[[:space:]]*\([^,]*,[[:space:]]*CONTAIN_BW_(BIND|RO)[[:space:]]*[,)]/) print $0
     }'
 }
@@ -1162,6 +1166,22 @@ selftest_pin_rules() {
   printf 'static int contain_swap_bind(ContainVec *a, const char *opt, const char *src, const char *dst)\n{\n return contain_vec_add3(a, opt, src, dst);\n}\nstatic int contain_argv_swap(ContainVec *a)\n{\n return contain_swap_bind(a, CONTAIN_BW_BIND, x, y);\n}\nstatic int contain_argv_swap_masks(ContainVec *a)\n{\n return contain_swap_bind(a, CONTAIN_BW_RO, x, y);\n}\n' > "$td/c.c"
   if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
     echo "check-contain-sites: the bind-name scan names the swap's own bind and its two callers" >&2
+    nbad=1
+  fi
+  # 13b: the lock's second name is allowed only inside contain_lock_bind, called by contain_argv_program.
+  printf 'static int contain_argv_places(ContainVec *a, const char *src)\n{\n return contain_vec_add3(a, CONTAIN_BW_RO, src, CONTAIN_LAYER_LOCK_INSIDE);\n}\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan lets the lock's name through outside contain_lock_bind (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_argv_places(ContainVec *a)\n{\n return contain_lock_bind(a, x);\n}\n' > "$td/c.c"
+  if [ -z "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan lets contain_lock_bind be called outside contain_argv_program (blind)" >&2
+    nbad=1
+  fi
+  printf 'static int contain_lock_bind(ContainVec *a, const char *src)\n{\n return contain_vec_add3(a, CONTAIN_BW_RO, src, CONTAIN_LAYER_LOCK_INSIDE);\n}\nstatic int contain_argv_program(ContainVec *a)\n{\n return contain_lock_bind(a, x);\n}\n' > "$td/c.c"
+  if [ -n "$(blank_keep "$td/c.c" | scan_bind_names)" ]; then
+    echo "check-contain-sites: the bind-name scan names the lock's own bind and its caller" >&2
     nbad=1
   fi
   # 66: an open without O_CLOEXEC in the pin's header, on one line and over two.
@@ -2068,6 +2088,17 @@ callers() {
     grep -vE '^[^:]*:[0-9]+:[A-Za-z]'
 }
 spawn_calls=$(callers ai_capture_spawn)
+# The one other call starts a command that never ran once more (ai_capture_again): with what the first
+# start was given, which only that start's caller has kept in the run.
+again_call='ai_capture_spawn[[:space:]]*\(c, c->cmd, c->profile\)'
+n=$(printf '%s\n' "$spawn_calls" | grep -cE "$again_call")
+kept=$(blank we_ai.c | grep -E -e '->profile[[:space:]]*=[^=]')
+if [ "$n" != 1 ] || [ "$(printf '%s\n' "$kept" | grep -cE -e '->profile = profile;')" != 1 ] ||
+   [ "$(printf '%s\n' "$kept" | grep -c .)" != 1 ]; then
+  report 4 "a second start must pass the run's kept command and profile, kept in one place:" "$spawn_calls
+$kept"
+fi
+spawn_calls=$(printf '%s\n' "$spawn_calls" | grep -vE "$again_call")
 off=$(printf '%s\n' "$spawn_calls" | grep -vE 'ai_capture_spawn[[:space:]]*\([^;]*,[[:space:]]*profile[[:space:]]*\)' | grep -v '^$')
 report 4 "ai_capture_spawn called without the profile it was given:" "$off"
 n=$(printf '%s\n' "$spawn_calls" | grep -c .)

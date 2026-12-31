@@ -87,6 +87,10 @@
      NORUN    the helper could not execute the program (or fork for it).  The
               low bits are the errno.  Written instead of STARTED.
 
+   With --layer-lock the command may be started once more when the helper said nothing, so there STARTED
+   is written before the command's process is made (NORUN may then follow it and wins): a channel with no
+   word means that there was never a command.
+
    The editor reads the words after the helper has ended and writes the
    sentence of a start that did not run the command itself
    (wpe_contain_outcome_text): the helper's own sentences below go to the
@@ -129,6 +133,16 @@
               of a helper whose editor is gone, and the helper then ends its command's group only
               (wpe_contain_end_all_allowed). */
 #define WPE_CONTAIN_OPT_PARENT_FIRST "--parent-first"
+
+/* --layer-lock PATH   the sandbox mounts the session's layer over the build tools' caches.  The helper
+              takes a shared lock on PATH, the editor's lock file bound read-only into the sandbox,
+              and keeps it on a descriptor no command gets or can reach for as long as the sandbox
+              lives.  The editor gives that layer to no second sandbox while the lock is held.  A
+              helper that cannot take it starts nothing and ends with no word. */
+#define WPE_CONTAIN_OPT_LAYER_LOCK   "--layer-lock"
+
+/* Where the editor binds that lock file inside the sandbox. */
+#define CONTAIN_LAYER_LOCK_INSIDE    "/dev/.xwpe-layer-lock"
 
 /* A hosted engine's start.  The engine keeps its own standard input, output and signals, so the
    helper has no channel to it and does not stand between it and its parent:

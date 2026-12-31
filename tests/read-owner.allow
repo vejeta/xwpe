@@ -23,9 +23,11 @@ we_walk.c|r22b:walk_folder|1|keep|opens a folder to list its names, in a child t
 we_walk.c|r22c:walk_entries|1|keep|lists the names of a folder in that child, outside the editor, so that a dead mount cannot hold it
 we_contain.c|r22c:contain_additive_dir|1|keep|lists a folder of the workspace once, with lstat of each entry, to grant the entries to the helper by identity; the folder is the user's own workspace and its names reach no reader
 we_contain.c|r22a:contain_mounts_read|2|keep|the system's table of mounts, a fixed file under /proc, read line by line to find the other paths of the places the view hides; the table has no bound (a container's line carries kilobytes) and a line it cannot read refuses the start; the second open is the test seam that names a file that is not there, as on a system without /proc
+we_contain.c|r22c:contain_layer_past|1|keep|walks the session's own folder in memory without following links, to add up sizes; no name reaches a reader and the walk stops at the first bound passed
 we_contain.c|r22f:contain_mounts_line|1|keep|a line of the system's table of mounts at any length, from the fixed file above, never cut: a cut line would name another mount
 we_contain.c|r22a:contain_mount_id_of|1|keep|the mnt_id line of /proc/self/fdinfo/<fd> of a descriptor this function opened itself, a fixed system file
 we_contain.c|r22b:contain_mount_id_of|1|keep|opens a place with O_PATH and O_NOFOLLOW only, to read its mount number from /proc/self/fdinfo; nothing is read through the descriptor
+xwpe-contain.c|r22b:helper_layer_option|1|keep|opens the editor's own lock file at the fixed name the sandbox shows it at, without following a link, to take its lock; nothing is read through the descriptor
 we_contain.c|r22a:wpe_contain_test_reach_unreadable|1|keep|a test seam: a folder opened for reading so that the table's read fails, as a read error does
 we_contain.c|r22a:contain_sysctl_text|1|keep|a fixed system file under /proc/sys, read to name the setting that refused a namespace
 we_contain.c|r22c:contain_mask_in_installs|1|keep|lists a version manager's installs below the home, to hide the login each keeps; opens no file
@@ -57,6 +59,7 @@ we_testseam.c|r22b:wpe_test_hold_open|1|keep|the hold's fifo, named by a test in
 we_debug.c|r22b:e_d_script_connect|4|keep|the debugger's own pipes and terminal, in the editor's 0700 temporary folder
 we_debug.c|r22c:e_find_supported_jdk|1|keep|lists fixed system folders for a JDK and opens no file
 we_debug.o|r22k:glob|1|keep|e_find_supported_jdk
+we_contain.o|r22k:nftw|1|keep|adds up the sizes in the session's own folder in memory (contain_layer_past)
 we_gitscan.o|r22k:opendir|1|keep|the git enumerator walks the workspace for .git entries (gs_walk); no file is opened by those names
 we_homehold.c|r22c:hold_top|1|keep|lists the top of the user's home, with lstat of each entry, to say which a command may write; opens no file
 we_homehold.c|r22c:hold_links_below|1|keep|walks the folders of start files (~/.config and their like) for links, within a count and a depth, links never entered; opens no file

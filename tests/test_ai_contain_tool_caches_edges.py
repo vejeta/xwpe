@@ -103,7 +103,7 @@ def test_a_cache_that_is_the_workspace_keeps_what_a_command_writes(tmp_path):
 
 
 # @scenario SC-ai-contain-tool-caches-dropped
-def test_what_one_command_leaves_in_a_cache_is_not_there_for_the_next(tmp_path):
+def test_what_one_command_leaves_in_a_cache_never_reaches_the_users_own(tmp_path):
     home = _home(tmp_path)
     before = _tree(home / ".npm" / "_cacache")
     spoil = ("cd ~/.npm/_cacache; ln a.jar b.jar; mv a.jar c.jar; echo POISON > a.jar; exec 3< c.jar; "
@@ -111,7 +111,7 @@ def test_what_one_command_leaves_in_a_cache_is_not_there_for_the_next(tmp_path):
              "cat a.jar b.jar > $OLDPWD/first.txt")
     got = _run(tmp_path, home, [spoil, "ls ~/.npm/_cacache > got.txt; cat ~/.npm/_cacache/* >> got.txt 2>&1"])
     assert "POISON" in (tmp_path / "work" / "first.txt").read_text(), "the first command could not write"
-    assert "JAR .npm/_cacache" in got and "POISON" not in got and "b.jar" not in got, got
+    assert "POISON" in got and "b.jar" in got, "the next command did not get the session's layer:\n" + got
     assert _tree(home / ".npm" / "_cacache") == before, "a command changed the user's own cache"
 
 

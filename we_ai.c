@@ -416,6 +416,9 @@ struct wpe_ai_capture {
  int    counted;           /* and the watcher was told that it began */
  int    holds_web;         /* started with the open network: the web switch turned off ends it */
  const char *ended_with;   /* ended by the editor while it ran: what the model reads instead of its output */
+ char  *cmd;               /* the command line and its kind, for a start that has to be made once more */
+ const WpeContainProfile *profile;
+ int    started_again;     /* it was: never a third time */
 };
 
 /** Who is told that a command of the run begins (1) and is over (0). */
@@ -982,6 +985,7 @@ static void ai_capture_free(struct wpe_ai_capture *c)
  free(c->out);
  free(c->all);
  free(c->ring);
+ free(c->cmd);
  free(c);
 }
 
@@ -1118,6 +1122,7 @@ static struct wpe_ai_capture *ai_capture_new_keeping(int timeout_s)
 
 static void ai_capture_progress(struct wpe_ai_capture *c);
 static int ai_capture_time_out(struct wpe_ai_capture *c);
+static int ai_capture_again(struct wpe_ai_capture *c);
 
 /**
  * ai_capture_pay_deadline - The shell's end is reported: pay a limit that passed while it was waiting to be.
@@ -1145,6 +1150,7 @@ static void ai_capture_on_ended(WpeChild *child, int wstatus, int how, void *dat
  struct wpe_ai_capture *c = data;
 
  (void)child;
+ if (wpe_contain_layer_again() && ai_capture_again(c)) return;
  ai_capture_take_end(c, wstatus, how);
  if (ai_capture_pay_deadline(c)) return;
  ai_capture_progress(c);
@@ -1387,6 +1393,28 @@ static int ai_capture_watch(struct wpe_ai_capture *c)
 }
 
 /**
+ * ai_capture_again - Start the command of @c once more: it never ran, with the session's downloads it was
+ * given.  What the failed start wrote goes with it, and its limit counts anew.
+ * Return: 1 when it runs again, 0 when the run ends as it is.
+ */
+static int ai_capture_again(struct wpe_ai_capture *c)
+{
+ if (c->started_again || !c->done || !c->cmd || c->timed_out || c->ended_with) return 0;
+ c->started_again = 1;
+ ai_capture_close_output(c);
+ if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
+ c->timer = WPE_TIMER_NONE;
+ c->len = c->all_len = c->ring_len = c->total = c->dropped = 0;
+ c->cut = c->most_reads = 0;
+ if (c->out) c->out[0] = '\0';
+ if (ai_capture_spawn(c, c->cmd, c->profile) != 0) return 0;
+ if (ai_capture_watch(c)) return 1;
+ ai_capture_let_go(c);
+ c->out_open = 0;
+ return 0;
+}
+
+/**
  * ai_capture_start - Start a command on the loop, held as @profile says.
  * @cmd, @timeout_s, @done, @ud: as wpe_ai_capture_start; @profile: the kind
  * of command it is.
@@ -1406,6 +1434,8 @@ static wpe_ai_capture *ai_capture_start_with(struct wpe_ai_capture *c, const cha
  ai_last_start_errno = 0;             /* the look before the command ran the loop: a start made inside it may have failed */
  c->done = done;
  c->ud = ud;
+ c->cmd = ai_strdup(cmd);             /* without it a command that never ran is told as that, not started again */
+ c->profile = profile;
  if (!ai_capture_watch(c)) {
   ai_capture_let_go(c);
   ai_capture_free(c);

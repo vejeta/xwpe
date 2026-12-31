@@ -183,7 +183,10 @@
  X(FAR_AGAIN, "far-again", 0, WPE_SEAM_ALWAYS, "N milliseconds stand for the age of the newest asking child from which a request of the user's sends one more (we_far.c)") \
  X(BITS_LOOK_CUT, "bits-look-cut", 0, WPE_SEAM_ALWAYS, "the checkpoint's look at the files git tracks ends after the Nth, as when its time is over (we_ai_ws.c)") \
  X(PROCID_MACHINE_ZEROS, "procid-machine-zeros", 0, WPE_SEAM_ALWAYS, "the system's machine id reads as 32 zeros, an id many machines share (we_procid.c)") \
- X(GIT_ASKED_YES, "git-asked-yes", 0, WPE_SEAM_ALWAYS, "every question of a session's git is answered yes without a box (we_gitserve.c)")
+ X(GIT_ASKED_YES, "git-asked-yes", 0, WPE_SEAM_ALWAYS, "every question of a session's git is answered yes without a box (we_gitserve.c)") \
+ X(CONTAIN_LAYER_NO_ROOM, "contain-layer-no-room", 0, WPE_SEAM_ALWAYS, "the folder in memory reads as nearly full, so a command keeps nothing of what it downloads (we_contain.c)") \
+ X(CONTAIN_LAYER_SMALL_BOUND, "contain-layer-small-bound", 0, WPE_SEAM_ALWAYS, "the downloads a session keeps may take 1 MB only (we_contain.c)") \
+ X(CONTAIN_LAYER_NO_COMPARE, "contain-layer-no-compare", 0, WPE_SEAM_ALWAYS, "the hidden places are not compared with what the session's downloads hold, so the start itself fails on a misfit (we_contain.c)")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,
