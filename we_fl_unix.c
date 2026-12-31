@@ -1307,7 +1307,7 @@ static int fm_heed_silent_folder(ECNT *cn, FENSTER *f, int c, int *back)
   if(!fm_acts_in_the_folder(c))
     return(c);
   e_work_begin(&work, FM_ASK_WHAT, WPE_WORK_DROPS_KEYS);
-  was =fm_step_out_of_silent_folder(cn);
+  was = fm_step_out_of_silent_folder(cn);
   if(fm_look_ends(f, &work) && was == NULL)
     return(*back);
   if(was == NULL)
@@ -2979,18 +2979,6 @@ int WpeGrepFile(char *file, const FIND *fd)
 }
 
 /**
- * WpeMakeNewDir - Make the folder "new.dir" inside the File Manager's
- * folder, or accept it when it is already there.
- * @f: the File Manager's window.
- *
- * The user gets "new.dir" in the folder shown, with a separator added only
- * when the folder name lacks one.  An empty folder name gives "new.dir" (the
- * rule of wpe_path_join_dup, frozen by the row "join_dup empty folder" of
- * tests/test_path.c; the code before it built "/new.dir" after reading the
- * byte before the name).
- * Return: 0 when the folder exists or was made, else 1 or the refusal.
- */
-/**
  * fm_look_first - Look at @path before a command acts on it, as a work the user can stop.
  * @f: the window; @what: the command in the user's words; @follow: a link is followed; @buf: what was seen.
  * Return: 0 seen; the errno when it cannot be; -1 when Esc stopped it, which has been said.
@@ -3055,6 +3043,19 @@ static int fm_look_for_attributes(FENSTER *f, const char *filen, WpeSeen *shown,
   return(fm_look_ends(f, &work) ? -1 : err);
 }
 
+/**
+ * WpeMakeNewDir - Make the folder "new.dir" inside the File Manager's
+ * folder, or accept it when it is already there.
+ * @f: the File Manager's window.
+ *
+ * The user gets "new.dir" in the folder shown, with a separator added only
+ * when the folder name lacks one.  An empty folder name gives "new.dir" (the
+ * rule of wpe_path_join_dup, frozen by the row "join_dup empty folder" of
+ * tests/test_path.c; the code before it built "/new.dir" after reading the
+ * byte before the name).
+ * Return: 0 when the folder exists or was made, else 1 or the refusal; -1
+ * when Esc stopped the look at it.
+ */
 int WpeMakeNewDir(FENSTER *f)
 {
   char           *dirct;
