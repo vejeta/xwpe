@@ -129,6 +129,7 @@ static struct {
 } contain_layer;
 
 static void contain_layer_take(WpeContainView *v);
+static void contain_layer_fit(WpeContainView *v);
 static int contain_layer_mask(WpeContainView *v);
 static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox);
@@ -10345,9 +10346,10 @@ static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p)
 {
  if (contain_masks_make(v, p))
   return -1;
- if (contain_lane_masks(v))
+ if (contain_lane_masks(v) || contain_cover_reach(v))
   return -1;
- return contain_cover_reach(v);
+ contain_layer_fit(v);
+ return 0;
 }
 
 /**
@@ -17580,10 +17582,12 @@ static int contain_journal_write(ContainRun *run)
 #define CONTAIN_LAYER_LOCK_MODE 0600
 #define CONTAIN_LAYER_DROPPED_HEAD "[AI] what the assistant's commands had downloaded was dropped: "
 
-enum { CONTAIN_LAYER_NOTE_NONE, CONTAIN_LAYER_NOTE_RIGHTS, CONTAIN_LAYER_NOTE_PAST };
+enum { CONTAIN_LAYER_NOTE_NONE, CONTAIN_LAYER_NOTE_RIGHTS, CONTAIN_LAYER_NOTE_PAST,
+       CONTAIN_LAYER_NOTE_MASKS, CONTAIN_LAYER_NOTE_UNSTARTED };
 #define CONTAIN_TRACE_LAYER     "contain session cache layer"
 #define CONTAIN_TRACE_TRY       "contain session cache try"
 #define CONTAIN_TRACE_NO_LAYER  "contain session cache layer not used:"
+#define CONTAIN_TRACE_AGAIN     "contain session cache start again without"
 #define CONTAIN_RECORD_ROOM_TAG "room"
 
 #define CONTAIN_ROOM_REMOVED   WPE_TREE_DROPPED    /* contain_room_remove_path: the folder is gone */
@@ -18258,7 +18262,9 @@ int wpe_contain_layer_note_once(char *buf, size_t n)
 {
  static const char *const why[] = {
   [CONTAIN_LAYER_NOTE_RIGHTS] = "the folders they may read or write have changed.",
-  [CONTAIN_LAYER_NOTE_PAST] = "it grew past a quarter of /dev/shm, 4 GB or 150000 files."
+  [CONTAIN_LAYER_NOTE_PAST] = "it grew past a quarter of /dev/shm, 4 GB or 150000 files.",
+  [CONTAIN_LAYER_NOTE_MASKS] = "a command had left something where a key or login must stay hidden.",
+  [CONTAIN_LAYER_NOTE_UNSTARTED] = "a command could not be started with it."
  };
  const int note = contain_layer.note;
 
@@ -18535,6 +18541,100 @@ static void contain_layer_take(WpeContainView *v)
 }
 
 /**
+ * contain_layer_path_fits - Can the start lay its mask at @upper@rel, going by what is in @upper?
+ * @upper: a cache's upper folder; @rel: the hidden place below the cache, from its "/"; @folder: the mask
+ * covers a folder.  Return: 1, or 0.
+ *
+ * Nothing there, or a deletion (a 0/0 device), lets the start make the place.  A folder must lie on the way,
+ * the mask's own kind at the end, and never a link, which would lead the mask elsewhere.
+ */
+static int contain_layer_path_fits(const char *upper, const char *rel, int folder)
+{
+ char path[WPE_PATH_SIZE], *cut;
+ struct stat st;
+
+ if (WPE_FMT_WHOLE(path, "%s%s", upper, rel) != WPE_FMT_OK)
+  return 0;
+ cut = path + strlen(upper);
+ do {
+  cut = strchr(cut + 1, '/');
+  if (cut)
+   *cut = '\0';
+  if (lstat(path, &st) != 0)
+   return errno == ENOENT;                 /* a folder the command closed cannot be looked into: no fit */
+  if (S_ISCHR(st.st_mode) && st.st_rdev == 0)
+   return 1;
+  if (cut) {
+   if (!S_ISDIR(st.st_mode))
+    return 0;
+   *cut = '/';
+  }
+ } while (cut);
+ return folder ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode);
+}
+
+/** contain_layer_place_fits - contain_layer_path_fits in the upper of each cache of @v that @path lies below. */
+static int contain_layer_place_fits(const WpeContainView *v, const char *path, int folder)
+{
+ size_t i;
+
+ for (i = 0; i < v->caches.n && i < v->cache_uppers.n; i++) {
+  const char *cache = v->caches.v[i];
+
+  if (strcmp(path, cache) != 0 && contain_inside(path, cache) &&
+      !contain_layer_path_fits(v->cache_uppers.v[i], path + strlen(cache), folder))
+   return 0;
+ }
+ return 1;
+}
+
+/** contain_layer_places_fit - contain_layer_place_fits for every place of @l, all of one kind. */
+static int contain_layer_places_fit(const WpeContainView *v, const WpeContainList *l, int folder)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (!contain_layer_place_fits(v, l->v[i], folder))
+   return 0;
+ return 1;
+}
+
+/** contain_layer_swaps_fit - The same for each swap of @v: its place takes the kind of what is shown there. */
+static int contain_layer_swaps_fit(const WpeContainView *v)
+{
+ struct stat st;
+ size_t i;
+
+ for (i = 0; i < v->swap_dst.n && i < v->swap_src.n; i++)
+  if (stat(v->swap_src.v[i], &st) == 0 && !contain_layer_place_fits(v, v->swap_dst.v[i], S_ISDIR(st.st_mode)))
+   return 0;
+ return 1;
+}
+
+/**
+ * contain_layer_fit - Look whether the hidden places of @v can be laid over what the session's layer holds.
+ * @v: the view, its masks known.
+ *
+ * What the user gets: what one command left in a cache where the next one hides a key never stops that next
+ * command: the downloads are dropped, the pane says so, and the command gets a new layer.
+ */
+static void contain_layer_fit(WpeContainView *v)
+{
+ const ContainRoomRec *rec;
+
+ if (!v->layer_lock[0] || wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_LAYER_NO_COMPARE) != 0 ||
+     (contain_layer_places_fit(v, &v->mask_dirs, 1) && contain_layer_places_fit(v, &v->mask_files, 0) &&
+      contain_layer_places_fit(v, &v->sinks, 0) && contain_layer_swaps_fit(v)))
+  return;
+ contain_layer_leave(v);
+ contain_layer.held = 0;
+ rec = contain_layer_rec();
+ if (rec)
+  contain_layer_drop(rec, CONTAIN_LAYER_NOTE_MASKS);
+ contain_layer_take(v);
+}
+
+/**
  * contain_layer_plan - Make the plan of a start of the editor's own: only its view may take the session's layer.
  * Return: as wpe_contain_plan_make.
  */
@@ -18567,6 +18667,7 @@ static void contain_layer_started(const WpeContainProfile *p, ContainRun *run)
  contain_layer.held = 0;
  contain_layer.unsure = 1;
  rec = contain_layer_rec();
+ contain_layer.run = rec ? run : NULL;
  if (rec && run)
   contain_room_run_begin(rec, run);
  else
@@ -18864,17 +18965,50 @@ static void contain_at_exit(void)
  contain_dns_own_drop();
 }
 
+/** wpe_contain_layer_again - See we_contain.h. */
+int wpe_contain_layer_again(void)
+{
+ const int again = contain_layer.again;
+
+ contain_layer.again = 0;
+ return again;
+}
+
+/**
+ * contain_layer_unstarted - A command given the session's layer never ran: the layer goes, and the command's
+ * owner is told to start it once more.
+ *
+ * That it never ran is the helper's word: with a layer it says "started" before it makes the command's
+ * process, so a channel with no word means there was none (a command that did run is never told so).
+ */
+static void contain_layer_unstarted(void)
+{
+ ContainRoomRec *rec = contain_layer_rec();
+
+ if (rec && !contain_room_busy(rec)) {
+  contain_room_trace(CONTAIN_TRACE_AGAIN, rec->path);
+  contain_layer_drop(rec, CONTAIN_LAYER_NOTE_UNSTARTED);
+ }
+ contain_layer.again = 1;
+}
+
 /** contain_on_ended - The owner reports the shell's end: look first, then tell the caller. */
 static void contain_on_ended(WpeChild *c, int status, int how, void *data)
 {
  ContainRun *run = data;
  WpeChildEndedFn ended = run->ended;
  void *caller = run->data;
+ const int layered = contain_layer.run == run;
 
+ if (layered)
+  contain_layer.run = NULL;
  run->clean_end = how == WPE_CHILD_ENDED && WIFEXITED(status) && WEXITSTATUS(status) == 0;
  contain_run_finish(run);
+ if (layered && how == WPE_CHILD_ENDED && c->outcome == WPE_CHILD_OUTCOME_UNSTARTED)
+  contain_layer_unstarted();
  if (ended)
   ended(c, status, how, caller);
+ contain_layer.again = 0;                  /* asked for by the caller told just now, or by nobody */
 }
 
 /** contain_lease_held - Does a run that is still going hold the one writable view? */

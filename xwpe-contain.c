@@ -1094,6 +1094,10 @@ int main(int argc, char **argv)
  sigprocmask(SIG_BLOCK, &block, &orig);
  wpe_lock_profile_free(&lock);
  err = helper_report_open(report);
+ /* The editor starts a command of the session's layer once more when no word came: the word goes first,
+    so that silence means no command was ever made. */
+ if (err == 0 && places.layer_held)
+  helper_tell(WPE_CONTAIN_STARTED_FLAG);
  if (err == 0) {
   command = fork();
   err = helper_command_started(command, report, argv + first, &orig, &streams);
@@ -1102,7 +1106,8 @@ int main(int argc, char **argv)
   helper_tell(WPE_CONTAIN_NORUN_FLAG | (err & WPE_CONTAIN_NORUN_ERRNO_MASK));
   return WPE_CONTAIN_HELPER_EXEC_FAILED;
  }
- helper_tell(WPE_CONTAIN_STARTED_FLAG);
+ if (!places.layer_held)
+  helper_tell(WPE_CONTAIN_STARTED_FLAG);
  status = helper_wait(command, &orig);
  if (helper_may_end_everything(step, &held, start_parent, &places))
   helper_end_everything();

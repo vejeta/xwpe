@@ -346,3 +346,47 @@ def test_little_room_keeps_the_layer_of_one_command(tmp_path):
         assert a.run("got.txt") == "wrote\n"
         assert a.run("again.txt") == "a.jar\n"
         assert not a.rooms(), a.traced()
+
+
+# What a command leaves at a place that is hidden from the next one, and where the user's own key then lies.
+LEFT = {"file": ("echo x > ~/{g}/cc-keystore", "cc-keystore"),
+        "link": ("mkdir t; ln -s $PWD/t ~/{g}/cc-keystore", "cc-keystore"),
+        "dangling": ("ln -s /nowhere/x ~/{g}/cc-keystore", "cc-keystore"),
+        "version-file": ("echo x > ~/{g}/8.9", "8.9/cc-keystore"),
+        "version-link": ("mkdir t; ln -s $PWD/t ~/{g}/8.9", "8.9/cc-keystore")}
+GRADLE = ".gradle/caches"
+SECRET = "KEY-OF-THE-USER"
+AGAIN = "contain session cache start again without "
+
+
+def _left_then_hidden(tmp_path, kind, env_more=None):
+    """One command leaves something, the user's own build then makes its key there, and two commands follow."""
+    does, place = LEFT[kind]
+    reads = "echo ran >> runs.txt; cat ~/{g}/cc-keystore/k ~/{g}/8.9/cc-keystore/k > got.txt 2>&1".format(g=GRADLE)
+    a = Asked(tmp_path, [does.format(g=GRADLE), reads, "echo ran > third.txt"], env_more)
+    _put(a.home / GRADLE / "modules/m", "MODULE\n")
+    with a:
+        a.run()
+        _put(a.home / GRADLE / place / "k", SECRET)
+        a.run()
+        assert a.read("runs.txt") == "ran\n", "the command did not run once:\n" + "\n".join(a.s.display())
+        assert SECRET not in a.read("got.txt"), "the user's key was read"
+        assert a.run("third.txt") == "ran\n", "the command after it did not run"
+        said = "".join("\n".join(pane_text_with_history(a.s, ["answer-0", "downloaded was dropped"])).split())
+        assert said.count("downloadedwasdropped") == 1, said
+        rooms, trace = a.rooms(), a.traced()
+    _gone(rooms)
+    return trace
+
+
+# @scenario SC-ai-contain-session-caches-left
+@pytest.mark.parametrize("kind", sorted(LEFT))
+def test_what_a_command_left_where_a_place_is_hidden_costs_no_command(tmp_path, kind):
+    trace = _left_then_hidden(tmp_path, kind)
+    assert AGAIN not in trace, "a start failed before the layer was compared"
+
+
+# @scenario SC-ai-contain-session-caches-unstarted
+def test_a_start_that_fails_with_the_downloads_is_made_once_more_without_them(tmp_path):
+    trace = _left_then_hidden(tmp_path, "file", {"XWPE_TEST_FAULT": "contain-layer-no-compare:1"})
+    assert trace.count(AGAIN) == 1, trace

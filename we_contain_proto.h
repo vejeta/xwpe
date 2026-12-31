@@ -87,6 +87,10 @@
      NORUN    the helper could not execute the program (or fork for it).  The
               low bits are the errno.  Written instead of STARTED.
 
+   With --layer-lock the command may be started once more when the helper said nothing, so there STARTED
+   is written before the command's process is made (NORUN may then follow it and wins): a channel with no
+   word means that there was never a command.
+
    The editor reads the words after the helper has ended and writes the
    sentence of a start that did not run the command itself
    (wpe_contain_outcome_text): the helper's own sentences below go to the

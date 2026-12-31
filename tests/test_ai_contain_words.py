@@ -101,6 +101,16 @@ def test_a_program_that_runs_is_told_as_started_and_then_how_it_ended(helper):
     assert said.words == [STARTED_FLAG, EXIT_THREE << STATUS_SHIFT], "the channel says %r" % said.words
 
 
+# A command of the session's layer is started once more when the channel holds no word, so there the word
+# goes before the command's process is made: silence means there was none.
+# @scenario SC-ai-contain-session-caches-first
+def test_with_the_layer_s_lock_the_start_is_told_before_the_command_is_made(helper, tmp_path):
+    lock = tmp_path / "lock"
+    lock.write_text("")
+    said = run_helper(helper, ["--layer-lock", str(lock)], ["/nonexistent/xwpe-program"])
+    assert said.words == [STARTED_FLAG, NORUN_FLAG | errno.ENOENT], "the channel says %r" % said.words
+
+
 # @scenario SC-ai-contain-words-helper-refused
 def test_a_refusal_is_told_without_a_start(helper, tmp_path):
     place, options = step_view(tmp_path)
