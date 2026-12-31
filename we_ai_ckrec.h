@@ -399,8 +399,10 @@ int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
 int wpe_ckrec_commits_line(char *out, size_t n, int count, const char *const *ids, const char *subject, int printed);
 int wpe_ckrec_branch_line(char *out, size_t n, const char *was, const char *now, const char *head);
 int wpe_ckrec_moved_line(char *out, size_t n, const char *branch, const char *from, const char *to);
-/* @maybe_pushed: 1 when no reset is named because others may have the commits: the line says so. */
-int wpe_ckrec_stays_line(char *out, size_t n, int count, const char *first, int reset, int maybe_pushed);
+/* Why that line names no reset: for what the review has said already, because others may have the commits, or
+   because git did not say whether they have.  The line gives the last two. */
+typedef enum { WPE_CK_NO_RESET_PLAIN, WPE_CK_NO_RESET_PUSHED, WPE_CK_NO_RESET_UNSAID } WpeCkNoReset;
+int wpe_ckrec_stays_line(char *out, size_t n, int count, const char *first, int reset, WpeCkNoReset why);
 /* Each folder the checkpoint saw, with its bits then; one may be told twice. */
 typedef void (*WpeCkFolderSay)(const char *path, mode_t was, void *data);
 void wpe_ckrec_each_folder(WpeCkRecord *r, WpeCkFolderSay say, void *data);

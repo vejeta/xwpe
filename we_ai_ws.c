@@ -12472,6 +12472,7 @@ static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen
  "config -z --get-regexp '^(remote|branch)\\.|^core\\.repositoryformatversion$'"
 #define WS_HEAD_ON "HEAD -> "        /* how git writes the branch HEAD is on beside a commit */
 static char WS_RUN_HEAD_UNKNOWN[] = "[AI] git did not say where HEAD stands: commits of the assistant's git work may stay";
+static char WS_RUN_LOG_UNKNOWN[] = "[AI] git did not say which commits the assistant made: look with git log";
 
 static const WpeAiWaitWords ws_words_history = {
  "git's history", " Reading ", "reading git's history", WS_WAIT_KEYS, "changeset history", "history-wait"
@@ -12491,7 +12492,7 @@ static struct {
  }      own[WS_OWN_COMMITS_MAX];
  int    nown;
  int    push_ran;              /* a command of the run was a push: it may have left nothing here that shows it */
- int    maybe_pushed;          /* why r names no reset: others may have the commits */
+ WpeCkNoReset why_no_reset;    /* why r names no reset */
  /* what the review found, for the last line of r */
  int    stays, reset, left;    /* commits that stay; how many `git reset --soft` takes back; HEAD elsewhere */
  char   first[WS_OBJECT_ID_ROOM];           /* the short name of the newest of them */
@@ -12964,7 +12965,11 @@ static void ws_say_run_git(FENSTER *f, const WsCommitWhere *now)
   return;
  out = ws_run_git_log(ws_run_git.then_head, now->head);
  if (out) ws_say_run_commits(f, now, out);
- else if (!ws_run_git.left) ws_say_head_moved(f, now);
+ else {
+  if (!ws_run_git.left) ws_say_head_moved(f, now);
+  ws_run_git.left = 1;
+  ws_run_git_said(f, WS_RUN_LOG_UNKNOWN);
+ }
  free(out);
 }
 
@@ -13103,20 +13108,22 @@ static int ws_run_git_can_reset(void)
  there = out && strncmp(out, ws_run_git.at_head, id) == 0 && out[id] == '\t' &&
          ws_decorated_by_head(out + id + 1, ws_run_git.at_sym);
  for (at = out; at && *at; at++) lines += *at == '\n';
- ws_run_git.maybe_pushed = out && (!*out || (there && lines != ws_run_git.reset));
+ if (!out) ws_run_git.why_no_reset = WPE_CK_NO_RESET_UNSAID;
+ else if (!*out || (there && lines != ws_run_git.reset)) ws_run_git.why_no_reset = WPE_CK_NO_RESET_PUSHED;
  free(out);
  if (!there || lines != ws_run_git.reset) return 0;
- ws_run_git.maybe_pushed = ws_run_git.push_ran || !ws_push_would_show(ws_run_git.at_sym);
- return !ws_run_git.maybe_pushed;
+ if (!ws_run_git.push_ran && ws_push_would_show(ws_run_git.at_sym)) return 1;
+ ws_run_git.why_no_reset = WPE_CK_NO_RESET_PUSHED;
+ return 0;
 }
 
 /** ws_run_git_last_line - The last line of a whole revert when git keeps something.  Return: 1 when said in @out. */
 static int ws_run_git_last_line(char *out, size_t n)
 {
  if (ws_run_git.stays == 0 && !ws_run_git.left) return 0;
- ws_run_git.maybe_pushed = 0;
+ ws_run_git.why_no_reset = WPE_CK_NO_RESET_PLAIN;
  if (!ws_run_git_can_reset()) ws_run_git.reset = 0;
- wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset, ws_run_git.maybe_pushed);
+ wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset, ws_run_git.why_no_reset);
  return 1;
 }
 

@@ -11,12 +11,15 @@ Each row runs a command through the pane and asserts on the host.
 """
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
+import gui_owner
 import host_git
 from build_config import requires
 from contain_support import (GIT_MARK, REVIEW_KEYS, RUN_TIMEOUT_S, SEED, agent_env, read_text, run_commands,
                              tool_results)
+from git_standin import GitStandin
 from host_tools import needs
 from wpe_driver import (ALT, WpeSession, pane_text_with_history, wait_question_readable, wait_review_answerable,
                         wait_until)
@@ -576,16 +579,17 @@ def _traced(trace, head):
     return [line.split(head, 1)[1] for line in trace.splitlines() if head in line]
 
 
-def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=None):
+def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=None, after_r=None, more=None):
     """Run the mock agent through @turns, wait for the review and press r when it has keys; (the screen as the
     review stood, the lines on what git keeps, the last lines of r, the trace).  @meanwhile: called while the
-    run works; @before_r: called while the review stands open; @listed: a folder in AIContainRead."""
+    run works; @before_r: called while the review stands open; @listed: a folder in AIContainRead; @after_r:
+    called with the session once r is pressed; @more: more of the editor's environment."""
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
-    more = {"XWPE_AI_CONTAIN_READ": str(listed)} if listed else {}
-    env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]), HOME=str(home),
-                    XDG_STATE_HOME=str(tmp_path / "state"), **more)
-    trace = tmp_path / "ai.trace"
+    more = dict({"XWPE_AI_CONTAIN_READ": str(listed)} if listed else {}, **(more or {}))
+    env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]),
+                    **dict({"HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "state")}, **more))
+    trace = Path(env["XWPE_AI_TRACE"])
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
         s.key("work"); s.key("\r", delay=0.4)
@@ -599,6 +603,8 @@ def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=No
             before_r()
         if REVIEW_KEYS in seen:
             s.key("r", delay=1.0)
+            if after_r:
+                after_r(s)
             assert wait_until(s, lambda: "changeset revert all failed=" in read_text(trace), RUN_TIMEOUT_S,
                               what="the revert"), read_text(trace)[-800:]
         said = read_text(trace)
@@ -724,6 +730,58 @@ def test_no_reset_is_offered_when_head_can_no_longer_be_read(tmp_path):
                                       before_r=lambda: (ws / ".git" / "HEAD").write_text("no ref and no commit\n"))
     assert STAYS in said[0] and "git did not say where HEAD stands" in said[-1], said
     assert OFFER_RESET not in "".join(last) and ALL_BACK not in "".join(last), last
+
+
+GIT_LIMIT_S = 4                    # AIToolTimeout: a git that never answers is ended after it
+
+
+def _slow_git(tmp_path):
+    """(a git that can be held at the questions about the run's commits, the environment that uses it)."""
+    git = GitStandin(tmp_path)
+    return git, {**git.env(), **gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", GIT_LIMIT_S)}
+
+
+# @scenario SC-ai-contain-history-unanswered
+@pytest.mark.parametrize("how", ["esc", "never-answers"])
+def test_no_reset_is_offered_when_git_does_not_answer_at_r(tmp_path, how):
+    """Git is slow, or silent for good, when r asks whether the reset still holds: Esc or the limit ends the
+    wait, the file is back, and the last line says that the commit stays and names no command."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    git, env = _slow_git(tmp_path)
+
+    def stop(s):
+        assert wait_until(s, git.held_pids, RUN_TIMEOUT_S, what="git to be held"), read_text(git.trace_path)[-800:]
+        if how == "esc":
+            opened = gui_owner.box_open_line(gui_owner.HISTORY_BOX)
+            assert wait_until(s, lambda: opened in read_text(git.trace_path), RUN_TIMEOUT_S, what="the box of the wait")
+            s.key("\x1b", delay=0.3)
+    try:
+        _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN], more=env, after_r=stop,
+                                          before_r=lambda: git.hold_family(gui_owner.HISTORY_BOX))
+    finally:
+        git.release()
+    assert STAYS in said[0] and (ws / "t.c").read_text() == SEED, said
+    assert "git did not say" in "".join(said + last), (said, last)
+    assert last and "stays" in last[0] and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
+
+
+# @scenario SC-ai-contain-history-unanswered
+def test_a_git_that_never_says_what_the_run_committed_does_not_keep_the_review(tmp_path):
+    """No question about the run's commits is ever answered: the review still comes, says that HEAD moved and
+    not whose the commit is, r puts the file back, and no command is named."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    git, env = _slow_git(tmp_path)
+    git.hold_family(gui_owner.HISTORY_BOX)
+    try:
+        seen, said, last, trace = _to_the_review(tmp_path, ws, [COMMIT_TURN], more=env)
+    finally:
+        git.release()
+    assert "=== AI changeset: 1 change" in seen and (ws / "t.c").read_text() == SEED, (seen, trace[-800:])
+    assert " moved from " in said[0] and any("git did not say which commits" in line for line in said), said
+    assert all(len(line) <= 80 for line in said + last), said + last
+    assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
 
 
 @pytest.mark.parametrize("meanwhile", [_commit_by_me, _push, _amend, _other_branch])

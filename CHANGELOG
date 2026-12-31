@@ -24,6 +24,9 @@ Bugs fixed in 1.6.x:
   the rest of the repository is hidden from its commands when you have allowed
   it already, or when the sandbox is off: it was told so whenever git ran in a
   folder that is no repository.
+* When git does not answer, or you press Esc while it is slow, the assistant's
+  review says so: that git did not say which commits the assistant made, and,
+  after r, that it did not say if they were pushed.
 * When c in the assistant's review makes no commit because git ran past the
   Command limit (a signing program that waits, for instance), the pane says
   "git did not finish within 600 s" and where the limit is set, and no longer
