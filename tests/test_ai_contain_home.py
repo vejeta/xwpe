@@ -61,6 +61,12 @@ def _answers(outs, home):
     return found
 
 
+def _hides(answer):
+    """A hidden folder is empty, so what was in it is not there; a hidden file opens and holds
+    nothing: a tool that finds its settings and cannot open them would fail."""
+    return answer == "ok" or not answer.startswith("ok")
+
+
 # @scenario SC-ai-contain-50
 def test_a_home_apart_from_the_workspace_shows_none_of_its_secrets(tmp_path):
     home = tmp_path / "home"
@@ -103,9 +109,12 @@ def test_a_workspace_that_is_the_home_still_hides_the_secrets_in_it(tmp_path):
     cmds = _read_all(tmp_path, tmp_path)
     outs, trace, done = run_commands(tmp_path, cmds)
     assert done, trace
-    for rel, answer in _answers(outs, tmp_path).items():
-        assert MARKER not in answer and not answer.startswith("ok"), \
+    answers = _answers(outs, tmp_path)
+    for rel, answer in answers.items():
+        assert MARKER not in answer and _hides(answer), \
             "a workspace that is the home showed %s: %s" % (rel, answer)
+    for rel in (".netrc", ".yarnrc.yml", ".cache/huggingface/token"):
+        assert answers[rel] == "ok", "a tool cannot open its own settings, %s: %s" % (rel, answers[rel])
 
 
 # @scenario SC-ai-contain-53
@@ -258,7 +267,7 @@ def test_a_home_listed_to_read_hides_the_cli_logins_and_the_shell_histories(tmp_
     assert done, trace
     for rel, text in zip(LOGIN_FILES, results):
         answer = probe_lines(text).get("read %s" % (home / rel), "no line: " + text)
-        assert MARKER not in answer and not answer.startswith("ok"), \
+        assert MARKER not in answer and _hides(answer), \
             "a listed home showed %s: %s" % (rel, answer)
 
 

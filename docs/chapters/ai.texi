@@ -1936,7 +1936,10 @@ top of the home, @file{keepassxc} and @file{Bitwarden} under @file{~/.config}),
 mail (@file{~/.thunderbird}, @file{~/.claws-mail}, @file{~/.mail},
 @file{~/Mail}, @file{~/Maildir}, Evolution's folders, @file{~/.msmtprc},
 @file{~/.mbsyncrc}, @file{~/.fetchmailrc}, @file{~/.offlineimaprc}) and the
-editor's own configuration (@file{~/.xwperc} too) and state folders.  A login
+editor's own configuration (@file{~/.xwperc} too) and state folders.  A hidden
+folder is empty for the command and a hidden file reads as empty; what a
+command writes there is lost, so log in to a service from a terminal of your
+own.  A login
 kept anywhere else in the home is not on this list.  A place on this list that you name yourself in @code{AIContainRead}
 (@file{~/.ssh}, say) stays shown, because you asked for it, and the pane says
 once, in one line, that it shows a place where credentials are kept.  Do not
@@ -2435,8 +2438,8 @@ shown read-only inside a writable one cannot be changed by any name),
 queue of the host), @samp{signal} (no signal to a process that is not the
 command's own, and no limit, priority or schedule set for one: a limit on
 processor time would end it; a command sets its own with @command{ulimit} and
-@command{nice} as always, and which processors a process runs on is not
-held), @samp{terminal} (no terminal can be opened and none is
+@command{nice} as always, but not by its number, so @command{renice -p $$} is
+refused, and which processors a process runs on is not held), @samp{terminal} (no terminal can be opened and none is
 held), @samp{filter}, @samp{nnp} and @samp{lifetime} (nothing the command
 started outlives it: the helper ends every process of the command's own when
 it ends, even one that started a session of its own).  @samp{xwpe-contain

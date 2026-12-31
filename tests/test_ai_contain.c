@@ -2743,7 +2743,7 @@ static void test_the_wrapper_vector_has_the_one_bind_order_the_masks_need(void)
 	ro = at_bind(a, "--ro-bind", "/home/u/.cargo");
 	sock = at_bind(a, "--bind", "/run/agent.sock");
 	mdir = at_pair(a, "--tmpfs", "/home/u/ws/.ssh");
-	mfile = at_bind(a, "--ro-bind", "/dev/null");
+	mfile = at_bind(a, "--dev-bind", "/dev/null");
 	sep = at(a, "--", 0);
 	helper = at(a, "/opt/xwpe/xwpe-contain", sep + 1);   /* the bind of the helper is before the "--" */
 	cmd = at(a, "echo hi", 0);
@@ -2756,7 +2756,7 @@ static void test_the_wrapper_vector_has_the_one_bind_order_the_masks_need(void)
 	         rw < sock && sock < mdir);
 	chk_true("the user's own numbers are stated inside",
 	         at(a, "--uid", 0) > 0 && at(a, "--gid", 0) > 0);
-	chk_true("a mask over a file is a read-only /dev/null at its path, last of all",
+	chk_true("a mask over a file is a /dev/null that opens, at its path, last of all",
 	         mfile > mdir || at_pair(a, "/dev/null", "/home/u/ws/.netrc") > 0);
 	chk_true("the masks come after every bind, before the command",
 	         mdir > sock && mdir < sep && sep < helper && helper < cmd);

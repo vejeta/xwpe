@@ -389,8 +389,10 @@ def test_a_command_cannot_change_how_another_program_of_the_user_runs(helper, tm
         for name in RUN_CHANGES:
             assert control[name] == "ok", "the control proves nothing: %r" % control
             assert held.lines().get(name) == ("EPERM" if refused else "ok"), (name, target, held.out)
-    held = run_held(helper, stepped(options), lock_probe(place, "kind"))
-    assert held.lines() == {"setpriority user": "EPERM", "ioprio_set user": "EPERM"}, held.out
+    free = unrestricted(lock_probe(place, "kind")).lines()
+    held = run_held(helper, stepped(options), lock_probe(place, "kind")).lines()
+    assert len(free) == 4 and set(free.values()) == {"ESRCH"}, free
+    assert held == dict.fromkeys(free, "EPERM"), held
 
 
 def test_a_command_goes_on_setting_its_own_limits_and_priority(helper, tmp_path):
@@ -399,6 +401,14 @@ def test_a_command_goes_on_setting_its_own_limits_and_priority(helper, tmp_path)
     place, options = step_view(tmp_path)
     done = run_held(helper, stepped(options), ["/bin/sh", "-c", "ulimit -n 64 && ulimit -n && nice -n 1 echo own: ok"])
     assert done.out.split("\n")[:2] == ["64", "own: ok"], done.out
+
+
+def test_a_command_reads_the_limits_of_a_process_by_its_number(helper, tmp_path):
+    """`prlimit --pid $$` only asks: with no new value there is nothing to refuse."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    done = run_held(helper, stepped(options), ["/bin/sh", "-c", 'exec "$@" $$', "sh", *lock_probe(place, "read")])
+    assert done.lines() == {"read": "ok"}, done.out
 
 
 # ---- entries granted by identity ---------------------------------------------------------

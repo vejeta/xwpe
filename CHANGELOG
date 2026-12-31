@@ -6199,7 +6199,9 @@ Changes
 * With your home folder itself opened, or listed for the assistant to read, its
   commands no longer see the logins of Hugging Face, Composer, Poetry, pip,
   Yarn, Bundler, NuGet, uv, s3cmd, Oracle Cloud, Terraform, Databricks, Gemini,
-  Copilot, Hetzner, DigitalOcean, Helm and R, nor the keys of sops.
+  Copilot, Hetzner, DigitalOcean, Helm and R, nor the keys of sops.  A hidden
+  file now reads as empty: a tool no longer stops because it cannot open its
+  own settings.
 * On a system without bubblewrap, a command of the assistant could end another
   program of yours by setting a limit on its processor time, or slow it down
   by its priority.  It can now set these for itself only.

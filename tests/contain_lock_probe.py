@@ -18,7 +18,9 @@ call number) prints nothing: the test reads how the process ended.
     contain_lock_probe.py signal PID   send SIGCONT to PID: may this process signal it
     contain_lock_probe.py others PID   change how PID runs (0: this process itself), to the
                                        values it has: one line for each call that takes a number
-    contain_lock_probe.py kind         change the priority of every process of the user, by kind
+    contain_lock_probe.py read PID     only read the limits of PID
+    contain_lock_probe.py kind         change priorities by group and by user, for a number that is
+                                       nobody's: ESRCH where the call is let through
 
 Each prints `<name>: <word>` where the word is `ok` (the call worked) or the
 error's name (`ENOSYS`, `EPERM`, `EACCES`).  Standard library only.
@@ -41,7 +43,9 @@ SYS_AARCH64 = {"io_uring_setup": 425, "clone3": 435, "unshare": 97, "clone": 220
                "process_vm_readv": 270, "getpid": 172, "prlimit64": 261, "setpriority": 140,
                "ioprio_set": 30, "sched_setscheduler": 119, "sched_setparam": 118, "sched_setattr": 274}
 # setpriority's and ioprio_set's kinds of target, and sched_setattr's "keep what it has".
-PRIO_PROCESS, PRIO_USER, IOPRIO_WHO_PROCESS, IOPRIO_WHO_USER = 0, 2, 1, 3
+PRIO_PROCESS, PRIO_PGRP, PRIO_USER = 0, 1, 2
+IOPRIO_WHO_PROCESS, IOPRIO_WHO_PGRP, IOPRIO_WHO_USER = 1, 2, 3
+NOBODY = 0x7ffffff0             # above every process number Linux gives, and no user's
 SCHED_KEEP_POLICY_AND_PARAMS = 0x18
 SCHED_ATTR_BYTES = 48
 X32_BIT = 0x40000000
@@ -183,11 +187,20 @@ def probe_others(args):
 
 
 def probe_kind(_args):
-    """Number 0 with the kind "user" is every process of the user.  Asked with the ordinary
-    values, which only a process that was given more than them could lose by it."""
+    """A group or a user is many processes.  The number is nobody's, so a call that is let
+    through changes nothing and answers ESRCH."""
     nums = table()
-    say("setpriority user", answer(libc.syscall(nums["setpriority"], PRIO_USER, 0, 0)))
-    say("ioprio_set user", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_USER, 0, 0)))
+    say("setpriority group", answer(libc.syscall(nums["setpriority"], PRIO_PGRP, NOBODY, 0)))
+    say("setpriority user", answer(libc.syscall(nums["setpriority"], PRIO_USER, NOBODY, 0)))
+    say("ioprio_set group", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_PGRP, NOBODY, 0)))
+    say("ioprio_set user", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_USER, NOBODY, 0)))
+
+
+def probe_read(args):
+    """What `prlimit --pid` asks: the limits another process has, with no new value."""
+    limits = (ctypes.c_uint64 * 2)()
+    say("read", answer(libc.syscall(table()["prlimit64"], int(args[0]), resource.RLIMIT_CORE, None,
+                                    ctypes.byref(limits))))
 
 
 SOCKET_KINDS = {"tcp": (socket.AF_INET, socket.SOCK_STREAM), "udp": (socket.AF_INET, socket.SOCK_DGRAM),
@@ -206,7 +219,8 @@ def probe_socket(args):
 PROBES = {"uring": (probe_uring, 0), "clone3": (probe_clone3, 0), "unshare": (probe_unshare, 0),
           "clone": (probe_clone, 0), "vmread": (probe_vmread, 0), "x32": (probe_x32, 0),
           "i386": (probe_i386, 0), "truncate": (probe_truncate, 1), "socket": (probe_socket, 1),
-          "signal": (probe_signal, 1), "others": (probe_others, 1), "kind": (probe_kind, 0)}
+          "signal": (probe_signal, 1), "others": (probe_others, 1), "kind": (probe_kind, 0),
+          "read": (probe_read, 1)}
 
 
 def main(argv):

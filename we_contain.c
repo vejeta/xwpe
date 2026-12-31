@@ -2300,7 +2300,7 @@ static int contain_argv_swap_masks(ContainVec *a, const WpeContainView *v, const
    return -1;
  for (i = 0; i < v->mask_files.n; i++)
   if (contain_swap_inner(src, dst, v->mask_files.v[i], there, sizeof there) &&
-      contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, there))
+      contain_vec_add3(a, CONTAIN_BW_DEV_BIND, CONTAIN_NULL_DEVICE, there))
    return -1;
  for (k = 0; k < 2; k++)
   for (i = 0; i < ro[k]->n; i++)
@@ -2332,8 +2332,9 @@ static int contain_argv_swap(ContainVec *a, const WpeContainView *v, const char 
 /**
  * contain_argv_masks - Hide what the table hides, over everything bound before, then lay a lane's own sinks and swaps.
  *
- * A sink (--discard FILE) is the null device shown at the file: it takes writes and drops them, and reads end at
- * once; the device bind is the only one that may be opened (a plain bind is mounted nodev).  A swap (--swap
+ * A hidden file and a sink (--discard FILE) are the null device shown at the file: it takes writes and drops them,
+ * and reads end at once; the device bind is the only one that may be opened (a plain bind is mounted nodev, and a
+ * tool that finds its settings there and cannot open them, as yarn with ~/.yarnrc.yml, fails).  A swap (--swap
  * SRC:DST) shows SRC read-write at DST, where the program keeps its own state.  Both come after the masks, so a
  * mask never hides what the lane asked for by name.
  */
@@ -2345,7 +2346,7 @@ static int contain_argv_masks(ContainVec *a, const WpeContainView *v)
   if (contain_vec_add2(a, CONTAIN_BW_TMPFS, v->mask_dirs.v[i]))
    return -1;
  for (i = 0; i < v->mask_files.n; i++)
-  if (contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, v->mask_files.v[i]))
+  if (contain_vec_add3(a, CONTAIN_BW_DEV_BIND, CONTAIN_NULL_DEVICE, v->mask_files.v[i]))
    return -1;
  for (i = 0; i < v->sinks.n; i++)
   if (contain_vec_add3(a, CONTAIN_BW_DEV_BIND, CONTAIN_NULL_DEVICE, v->sinks.v[i]))
