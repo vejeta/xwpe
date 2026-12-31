@@ -27,13 +27,13 @@ TREE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 LIMIT_S = 4
 TIMED_OUT = "timed out"
 
-# Start number n of the marked command waits for the file go.n where hold.n is, and ends with no word where fail.n is.
+# Start number n of the marked command reads the pipe hold.n where there is one, and ends with no word where fail.n is.
 HELPER = """#!/bin/sh
 c='%(ctl)s'
 case "$*" in *"%(mark)s"*) ;; *) exec "$c/real" "$@" ;; esac
 echo $$ >> "$c/starts"
 n=$(wc -l < "$c/starts")
-while [ -e "$c/hold.$n" ] && [ ! -e "$c/go.$n" ]; do sleep 0.1; done
+[ -p "$c/hold.$n" ] && read -r go < "$c/hold.$n"
 [ -e "$c/fail.$n" ] && exit 1
 [ -e "$c/slow.so" ] && export LD_PRELOAD="$c/slow.so"
 exec "$c/real" "$@"
@@ -61,10 +61,10 @@ pid_t fork(void)
 {
  pid_t (*real)(void) = (pid_t (*)(void))dlsym(RTLD_NEXT, "fork");
 
- if (told)
+ if (told) {
   close(open("%(ctl)s/forking", O_CREAT | O_WRONLY, 0600));
- while (told && access("%(ctl)s/go.2", F_OK) != 0)
-  usleep(50000);
+  close(open("%(ctl)s/hold.fork", O_RDONLY));      /* until the row opens the pipe */
+ }
  return real();
 }
 """
@@ -82,14 +82,23 @@ class Starts(Asked):
         helper.write_text(HELPER % {"ctl": self.ctl, "mark": MARK})
         helper.chmod(0o755)
         self.env["XWPE_AI_CONTAIN_HELPER"] = str(helper)
-        self.put("fail", 1)
-        self.put("hold", held)
+        (self.ctl / "fail.1").write_text("")
+        self.pipe = self.ctl / ("hold.%s" % held)
+        os.mkfifo(self.pipe)
+        self.opened = None
         self.xwperc = self.home / ".config" / "xwpe" / "xwperc"
         self.xwperc.parent.mkdir(parents=True)
         self.xwperc.write_text("[Programming]\nAIWeb : on\n")
 
-    def put(self, what, nth):
-        (self.ctl / ("%s.%d" % (what, nth))).write_text("")
+    def __exit__(self, *exc):
+        super().__exit__(*exc)
+        if self.opened is not None:
+            os.close(self.opened)
+
+    def go(self):
+        """Let the start that waits go on; never blocks, also when nobody waits any more."""
+        self.opened = os.open(self.pipe, os.O_RDWR)
+        os.write(self.opened, b"go\n")
 
     def starts(self):
         path = self.ctl / "starts"
@@ -125,12 +134,12 @@ class Starts(Asked):
 # @scenario SC-ai-contain-session-caches-limit
 def test_the_limit_in_the_second_start_ends_it_and_there_is_no_third(tmp_path):
     with Starts(tmp_path, [KEEPS, MARK, "ls ~/%s > got.txt" % NPM], 2,
-                {"XWPE_AI_TOOL_TIMEOUT": str(LIMIT_S)}) as a:
+                gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S)) as a:
         a.run()
         a.ask()
         a.waits(2)
         a.answered()
-        a.put("go", 2)
+        a.go()
         assert a.run("got.txt") == "a.jar\n", "the next command did not run without the dropped downloads"
         assert not a.read("runs.txt"), "the command ran after its limit"
         assert a.starts() == 2, "it was started a third time"
@@ -143,12 +152,11 @@ def test_the_limit_in_the_second_start_ends_it_and_there_is_no_third(tmp_path):
 # @scenario SC-ai-contain-session-caches-killed-between
 @needs("fact:ld-preload")        # measured by building one, so it answers for the compiler too
 def test_an_editor_killed_before_the_command_is_made_leaves_nothing_and_it_never_runs(tmp_path):
-    with Starts(tmp_path, [MARK], 2) as a:
+    with Starts(tmp_path, [MARK], "fork") as a:
         source = tmp_path / "slow.c"
         source.write_text(SLOW_FORK % {"ctl": a.ctl})
         gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", TREE, "-o", str(a.ctl / "slow.so"),
                             str(source), "-ldl"], RUN_POLL_S, check=True)
-        os.unlink(a.ctl / "hold.2")
         a.ask()
         assert wait_until(a.s, (a.ctl / "forking").exists, RUN_POLL_S, what="the helper to say started"), a.traced()
         rooms = a.rooms()
@@ -156,7 +164,7 @@ def test_an_editor_killed_before_the_command_is_made_leaves_nothing_and_it_never
         assert _holders(lock), "nothing held the lock: the row judges nothing"
         a.s.kill_editor()
         a.s.ended_within(RUN_POLL_S)
-        a.put("go", 2)
+        a.go()
         assert wait_until(a.s, lambda: not _holders(lock), RUN_POLL_S, what="the sandbox to end"), _holders(lock)
     b = Asked(tmp_path, ["ls ~/%s > got.txt" % NPM])
     b.work = tmp_path / "other"          # the first workspace has a review of the killed editor's to answer
@@ -177,7 +185,7 @@ def test_the_web_switched_off_ends_the_start_that_waits(tmp_path, nth):
         a.web_dialog()
         a.s.key(DIALOG_OK, delay=1.0)
         a.web_is_off()
-        a.put("go", nth)
+        a.go()
         a.answered()
         assert not a.read("runs.txt"), "the command ran after the web was switched off"
         assert a.starts() == nth, "it was started again"
@@ -196,7 +204,7 @@ def test_the_web_switched_off_between_the_starts_leaves_the_command_unstarted(tm
         below = [pid for pid, (parent, _) in procinfo.process_table().items() if parent == a.s.proc.pid]
         os.kill(a.s.proc.pid, signal.SIGSTOP)
         try:
-            a.put("go", 1)
+            a.go()
             ended = lambda: any(procinfo.run_state(pid) == procinfo.ZOMBIE for pid in below)
             assert wait_until(a.s, ended, RUN_POLL_S, what="the first start to end"), below
             os.write(a.s.input_fd, DIALOG_OK.encode())
