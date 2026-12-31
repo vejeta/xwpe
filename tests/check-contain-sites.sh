@@ -23,7 +23,8 @@
 #     &wpe_contain_<kind> or the name `profile`, never NULL or nothing.
 #  4. ai_capture_spawn( is called only by ai_capture_start_with, which is
 #     reached from ai_capture_start and the door ai_run_capture, and passes the
-#     `profile` it was given; ai_capture_start( and
+#     `profile` it was given (ai_capture_again alone calls it a second time,
+#     with what the run kept of that start); ai_capture_start( and
 #     ai_run_capture( are called only by the capture faces, each with a
 #     &wpe_contain_<kind>; host_spawn( is called only by wpe_host_start, with
 #     host_profile( or a &wpe_contain_<kind>.
@@ -2087,6 +2088,17 @@ callers() {
     grep -vE '^[^:]*:[0-9]+:[A-Za-z]'
 }
 spawn_calls=$(callers ai_capture_spawn)
+# The one other call starts a command that never ran once more (ai_capture_again): with what the first
+# start was given, which only that start's caller has kept in the run.
+again_call='ai_capture_spawn[[:space:]]*\(c, c->cmd, c->profile\)'
+n=$(printf '%s\n' "$spawn_calls" | grep -cE "$again_call")
+kept=$(blank we_ai.c | grep -E -e '->profile[[:space:]]*=[^=]')
+if [ "$n" != 1 ] || [ "$(printf '%s\n' "$kept" | grep -cE -e '->profile = profile;')" != 1 ] ||
+   [ "$(printf '%s\n' "$kept" | grep -c .)" != 1 ]; then
+  report 4 "a second start must pass the run's kept command and profile, kept in one place:" "$spawn_calls
+$kept"
+fi
+spawn_calls=$(printf '%s\n' "$spawn_calls" | grep -vE "$again_call")
 off=$(printf '%s\n' "$spawn_calls" | grep -vE 'ai_capture_spawn[[:space:]]*\([^;]*,[[:space:]]*profile[[:space:]]*\)' | grep -v '^$')
 report 4 "ai_capture_spawn called without the profile it was given:" "$off"
 n=$(printf '%s\n' "$spawn_calls" | grep -c .)

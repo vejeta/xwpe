@@ -161,9 +161,7 @@ def _lock(room, how):
 
 def _holders(room):
     """The processes /proc/locks names for a lock on the layer's lock file."""
-    at = os.stat(room / "lock")
-    want = "%02x:%02x:%d" % (os.major(at.st_dev), os.minor(at.st_dev), at.st_ino)
-    return [int(f[4]) for f in (line.split() for line in open("/proc/locks")) if f[1] == "FLOCK" and f[5] == want]
+    return procinfo.flock_holders(room / "lock")
 
 
 def _take_away(folder):
@@ -175,7 +173,7 @@ def _take_away(folder):
 
 # @scenario SC-ai-contain-session-caches-killed
 def test_the_command_after_a_killed_one_starts(tmp_path):
-    waits = "echo ADDED > ~/%s/new; echo up > up.txt; sleep 600" % NPM   # killed below; a command may make no fifo
+    waits = "echo ADDED > ~/%s/new; echo up > up.txt; tail -f /dev/null" % NPM   # killed below; a command may make no fifo
     held = []
     with Asked(tmp_path, [waits, "cat ~/%s/a.jar > got.txt; ls ~/%s >> got.txt" % (NPM, NPM),
                           "cat ~/%s/new > again.txt 2>&1; true" % NPM]) as a:

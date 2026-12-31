@@ -31,6 +31,7 @@ we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch'
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link
 we_contain.c|r2:contain_git_names_make|1|keep|makes, exclusively and never through a link, the empty files git reads as nothing, so they can be bound read-only: no text of the user's
 we_contain.c|r8:contain_git_names_make|1|keep|makes the empty folders of git's names, so they can be bound read-only: no text of the user's
+we_contain.c|r2:contain_layer_lock_take|1|keep|makes, never through a link, the empty lock file of the session's folder in memory, whose lock says that a sandbox mounts it: no text of the user's
 we_contain.c|r8:contain_told_take|1|keep|removes the editor's own file of the words a quit left unsaid, once it has read them
 we_gitwatch.c|r24a:gw_host_is_new|2|keep|compares a git folder's name at the session's end with the start's look, whose folder is held open meanwhile so its number is not given again
 we_gitwatch.c|r24a:gw_host_place_commondir|2|keep|compares a place's .git with the start's look, whose folder is held open for the session so its number is not given again

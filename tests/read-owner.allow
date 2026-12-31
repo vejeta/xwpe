@@ -27,6 +27,7 @@ we_contain.c|r22c:contain_layer_past|1|keep|walks the session's own folder in me
 we_contain.c|r22f:contain_mounts_line|1|keep|a line of the system's table of mounts at any length, from the fixed file above, never cut: a cut line would name another mount
 we_contain.c|r22a:contain_mount_id_of|1|keep|the mnt_id line of /proc/self/fdinfo/<fd> of a descriptor this function opened itself, a fixed system file
 we_contain.c|r22b:contain_mount_id_of|1|keep|opens a place with O_PATH and O_NOFOLLOW only, to read its mount number from /proc/self/fdinfo; nothing is read through the descriptor
+xwpe-contain.c|r22b:helper_layer_option|1|keep|opens the editor's own lock file at the fixed name the sandbox shows it at, without following a link, to take its lock; nothing is read through the descriptor
 we_contain.c|r22a:wpe_contain_test_reach_unreadable|1|keep|a test seam: a folder opened for reading so that the table's read fails, as a read error does
 we_contain.c|r22a:contain_sysctl_text|1|keep|a fixed system file under /proc/sys, read to name the setting that refused a namespace
 we_contain.c|r22c:contain_mask_in_installs|1|keep|lists a version manager's installs below the home, to hide the login each keeps; opens no file

@@ -1500,6 +1500,17 @@ def _lsof_descriptor_targets(pid):
     return targets
 
 
+def flock_holders(path):
+    """The PIDs /proc/locks names for an flock on the file at path (Linux).
+
+    A test about a lock shared between processes needs to know which of them
+    hold it: the lock itself only says that somebody does."""
+    at = os.stat(path)
+    want = "%02x:%02x:%d" % (os.major(at.st_dev), os.minor(at.st_dev), at.st_ino)
+    with open("/proc/locks", encoding="ascii") as locks:
+        return [int(f[4]) for f in (line.split() for line in locks) if f[1] == "FLOCK" and f[5] == want]
+
+
 def descriptor_targets(pid):
     """What the descriptors pid holds open point at (a path, "pipe:[N]",
     "socket:[N]"), or None once pid is gone.
