@@ -2,13 +2,18 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "we_fmt.h"
 #include "we_path.h"
 #include "we_treedrop.h"
+
+#define TREE_MOVE_NAME    "xwpe-deep-%ld"   /* a folder moved up from the walk's depth limit */
+#define TREE_MOVE_TRIES   100000L           /* the names tried: a command can have taken some */
 
 #define TREE_MODE_BITS    07777        /* the permission bits of a folder, with setuid, setgid and sticky */
 #define TREE_IDENTITY_MASK 0777        /* the bits a folder is recognised by */
@@ -110,6 +115,35 @@ static int tree_frame_push(TreeDropFrame *frames, int *depth, int fd, const char
  return 0;
 }
 
+/**
+ * tree_move_up - Move the folder @name of the folder on top of the walk up to the walk's root, under a free name.
+ * @frames: the walk's folders; @depth: how many; @dev: its device; @name: the folder.
+ * Return: 0, or -1 when it cannot be moved.
+ *
+ * What the user gets: no tree is too deep to be removed.  The folder is renamed, never followed: the walk
+ * reads it again as an entry of its root, with every check an entry has.  A folder can only be moved by
+ * one who may write in it, so it is given the user's bits first.
+ */
+static int tree_move_up(TreeDropFrame *frames, int depth, dev_t dev, const char *name)
+{
+ int parentfd = dirfd(frames[depth - 1].d), fd = tree_step_into(parentfd, name, dev);
+ char to[WPE_NAME_SIZE];
+ long n;
+
+ if (fd < 0)
+  return -1;
+ close(fd);
+ for (n = 0; n < TREE_MOVE_TRIES; n++) {
+  if (WPE_FMT_WHOLE(to, TREE_MOVE_NAME, n) != WPE_FMT_OK)
+   return -1;
+  if (renameat(parentfd, name, dirfd(frames[0].d), to) == 0)
+   return 0;
+  if (errno != EEXIST && errno != ENOTEMPTY && errno != ENOTDIR && errno != EISDIR)
+   return -1;                              /* not a taken name: the system will not move this folder */
+ }
+ return -1;
+}
+
 /** tree_entry - Remove one entry of the folder on top of the walk, or open it as the next folder. */
 static int tree_entry(TreeDropFrame *frames, int *depth, dev_t dev, const char *name, char *lost, size_t lostn)
 {
@@ -120,8 +154,10 @@ static int tree_entry(TreeDropFrame *frames, int *depth, dev_t dev, const char *
   return 0;                                  /* gone already */
  if (!S_ISDIR(st.st_mode))
   return unlinkat(parentfd, name, 0) == 0 || errno == ENOENT ? 0 : tree_lost(lost, lostn, name);
- if (*depth >= WPE_TREE_DROP_DEPTH || st.st_dev != dev)
+ if (st.st_dev != dev)
   return tree_lost(lost, lostn, name);
+ if (*depth >= WPE_TREE_DROP_DEPTH)
+  return tree_move_up(frames, *depth, dev, name) == 0 ? 0 : tree_lost(lost, lostn, name);
  fd = tree_step_into(parentfd, name, dev);
  if (fd < 0 || tree_frame_push(frames, depth, fd, name) != 0)
   return tree_lost(lost, lostn, name);

@@ -8,8 +8,10 @@ that no folder of it is left in /dev/shm.
 import fcntl
 import os
 import pathlib
+import select
 import shutil
 import signal
+import time
 
 import pytest
 
@@ -28,6 +30,7 @@ NOT_USED = "contain session cache layer not used: "
 TRY = "contain session cache try "
 GONE_NOTE = "downloads kept for the commands of an editor that ended were removed"
 NPM, MAVEN = ".npm/_cacache", ".m2/repository"
+SWEEP_S = 120           # the longest the removing process may take
 
 
 class Asked:
@@ -337,6 +340,67 @@ def test_downloads_past_their_bound_go_and_the_pane_says_it(tmp_path):
         assert _pane_told(a.s), "the user is not told"
         rooms = a.rooms()
     _gone(rooms)
+
+
+def _sweeps_of(room):
+    """A descriptor for each process that is removing @room, to wait for its end."""
+    found = []
+    for proc in pathlib.Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            words = (proc / "cmdline").read_bytes().split(b"\0")
+            if b"--sweep" in words and os.fsencode(str(room)) in words:
+                found.append(os.pidfd_open(int(proc.name)))
+        except OSError:
+            continue                    # it ended while it was looked at
+    return found
+
+
+def _wait_for_sweeps(room):
+    """Wait for the end of whatever removes @room."""
+    for fd in _sweeps_of(room):
+        try:
+            assert select.select([fd], [], [], SWEEP_S)[0], "the removal of %s does not end" % room
+        finally:
+            os.close(fd)
+
+
+def _quit(a):
+    """Quit the editor and return how long that took."""
+    if "AI changeset" in "\n".join(a.s.display()):
+        for key in (ALT.AI, "o", "a"):          # keep what the command wrote in the workspace
+            a.s.key(key, delay=0.6)
+    a.s.key("\x1b", delay=0.6)
+    started = time.monotonic()
+    a.s.key("\x1bx", delay=0.0)
+    assert a.s.ended_within(RUN_POLL_S) == 0, "\n".join(a.s.display())
+    return time.monotonic() - started
+
+
+def _clear(rooms):
+    """Take away what a failed row would leave in memory: each by its own path, the deepest names first."""
+    for room in rooms:
+        if room.exists():
+            for folder, names, _ in os.walk(room):
+                for name in names:
+                    os.chmod(os.path.join(folder, name), 0o700, follow_symlinks=False)
+            _take_away(room)
+
+
+# @scenario SC-ai-contain-session-caches-deep
+def test_a_tree_of_400_folders_goes(tmp_path):
+    deep = "cd ~/%s && i=0 && while [ $i -lt 400 ]; do mkdir d && cd d || exit; i=$((i+1)); done; echo made" % NPM
+    with Asked(tmp_path, ["(%s) > got.txt" % deep]) as a:
+        assert a.run("got.txt") == "made\n"
+        rooms = a.rooms()
+        assert rooms and rooms[0].is_dir(), a.traced()
+        try:
+            _quit(a)
+            _wait_for_sweeps(rooms[0])
+            _gone(rooms)
+        finally:
+            _clear(rooms)
 
 
 # @scenario SC-ai-contain-session-caches-little-room
