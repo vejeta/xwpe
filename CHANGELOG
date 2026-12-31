@@ -27,6 +27,9 @@ Bugs fixed in 1.6.x:
   letter there puts "Read-only window: the text is unchanged" over it, and after
   five seconds of that a key took the news away although you had not seen it. It
   comes back now, and goes with a key once it was before you for five seconds.
+* r in the assistant's review puts many files back faster: git is started about
+  twice for each file, and not six times. On a slow Mac 200 files took half a
+  minute.
 * On macOS and the BSDs, which take a path of 1024 bytes and not of 4096, a
   folder or file longer than that is refused with "longer than the system
   allows" and the number. Before, Show Definition passed over an include

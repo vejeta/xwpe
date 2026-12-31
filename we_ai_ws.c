@@ -4811,11 +4811,15 @@ static int ws_line_value(const char *out, const char *prefix, char *value, size_
    file is asked of many in one start.  The line defines the shell function `f`, which answers for
    file number $1 with the name $2, and ends with WS_BATCH_RUN: the names come from a file, so no
    number of them is too long for a line.  A text is in `out/<number>` only when it is whole, after
-   one letter that says what it is (WS_BATCH_*). */
+   one letter that says what it is (WS_BATCH_*).  A question one program answers for all files at once
+   is put before WS_BATCH_ALL: the file of the names defines that function, which runs its words with
+   every name after them. */
 #define WS_BATCH_FILES     32
 #define WS_BATCH_LEAF_MAX  24
 #define WS_BATCH_NAMES_LEAF "names"
-#define WS_BATCH_RUN "; . \"$" WS_ROOM_IN_VAR "/" WS_BATCH_NAMES_LEAF "\"; exit 0"
+#define WS_BATCH_ALL  "with_all_names"
+#define WS_BATCH_EACH ". \"$" WS_ROOM_IN_VAR "/" WS_BATCH_NAMES_LEAF "\""
+#define WS_BATCH_RUN "; " WS_BATCH_EACH "; exit 0"
 
 /* The letter before a text. */
 #define WS_BATCH_DIFF      'd'     /* a diff, empty when git shows no difference */
@@ -4831,22 +4835,30 @@ typedef struct {
  size_t len[WS_BATCH_FILES];
 } WsBatchTexts;
 
-/** ws_batch_names - The file a batch reads: one call of `f` for each name.  NULL when a name does not fit. */
+/**
+ * ws_batch_names - The file a batch reads: WS_BATCH_ALL, then one call of `f` for each name.
+ * Return: the text, malloc'd, or NULL when a name does not fit.
+ */
 static char *ws_batch_names(const char *const *rel, int n)
 {
- WpeFmtText t;
- char quoted[WS_QUOTED_PATH_SIZE];
- int i;
+ WpeFmtText all, each;
+ char quoted[WS_QUOTED_PATH_SIZE], *head, *calls, *text = NULL;
+ int i, fits = 1;
 
- wpe_fmt_begin_heap(&t);
- for (i = 0; i < n; i++) {
-  if (ws_quote_whole(quoted, sizeof quoted, rel[i]) != 0) {
-   free(wpe_fmt_end_heap(&t, NULL));
-   return NULL;
-  }
-  wpe_fmt_add(&t, "f %d %s\n", i, quoted);
+ wpe_fmt_begin_heap(&all);
+ wpe_fmt_begin_heap(&each);
+ for (i = 0; i < n && fits; i++) {
+  fits = ws_quote_whole(quoted, sizeof quoted, rel[i]) == 0;
+  if (!fits) break;
+  wpe_fmt_add(&all, " %s", quoted);
+  wpe_fmt_add(&each, "f %d %s\n", i, quoted);
  }
- return wpe_fmt_end_heap(&t, NULL);
+ head = wpe_fmt_end_heap(&all, NULL);
+ calls = wpe_fmt_end_heap(&each, NULL);
+ if (fits && head && calls) text = wpe_fmt_dup(WS_BATCH_ALL "() { \"$@\"%s; }\n%s", head, calls);
+ free(head);
+ free(calls);
+ return text;
 }
 
 /** ws_batch_free - Free the texts of a batch; one the caller took is NULL already. */
@@ -9004,19 +9016,34 @@ typedef struct {
 /* The texts `r` writes back for many tracked files, in one start with the store read-only.  For each name of the
    list the line does what is done for one file (ws_git_restored_text, WS_SHOW_LINE_*): a link has no text, the
    stored bytes are checked against their name, a file whose attributes name a filter comes as git stores it, and
-   any other through its conversions. */
+   any other through its conversions.  A program costs a slow machine 20 ms and more to start, so git is started
+   for one file only to write its bytes; what it can say of all files is asked once, and the names are gone over
+   twice:
+   - ALL is what ls-tree says of all names, a row each.  A name git writes in quotes is not found in it and is
+     asked alone.  The stored bytes go to out/<number>.stored, and WANT keeps " <number>:<object> ";
+   - one hash-object names all of them, in their order, and WHOLE keeps the numbers whose object is the wanted one;
+   - one check-attr gives a row for each name, in the names' order: the second round takes one row a file. */
 #define WS_OLD_TEXTS_LINE \
- "cd %s || exit 3; R=%s; O=\"$" WS_ROOM_OUT_VAR "\"; " \
- "f() { T=$(" WS_GIT_WORD " --literal-pathspecs ls-tree \"$R\" -- \"$2\" 2>/dev/null) || return 0; " \
- "case \"$T\" in 100*) ;; *) return 0;; esac; " \
- "I=$(" WS_GIT_WORD " rev-parse --verify \"$R:./$2\" 2>/dev/null) || return 0; " \
- WS_GIT_WORD " cat-file blob \"$I\" >\"$O/$1.stored\" 2>/dev/null || return 0; " \
- "H=$(" WS_GIT_WORD " hash-object --no-filters -t blob -- \"$O/$1.stored\") || return 0; " \
- "[ \"$H\" = \"$I\" ] || return 0; W=r; " \
- "V=$(" WS_GIT_WORD " --literal-pathspecs check-attr filter -- \"$2\" 2>/dev/null) || return 0; " \
- "case \"${V##*: }\" in unspecified|unset) W=c; " \
- WS_GIT_WORD " cat-file " WS_GIT_CAT_CONVERTED " \"$R:./$2\" >\"$O/$1.stored\" 2>/dev/null || return 0;; esac; " \
- "{ printf %%s \"$W\" && cat \"$O/$1.stored\"; } >\"$O/$1\" || exit 3; }" WS_BATCH_RUN
+ "cd %s || exit 3; R=%s; O=\"$" WS_ROOM_OUT_VAR "\"; ALL= DONE= WANT= WHOLE=; " \
+ "TAB=$(printf '\\t'); NL=$(printf '\\n.'); NL=${NL%%.}; " \
+ "f() { [ \"$ALL\" ] || ALL=\"$NL$(" WS_BATCH_ALL " " WS_GIT_WORD " -c core.quotePath=false --literal-pathspecs " \
+ "ls-tree \"$R\" -- 2>/dev/null)$NL\"; " \
+ "E=${ALL%%%%\"$TAB$2$NL\"*}; " \
+ "if [ \"$E\" != \"$ALL\" ]; then E=${E##*\"$NL\"}; " \
+ "else E=$(" WS_GIT_WORD " --literal-pathspecs ls-tree \"$R\" -- \"$2\" 2>/dev/null) || return 0; fi; " \
+ "case \"$E\" in 100*' blob '*) ;; *) return 0;; esac; E=${E#*' blob '}; E=${E%%%%\"$TAB\"*}; " \
+ WS_GIT_WORD " cat-file blob \"$E\" >\"$O/$1.stored\" 2>/dev/null || return 0; " \
+ "DONE=\"$DONE $1\"; WANT=\"$WANT $1:$E \"; }; " WS_BATCH_EACH "; " \
+ "set -- $(for i in $DONE; do echo \"$O/$i.stored\"; done | " \
+ WS_GIT_WORD " hash-object --no-filters -t blob --stdin-paths 2>/dev/null); " \
+ "for i in $DONE; do [ $# -gt 0 ] || break; " \
+ "case \"$WANT\" in *\" $i:$1 \"*) WHOLE=\"$WHOLE $i \";; esac; shift; done; " \
+ "ATTR=$(" WS_BATCH_ALL " " WS_GIT_WORD " --literal-pathspecs check-attr filter -- 2>/dev/null)$NL; " \
+ "f() { V=${ATTR%%%%\"$NL\"*}; ATTR=${ATTR#*\"$NL\"}; " \
+ "case \"$WHOLE\" in *\" $1 \"*) ;; *) return 0;; esac; " \
+ "case \"$V\" in *': filter: unspecified'|*': filter: unset') " \
+ "{ printf c && " WS_GIT_WORD " cat-file " WS_GIT_CAT_CONVERTED " \"$R:./$2\" 2>/dev/null; } >\"$O/$1\" || : >\"$O/$1\";; " \
+ "*': filter: '?*) { printf r && cat \"$O/$1.stored\"; } >\"$O/$1\" || exit 3;; esac; }" WS_BATCH_RUN
 
 /**
  * ws_git_old_texts - Fetch the texts `r` writes back for some tracked files, in one start.
