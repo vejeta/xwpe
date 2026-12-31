@@ -40,6 +40,7 @@
 #include "we_lsp.h"           /* e_lsp_sem_slot_rgb: semantic-token truecolor */
 
 #include "we_platform.h"     /* WPE_X11_DEFAULT_ALTMASK */
+#include "we_shown.h"        /* wpe_print_shown_units: a name the user wrote */
 
 /* Information from X that is needed throughout execution */
 WpeXStruct WpeXInfo;
@@ -254,7 +255,11 @@ static void e_x_core_font_cell(void)
 static void e_x_core_font_draws(int user_named)
 {
  if (user_named && !WpeXInfo.font)
-  fprintf(stderr, "Xwpe: no fixed-width font \"%s\", using another\n", wpe_font_name);
+ {
+  fputs("Xwpe: no fixed-width font \"", stderr);
+  wpe_print_shown_units(stderr, wpe_font_name);
+  fputs("\", using another\n", stderr);
+ }
  if (!user_named || !WpeXInfo.font)
   e_x_core_font_unicode();
  if (!WpeXInfo.font)
