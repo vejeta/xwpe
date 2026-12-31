@@ -1744,19 +1744,17 @@ void e_d_messages_asked_for(void)
  */
 static void e_d_watches_back_in_view(ECNT *cn)
 {
- FENSTER *source = cn->f[cn->mxedt];
- int i;
+ FENSTER *source = e_window_top(cn), *watches;
 
  if (!e_d_watches_under_messages)
   return;
  e_d_watches_under_messages = 0;
- if (e_d_nwtchs < 1)
+ if (e_d_nwtchs < 1 || !e_d_watches_window_open(cn))
   return;
- for (i = cn->mxedt; i > 0 && e_window_pane(cn->f[i]) != WPE_PANE_WATCHES; i--)
-  ;
- if (i < 1 || cn->f[i] == source)
+ watches = e_window_pane_open(cn, WPE_PANE_WATCHES);   /* it is open: found, not made */
+ if (watches == NULL || watches == source)
   return;
- e_window_raise(cn, cn->f[i]);
+ e_window_raise(cn, watches);
  e_window_raise(cn, source);
 }
 
