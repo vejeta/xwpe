@@ -220,6 +220,10 @@ static int g_violations;
 static unsigned g_test_heap_kib, g_test_depth;
 static unsigned long g_test_jit_stack;
 
+/* The groups of the last hit: [0] is the hit, count how many of the rest the
+   expression has, nine at most. */
+static struct { int count; WpeRowHit at[WPE_ROWFIND_GROUPS + 1]; } g_groups;
+
 /* Where the last hit left the cursor. */
 static struct { int valid, y, x, backward; } g_resume;
 
@@ -2372,6 +2376,47 @@ static int hit_acceptable(const RowSearch *x, int *so, int *eo, int from, int to
 }
 
 /**
+ * groups_keep - Keep what the groups took in the match just accepted.
+ * @so, @eo: the match as the engine gave it; @hit: as it was widened.
+ *
+ * A group at an edge of the match takes what the hit was widened by, so that
+ * `(.)` replaced by `$1` leaves a letter its accent.
+ */
+static void groups_keep(RowfindCache *c, const RowSearch *x, int so, int eo, const WpeRowHit *hit)
+{
+ const PCRE2_SIZE *m = pcre2_get_ovector_pointer(c->data);
+ int n, count = (int)pcre2_get_ovector_count(c->data) - 1;
+ WpeRowHit *g;
+
+ if (count > WPE_ROWFIND_GROUPS)
+  count = WPE_ROWFIND_GROUPS;
+ g_groups.count = count;
+ g_groups.at[0] = *hit;
+ for (n = 1; n <= count; n++)
+ {
+  g = &g_groups.at[n];
+  if (m[2 * n] == PCRE2_UNSET || !answer_to_row(x, m + 2 * n, &g->so, &g->eo) || g->so == g->eo)
+  {
+   g->so = g->eo = hit->so;
+   continue;
+  }
+  if (g->so == so)
+   g->so = hit->so;
+  if (g->eo == eo)
+   g->eo = hit->eo;
+ }
+}
+
+/** wpe_rowfind_group - See we_rowfind.h. */
+int wpe_rowfind_group(int n, WpeRowHit *group)
+{
+ if (n < 0 || n > g_groups.count)
+  return(0);
+ *group = g_groups.at[n];
+ return(1);
+}
+
+/**
  * walk - Visit the matches that start at or after @start, one per start.
  * @keep_last: 0 stops at the first hit, 1 goes on and keeps the last.
  *
@@ -2382,7 +2427,7 @@ static int hit_acceptable(const RowSearch *x, int *so, int *eo, int from, int to
 static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to,
                 int keep_last, WpeRowHit *hit)
 {
- int pos = start, so, eo, found = 0, answer;
+ int pos = start, so, eo, raw_so, raw_eo, found = 0, answer;
 
  while (pos <= x->len && pos <= to)
  {
@@ -2393,10 +2438,13 @@ static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to
    break;
   if (so > to)
    break;
+  raw_so = so;
+  raw_eo = eo;
   if (hit_acceptable(x, &so, &eo, from, to))
   {
    hit->so = so;
    hit->eo = eo;
+   groups_keep(c, x, raw_so, raw_eo, hit);
    found = 1;
    if (!keep_last)
     break;

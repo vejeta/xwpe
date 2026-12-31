@@ -502,6 +502,69 @@
    "status": "new"
   },
   {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with a regular expression fills in the groups the New Text names, and leaves what names none as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_change_all_fills_in_the_groups",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Replace that asks at each hit fills in the groups of that hit",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_replace_asked_at_each_hit_fills_in_the_groups",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Ok fills in the groups of the one hit, and one Undo and one Redo go with it",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_ok_replaces_one_hit_and_undo_and_redo_go_with_it",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Change All with groups is one Undo and one Redo",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_change_all_is_one_undo",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Without a regular expression the New Text goes in as typed",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_without_a_regular_expression_the_new_text_is_as_typed",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Whole Words does not move the numbers of the groups",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_whole_words_do_not_move_the_numbers",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Back from Cursor fills in the groups of each hit",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_back_from_cursor_fills_in_each_hits_own_groups",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "With Selected Text the groups are filled in only inside the block",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_a_selection_is_the_scope",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-89",
+   "requirement": "Groups longer than a row fill the rows below, and one Undo takes them back",
+   "layer": "ncurses",
+   "test": "tests/test_replace_groups.py::test_groups_longer_than_a_row_fill_the_rows_below",
+   "status": "new"
+  },
+  {
    "id": "SC-edit-model-53",
    "requirement": "Every text primitive refuses a start or an end between the bytes of a character, and traces why",
    "layer": "c-unit",

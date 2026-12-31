@@ -105,6 +105,19 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
                     unsigned kind, int from, int to, unsigned how,
                     WpeRowHit *hit);
 
+/* The groups a New Text may name, `$1` to `$9`. */
+#define WPE_ROWFIND_GROUPS 9
+
+/**
+ * wpe_rowfind_group - What group @n of the expression took in the hit the last
+ * call of wpe_rowfind_row answered with, so Replace can put it in the New Text.
+ * @n: 1 to WPE_ROWFIND_GROUPS; 0 is the whole hit.
+ * @group: receives its columns, on the row of that call; empty when the group
+ * had no part in the match (one side of a `|`).
+ * Return: 1, or 0 when the expression has no such group.
+ */
+int wpe_rowfind_group(int n, WpeRowHit *group);
+
 /** wpe_rowfind_error - The sentence that says why the last call answered -1
  *  (or why the Find text does not compile), NULL when it did not. */
 const char *wpe_rowfind_error(void);

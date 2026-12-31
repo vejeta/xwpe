@@ -3786,6 +3786,60 @@ static void same_text_keeps_the_engine(void)
   printf("FAIL [same text keeps the engine]: held after the pass, %d %d\n", data, stack), fails++;
 }
 
+/** group_is - Check that group @n of the last hit is the bytes [@so, @eo) of the row; @so -1: there is no such group. */
+static void group_is(const char *what, int n, int so, int eo)
+{
+ WpeRowHit g = {-1, -1};
+ int have = wpe_rowfind_group(n, &g);
+
+ checks++;
+ if (have == (so >= 0) && (!have || (g.so == so && g.eo == eo)))
+  return;
+ printf("FAIL [groups, %s]: group %d is %d [%d, %d), want [%d, %d)\n", what, n, have, g.so, g.eo, so, eo);
+ fails++;
+}
+
+/** group_find - Search @row for the expression @text, which must match, so its groups can be asked for. */
+static void group_find(const char *text, unsigned sw, const char *row, unsigned how)
+{
+ int len = (int)strlen(row);
+ WpeRowHit hit;
+
+ checks++;
+ if (wpe_rowfind_row(fd_for(text, sw), (const unsigned char *)row, len, KIND_BOTH, 0, len, how, &hit) == 1)
+  return;
+ printf("FAIL [groups]: '%s' is not found in '%s'\n", text, row);
+ fails++;
+}
+
+/**
+ * group_rows - What Replace puts in for `$1` to `$9` is what the group took,
+ * in the columns of the row the user sees: with the fold and the stand-ins
+ * between, at a letter with its accent, searching back.
+ */
+static void group_rows(void)
+{
+ group_find("(b)(x)?(c)", FIND_REGULAR | SW_CASE, "abcd", 0);
+ group_is("the hit", 0, 1, 3);
+ group_is("first", 1, 1, 2);
+ group_is("no part", 2, 1, 1);
+ group_is("third", 3, 2, 3);
+ group_is("one more than there are", 4, -1, -1);
+ group_find("(a)(b)", FIND_REGULAR, "\xC8\xBA\xFF" "AB", 0);     /* U+023A folds to three bytes */
+ group_is("folded, first", 1, 3, 4);
+ group_is("folded, second", 2, 4, 5);
+ group_find("(x)(.)", FIND_REGULAR | SW_CASE, "xe\xCC\x81z", 0);
+ group_is("a letter with its accent", 2, 1, 4);
+ group_find("([a-z])([0-9])", FIND_REGULAR | SW_CASE, "a1 b2 ", WPE_ROWFIND_BACKWARD);
+ group_is("the last hit, first", 1, 3, 4);
+ group_is("the last hit, second", 2, 4, 5);
+ group_find("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", FIND_REGULAR | SW_CASE, "abcdefghij", 0);
+ group_is("the ninth", 9, 8, 9);
+ group_is("a tenth has no name", 10, -1, -1);
+ group_find("a", SW_CASE, "ba", 0);
+ group_is("a plain text", 1, -1, -1);
+}
+
 int main(void)
 {
  const char *e = getenv("ROWFIND_ITERS");
@@ -3806,6 +3860,7 @@ int main(void)
  same_text_rows("same text read as it is", SW_CASE);
  same_text_rows("same text read folded", 0);
  same_text_keeps_the_engine();
+ group_rows();
  wpe_rowfind_release();
  check_engine_saw_only_utf8();
  printf("differential: %d rows not settled (PCRE2 gave up, or the bound stopped a slow text)\n",

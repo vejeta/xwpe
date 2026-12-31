@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* New: the New Text of Replace takes the groups of a regular expression. $1 to $9
+  (or \1 to \9) is what that group found, $0 the whole hit and $$ a dollar, so
+  (\w+)=(\w+) replaced by $2=$1 changes the two sides over. Before, "$1" was
+  written into the text.
 * Under Wayland, when the program you copied from stopped sending half way, the
   part that had come was pasted as if it were all of it. Now nothing is pasted and
   the status row says how much came. Esc stops a paste that takes too long.

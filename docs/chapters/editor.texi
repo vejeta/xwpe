@@ -572,6 +572,25 @@ cursor stands behind it (in front of it searching backward), and Replace
 changes only that text.  Searching backward finds the match that starts
 last before the cursor.
 
+@cindex groups, in the New Text of Replace
+@cindex Replace, groups of the expression
+With Regular Expressions on, the New Text of Replace can use what the
+expression found:
+
+@multitable @columnfractions .25 .75
+@headitem In the New Text @tab What goes in
+@item @code{$1} to @code{$9}, @code{\1} to @code{\9} @tab What the group with
+that number took.  Groups are counted by their opening parenthesis.  A group
+that had no part in the match (one side of a @code{|}) gives nothing.
+@item @code{$0} @tab The whole hit.
+@item @code{$$} @tab A dollar.
+@end multitable
+
+So @code{(\w+)=(\w+)} replaced by @code{$2=$1} turns @samp{left=right} into
+@samp{right=left}.  A @code{$} or a @code{\} in front of anything else goes in
+as you typed it, and so does the number of a group the expression does not
+have.  With Regular Expressions off the whole New Text goes in as typed.
+
 @subsection One engine behind every search
 
 @cindex search engine

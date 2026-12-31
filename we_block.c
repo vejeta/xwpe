@@ -16,6 +16,7 @@
 #include "we_rowfind.h"
 #include "we_testseam.h"
 #include <ctype.h>
+#include <limits.h>
 
 /* The marked block of a window: from (kax, kay) up to, not including,
    (kex, key). */
@@ -3654,6 +3655,27 @@ static int e_find_line_off(BUFFER *b, int first, int last, int y, int x)
 }
 
 /**
+ * e_find_line_copy - The line on rows @first to @last, @len bytes, as one run
+ * with the byte behind it readable.
+ * Return: the copy, the caller's to free, or NULL without memory.
+ */
+static unsigned char *e_find_line_copy(BUFFER *b, int first, int last, int len)
+{
+ unsigned char *text = malloc((size_t)len + 1);
+ int y, n, off = 0;
+
+ if (text == NULL)
+  return(NULL);
+ for (y = first; y <= last; y++, off += n)
+ {
+  n = wpe_row_len(b, y);
+  (void)wpe_row_copy(b, y, 0, text + off, n);
+ }
+ text[len] = wpe_row_ends_line(b, last) ? WPE_WR : '\0';
+ return(text);
+}
+
+/**
  * e_find_line_search - Ask the row search about the line on rows @first to
  * @last, @len bytes, as one run with the byte behind it readable.  A line on
  * one row is searched where it stands, a longer one in a copy.
@@ -3665,21 +3687,15 @@ static int e_find_line_search(BUFFER *b, const FIND *fd, int first, int last, in
 {
  const int kind = WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE;
  unsigned char *text;
- int y, n, rc, off = 0;
+ int rc;
 
  if (first == last)
   return(wpe_rowfind_row(fd, wpe_row_bytes(b, first, NULL), len, kind, from, to, how, hit));
- if ((text = malloc((size_t)len + 1)) == NULL)
+ if ((text = e_find_line_copy(b, first, last, len)) == NULL)
  {
   wpe_buffer_say_nomem(b, "the search");
   return(-1);
  }
- for (y = first; y <= last; y++, off += n)
- {
-  n = wpe_row_len(b, y);
-  (void)wpe_row_copy(b, y, 0, text + off, n);
- }
- text[len] = wpe_row_ends_line(b, last) ? WPE_WR : '\0';
  rc = wpe_rowfind_row(fd, text, len, kind, from, to, how, hit);
  free(text);
  return(rc);
@@ -4009,9 +4025,18 @@ typedef struct {
  char refusal[E_SEARCH_REFUSAL_MAX]; /* Change All stopped at a row the search refused: its sentence, else empty */
 } EReplaceReport;
 
+/* What takes the place of one occurrence. */
+typedef struct {
+ unsigned char *s;   /* the New Text, or @made */
+ int n;              /* its bytes */
+ unsigned char *made; /* the New Text with its groups filled in, freed by the holder */
+ size_t room;        /* the bytes @made has room for */
+} EReplaceText;
+
 /* What one replacement, or Change All on the owner's copy, works with. */
 typedef struct {
  FIND *fd;           /* the editor's Find and Replace texts and options */
+ EReplaceText text;  /* one replacement: what goes in */
  int x, y;           /* one replacement: the occurrence, on the user's rows */
  int found;          /* Change All: occurrences found on the copy */
  int replaced;       /* Change All: occurrences replaced there */
@@ -4088,6 +4113,127 @@ static void e_rep_search_past_hit(BUFFER *b, SCHIRM *s, FIND *fd)
  e_find_note_resume(b, fd->sw & E_FIND_BACKWARDS);
 }
 
+/** e_replace_names_groups - May the New Text of @fd name a group of the expression? */
+static int e_replace_names_groups(const FIND *fd)
+{
+ return((fd->sw & FIND_REGULAR) && strpbrk(fd->replace, "$\\") != NULL);
+}
+
+/**
+ * e_replace_piece - Read one piece of the New Text at @t: `$1` to `$9` and
+ * `\1` to `\9` are what that group of the last hit took, `$0` is the hit and
+ * `$$` a dollar.  Anything else is itself, a group the expression does not
+ * have too, as VS Code does it.
+ * @line: the text the hit's columns count in.
+ * @piece, @n: receive the bytes that go in.
+ * Return: the bytes of the New Text the piece is written with.
+ */
+static int e_replace_piece(const char *t, const unsigned char *line, const unsigned char **piece,
+                           int *n)
+{
+ char digit = t[1], first = '1';
+ WpeRowHit group;
+
+ if (t[0] == '$')
+  first = '0';
+ *piece = (const unsigned char *)t;
+ *n = 1;
+ if (t[0] == '$' && digit == '$')
+  return(2);
+ if ((t[0] != '$' && t[0] != '\\') || digit < first || digit > '9' ||
+     !wpe_rowfind_group(digit - '0', &group))
+  return(1);
+ *piece = line + group.so;
+ *n = group.eo - group.so;
+ return(2);
+}
+
+/** e_replace_text_put - Write the New Text of @fd for the last hit, whose
+    columns count in @line, to @to, or only measure it with NULL.  Return: its bytes. */
+static size_t e_replace_text_put(const FIND *fd, const unsigned char *line, unsigned char *to)
+{
+ const unsigned char *piece;
+ const char *t = fd->replace;
+ size_t size = 0;
+ int n;
+
+ while (*t != '\0')
+ {
+  t += e_replace_piece(t, line, &piece, &n);
+  if (to != NULL)
+   memcpy(to + size, piece, (size_t)n);
+  size += (size_t)n;
+ }
+ return(size);
+}
+
+/**
+ * e_replace_text_make - Make what goes in for the hit the last search found:
+ * the New Text as it was typed, with the hit's groups filled in when it is
+ * for a regular expression.
+ * @line: the text that was searched, or NULL when no group is named.
+ * Return: 1, or 0 without memory (or for a text no buffer could hold).
+ */
+static int e_replace_text_make(EReplaceText *r, const FIND *fd, const unsigned char *line)
+{
+ unsigned char *made;
+ size_t size;
+
+ r->s = (unsigned char *)fd->replace;
+ r->n = fd->rn;
+ if (!e_replace_names_groups(fd))
+  return(1);
+ size = e_replace_text_put(fd, line, NULL);
+ if (size > INT_MAX)
+  return(0);
+ if (size >= r->room)
+ {
+  if ((made = realloc(r->made, size + 1)) == NULL)
+   return(0);
+  r->made = made;
+  r->room = size + 1;
+ }
+ e_replace_text_put(fd, line, r->made);
+ r->s = r->made;
+ r->n = (int)size;
+ return(1);
+}
+
+/**
+ * e_replace_text_at - Make what goes in for the occurrence at (@x, @y) of @b.
+ *
+ * The occurrence is matched again where it stands, from its start to its end:
+ * a question was shown since it was found, and another search may have run.
+ * Return: E_BUFFER_OK; E_BUFFER_NOMEM, said on the status row; E_BUFFER_RANGE
+ * when the expression no longer matches there.
+ */
+static int e_replace_text_at(EReplaceText *r, BUFFER *b, const FIND *fd, int x, int y)
+{
+ POINT at = e_set_pnt(x, y);
+ int off, len, first, last, rc = E_BUFFER_OK;
+ unsigned char *line = NULL;
+ WpeRowHit hit;
+
+ if (e_replace_names_groups(fd))
+ {
+  first = e_buffer_line_place(b, &at, &off);
+  last = e_find_line_last(b, first);
+  len = e_find_line_off(b, first, last, last, wpe_row_len(b, last));
+  if ((line = e_find_line_copy(b, first, last, len)) == NULL)
+   rc = E_BUFFER_NOMEM;
+  else if (wpe_rowfind_row(fd, line, len, WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE, off,
+                           off + fd->sn, 0, &hit) <= 0 ||
+           hit.so != off || hit.eo != off + fd->sn)
+   rc = E_BUFFER_RANGE;
+ }
+ if (rc == E_BUFFER_OK && !e_replace_text_make(r, fd, line))
+  rc = E_BUFFER_NOMEM;
+ if (rc == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b, "the replacement");
+ free(line);
+ return(rc);
+}
+
 /**
  * e_replace_hit_pieces - Replace the one occurrence @plan names on the
  * owner's copy of its rows, whose row 0 is the user's row @top.
@@ -4096,8 +4242,7 @@ static void e_replace_hit_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 {
  EReplacePlan *p = plan;
 
- e_replace_occurrence(b, s, p->x, p->y - top, p->fd->sn, (unsigned char *)p->fd->replace,
-                      p->fd->rn);
+ e_replace_occurrence(b, s, p->x, p->y - top, p->fd->sn, p->text.s, p->text.n);
 }
 
 /**
@@ -4113,12 +4258,18 @@ static void e_replace_hit_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 static int e_replace_hit(BUFFER *b, FIND *fd, int x, int y)
 {
  EReplacePlan p;
+ int made;
 
+ memset(&p.text, 0, sizeof p.text);
  p.fd = fd;
  p.x = x;
  p.y = y;
- return(e_edit_action_run(b, y, e_find_line_last(b, y), E_BUFFER_FAULT_CHANGE_ALL, "the replacement",
-                          e_replace_hit_pieces, &p));
+ made = e_replace_text_at(&p.text, b, fd, x, y);
+ if (made == E_BUFFER_OK)
+  made = e_edit_action_run(b, y, e_find_line_last(b, y), E_BUFFER_FAULT_CHANGE_ALL,
+                           "the replacement", e_replace_hit_pieces, &p);
+ free(p.text.made);
+ return(made);
 }
 
 /**
@@ -4263,6 +4414,7 @@ typedef struct {
  BUFFER *b;
  SCHIRM *s;
  FIND *fd;
+ EReplaceText text;    /* what takes the place of the hit in hand */
  ELineText t;
  int y0;               /* the buffer row offset 0 is the start of */
  int nrows;            /* rows held, to the end of the line */
@@ -4383,6 +4535,8 @@ static int e_line_room(ELineText *t, int need)
 
  if (t->ge - t->gs >= need)
   return(1);
+ if (need > INT_MAX - t->cap - t->cap / 2)   /* longer than a line's offsets can count */
+  return(0);
  cap = t->cap + need + t->cap / 2;
  if ((s = realloc(t->s, (size_t)cap)) == NULL)
   return(0);
@@ -4404,7 +4558,7 @@ static int e_line_mark_after(int off, int at, int sn, int rn)
 }
 
 /**
- * e_line_swap - Put the Replace text in place of the @sn bytes at offset @at,
+ * e_line_swap - Put the text made for the hit in place of the @sn bytes at offset @at,
  * on the current row.  Every position behind them moves with its text; a
  * marker on the text replaced stands on the first letter of what took its
  * place.
@@ -4413,13 +4567,13 @@ static int e_line_mark_after(int off, int at, int sn, int rn)
 static int e_line_swap(ELinePass *p, int at, int sn)
 {
  ELineText *t = &p->t;
- int i, on_text, k = at - t->gs, rn = p->fd->rn, ge;
+ int i, on_text, k = at - t->gs, rn = p->text.n, ge;
 
  if (rn > sn && !e_line_room(t, rn - sn))
   return(0);
  ge = t->ge + sn - rn;
  memmove(t->s + ge, t->s + t->ge, (size_t)k);
- memcpy(t->s + ge + k, p->fd->replace, (size_t)rn);
+ memcpy(t->s + ge + k, p->text.s, (size_t)rn);
  t->ge = ge;
  for (i = 0; i < E_LINE_MARKS; i++)
  {
@@ -4439,7 +4593,7 @@ static int e_line_swap(ELinePass *p, int at, int sn)
     there too, or in front of it searching back. */
 static void e_line_stand(ELinePass *p, int at)
 {
- int behind = at + p->fd->rn;
+ int behind = at + p->text.n;
 
  p->pos[E_LINE_MARK_FIND_A] = p->pos[E_LINE_MARK_FIND_E] = behind;
  p->cursor = (p->fd->sw & E_FIND_BACKWARDS) ? at : behind;
@@ -4455,7 +4609,8 @@ static int e_line_replace(ELinePass *p, int at, int sn, EReplacePlan *plan)
 {
  e_line_row_to(p, at);
  plan->found++;
- if ((sn > 0 || p->fd->rn > 0) && !e_line_swap(p, at, sn))
+ if (!e_replace_text_make(&p->text, p->fd, p->orig) ||
+     ((sn > 0 || p->text.n > 0) && !e_line_swap(p, at, sn)))
  {
   wpe_buffer_say_nomem(p->b, E_CHANGE_ALL_WHAT);
   return(0);
@@ -4490,6 +4645,7 @@ static int e_line_mark_id(int i)
 /** e_line_free - Give back what the pass held. */
 static void e_line_free(ELinePass *p)
 {
+ free(p->text.made);
  free(p->t.s);
  free(p->starts);
  free(p->orig);
