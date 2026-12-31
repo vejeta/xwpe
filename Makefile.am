@@ -4329,6 +4329,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_program_name.py \
   tests/test_progrow_run.py \
   tests/test_project_compile.py \
+  tests/test_project_empty_compiler.py \
   tests/test_project_objects.py \
   tests/test_project_names.py \
   tests/test_project_save_ahead.py \
