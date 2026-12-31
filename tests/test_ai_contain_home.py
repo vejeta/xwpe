@@ -27,7 +27,14 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 SECRET_FILES = [".ssh/id_marker", ".aws/credentials", ".kube/config", ".docker/config.json",
                 ".gnupg/marker", ".config/xwpe/anthropic-api-key", ".claude/settings.json",
                 ".qwen/settings.json", ".netrc", ".git-credentials", ".npmrc",
-                ".local/share/keyrings/login.keyring", ".claude.json"]
+                ".local/share/keyrings/login.keyring", ".claude.json",
+                ".cache/huggingface/token", ".cache/huggingface/stored_tokens", ".huggingface/token",
+                ".composer/auth.json", ".config/composer/auth.json", ".config/pypoetry/auth.toml",
+                ".pip/pip.conf", ".config/pip/pip.conf", ".yarnrc.yml", ".s3cfg", ".boto", ".oci/oci_api_key.pem",
+                ".terraformrc", ".databrickscfg", ".gemini/oauth_creds.json", ".bundle/config",
+                ".nuget/NuGet/NuGet.Config", ".local/share/uv/credentials/c.toml", ".Renviron",
+                ".config/github-copilot/apps.json", ".config/hcloud/cli.toml", ".config/doctl/config.yaml",
+                ".config/sops/age/keys.txt", ".config/helm/registry/config.json"]
 
 
 def _plant(home):

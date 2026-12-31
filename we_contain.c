@@ -4917,6 +4917,9 @@ static const char *const contain_mask_home[] = {
  ".sbt/1.0/credentials.sbt", ".npm/_logs", ".local/share/scalacli/secrets", ".xwperc",
  ".thunderbird", ".claws-mail", ".local/share/evolution", ".mail", "Mail", "Maildir", ".msmtprc", ".mbsyncrc", ".fetchmailrc",
  ".offlineimaprc",
+ ".cache/huggingface/token", ".cache/huggingface/stored_tokens", ".huggingface", ".composer/auth.json", ".pip", ".yarnrc.yml",
+ ".s3cfg", ".boto", ".oci", ".terraformrc", ".databrickscfg", ".gemini", ".bundle/config", ".nuget/NuGet",
+ ".local/share/uv/credentials", ".Renviron",
  ".wastebasket",          /* what the user removed, and what a revert took away: it can come from any folder */
  NULL
 };
@@ -4924,7 +4927,8 @@ static const char *const contain_mask_home[] = {
 static const char *const contain_mask_config[] = {
  "gh", "chromium", "google-chrome", "glab-cli", "gcloud", "BraveSoftware", "vivaldi", "rclone", "op", "hub", "Bitwarden",
  "Bitwarden CLI", "keepassxc", "evolution", "msmtp", "containers/auth.json", "git/credentials",
- "coursier/credentials.properties", NULL
+ "coursier/credentials.properties", "composer/auth.json", "pypoetry/auth.toml", "pip", "github-copilot", "hcloud", "doctl",
+ "sops", "helm/registry", NULL
 };
 #define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
 #define CONTAIN_GNUPG_NAME ".gnupg"

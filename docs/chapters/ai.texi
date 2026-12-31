@@ -1912,7 +1912,14 @@ the shell and tool histories (@file{~/.bash_history}, @file{~/.zsh_history},
 (@file{~/.mozilla}, @file{~/snap/firefox}, and under @file{~/.config}:
 @file{chromium}, @file{google-chrome}, @file{BraveSoftware}, @file{vivaldi}),
 the CLI logins under @file{~/.config} (@file{gh}, @file{hub}, @file{glab-cli},
-@file{gcloud}, @file{rclone}, @file{op}, @file{containers/auth.json}), the files
+@file{gcloud}, @file{rclone}, @file{op}, @file{containers/auth.json},
+@file{github-copilot}, @file{hcloud}, @file{doctl}, @file{sops},
+@file{helm/registry}), other cloud and model logins (@file{~/.s3cfg},
+@file{~/.boto}, @file{~/.oci}, @file{~/.terraformrc}, @file{~/.databrickscfg},
+@file{~/.gemini}, Hugging Face's tokens), those of package tools (pip's
+settings, which may hold an index's password, @file{auth.json} of Composer,
+@file{auth.toml} of Poetry, @file{~/.yarnrc.yml}, @file{~/.bundle/config},
+@file{~/.nuget/NuGet}, uv's @file{credentials}, @file{~/.Renviron}), the files
 of databases, build tools and the display that hold a password
 (@file{~/.pgpass}, @file{~/.my.cnf}, @file{~/.mylogin.cnf},
 @file{~/.gem/credentials}, @file{~/.m2/settings.xml},
