@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On OpenBSD with the gdb package installed, debugging Rust and the question
+  about the folders your gdb settings trust start egdb, not the system's gdb 6.3.
 * On macOS and the BSDs a letter typed in a terminal whose locale is not UTF-8
   (KOI8-R, ISO-8859-5, ISO-8859-15) reached the file as the Latin-1 letter of
   the same byte: a Cyrillic letter as an accented one, the euro sign as U+00A4.

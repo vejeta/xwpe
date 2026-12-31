@@ -35,6 +35,7 @@
 #include "../we_startplan.h"
 #include "../we_startcmd.h"
 #include "../we_path.h"
+#include "../we_platform.h"
 #include "test_watchdog.h"
 #include "test_pathlimit.h"
 #include "testdir.h"
@@ -4150,6 +4151,52 @@ static void case_adapter_terminal(void)
  wpe_startplan_free(without);
 }
 
+#define GDB_NAME            "gdb"
+#define GDB_STAND_IN        "#!/bin/sh\necho ran %s\n"
+#define GDB_NAME_LIMIT_MS   10000
+
+/* A program @name in @dir that says which of the two was started. */
+static void gdb_stand_in(const char *dir, const char *name)
+{
+ char path[PATH_ROOM], text[64];
+
+ snprintf(path, sizeof path, "%s/%s", dir, name);
+ snprintf(text, sizeof text, GDB_STAND_IN, name);
+ write_file(path, text);
+ chmod(path, 0700);
+}
+
+/* gdb goes by one name per system, and every start of it takes that name: the
+   console's, the adapter's and the question about the user's trusted folders. */
+static void case_gdb_names(void)
+{
+ const char *first = WPE_PLATFORM_GDB_FIRST;
+ const char *want = first[0] ? first : GDB_NAME;
+ char bin[PATH_ROOM], said[256], ran[64], *path = strdup(getenv("PATH"));
+ char search[PATH_ROOM + 32];
+ int status = -1;
+
+ under_base(bin, sizeof bin, "bin");
+ make_dir(bin);
+ gdb_stand_in(bin, GDB_NAME);
+ gdb_stand_in(bin, "egdb");
+ snprintf(search, sizeof search, "%s:/usr/bin:/bin", bin);
+ setenv("PATH", search, 1);
+ expect_int("gdb is gdb", wpe_startplan_program_is_gdb(GDB_NAME), 1);
+ expect_int("so is its name here", wpe_startplan_program_is_gdb(want), 1);
+ expect_int("gdbserver is not", wpe_startplan_program_is_gdb("gdbserver"), 0);
+ expect_int("lldb is not", wpe_startplan_program_is_gdb("lldb"), 0);
+ expect_str("the program started here", wpe_startplan_gdb_program(), want);
+ wpe_startplan_gdb_dap_name();
+ expect_str("the adapter starts it", wpe_startplan_gdb_dap_argv[0], want);
+ said[0] = '\0';
+ wpe_startplan_ask_gdb_trust(said, sizeof said, GDB_NAME_LIMIT_MS, &status);
+ snprintf(ran, sizeof ran, "ran %s", want);
+ expect_has("the question about trusted folders starts it", said, ran);
+ setenv("PATH", path, 1);
+ free(path);
+}
+
 /* The words that set gdb up for the editor are not in the command the box
    shows, and run all the same; a word of the user's or the folder's that reads
    the same is shown. */
@@ -4177,6 +4224,7 @@ int main(void)
 {
  test_watchdog_arm("test_startplan", MAIN_GUARD_S);
  setup();
+ case_gdb_names();
  case_adapter_settings();
  case_adapter_own();
  case_adapter_terminal();

@@ -18,7 +18,7 @@ import pytest
 import gui_owner
 import procinfo
 import program_gate
-from host_tools import require
+from host_tools import gdb_program, require
 from wpe_driver import ALT, WpeSession, wait_until
 
 # The editor must be gone this long after the signal (idle machine; the owner
@@ -207,10 +207,10 @@ DEBUGGER_START_S = 20
 
 
 def never_stopping_adapter_env(tmp_path):
-    """`gdb` first on PATH as the adapter above, and a stand-in rustc."""
+    """gdb's name here first on PATH as the adapter above, and a stand-in rustc."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    adapter = bindir / "gdb"
+    adapter = bindir / gdb_program()
     adapter.write_text(NEVER_STOPPING_ADAPTER % str(tmp_path / ADAPTER_LOG))
     adapter.chmod(0o755)
     rustc = bindir / "rustc"
@@ -308,10 +308,10 @@ SECOND_SIGNAL_AFTER_S = 0.5
 
 
 def silent_quit_adapter_env(tmp_path):
-    """`gdb` first on PATH as the adapter above, and a stand-in rustc."""
+    """gdb's name here first on PATH as the adapter above, and a stand-in rustc."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    adapter = bindir / "gdb"
+    adapter = bindir / gdb_program()
     adapter.write_text(SILENT_QUIT_ADAPTER % (str(tmp_path / ADAPTER_LOG),
                                               str(tmp_path / "main.rs")))
     adapter.chmod(0o755)
