@@ -28582,7 +28582,6 @@ static void e_d_dr_forget(void)
  e_d_dr_unwatch();
  for (i = 0; i < E_D_TIMERS; i++)
   e_d_dr_disarm(i);
- e_d_ga_waiting_clear();
  e_d_dr.chain = E_D_GA_NONE;
  e_d_dr.forgetting = 0;
 }

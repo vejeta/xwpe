@@ -9214,6 +9214,21 @@ def test_a_gdb_that_goes_silent_at_the_signal_question_still_shows_the_stop(
             % (RUST_ABORTS_LINE, _mark_line(w), _screen(w))
 
 
+# @scenario SC-debug-49
+def test_the_waiting_line_leaves_the_row_when_he_ends_an_adapters_session(tmp_path):
+    """The same end as under gdb's own interfaces, while an adapter owes the answer."""
+    _need("rustc", "gdb")
+    env = {"XWPE_DAP_ADAPTER": "gdb", "PATH": SILENT_GDB_DIR + ":" + os.environ.get("PATH", "")}
+    with WpeSession(str(tmp_path), RUST_ABORTS, filename="main.rs", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == RUST_ABORTS_START_LINE, RUST_START_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=1.0)             # into the signal, and the question nobody answers
+        assert _status_row_says(w, WAITING_FOR_GDB, STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "q", delay=0.5)
+        assert _wait_for(w, lambda: "F2 Save" in _bottom_bar(w), STEP_TIMEOUT_S), \
+            "the row should name the keys once the session is over:\n%s" % _screen(w)
+
+
 # A Go program that panics: dlv's stop says "panic" with the panic's text, and
 # the box carries both before the mark.
 GO_PANICS = (
@@ -14850,8 +14865,6 @@ def test_the_waiting_line_leaves_the_row_when_he_ends_the_session(tmp_path):
         _where_held_at_the_first_stop(w, tmp_path)
         assert _status_row_says(w, WAITING_FOR_GDB, STEP_TIMEOUT_S), _screen(w)
         w.key(CTRL_G, "q", delay=0.5)
-        if "Quit" in _screen(w) and "y/n" in _screen(w).lower():
-            w.key("y", delay=0.5)
         assert _wait_for(w, lambda: "F2 Save" in _bottom_bar(w), STEP_TIMEOUT_S), \
             "the row should name the keys once the session is over:\n%s" % _screen(w)
 
