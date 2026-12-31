@@ -762,7 +762,7 @@ test_rundir_LDADD = $(UTIL_LIBS)
 # command left unreadable (we_treedrop.c): the owner's rows, path owner only.
 # Must also run on the BSD VMs and the macOS mirror before the pass closes.
 check_PROGRAMS += test_treedrop
-test_treedrop_SOURCES = tests/test_treedrop.c tests/interpose.h we_treedrop.c we_path.c we_fmt.c
+test_treedrop_SOURCES = tests/test_treedrop.c tests/interpose.h we_testseam.c we_treedrop.c we_path.c we_fmt.c
 test_treedrop_CFLAGS = $(TEST_CFLAGS)
 test_treedrop_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 

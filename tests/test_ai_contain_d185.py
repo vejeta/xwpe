@@ -289,14 +289,17 @@ STAYED_SENTENCE = b"temporary folder could not be removed"
 END_DEADLINE_S = 30
 
 
-def _end_while_a_hook_runs(tmp_path, end, seen=None, before_end=None):
+DEEP_TREE_STAYS = {"XWPE_TEST_FAULT": "tree-move-refused:1"}   # else a removal goes to any depth
+
+
+def _end_while_a_hook_runs(tmp_path, end, seen=None, before_end=None, more=None):
     """Start the hooks of `c` with a hook that is still running, end the editor with @end(session), and
     return (the run folder's path, what the editor printed) once the editor is gone.  A dict given
     as @seen receives the terminal's title ("title") at that moment; @before_end(run_folder) is called
     just before the end."""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": HOOK_WRITES_ON})
-    env, trace = _env(tmp_path, [RUN_EDIT])
+    env, trace = _env(tmp_path, [RUN_EDIT], more)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "run it", 1)
         s.key("c", delay=1.2)
@@ -336,11 +339,12 @@ def _nest_titled_folders(run_folder):
 
 # @scenario SC-run-folder-08
 def test_l_a_name_a_program_left_in_the_run_folder_is_told_without_its_control_bytes(tmp_path):
-    """A program left folders named with a title sequence, nested deeper than the drop goes: the line
+    """A program left folders named with a title sequence that the drop cannot remove: the line
     that says the temporary folder stayed must not set the title of the user's terminal."""
     seen = {}
     run_folder, printed = _end_while_a_hook_runs(
-        tmp_path, lambda s: os.kill(s.proc.pid, signal.SIGTERM), seen=seen, before_end=_nest_titled_folders)
+        tmp_path, lambda s: os.kill(s.proc.pid, signal.SIGTERM), seen=seen, before_end=_nest_titled_folders,
+        more=DEEP_TREE_STAYS)
     assert STAYED_SENTENCE in printed, "the drop did not give up, so the row tests nothing"
     if os.path.exists(run_folder):
         _remove_by_exact_path(run_folder)
@@ -882,7 +886,7 @@ def test_74_a_dead_editors_room_that_cannot_be_removed_keeps_its_journal(tmp_pat
     st = os.stat(room)
     journal = _plant_journal(tmp_path, "room-1-7", _journal_text(_fake_dead_owner(), str(room), st.st_dev, st.st_ino))
     try:
-        env, trace = _env(tmp_path, [RUN_EDIT])
+        env, trace = _env(tmp_path, [RUN_EDIT], DEEP_TREE_STAYS)
         with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
             s.key(ALT.AI)
             s.key("\033", delay=2.0)
@@ -891,7 +895,7 @@ def test_74_a_dead_editors_room_that_cannot_be_removed_keeps_its_journal(tmp_pat
         kept = journal.exists()
     finally:
         _remove_by_exact_path(str(tmp_path / "fakerun"))
-    assert stands, "the room was removed although it is deeper than a drop walks"
+    assert stands, "the room was removed, so the row tests nothing"
     assert kept, "the room stays but its journal was removed: no later start can ever drop it"
     assert "was removed" not in text, "the editor said the room was removed and it was not"
 

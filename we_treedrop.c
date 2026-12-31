@@ -10,6 +10,7 @@
 
 #include "we_fmt.h"
 #include "we_path.h"
+#include "we_testseam.h"
 #include "we_treedrop.h"
 
 #define TREE_MOVE_NAME    "xwpe-deep-%ld"   /* a folder moved up from the walk's depth limit */
@@ -133,6 +134,8 @@ static int tree_move_up(TreeDropFrame *frames, int depth, dev_t dev, const char 
  if (fd < 0)
   return -1;
  close(fd);
+ if (wpe_test_fault_count(WPE_TEST_FAULT_TREE_MOVE_REFUSED) != 0)
+  return -1;
  for (n = 0; n < TREE_MOVE_TRIES; n++) {
   if (WPE_FMT_WHOLE(to, TREE_MOVE_NAME, n) != WPE_FMT_OK)
    return -1;
