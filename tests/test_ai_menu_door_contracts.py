@@ -9,8 +9,9 @@ import json
 import os
 import pathlib
 import deep_folder
+import gui_owner
 from build_config import requires
-from wpe_driver import WpeSession, ALT, wait_screen
+from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -29,8 +30,8 @@ FIELD_ROW_BELOW_TITLE = 3
 POPUP_LEFT_BORDER = 6
 POPUP_RIGHT_BORDER = 73
 REPLY_MARK = "REPLYMARK77"
-SLOW_REPLY_MS = "4000"
-SECOND_REPLY_WAIT = 6.0                     # seconds: the slow reply plus the paint
+SLOW_REPLY_MS = 4000
+TURN_OVER = "chat turn tokens_in="          # the trace's line at the end of each answer
 COMPOSER_HINT = "Esc = done"
 DEEP_WORKDIR_LEN = 70
 
@@ -165,8 +166,8 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
     and the bar says a turn is running and Esc cancels it first; after the
     reply, Alt-A n clears and no session file holds a reply with no question."""
     state = tmp_path / "state"
-    env = _env(tmp_path, XWPE_AI_MOCK_REPLY=REPLY_MARK, XWPE_AI_MOCK_DELAY_MS=SLOW_REPLY_MS,
-               XDG_STATE_HOME=str(state))
+    env = _env(tmp_path, XWPE_AI_MOCK_REPLY=REPLY_MARK, XDG_STATE_HOME=str(state),
+               **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", SLOW_REPLY_MS))   # as slow as the row's own keys
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt", env_extra=env) as s:
         _ask(s, "question one")
         assert wait_screen(s, REPLY_MARK, tmo=12), "the first reply never arrived"
@@ -178,7 +179,8 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
         during = s.display()
         files_during = _session_files(state)
         trace_during = _trace(tmp_path)
-        s._drain(SECOND_REPLY_WAIT)             # let the second reply land
+        second_came = wait_until(s, lambda: _trace(tmp_path).count(TURN_OVER) == 2, 12, what="the second reply")
+        s._drain(0.8)
         s.key(ALT.AI, delay=0.5)
         s.key("n", delay=0.8)
         after = s.display()
@@ -188,6 +190,9 @@ def test_clear_is_refused_while_a_turn_runs_and_works_after_it(tmp_path):
         trace_after = _trace(tmp_path)
     bar_during = during[-1]
     assert files_before, "no session file after the first turn (nothing to protect)"
+    assert trace_during.count(TURN_OVER) == 1, \
+        "the second answer was over before Alt-A n was looked at (trace):\n" + trace_during
+    assert second_came, "the second reply never arrived (trace):\n" + trace_after
     assert "cleared" not in bar_during, "Alt-A n cleared during a stream: %r" % bar_during
     assert "running" in bar_during and "Esc" in bar_during, \
         "the bar did not say a turn is running and Esc cancels it: %r" % bar_during
