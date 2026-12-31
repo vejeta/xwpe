@@ -141,7 +141,7 @@ def test_the_limit_in_the_second_start_ends_it_and_there_is_no_third(tmp_path):
 
 
 # @scenario SC-ai-contain-session-caches-killed-between
-@needs("cc", "fact:ld-preload")
+@needs("fact:ld-preload")        # measured by building one, so it answers for the compiler too
 def test_an_editor_killed_before_the_command_is_made_leaves_nothing_and_it_never_runs(tmp_path):
     with Starts(tmp_path, [MARK], 2) as a:
         source = tmp_path / "slow.c"
