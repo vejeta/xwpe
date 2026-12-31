@@ -3859,15 +3859,15 @@ void e_startplan_say_not_removed(FENSTER *f, struct WpeStartPlan *plan, const ch
  e_startcmd_say(f, line);
 }
 
-static const char not_read[] = "build record not read: the next F9 builds everything again";
-static const char not_saved[] = "build record not saved: the next F9 builds everything again";
-
 /**
  * e_build_record_text - The sentence about a build record that failed.
  * @what: E_BUILT_NOT_READ or E_BUILT_NOT_SAVED.
  */
 const char *e_build_record_text(int what)
 {
+ static const char not_read[] = "build record not read: the next F9 builds everything again";
+ static const char not_saved[] = "build record not saved: the next F9 builds everything again";
+
  return(what == E_BUILT_NOT_READ ? not_read : not_saved);
 }
 

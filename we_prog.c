@@ -30,7 +30,6 @@
 #include "we_endwork.h"
 #include "we_seen.h"     /* are two files of a project one */
 #include "we_headers.h"
-#include "we_places.h"   /* the state folder, named when the build's record cannot be kept */
 #include "we_far.h"     /* a source's folder is asked before the file is read */
 #include "we_javasrc.h"
 
@@ -5811,7 +5810,7 @@ static void e_build_say_record(BUFFER *b)
 
  if (!g_built_failed)
   return;
- if (wpe_state_dir(folder, sizeof folder))
+ if (wpe_startcmd_built_folder(folder, sizeof folder))
   WPE_FMT_SHOWN(line, "%s", e_build_record_text(g_built_failed));
  else
   WPE_FMT_SHOWN(line, "%s (%s)", e_build_record_text(g_built_failed), folder);

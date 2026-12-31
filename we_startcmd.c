@@ -1073,6 +1073,16 @@ int wpe_startcmd_built_load(const char *folder, WpeBuiltSet *set)
  return set->state;
 }
 
+/**
+ * wpe_startcmd_built_folder - The folder the records are kept in, for the
+ * sentence that says they could not be.  Nothing is opened by this name.
+ * Return: 0, or -1 when there is none.
+ */
+int wpe_startcmd_built_folder(char *out, size_t sz)
+{
+ return(startcmd_state_dir(out, sz));
+}
+
 /** wpe_startcmd_built_free - Free a set's records. */
 void wpe_startcmd_built_free(WpeBuiltSet *set)
 {

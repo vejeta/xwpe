@@ -123,6 +123,7 @@ int  wpe_startcmd_made_from(const WpeBuiltSet *set, const char *output, const ch
    Return: 0 (also when nothing was noted), or -1 when it could not be written. */
 int  wpe_startcmd_built_save(WpeBuiltSet *set);
 void wpe_startcmd_built_free(WpeBuiltSet *set);
+int  wpe_startcmd_built_folder(char *out, size_t sz);
 /* Is a file, as it is now, the file it was before a step?  All of device,
    inode, size, and the times of modification and change in nanoseconds. */
 int  wpe_startcmd_same_file(const struct stat *before, const struct stat *now);
