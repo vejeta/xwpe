@@ -4160,7 +4160,7 @@ static void gdb_stand_in(const char *dir, const char *name)
 {
  char path[PATH_ROOM], text[64];
 
- snprintf(path, sizeof path, "%s/%s", dir, name);
+ (void)test_path_join(path, sizeof path, dir, name);
  snprintf(text, sizeof text, GDB_STAND_IN, name);
  write_file(path, text);
  chmod(path, 0700);

@@ -396,8 +396,9 @@ def test_every_start_of_gdb_takes_the_name_gdb_has_here(tmp_path, route):
     wrappers = tmp_path / "wrappers"
     wrappers.mkdir()
     real = shutil.which(gdb_program()) or shutil.which("gdb")
-    (wrappers / gdb_program()).write_text(NOTING_GDB % (noted, real))
-    (wrappers / gdb_program()).chmod(0o755)
+    noting = wrappers / gdb_program()
+    noting.write_text(NOTING_GDB % (noted, real))
+    noting.chmod(0o755)
     path = str(wrappers) + os.pathsep + os.environ.get("PATH", "")
     with folder.session(seed, PATH=path) as s:
         _start_and_run(s, folder)
