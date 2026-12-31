@@ -105,6 +105,17 @@ def test_crlf_file_with_wide_rows_keeps_every_cr(tmp_path):
     assert saved_after(tmp_path, text, "z") == ("z" + text).encode()
 
 
+@pytest.mark.parametrize("undo", [False, True], ids=["typed", "undone"])
+def test_a_letter_at_the_start_of_a_very_long_line_is_saved(tmp_path, undo):
+    """One line of 5 MB, as a file a program wrote: each of its 43,000 rows is
+    full, so the letter moves a word on every one of them."""
+    text = "abcde " * 850000 + "\n"
+    keys = [HOME, "x"] + (["\x15"] if undo else [])
+    got = saved_after(tmp_path, text, *keys, width=120)
+    want = (text if undo else "x" + text).encode()
+    assert len(got) == len(want) and got == want
+
+
 def test_undo_to_the_start_gives_the_old_text(tmp_path):
     text = CJK * 19 + " tail\n"
     keys = [HOME, CJK, CJK, CJK, "\x15", "\x15", "\x15"]

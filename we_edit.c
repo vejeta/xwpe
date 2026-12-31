@@ -8179,6 +8179,29 @@ static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
  return(b->b.x);
 }
 
+/* The most rows a word goes down row by row, each into the next. */
+#define E_INS_ROWS_BY_ROW 1000
+
+/**
+ * e_ins_line_is_long - Does the line of row @ya go on for more rows than a
+ * wrap may push its words through one by one?  Then the row is built again
+ * as for a long run and the rows below are filled when the key ends, so a
+ * letter typed at the start of a file that is one line of many megabytes
+ * goes in as in any other line.
+ *
+ * A step that holds the rows open for itself keeps the row by row way.
+ */
+static int e_ins_line_is_long(BUFFER *b, int ya)
+{
+ int y = ya;
+
+ if (e_buffer_covered(b) && !e_buffer_covered_by_change_only(b))
+  return(0);
+ while (y < b->mxlines && y - ya <= E_INS_ROWS_BY_ROW && !wpe_row_ends_line(b, y))
+  y++;
+ return(y - ya > E_INS_ROWS_BY_ROW);
+}
+
 /**
  * e_ins_nchar - Insert the @n bytes of @s at (@xa, @ya), wrapping the row at
  * Max. Columns as the manual says.
@@ -8195,7 +8218,8 @@ int e_ins_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa, int ya,
 {
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
- if (e_ins_run_is_long(b, s, n))
+ if (e_ins_run_is_long(b, s, n) ||
+     (e_ins_line_is_long(b, ya) && e_ins_row_overflows(b, s, xa, ya, n)))
   return(e_ins_long_nchar(b, sch, s, xa, ya, n));
  return(e_ins_short_nchar(b, sch, s, xa, ya, n));
 }
