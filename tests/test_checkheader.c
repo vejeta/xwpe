@@ -62,6 +62,7 @@ static int look(const char *source, char *const *words, int n)
  ask.words = words;
  ask.nwords = n;
  ask.save = meet;
+ ask.silent = NULL;           /* no mount here falls silent */
  ask.who = NULL;
  ask.known = NULL;
  met[0] = '\0';
@@ -328,7 +329,7 @@ static int write_header(void *who, const char *header)
 static void test_looks_that_share(void)
 {
  WpeHeadersKnown *known = NULL;
- WpeHeadersAsk ask = { NULL, 0, write_header, NULL, &known };
+ WpeHeadersAsk ask = { NULL, 0, write_header, NULL, NULL, &known };
  unsigned long long shared = WPE_HASH_START, alone = WPE_HASH_START, first = WPE_HASH_START;
 
  write_file("t.c", "#include \"guarded.h\"\n#include \"fake.h\"\n");

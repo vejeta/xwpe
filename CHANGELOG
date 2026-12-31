@@ -740,6 +740,17 @@ Bugs fixed in 1.6.x:
   answering hung the editor with all your text.  F9, Run and the debugger now
   say that the folder is not answering and you go on typing; F9 builds the
   file once the folder answers again.  Rows: tests/test_dead_mount_work.py.
+* F9 with options in a file (@file in the compiler's options) on a network
+  mount that stopped answering started a compiler that waited there and could
+  not be stopped, and your unsaved edits of that file were left out.  F9 now
+  says that the folder is not answering, and builds with the edits once it
+  answers again.
+* A breakpoint set, while the build before a debugging session still ran, on a
+  line you had just put in turned hollow when the session started, without a
+  word.  The bottom row now says that the line is new and that the program
+  stops there when you run it again.
+* F9 with two windows of edited headers of the same name, in two folders,
+  saved only one of them.  Both are saved now.
 * The assistant in a repository with a network folder that stopped answering:
   the folder may now also lie beside the one you opened, where git waited for
   it.  c says which folder is not answering and commits nothing.  When you quit

@@ -4184,6 +4184,8 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugger_dies_with_editor.py \
   tests/test_debugger_ends.py \
   tests/test_built_lines.py \
+  tests/test_built_lines_rewritten.py \
+  tests/test_response_files.py \
   tests/test_debugger_integration.py \
   tests/test_debug_prefix_after_end.py \
   tests/test_debug_switch_owner.py \

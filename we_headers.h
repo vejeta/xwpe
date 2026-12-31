@@ -22,7 +22,10 @@ typedef struct {
  /* Called once for each header before it is read.  Returns 1 when it wrote
     the file, 0 when there was nothing to write, -1 to end the look. */
  int (*save)(void *who, const char *header);
- void *who;            /* handed to save */
+ /* Called for a response file on a mount that does not answer: the compiler
+    reads it whatever the source says, and would wait there.  The look ends. */
+ void (*silent)(void *who, const char *response);
+ void *who;            /* handed to save and silent */
  /* Where the next look finds what this one read, or NULL to keep nothing.
     The pointer there is NULL at first. */
  WpeHeadersKnown **known;

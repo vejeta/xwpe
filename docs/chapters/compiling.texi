@@ -264,6 +264,10 @@ includes: a header named by a macro with arguments, one on a network folder
 that does not answer, or a response file that cannot be read whole (more than
 a megabyte of them, ten thousand words, or eight files inside one another).
 
+A response file with unsaved edits in a window is saved first, as a header is.
+When its network folder does not answer, F9 says so and builds nothing: the
+compiler would wait there.  Press F9 again once the folder answers.
+
 Crucially, it ignores @code{#include}s that are not actually in effect:
 those inside a @code{//} or @code{/* @dots{} */} comment, and those
 inside a @code{#if 0 @dots{} #endif} block.  A commented-out or disabled

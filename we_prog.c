@@ -7787,6 +7787,9 @@ int e_check_c_file(char *name)
    question, or the write failed): e_check_header_refused reads and clears it. */
 static int g_chk_header_refused;
 
+/* 1 once a mount the look took for silent answered when it was asked anew. */
+static int g_chk_header_answers;
+
 /* What the looks at a project's headers read, while nothing else runs. */
 static WpeHeadersKnown *g_prj_headers;
 
@@ -7808,14 +7811,15 @@ int e_check_header_refused(void)
  *
  * A name with a folder is the window of that very file.  A name alone is any
  * window of that name: the compiler may find it beside the source that
- * includes it, which this scan does not follow.
- * Return: 1 when it saved one, -1 when it was not saved (the user said No, or
+ * includes it, which this scan does not follow.  All of them are saved, as
+ * the look asks about a name once.
+ * Return: 1 when it saved one, -1 when one was not saved (the user said No, or
  * the write failed), else 0.
  */
 static int e_chk_save_if_open(void *who, const char *file)
 {
  ECNT *cn = who;
- int i;
+ int i, saved = 0;
  int has_folder = strchr(file, DIRC) != NULL;
 
  for (i = cn->mxedt; i > 0; i--)
@@ -7823,13 +7827,36 @@ static int e_chk_save_if_open(void *who, const char *file)
   if (cn->f[i]->save && (has_folder ? e_build_window_holds(cn->f[i], file)
                                     : e_window_is_path(cn->f[i], file, 0)))
   {
+   saved = 1;
    if (e_build_saved(cn->f[i]))
-    return(1);
+    continue;
    g_chk_header_refused = 1;
    return(-1);
   }
  }
- return(0);
+ return(saved);
+}
+
+/** e_chk_say_silent - Say that the options file @file does not answer; nothing is built. */
+static void e_chk_say_silent(void *who, const char *file)
+{
+ ECNT *cn = who;
+
+ e_say_path_refused(cn->f[cn->mxedt], "options file", file, ETIMEDOUT);
+ g_chk_header_refused = 1;
+}
+
+/**
+ * e_chk_silent - As e_chk_say_silent, unless the folder answers by now.
+ *
+ * What the user gets: F9 right after the folder is back builds.
+ */
+static void e_chk_silent(void *who, const char *file)
+{
+ if (wpe_read_path_silent_asked(file))
+  e_chk_say_silent(who, file);
+ else
+  g_chk_header_answers = 1;
 }
 
 /**
@@ -7843,19 +7870,31 @@ static int e_chk_save_if_open(void *who, const char *file)
  * What the user gets: a header replaced by one with an older date, from a
  * backup or an archive, is compiled, as is one saved after the clock was set
  * back.  His No to the save of one counts for the whole look: nothing is
- * built after it, so no other include line asks again.
+ * built after it, so no other include line asks again.  An options file
+ * (@file) on a mount that does not answer is said and nothing is built: the
+ * compiler would wait there and then compile without the edits.
  * Return: how many headers are there and cannot be read.
  */
 int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
                    unsigned long long *states)
 {
  WpeHeadersAsk ask;
+ unsigned long long before = *states;
+ int unread;
 
  ask.words = words;
  ask.nwords = n;
  ask.save = e_chk_save_if_open;
+ ask.silent = e_chk_silent;
  ask.who = cn;
  ask.known = e__project ? &g_prj_headers : NULL;
+ g_chk_header_answers = 0;
+ unread = wpe_headers_look(file, &ask, states);
+ if (!g_chk_header_answers)
+  return(unread);
+ wpe_headers_forget(&g_prj_headers);
+ *states = before;
+ ask.silent = e_chk_say_silent;      /* asked anew once */
  return(wpe_headers_look(file, &ask, states));
 }
 #endif

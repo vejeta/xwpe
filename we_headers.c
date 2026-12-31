@@ -1554,7 +1554,8 @@ static int headers_met_before(WpeHeadersKnown *known, HeadersEdge edge)
  *
  * A save may put a new file under the name, and other names may lead to the
  * same one: everything is read again after it, by a look begun anew.  Asked
- * once for each name, so the looks end.
+ * once for each name, so the looks end.  A response file that cannot be saved
+ * or read, as its mount does not answer, ends the look.
  * Return: as the save.
  */
 static int headers_save(WpeHeadersKnown *known, const WpeHeadersAsk *ask, HeadersEdge edge)
@@ -1562,6 +1563,11 @@ static int headers_save(WpeHeadersKnown *known, const WpeHeadersAsk *ask, Header
  HeadersName *name = &known->names[edge.name];
  int saved;
 
+ if (name->silent && edge.words)
+ {
+  ask->silent(ask->who, name->name);
+  return -1;
+ }
  if (edge.package || name->silent || name->asked)
   return 0;
  name->asked = 1;
