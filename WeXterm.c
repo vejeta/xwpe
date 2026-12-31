@@ -208,9 +208,61 @@ static void e_x_core_font_unicode(void)
   XFreeFont(WpeXInfo.display, wide);
 }
 
+/* Is the core font one whose letters all have the same width? */
+static int e_x_font_is_fixed_width(const XFontStruct *font)
+{
+ return font && font->max_bounds.width == font->min_bounds.width;
+}
+
+/* The font every X server has, also one with no font package installed. */
+#define WPE_CORE_FONT_BUILT_IN "fixed"
+
+/**
+ * e_x_core_font_built_in - Take the font the X server itself brings.
+ *
+ * What the user gets: on a machine with no font installed, neither for Xft nor
+ * the 8x13 of the X server, the window is drawn whole, each letter in its own
+ * cell.  With no font open the server draws with this one all the same, but
+ * the cells had the width of another.
+ */
+static void e_x_core_font_built_in(void)
+{
+ if (!e_x_conn_usable("the font"))
+  return;
+ WpeXInfo.font = XLoadQueryFont(WpeXInfo.display, WPE_CORE_FONT_BUILT_IN);
+ if (WpeXInfo.font && !e_x_font_is_fixed_width(WpeXInfo.font))
+ {
+  XFreeFont(WpeXInfo.display, WpeXInfo.font);
+  WpeXInfo.font = NULL;
+ }
+}
+
+/* The editor's cell is the cell of the core font that is open. */
+static void e_x_core_font_cell(void)
+{
+ WpeXInfo.font_height  = WpeXInfo.font->max_bounds.ascent +
+                         WpeXInfo.font->max_bounds.descent;
+ WpeXInfo.font_width   = WpeXInfo.font->max_bounds.width;
+ WpeXInfo.font_descent = WpeXInfo.font->max_bounds.descent;
+}
+
+/**
+ * e_x_core_font_draws - Settle the font of a window the core font draws.
+ * @user_named: the user's resources name the font, which stays if it is open.
+ */
+static void e_x_core_font_draws(int user_named)
+{
+ if (!user_named || !WpeXInfo.font)
+  e_x_core_font_unicode();
+ if (!WpeXInfo.font)
+  e_x_core_font_built_in();
+ if (WpeXInfo.font)
+  e_x_core_font_cell();
+}
+
 /**
  * e_x_core_font_ready - Settle which core font draws, and what it can show.
- * @user_named: the user's resources name the font, which then stays.
+ * @user_named: the user's resources name the font.
  */
 static void e_x_core_font_ready(int user_named)
 {
@@ -219,8 +271,8 @@ static void e_x_core_font_ready(int user_named)
 #ifdef HAVE_XFT
  core_draws = WpeXInfo.xftfont == NULL;
 #endif
- if (core_draws && !user_named)
-  e_x_core_font_unicode();
+ if (core_draws)
+  e_x_core_font_draws(user_named);
  WpeXInfo.font_reach = e_x_font_reach(WpeXInfo.font);
 }
 
@@ -255,14 +307,8 @@ void WpeXFontGet(XrmDatabase xresdb, XrmQuark *name_list,
     is OPTIONAL: it only seeds the initial point size; Xft overrides the metrics
     below and does all the drawing.  Do NOT exit when it -- or any core font --
     is missing, so xwpe runs on a minimal X server (no core fonts installed). */
- if (WpeXInfo.font &&
-     WpeXInfo.font->max_bounds.width == WpeXInfo.font->min_bounds.width)
- {
-  WpeXInfo.font_height  = WpeXInfo.font->max_bounds.ascent +
-                          WpeXInfo.font->max_bounds.descent;
-  WpeXInfo.font_width   = WpeXInfo.font->max_bounds.width;
-  WpeXInfo.font_descent = WpeXInfo.font->max_bounds.descent;
- }
+ if (e_x_font_is_fixed_width(WpeXInfo.font))
+  e_x_core_font_cell();
  else
  {
   if (WpeXInfo.font)
@@ -273,28 +319,14 @@ void WpeXFontGet(XrmDatabase xresdb, XrmQuark *name_list,
  }
 #else
  /* No Xft: the core font IS the renderer, so a fixed-width one is required. */
- if (WpeXInfo.font == NULL)
- {
-  fprintf(stderr, "Xwpe: unable to open font \"%s\", exiting ...\n", font_name);
-  exit(-1);
- }
- if (WpeXInfo.font->max_bounds.width != WpeXInfo.font->min_bounds.width)
+ if (WpeXInfo.font && !e_x_font_is_fixed_width(WpeXInfo.font))
  {
   fprintf(stderr, "Xwpe: Font \"%s\" not fixed width, using \"8x13\"\n",
     font_name);
   XFreeFont(WpeXInfo.display, WpeXInfo.font);
   WpeXInfo.font = XLoadQueryFont(WpeXInfo.display, "8x13");
   user_named = 0;
-  if (WpeXInfo.font == NULL)
-  {
-   fprintf(stderr, "Xwpe: unable to open font \"8x13\", exiting ...\n");
-   exit(-1);
-  }
  }
- WpeXInfo.font_height  = WpeXInfo.font->max_bounds.ascent +
-                         WpeXInfo.font->max_bounds.descent;
- WpeXInfo.font_width   = WpeXInfo.font->max_bounds.width;
- WpeXInfo.font_descent = WpeXInfo.font->max_bounds.descent;
 #endif
 
 #ifdef HAVE_XFT
@@ -357,6 +389,13 @@ xft_done:
 #endif
 
  e_x_core_font_ready(user_named);
+#ifndef HAVE_XFT
+ if (WpeXInfo.font == NULL)
+ {
+  fprintf(stderr, "Xwpe: unable to open font \"%s\", exiting ...\n", font_name);
+  exit(-1);
+ }
+#endif
 }
 
 /* e_x_publish_size_hints - Re-send WM_NORMAL_HINTS with the current font

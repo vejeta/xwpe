@@ -49,15 +49,15 @@ absent **skips** rather than fails, so you only need what you want to cover.
   the normal binary and the tree keeps working while the build runs
 
 **X11 GUI layer** (`./xwpe`, Xft -- see the table below):
-- `xvfb`, `matchbox-window-manager`, `xdotool`, `x11-utils`, `imagemagick`,
-  `python3-pil`
+- `xvfb`, `xfonts-base`, `matchbox-window-manager`, `xdotool`, `x11-utils`,
+  `imagemagick`, `python3-pil`
 
 Install every test extra in one go:
 
 ```bash
 sudo apt-get install -y \
   python3-pyte python3-pytest gcc g++ gfortran fp-compiler gdb \
-  xvfb matchbox-window-manager xdotool x11-utils imagemagick python3-pil
+  xvfb xfonts-base matchbox-window-manager xdotool x11-utils imagemagick python3-pil
 ```
 
 On **macOS** (no apt) install the same coverage via Homebrew / coursier; a test
