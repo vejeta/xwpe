@@ -76,6 +76,15 @@ LOCALE_LETTERS = [
 ]
 
 
+def _env_of_locale(locale, bare_codec=None):
+    """LC_ALL for @locale as this system spells it; skips where the system has none."""
+    try:
+        return wpe_driver.system_locale_env({"LC_ALL": locale}, bare_codec,
+                                            missing=(MISSING_LOCALE,))
+    except wpe_driver.LocaleNotHere as gone:
+        pytest.skip(str(gone))
+
+
 @pytest.mark.parametrize("locale,ch,bare_codec", LOCALE_LETTERS,
                          ids=[row[0] for row in LOCALE_LETTERS])
 def test_a_letter_typed_in_the_sessions_locale_is_one_letter(tmp_path, locale, ch,
@@ -84,11 +93,7 @@ def test_a_letter_typed_in_the_sessions_locale_is_one_letter(tmp_path, locale, c
     types it so: the editor holds exactly that one letter, never the
     letters of its UTF-8 bytes read one by one.  The locale is spelled as
     the system spells it (macOS: de_DE.ISO8859-1), asked by its codeset."""
-    try:
-        named = wpe_driver.system_locale_env({"LC_ALL": locale}, bare_codec,
-                                             missing=(MISSING_LOCALE,))
-    except wpe_driver.LocaleNotHere as gone:
-        pytest.skip(str(gone))
+    named = _env_of_locale(locale, bare_codec)
     locale = named["LC_ALL"]
     codeset = wpe_driver.editor_codeset(named)
     with WpeSession(str(tmp_path), "", filename="t.txt",
@@ -113,7 +118,7 @@ SHOWN_IN_A_BYTE = [
 def byte_wchars(tmp_path_factory):
     """A library that gives the editor the wide characters of macOS and the BSDs."""
     lib = str(tmp_path_factory.mktemp("shim") / "byte_wchar_shim.so")
-    gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-o", lib,
+    gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", HERE, "-o", lib,
                         os.path.join(HERE, "byte_wchar_shim.c"), "-ldl"], BUILD_S, check=True)
     return lib
 
@@ -122,10 +127,7 @@ def _typed_and_shown(tmp_path, locale, letter, byte, stranger, preload=None):
     """In @locale the file's @letter is written to the terminal as @byte, the
     @stranger the set lacks as a question mark and not as the letter that has
     its number, and @letter typed reaches the file as itself."""
-    try:
-        env = wpe_driver.system_locale_env({"LC_ALL": locale})
-    except wpe_driver.LocaleNotHere as gone:
-        pytest.skip(str(gone))
+    env = _env_of_locale(locale)
     if preload:
         env["LD_PRELOAD"] = preload
     seed = "C" + letter + "D" + stranger + "E\n"
