@@ -1,0 +1,60 @@
+=== redirect-all-three
+argv: dbx -i ./io
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+(dbx) 
+>>> run < /dev/pts/1 > /dev/pts/1 2> /dev/pts/1
+--note (no line end)
+no prompt within the limit
+>>> quit
+--note (no line end)
+no prompt within the limit
+--note
+still running after its input ended; killed by pid
+--exit -9
+=== redirect-output-only
+argv: dbx -i ./io
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+--out
+--err (no line end)
+(dbx) 
+>>> run > /dev/pts/1
+--note (no line end)
+no prompt within the limit
+>>> quit
+--err
+to stderr, read 5
+--tty
+to stdout
+--out
+execution completed
+--err (no line end)
+(dbx) 
+--note
+still running after its input ended; killed by pid
+--exit -9
+=== interrupt-at-prompt
+argv: dbx -i ./io
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+--out
+--err (no line end)
+(dbx) 
+>>> SIGINT
+--out
+--err (no line end)
+(dbx) 
+>>> print "a"
+--out
+a 
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0

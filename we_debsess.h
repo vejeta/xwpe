@@ -56,8 +56,10 @@
 #define E_D_GDB_BRK_ANSWER  "Breakpoint "
 /* xdb says this and gives the number on the line after it. */
 #define E_D_XDB_BRK_ADDED   "Added:"
-/* dbx answers a breakpoint set with its number first: "(2) stop at ...". */
+/* dbx answers a breakpoint set with its number first: AIX's writes
+   "[2] stop at ...", others "(2) stop at ...". */
 #define E_D_DBX_BRK_OPEN    '('
+#define E_D_DBX_BRK_BRACKET '['
 
 /* The words a watch shows when the debugger has no value for it. */
 #define E_DS_NO_SYMBOL      "No symbol in current context\n"

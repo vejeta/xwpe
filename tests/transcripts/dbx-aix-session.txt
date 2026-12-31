@@ -1,0 +1,2305 @@
+=== stop-step-return
+argv: dbx -i ./p
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop at "p.c":21
+--out
+[1] stop at "p.c":21
+--err (no line end)
+(dbx) 
+>>> run > /dev/pts/1
+--out
+[1] stopped in main at line 21 in file "p.c"
+   21     n = add(n, i);
+--err (no line end)
+(dbx) 
+>>> where
+--out
+main(argc = 0, argv = (nil)), line 21 in "p.c"
+--err (no line end)
+(dbx) 
+>>> print n
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> print i
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> next
+--out
+stopped in main at line 22 in file "p.c"
+   22     n = add(n, i + 1);
+--err (no line end)
+(dbx) 
+>>> step
+--out
+stopped in add at line 10 in file "p.c"
+   10     int s = a + b;
+--err (no line end)
+(dbx) 
+>>> where
+--out
+add(a = 1, b = 0), line 10 in "p.c"
+main(argc = 1, argv = 0x00000002), line 22 in "p.c"
+--err (no line end)
+(dbx) 
+>>> print a
+--out
+1 
+--err (no line end)
+(dbx) 
+>>> print nosuchname
+--err (no line end)
+"nosuchname" is not defined
+(dbx) 
+>>> print s
+--out
+-258393472 
+--err (no line end)
+(dbx) 
+>>> next
+--out
+stopped in add at line 11 in file "p.c"
+   11     return s;
+--err (no line end)
+(dbx) 
+>>> step
+--out
+stopped in add at line 12 in file "p.c"
+   12   }
+--err (no line end)
+(dbx) 
+>>> step
+--out
+stopped in main at line 25 in file "p.c"
+   25     printf("n %d %s\n", n, name);
+--err (no line end)
+(dbx) 
+>>> where
+--out
+main(argc = 1, argv = 0x00000002), line 25 in "p.c"
+--err (no line end)
+(dbx) 
+>>> up 1
+--err (no line end)
+not that many levels
+(dbx) 
+>>> print n
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> down 1
+--err (no line end)
+not that many levels
+(dbx) 
+>>> return
+--tty
+n 3 abc
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--out
+stopped in __start at 0x100002d4
+0x100002d4 (__start+0x6c) 60000000            ori   r0,r0,0x0
+--err (no line end)
+(dbx) 
+>>> delete 1
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+execution completed (exit code 3)
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== set-remove
+argv: dbx -i ./p
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+(dbx) 
+>>> stop at "p.c":21
+--out
+[1] stop at "p.c":21
+--err (no line end)
+(dbx) 
+>>> stop at "p.c":29
+--err (no line end)
+no executable code at line "p.c":29
+(dbx) 
+>>> stop at "p.c":27
+--out
+[3] stop at "p.c":27
+--err (no line end)
+(dbx) 
+>>> stop at "p.c":28
+--out
+[4] stop at "p.c":28
+--err (no line end)
+(dbx) 
+>>> stop at "p.c":999
+--err (no line end)
+no executable code at line "p.c":999
+(dbx) 
+>>> stop at "p.c":2
+--err (no line end)
+no executable code at line "p.c":2
+(dbx) 
+>>> stop at "nofile.c":3
+--err (no line end)
+source file "nofile.c" not compiled with -g
+(dbx) 
+>>> stop in main
+--out
+[8] stop in main
+--err (no line end)
+(dbx) 
+>>> stop in nosuchfn
+--err (no line end)
+"nosuchfn" is not defined
+(dbx) 
+>>> status
+--out
+[1] stop at "p.c":21
+[3] stop at "p.c":27
+[4] stop at "p.c":28
+[8] stop in main
+--err (no line end)
+(dbx) 
+>>> delete 3
+--err (no line end)
+(dbx) 
+>>> delete 99
+--err (no line end)
+unknown event 99
+(dbx) 
+>>> clear "p.c":25
+--err (no line end)
+no breakpoints found at line "p.c":25
+(dbx) 
+>>> clear "p.c":20
+--err (no line end)
+no breakpoints found at line "p.c":20
+(dbx) 
+>>> status
+--out
+[1] stop at "p.c":21
+[4] stop at "p.c":28
+[8] stop in main
+--err (no line end)
+(dbx) 
+>>> delete all
+--err (no line end)
+(dbx) 
+>>> status
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== go-to-cursor
+argv: dbx -i ./p
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop in main
+--out
+[1] stop in main
+--err (no line end)
+(dbx) 
+>>> run > /dev/pts/1
+--out
+[1] stopped in main at line 16 in file "p.c"
+   16     int i, n = 0;
+--err (no line end)
+(dbx) 
+>>> stop at "p.c":25
+--out
+[3] stop at "p.c":25
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+[3] stopped in main at line 25 in file "p.c"
+   25     printf("n %d %s\n", n, name);
+--err (no line end)
+(dbx) 
+>>> delete 2
+--err (no line end)
+(dbx) 
+>>> where
+--out
+main(argc = 1, argv = 0x00000002), line 25 in "p.c"
+--err (no line end)
+(dbx) 
+>>> print n
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> print name
+--out
+(nil) 
+--err (no line end)
+(dbx) 
+>>> print *name
+--err (no line end)
+reference through nil pointer
+(dbx) 
+>>> print text
+--out
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" 
+--err (no line end)
+(dbx) 
+>>> print arr
+--out
+(1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) 
+--err (no line end)
+(dbx) 
+>>> print pr
+--out
+(a = 0, b = 3) 
+--err (no line end)
+(dbx) 
+>>> print 
+--err (no line end)
+print 
+      ^ syntax error
+(dbx) 
+--note (no line end)
+no prompt within the limit
+>>> print "xwpe-interrupts-settled"
+--out
+xwpe-interrupts-settled 
+--err (no line end)
+(dbx) 
+>>> print argc
+--out
+1 
+--err (no line end)
+(dbx) 
+>>> print argv[0]
+--out
+(nil) 
+--err (no line end)
+(dbx) 
+>>> next
+--tty
+n 3 abc
+--out
+stopped in main at line 26 in file "p.c"
+   26     printf("%s\n", text);
+--err (no line end)
+(dbx) 
+>>> next
+--tty
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--out
+stopped in main at line 27 in file "p.c"
+   27     return 3;
+--err (no line end)
+(dbx) 
+>>> next
+--out
+stopped in main at line 28 in file "p.c"
+   28   }
+--err (no line end)
+(dbx) 
+>>> next
+--err (no line end)
+program exited with code 3
+(dbx) 
+>>> next
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> next
+--err (no line end)
+program is not active
+(dbx) 
+>>> next
+--err (no line end)
+program is not active
+(dbx) 
+>>> cont
+--err (no line end)
+program is not active
+(dbx) 
+>>> cont
+--err (no line end)
+program is not active
+(dbx) 
+>>> where
+--err (no line end)
+program is not active
+(dbx) 
+>>> print n
+--err (no line end)
+"n" is not active
+(dbx) 
+>>> quit
+--exit 0
+=== run-to-end
+argv: dbx -i ./p
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run > /dev/pts/1
+--tty
+n 3 abc
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--out
+
+execution completed (exit code 3)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+_exit() at 0xd02916f0
+exit(??) at 0xd02062ac
+--err (no line end)
+(dbx) 
+>>> print n
+--err (no line end)
+"n" is not active
+(dbx) 
+>>> cont
+--err (no line end)
+program exited with code 3
+(dbx) 
+>>> quit
+--exit 0
+=== no-redirect-with-args
+argv: dbx -i ./p
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run one two
+--out
+n 3 abc
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+execution completed (exit code 3)
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== step-into-libc-and-out
+argv: dbx -i ./p
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop at "p.c":25
+--out
+[1] stop at "p.c":25
+--err (no line end)
+(dbx) 
+>>> run > /dev/pts/1
+--out
+[1] stopped in main at line 25 in file "p.c"
+   25     printf("n %d %s\n", n, name);
+--err (no line end)
+(dbx) 
+>>> step
+--tty
+n 3 abc
+--out
+stopped in main at line 26 in file "p.c"
+   26     printf("%s\n", text);
+--err (no line end)
+(dbx) 
+>>> where
+--out
+main(argc = 268439348, argv = 0x00000003), line 26 in "p.c"
+--err (no line end)
+(dbx) 
+>>> return
+--tty
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--out
+stopped in __start at 0x100002d4
+0x100002d4 (__start+0x6c) 60000000            ori   r0,r0,0x0
+--err (no line end)
+(dbx) 
+>>> step
+--out
+
+execution completed (exit code 3)
+--err (no line end)
+(dbx) 
+>>> step
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> step
+--err (no line end)
+program is not active
+(dbx) 
+>>> where
+--err (no line end)
+program is not active
+(dbx) 
+>>> quit
+--exit 0
+=== signal-crash
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run crash > /dev/pts/1
+--out
+
+Segmentation fault in deeper at line 7 in file "sig.c"
+    7   static void caught(int sig)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+deeper(what = (invalid char ptr (0x8b003779)), p = (nil)), line 7 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> up 1
+--out
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+Segmentation fault in deeper at line 7 in file "sig.c"
+    7   static void caught(int sig)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+deeper(what = (invalid char ptr (0x8b003779)), p = (nil)), line 7 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+Segmentation fault in deeper at line 7 in file "sig.c"
+    7   static void caught(int sig)
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== signal-abort
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run abort > /dev/pts/1
+--out
+
+IOT/Abort trap in raise.raise at 0xd0192228
+0xd0192228 (raise+0x68) 80410014            lwz   r2,0x14(r1)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+raise.raise(??) at 0xd0192228
+abort.abort() at 0xd0205560
+deeper(what = (invalid char ptr (0x36748f69)), p = (nil)), line 1 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> up 1
+--out
+abort.abort() at 0xd0205560
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+IOT/Abort trap in raise.raise at 0xd0192228
+0xd0192228 (raise+0x68) 80410014            lwz   r2,0x14(r1)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+raise.raise(??) at 0xd0192228
+abort.abort() at 0xd02055c8
+deeper(what = (invalid char ptr (0x36748f69)), p = (nil)), line 1 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+execution completed (exit code 6)
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== signal-term
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run term > /dev/pts/1
+--out
+
+Terminated in raise.raise at 0xd0192228
+0xd0192228 (raise+0x68) 80410014            lwz   r2,0x14(r1)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+raise.raise(??) at 0xd0192228
+deeper(what = (invalid char ptr (0xf5718557)), p = (nil)), line -4 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> up 1
+--out
+deeper(what = (invalid char ptr (0xf5718557)), p = (nil)), line -4 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+execution completed
+--err (no line end)
+(dbx) 
+>>> where
+--out
+_exit() at 0xd02916f0
+cuexit.exit(??) at 0xd02062ac
+--err (no line end)
+(dbx) 
+>>> cont
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> quit
+--exit 0
+=== signal-fpe
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run fpe > /dev/pts/1
+--out
+
+Floating point exception in raise.raise at 0xd0192228
+0xd0192228 (raise+0x68) 80410014            lwz   r2,0x14(r1)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+raise.raise(??) at 0xd0192228
+deeper(what = (invalid char ptr (0xec56102d)), p = (nil)), line -10 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> up 1
+--out
+deeper(what = (invalid char ptr (0xec56102d)), p = (nil)), line -10 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+execution completed
+--err (no line end)
+(dbx) 
+>>> where
+--out
+_exit() at 0xd02916f0
+cuexit.exit(??) at 0xd02062ac
+--err (no line end)
+(dbx) 
+>>> cont
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> quit
+--exit 0
+=== signal-int
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run int > /dev/pts/1
+--out
+
+Interrupt in raise.raise at 0xd0192228
+0xd0192228 (raise+0x68) 80410014            lwz   r2,0x14(r1)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+raise.raise(??) at 0xd0192228
+deeper(what = (invalid char ptr (0x742181ae)), p = (nil)), line -16 in "sig.c"
+main(argc = 804400294, argv = 0x2ff22bdc), line -7 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> up 1
+--out
+deeper(what = (invalid char ptr (0x742181ae)), p = (nil)), line -16 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--out
+
+execution completed
+--err (no line end)
+(dbx) 
+>>> where
+--out
+_exit() at 0xd02916f0
+cuexit.exit(??) at 0xd02062ac
+--err (no line end)
+(dbx) 
+>>> cont
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> quit
+--exit 0
+=== exit-zero
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run zero > /dev/pts/1
+--out
+
+execution completed
+--err (no line end)
+(dbx) 
+>>> cont
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> quit
+--exit 0
+=== exit-one
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+(dbx) 
+>>> run one > /dev/pts/1
+--out
+
+execution completed (exit code 1)
+--err (no line end)
+(dbx) 
+>>> cont
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> quit
+--exit 0
+=== exit-big
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run big > /dev/pts/1
+--out
+
+execution completed (exit code 255)
+--err (no line end)
+(dbx) 
+>>> cont
+--err (no line end)
+cannot continue execution
+(dbx) 
+>>> quit
+--exit 0
+=== pause-spin
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop at "sig.c":30
+--err (no line end)
+no executable code at line "sig.c":30
+(dbx) 
+>>> run spin > /dev/pts/1
+--tty
+ready
+>>> SIGINT
+--out
+
+Interrupt in main at line -6 in file "sig.c"
+--err (no line end)
+"sig.c" has only 54 lines
+(dbx) 
+>>> where
+--out
+main(argc = 0, argv = (nil)), line -6 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+-559038737 
+--err (no line end)
+(dbx) 
+>>> next
+--out
+stopped in main at line -7 in file "sig.c"
+--err (no line end)
+"sig.c" has only 54 lines
+(dbx) 
+>>> cont
+--note (no line end)
+no prompt within the limit
+>>> SIGINT
+--out
+
+Interrupt in main at line -6 in file "sig.c"
+--err (no line end)
+"sig.c" has only 54 lines
+(dbx) 
+>>> where
+--out
+main(argc = 0, argv = (nil)), line -6 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> delete all
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== pause-catching
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run spincatch > /dev/pts/1
+--tty
+ready
+>>> SIGINT
+--out
+
+Interrupt in main at line -6 in file "sig.c"
+--err (no line end)
+"sig.c" has only 54 lines
+(dbx) 
+>>> where
+--out
+main(argc = 0, argv = (nil)), line -6 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> cont
+--tty
+caught 2
+>>> SIGINT
+--out
+
+Interrupt in main at line -6 in file "sig.c"
+--err (no line end)
+"sig.c" has only 54 lines
+(dbx) 
+>>> quit
+--exit 0
+=== pause-in-read
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> run read > /dev/pts/1
+--tty
+ready
+>>> SIGINT
+--out
+
+Interrupt in read.read at 0xd01b9490
+0xd01b9490 (read+0x1d0) 80410014            lwz   r2,0x14(r1)
+--err (no line end)
+(dbx) 
+>>> where
+--out
+read.read(??, ??, ??) at 0xd01b9490
+unnamed block in main(argc = 0, argv = (nil)), line -9 in "sig.c"
+main(argc = 0, argv = (nil)), line -9 in "sig.c"
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== pause-at-prompt
+argv: dbx -i ./sig
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x8 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x38 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x60 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x88 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xb0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0xf0 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x4c 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x4 
+
+warning: Undefined Extended opcode 0x5 
+
+warning: Undefined Extended opcode 0x74 
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x87
+
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop in main
+--out
+[1] stop in main
+--err (no line end)
+(dbx) 
+>>> run > /dev/pts/1
+--out
+[1] stopped in main at line -11 in file "sig.c"
+--err (no line end)
+"sig.c" has only 54 lines
+(dbx) 
+>>> SIGINT
+--out
+
+--err (no line end)
+(dbx) 
+>>> print v
+--out
+0 
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== not-there
+argv: dbx -i ./nothere
+--out
+Type 'help' for help.
+--err
+cannot read ./nothere
+--exit 0
+=== gone-before-run
+argv: dbx -i ./gone
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop in main
+--out
+[1] stop in main
+--err (no line end)
+(dbx) 
+>>> the program file is removed
+>>> run > /dev/pts/1
+--err
+warning: cannot execute ./gone
+dbx: fatal error: 1283-001 cannot read "./gone"
+--exit 0
+=== not-a-program
+argv: dbx -i ./p.c
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err (no line end)
+warning: cannot execute ./p.c
+(dbx) 
+>>> run > /dev/pts/1
+--err (no line end)
+warning: cannot execute ./p.c
+program is not active
+(dbx) 
+>>> quit
+--exit 0
+=== quit-while-stopped
+argv: dbx -i ./p
+--out (no line end)
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined attribute 0x2116
+
+--out
+
+--err (no line end)
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+(dbx) 
+>>> stop in main
+--out
+[1] stop in main
+--err (no line end)
+(dbx) 
+>>> run > /dev/pts/1
+--out
+[1] stopped in main at line 16 in file "p.c"
+   16     int i, n = 0;
+--err (no line end)
+(dbx) 
+>>> quit
+--exit 0
+=== without-i
+argv: dbx ./p
+--out
+Type 'help' for help.
+reading symbolic information ...
+--err
+warning: Undefined attribute 0x2116
+
+warning: Undefined attribute 0x2117
+
+warning: Undefined attribute 0x2116
+
+--note (no line end)
+no prompt within the limit
+>>> stop in main
+--out
+[1] stop in main
+--note (no line end)
+no prompt within the limit
+>>> run > /dev/pts/1
+--out
+[1] stopped in main at line 16 in file "p.c"
+   16     int i, n = 0;
+--note (no line end)
+no prompt within the limit
+>>> cont
+--tty
+n 3 abc
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+--out
+
+execution completed (exit code 3)
+--note (no line end)
+no prompt within the limit
+>>> quit
+--exit 0

@@ -521,6 +521,34 @@ static int e_ds_watch_answer_state(int backend, const char *text)
    line, and still prints " name = null" after it. */
 #define E_DS_JDB_REFUSED_WORDS "ParseException: Name unknown"
 
+/* dbx's words for a name it has no value of. */
+static const char *const e_ds_dbx_no_value[] =
+ { " is not active", " is not defined" };
+
+/**
+ * e_ds_dbx_watch_start - Where the value starts in dbx's answer to "print".
+ * @answer: the answer; @k: set to the value's start.
+ *
+ * AIX's dbx answers with the value alone ("0", "(a = 0, b = 3)"), other
+ * dbx's with "x = 3": the user sees the value under both.
+ * Return: 1, or 0 when dbx says it has no value for the name.
+ */
+static int e_ds_dbx_watch_start(const char *answer, int *k)
+{
+ size_t i, name = 0;
+
+ for (i = 0; i < sizeof e_ds_dbx_no_value / sizeof e_ds_dbx_no_value[0]; i++)
+  if (strstr(answer, e_ds_dbx_no_value[i]))
+   return(0);
+ while (answer[name] && !isspace((unsigned char)answer[name]) &&
+        answer[name] != '(' && answer[name] != '"')
+  name++;
+ *k = 0;
+ if (name > 0 && !strncmp(answer + name, " = ", 3))
+  *k = (int)name + 3;
+ return(1);
+}
+
 int e_ds_watch_value(int backend, const char *answer, const char **text)
 {
  const char *t;
@@ -536,7 +564,12 @@ int e_ds_watch_value(int backend, const char *answer, const char **text)
   *text = E_DS_NO_SYMBOL;   /* the refusal is the answer, not its null */
   return(E_DS_WATCH_ERROR);
  }
- if (backend == E_DS_GDB || backend == E_DS_DBX || backend == E_DS_XDB ||
+ if (backend == E_DS_DBX && !e_ds_dbx_watch_start(answer, &k))
+ {
+  *text = E_DS_NO_SYMBOL;
+  return(E_DS_WATCH_ERROR);
+ }
+ if (backend == E_DS_GDB || backend == E_DS_XDB ||
      backend == E_DS_JDB)    /* jdb answers " x = 3", as gdb "$1 = 3" */
  {
   if (!e_ds_watch_after_equals(backend, answer, &k))
@@ -567,7 +600,8 @@ int e_ds_brk_is_number_line(int backend, const char *line)
  if (backend == E_DS_GDB)
   return(!strncmp(line, E_D_GDB_BRK_ANSWER, strlen(E_D_GDB_BRK_ANSWER)));
  if (backend == E_DS_DBX)
-  return(line[0] == E_D_DBX_BRK_OPEN);
+  return((line[0] == E_D_DBX_BRK_OPEN || line[0] == E_D_DBX_BRK_BRACKET) &&
+         isdigit((unsigned char)line[1]));
  return(!strncmp(line, E_D_XDB_BRK_ADDED, strlen(E_D_XDB_BRK_ADDED)));
 }
 

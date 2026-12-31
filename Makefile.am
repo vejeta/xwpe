@@ -3405,6 +3405,8 @@ EXTRA_DIST = \
   tests/transcripts/a68g-watch-value.txt \
   tests/transcripts/a68g-watch-error.txt \
   tests/transcripts/legacy-stub-rows.txt \
+  tests/transcripts/dbx-aix-session.txt \
+  tests/transcripts/dbx-aix-redirect.txt \
   tests/transcripts/gdb-mi-break-error.txt \
   tests/transcripts/gdb-mi-break-insert.txt \
   tests/transcripts/gdb-mi-break-multiple.txt \

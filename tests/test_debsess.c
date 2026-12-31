@@ -177,8 +177,28 @@ static void test_watch_answer_fills_the_value_and_an_error_keeps_waiting_text(vo
 	/* An answer with no "=" carries no value: the session's own words,
 	   their first letter included, for every backend that reads "=". */
 	line_of(transcript("legacy-stub-rows.txt", ""), 3, row, sizeof row);
-	watch_case("dbx answer without =", E_DS_DBX, row,
+	watch_case("dbx name not defined", E_DS_DBX, row,
 	           E_DS_WATCH_ERROR, E_DS_NO_SYMBOL);
+	/* A real dbx (AIX) answers a print with the value alone, and says on
+	   its error stream what it cannot print: the rows are its words. */
+	watch_case("dbx value alone", E_DS_DBX, "0 \n", E_DS_WATCH_VALUE, "0 \n");
+	watch_case("dbx struct whole", E_DS_DBX, "(a = 0, b = 3) \n",
+	           E_DS_WATCH_VALUE, "(a = 0, b = 3) \n");
+	watch_case("dbx name = value", E_DS_DBX, "x = 3\n",
+	           E_DS_WATCH_VALUE, "3\n");
+	watch_case("dbx not active", E_DS_DBX, "\"n\" is not active\n",
+	           E_DS_WATCH_ERROR, E_DS_NO_SYMBOL);
+	watch_case("dbx no program", E_DS_DBX, "program is not active\n",
+	           E_DS_WATCH_ERROR, E_DS_NO_SYMBOL);
+	watch_case("dbx nil", E_DS_DBX, "reference through nil pointer\n",
+	           E_DS_WATCH_VALUE, "reference through nil pointer\n");
+	chk_int("dbx breakpoint answer in brackets",
+	        e_ds_brk_is_number_line(E_DS_DBX, "[3] stop at \"p.c\":27"), 1);
+	chk_int("dbx breakpoint number in brackets",
+	        e_ds_brk_number(E_DS_DBX, "[3] stop at \"p.c\":27"), 3);
+	chk_int("dbx refusal is no number line",
+	        e_ds_brk_is_number_line(E_DS_DBX,
+	                                "no executable code at line \"p.c\":29"), 0);
 	watch_case("gdb answer without =", E_DS_GDB, row,
 	           E_DS_WATCH_ERROR, E_DS_NO_SYMBOL);
 	watch_case("jdb answer without =", E_DS_JDB, row,
