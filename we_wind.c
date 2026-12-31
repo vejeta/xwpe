@@ -4174,7 +4174,7 @@ static int e_win_backs_file(FENSTER *f)
  return(ok);
 }
 
-/* Title-bar markers (Unicode; e_t_chrome_ascii has the non-UTF stand-ins).  The
+/* Title-bar markers (Unicode; wpe_chrome_ascii has the ASCII stand-ins).  The
    tool marker is a BMP, width-1, monochrome glyph on purpose: a wrench/tool
    emoji (0x1F527) is a wide colour SMP glyph that renders blank on some
    terminals (kitty) and tiny/misaligned in the Xft cell, whereas U+2699 paints
@@ -7234,6 +7234,18 @@ static void e_extbyte_clear(int x, int y)
 {
  if (extbyte && x >= 0 && x < MAXSCOL && y >= 0 && y < MAXSLNS)
   *(extbyte + y * MAXSCOL + x) = 0;
+}
+
+/**
+ * e_drop_outlines - Take the outlines off a run of cells of one row.
+ * @x, @y: the first cell; @cells: how many.
+ */
+void e_drop_outlines(int x, int y, int cells)
+{
+ int i;
+
+ for (i = 0; i < cells; i++)
+  e_extbyte_clear(x + i, y);
 }
 
 int e_make_xrect_abs(int xa, int ya, int xe, int ye, int sw)

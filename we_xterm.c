@@ -81,7 +81,6 @@ static void e_x_settle_output(void);
 
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
-#include <X11/XKBlib.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -266,6 +265,8 @@ int WpeDllInit(int *argc, char **argv)
 
 #else				/* cached  a.r. */
 
+static void e_x_core_flush(void);
+
 #define WPE_MAXSEG 1000
 int nseg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 XSegment seg[8][WPE_MAXSEG];
@@ -285,16 +286,28 @@ void e_flush_xrect()
   }
 }
 
+/* Has one kind of outline no room for another line? */
+static int e_xrect_no_room(void)
+{
+ int i;
+
+ for (i = 0; i < 8; i++)
+  if (nseg[i] >= WPE_MAXSEG)
+   return 1;
+ return 0;
+}
+
 void e_print_xrect(int x, int y, int n)
 {
  int c = extbyte[n] & 16 ? 4 : 0;
 
  if (extbyte[n])
  {
-  if ((nseg[0] > WPE_MAXSEG) || (nseg[1] > WPE_MAXSEG) || (nseg[2] > WPE_MAXSEG) ||
-    (nseg[3] > WPE_MAXSEG) || (nseg[4] > WPE_MAXSEG) || (nseg[5] > WPE_MAXSEG) ||
-    (nseg[6] > WPE_MAXSEG) || (nseg[7] > WPE_MAXSEG))
+  if (e_xrect_no_room())
+  {
+   e_x_core_flush();   /* the letters go under their outlines */
    e_flush_xrect();
+  }
   if (extbyte[n] & 2)
   {
    seg[c][nseg[c]].x1 = WpeXInfo.font_width*((x)+1)-1;
@@ -333,24 +346,168 @@ void e_print_xrect(int x, int y, int n)
 
 #endif
 
-/**
- * e_x_cell_base - The character a screen cell is drawn on.
- * @sc: SCREENCELL.ch.
- *
- * What the user gets: the core-font and Xft-only paths, which draw one
- * character a cell, draw the letter of a letter with its accent and a blank
- * for an accent alone, and never a handle's number as a character.
- * Return: the base of the cell.
- */
-static int e_x_cell_base(int sc)
-{
- int scalars[WPE_CELL_SCALARS_MAX];
+/* What a border or scrollbar cell (an sp_chr[] index) is drawn as: the
+   character of a core font that has it, the ASCII one of a font that does
+   not. */
+static const struct { unsigned short box; char ascii; } e_x_acs_glyph[] = {
+ { ' ',    ' ' },   /*  0: space */
+ { 0x250C, '+' },   /*  1: upper left corner */
+ { 0x2510, '+' },   /*  2: upper right corner */
+ { 0x2514, '+' },   /*  3: lower left corner */
+ { 0x2518, '+' },   /*  4: lower right corner */
+ { 0x2500, '-' },   /*  5: horizontal line */
+ { 0x2502, '|' },   /*  6: vertical line */
+ { 0x2591, '~' },   /*  7: scrollbar track */
+ { 0x2502, '|' },   /*  8: vertical line */
+ { 0x2502, '|' },   /*  9: vertical line */
+ { 0x2591, '~' },   /* 10: scrollbar track */
+ { 0x2588, '#' },   /* 11: scrollbar thumb */
+ { ' ',    ' ' },   /* 12: space */
+};
+#define X_ACS_GLYPHS ((int)(sizeof(e_x_acs_glyph) / sizeof(e_x_acs_glyph[0])))
 
- wpe_cell_scalars(sc, scalars);
- return scalars[0];
+/* Nothing is shown for the two control ranges and for the blanks that end
+   them. */
+#define X_DELETE_CODE    0x7F
+#define X_NO_BREAK_SPACE 0xA0
+/* The highest code an XChar2b holds. */
+#define X_CORE_CODE_LAST 0xFFFF
+/* What is shown for a character the core font lacks. */
+#define X_CORE_STAND_IN  '?'
+
+/**
+ * e_x_font_holds - Does the core font have a glyph for this code?
+ * @font: the opened font, NULL for the server's default one (ASCII).
+ * @code: the two-byte code XDrawImageString16 would be given.
+ *
+ * What the user gets: a letter the font lacks can be shown as a stand-in
+ * instead of the blank the server would draw.  A font lists a code it lacks
+ * as a character with no metrics at all.
+ * Return: 1 when the font draws it, else 0.
+ */
+int e_x_font_holds(const XFontStruct *font, int code)
+{
+ unsigned int row, col, index;
+ const XCharStruct *c;
+
+ if (code < 0 || code > X_CORE_CODE_LAST)
+  return 0;
+ if (!font)
+  return code >= ' ' && code < X_DELETE_CODE;
+ row = (unsigned int)code >> 8;
+ col = (unsigned int)code & 0xff;
+ if (font->min_byte1 == 0 && font->max_byte1 == 0)
+ {                                  /* one row, indexed by the whole code */
+  row = 0;
+  col = (unsigned int)code;
+ }
+ if (row < font->min_byte1 || row > font->max_byte1 ||
+     col < font->min_char_or_byte2 || col > font->max_char_or_byte2)
+  return 0;
+ if (!font->per_char)
+  return 1;
+ index = (row - font->min_byte1) *
+         (font->max_char_or_byte2 - font->min_char_or_byte2 + 1) +
+         col - font->min_char_or_byte2;
+ c = font->per_char + index;
+ return c->lbearing || c->rbearing || c->width || c->ascent || c->descent;
 }
 
-static char e_x_map_char(int sc);
+/* May the core font be asked for this code point, and does it have it? */
+static int e_x_core_can(const XFontStruct *font, int reach, int cp)
+{
+ return cp <= reach && e_x_font_holds(font, cp);
+}
+
+/**
+ * e_x_core_code - The code the core font draws for a screen cell.
+ * @font: the opened font; @reach: the highest code point its character set
+ * shares with Unicode; @sc: SCREENCELL.ch.
+ *
+ * What the user gets: every letter the font has, frames drawn as lines when it
+ * has them, and a visible stand-in in place of a letter it lacks.  A letter
+ * with accents is the composed character where the font has one.
+ * Return: the code for XDrawImageString16; ' ' only for a cell with nothing
+ * to show.
+ */
+int e_x_core_code(const XFontStruct *font, int reach, int sc)
+{
+ int scalars[WPE_CELL_SCALARS_MAX];
+ int n = wpe_cell_scalars(sc, scalars);
+ int i = n > 1 && scalars[0] == ' ' ? 1 : 0;   /* an accent alone */
+ int cp = scalars[i];
+ int whole = cp, best = 0;
+
+ if (cp >= 0 && cp < X_ACS_GLYPHS)
+  return e_x_core_can(font, reach, e_x_acs_glyph[cp].box)
+         ? e_x_acs_glyph[cp].box : e_x_acs_glyph[cp].ascii;
+ if (cp <= ' ' || (cp >= X_DELETE_CODE && cp <= X_NO_BREAK_SPACE))
+  return ' ';
+ if (e_x_core_can(font, reach, cp))
+  best = cp;
+ for (i++; i < n && (whole = wpe_compose(whole, scalars[i])); i++)
+  if (e_x_core_can(font, reach, whole))
+   best = whole;
+ if (best)
+  return best;
+ if (wpe_chrome_ascii(cp))
+  return wpe_chrome_ascii(cp);
+ return X_CORE_STAND_IN;
+}
+
+/* The cells collected for one request of the core font: a stretch of one row
+   in one pair of colours. */
+#define X_CORE_RUN_CELLS 1024
+static struct {
+ XChar2b text[X_CORE_RUN_CELLS];
+ int n, col, row;
+ unsigned long fg, bg;
+} s_core_run;
+
+/* Send the collected cells, unless the X server is gone. */
+static void e_x_core_flush(void)
+{
+ if (s_core_run.n && e_x_conn_step_usable())
+ {
+  XSetForeground(WpeXInfo.display, WpeXInfo.gc, s_core_run.fg);
+  XSetBackground(WpeXInfo.display, WpeXInfo.gc, s_core_run.bg);
+  XDrawImageString16(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
+    WpeXInfo.font_width * s_core_run.col,
+    WpeXInfo.font_height * (s_core_run.row + 1) - WpeXInfo.font_descent,
+    s_core_run.text, s_core_run.n);
+ }
+ s_core_run.n = 0;
+}
+
+/**
+ * e_x_core_put - Draw one screen cell with the core font.
+ *
+ * The one way a cell reaches that font, for the text and for the cursor.  A
+ * cell that continues the collected stretch joins it, so a row of one colour
+ * is one request; e_x_core_flush sends what is left.
+ */
+static void e_x_core_put(int sc, int col, int row,
+                         unsigned long fg, unsigned long bg)
+{
+ int code = e_x_core_code(WpeXInfo.font, WpeXInfo.font_reach, sc);
+
+ if (s_core_run.n &&
+     (row != s_core_run.row || col != s_core_run.col + s_core_run.n ||
+      fg != s_core_run.fg || bg != s_core_run.bg ||
+      s_core_run.n >= X_CORE_RUN_CELLS))
+  e_x_core_flush();
+ if (!s_core_run.n)
+ {
+  s_core_run.col = col;
+  s_core_run.row = row;
+  s_core_run.fg = fg;
+  s_core_run.bg = bg;
+ }
+ s_core_run.text[s_core_run.n].byte1 = (unsigned char)(code >> 8);
+ s_core_run.text[s_core_run.n].byte2 = (unsigned char)(code & 0xff);
+ s_core_run.n++;
+}
+
 #ifdef HAVE_XFT
 static XftFont *e_xft_fallback_font(int codepoint);
 static void e_xft_draw_acs(int sc, int px, int py, int fg_idx);
@@ -550,14 +707,10 @@ static void e_x_font_cell_give_back(void)
  {
   int oc = e_gt_char(old_cursor_x, old_cursor_y);
   int oa = ATTR_BASE(e_gt_col(old_cursor_x, old_cursor_y));
-  char obuf[2] = { e_x_map_char(oc), 0 };
 
-  XSetForeground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[oa % 16]);
-  XSetBackground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[oa / 16]);
-  XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
-    WpeXInfo.font_width*old_cursor_x,
-    WpeXInfo.font_height*(old_cursor_y+1) - WpeXInfo.font_descent,
-    obuf, 1);
+  e_x_core_put(oc, old_cursor_x, old_cursor_y,
+    WpeXInfo.colors[oa % 16], WpeXInfo.colors[oa / 16]);
+  e_x_core_flush();
 #ifdef NEWSTYLE
   { int _n = old_cursor_y * MAXSCOL + old_cursor_x;
     e_print_xrect(old_cursor_x, old_cursor_y, _n);
@@ -635,15 +788,9 @@ int fk_show_cursor()
   {
    int cc = e_gt_char(cur_x, cur_y);
    int ca = ATTR_BASE(e_gt_col(cur_x, cur_y));
-   char cbuf[2] = { e_x_map_char(cc), 0 };
-   XSetForeground(WpeXInfo.display, WpeXInfo.gc,
-     WpeXInfo.colors[ca / 16]);
-   XSetBackground(WpeXInfo.display, WpeXInfo.gc,
-     WpeXInfo.colors[ca % 16]);
-   XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
-     WpeXInfo.font_width * cur_x,
-     WpeXInfo.font_height * (cur_y + 1) - WpeXInfo.font_descent,
-     cbuf, 1);
+   e_x_core_put(cc, cur_x, cur_y,
+     WpeXInfo.colors[ca / 16], WpeXInfo.colors[ca % 16]);
+   e_x_core_flush();
   }
  }
 
@@ -747,42 +894,6 @@ int e_X_sw_color()
  fb->dy = e_n_clr(A_Standout);
 #endif
  return(0);
-}
-
-/**
- * e_x_map_char - Map a SCREENCELL character to a printable X11 glyph.
- * @sc: The SCREENCELL.ch value (may be ASCII, ACS index 0-12, or wide).
- *
- * SCREENCELL stores border/scrollbar characters as small integers (0-12)
- * that index into sp_chr[] for ncurses ACS rendering.  X11 mode can't
- * use ACS, so we map them to ASCII box-drawing approximations.
- *
- * Return: A printable char suitable for XDrawImageString.
- */
-static char e_x_map_char(int sc)
-{
- /* ACS index to ASCII approximation (matches sp_chr[] indices) */
- static const char acs_to_ascii[] = {
-  ' ',  /* 0: space */
-  '+',  /* 1: ACS_ULCORNER -> + */
-  '+',  /* 2: ACS_URCORNER -> + */
-  '+',  /* 3: ACS_LLCORNER -> + */
-  '+',  /* 4: ACS_LRCORNER -> + */
-  '-',  /* 5: ACS_HLINE -> - */
-  '|',  /* 6: ACS_VLINE -> | */
-  '~',  /* 7: ACS_S9 (scrollbar track) -> ~ */
-  '|',  /* 8: ACS_VLINE -> | */
-  '|',  /* 9: ACS_VLINE -> | */
-  '~',  /* 10: ACS_S9 -> ~ */
-  '#',  /* 11: ACS_DIAMOND (scrollbar thumb) -> # */
-  ' ',  /* 12: space */
- };
- sc = e_x_cell_base(sc);
- if (sc >= 0 && sc <= 12)
-  return acs_to_ascii[sc];
- if (sc < 32 || sc > 126)
-  return ' ';
- return (char)sc;
 }
 
 #ifdef HAVE_XFT
@@ -1463,14 +1574,8 @@ int e_x_refresh()
    else
 #endif /* HAVE_XFT */
    {
-    /* Original XDrawImageString path (fallback when no Xft) */
-#ifndef NOXCACHE
-#define STRBUFSIZE 1024
-    unsigned long oldback = 0, oldfore = 0;
-    static char stringbuf[STRBUFSIZE];
-    int stringcount = 0, oldI = 0, oldX = 0, oldY = 0, oldJ = 0;
-#endif
-    /* A cell that differs sends a request of its own here too, so the
+    /* The core X font path (fallback when no Xft) */
+    /* A cell that differs may send a request of its own here too, so the
        connection is asked a cell and not a row: a loss found inside one of
        them leaves the cells after it alone (e_x_render_dirty_cells). */
     for (i = 0; i < MAXSLNS && e_x_conn_step_usable(); i++)
@@ -1487,46 +1592,17 @@ int e_x_refresh()
 #endif
         )
      {
-      char xc = e_x_map_char(sc);
-#ifdef NOXCACHE
-      XSetForeground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[sab % 16]);
-      XSetBackground(WpeXInfo.display, WpeXInfo.gc, WpeXInfo.colors[sab / 16]);
-      XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc, WpeXInfo.font_width*j,
-          WpeXInfo.font_height*(i+1) - WpeXInfo.font_descent, &xc, 1);
-#else
-      if (   oldback != WpeXInfo.colors[sab / 16]
-          || oldfore != WpeXInfo.colors[sab % 16]
-          || i != oldI || j > oldJ+1 || stringcount >= STRBUFSIZE)
-      {
-       XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
-           oldX, oldY, stringbuf, stringcount);
-       oldback = WpeXInfo.colors[sab / 16];
-       oldfore = WpeXInfo.colors[sab % 16];
-       XSetForeground(WpeXInfo.display, WpeXInfo.gc, oldfore);
-       XSetBackground(WpeXInfo.display, WpeXInfo.gc, oldback);
-       oldX = WpeXInfo.font_width*j;
-       oldY = WpeXInfo.font_height*(i+1) - WpeXInfo.font_descent;
-       oldI = i;
-       stringcount = 0;
-       stringbuf[stringcount++] = xc;
-      }
-      else
-       stringbuf[stringcount++] = xc;
-#endif
+      e_x_core_put(sc, j, i, WpeXInfo.colors[sab % 16],
+        WpeXInfo.colors[sab / 16]);
       altschirm[_n] = schirm[_n];
 #ifdef NEWSTYLE
       e_print_xrect(j, i, _n);
       altextbyte[_n] = extbyte[_n];
 #endif
-#ifndef NOXCACHE
-      oldJ = j;
-#endif
      }
     } } /* _n block */
+   e_x_core_flush();
 #ifndef NOXCACHE
-   if (e_x_conn_step_usable())
-    XDrawImageString(WpeXInfo.display, e_x_backbuf_target(), WpeXInfo.gc,
-        oldX, oldY, stringbuf, stringcount);
 #ifdef NEWSTYLE
    if (e_x_conn_step_usable())
     e_flush_xrect();
@@ -1902,7 +1978,7 @@ static int e_x_chord_codepoint(KeyCode keycode)
 
  for (group = 0; group < E_X_XKB_GROUPS_MAX; group++)
  {
-  sym = XkbKeycodeToKeysym(WpeXInfo.display, keycode, group, 0);
+  sym = e_x_key_sym(keycode, group);
   if (sym == NoSymbol)
    continue;
   if (first == NoSymbol)
@@ -2550,21 +2626,27 @@ static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
   e_x_take_live_size();
 }
 
-/* Register the reflow hook with libx11-compat if it is present.  Declared weak
-   so a build against a real libX11 (symbol absent) links and no-ops; the name
-   is in configure's xwpe_shim_hooks, which tells the Mach-O linker to leave it
-   unresolved. */
+/* The functions only libx11-compat has: one registers the reflow hook, the
+   other says which Option keys act as Meta (Mod1).  Declared weak so a build
+   against a real libX11 (symbols absent) links and no-ops; the names are in
+   configure's xwpe_shim_hooks, which tells the Mach-O linker to leave them
+   unresolved.  Where the linker takes no absent weak function at all the
+   names are null here, so nothing refers to them. */
+#ifdef NO_X11_SHIM_HOOKS
+static void (*const libx11CompatRegisterLiveResizeReflow)(void (*)(int, int)) = NULL;
+static void (*const libx11CompatSetOptionAsMeta)(int) = NULL;
+#else
 extern void libx11CompatRegisterLiveResizeReflow(void (*)(int, int))
  __attribute__((weak));
+extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
+#endif
+
+/** e_x_register_live_resize - Give libx11-compat the reflow hook, if it is there. */
 void e_x_register_live_resize(void)
 {
  if (libx11CompatRegisterLiveResizeReflow)
   libx11CompatRegisterLiveResizeReflow(e_x_live_resize_reflow);
 }
-
-/* The shim's call that says which Option keys act as Meta (Mod1).  Weak for
-   the same reason, and it is also in configure's xwpe_shim_hooks. */
-extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
 
 /**
  * e_x_tell_shim_alt_sides - Ask the macOS window layer to give the Option

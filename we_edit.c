@@ -6289,9 +6289,17 @@ static int e_car_a_ind_width(BUFFER *b, int y, int head_len)
  return(i);
 }
 
-/*   write n blanks */
+/**
+ * e_blk - Write blanks over a run of cells.
+ * @anz: how many; @xa, @ya: the first cell; @col: the colour.
+ *
+ * What the user gets: a row written anew, as the bottom row is for each line
+ * said on it, keeps nothing of the row before; the outlines of its buttons go
+ * with its text, where the display draws outlines.
+ */
 int e_blk(int anz, int xa, int ya, int col)
 {
+ e_drop_outlines(xa, ya, anz);
  for (anz--; anz >= 0 ; anz--)
   e_pr_char(xa+anz, ya, ' ', col);
  return(anz);

@@ -1764,7 +1764,9 @@ void e_t_wait_for_enter_on_raw_terminal(void);
 #if defined(NEWSTYLE) && !defined(NO_XWINDOWS)
 int e_make_xrect(int xa, int ya, int xe, int ye, int sw);
 int e_make_xrect_abs(int xa, int ya, int xe, int ye, int sw);
+void e_drop_outlines(int x, int y, int cells);
 #else
+#define e_drop_outlines(x,y,cells)
 #define e_make_xrect(a,b,c,d,e)
 #define e_make_xrect_abs(a,b,c,d,e)
 #endif

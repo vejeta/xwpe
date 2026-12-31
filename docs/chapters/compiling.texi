@@ -213,6 +213,12 @@ row naming a file that exists in neither place says @samp{cannot find
 @var{name}} on the status row; no window is opened and nothing is written
 to disk.
 
+When make runs make in another folder, a name is looked for in the folder
+make says it entered (@samp{Entering directory}).  The make of macOS does
+not say so by itself, so there @kbd{Alt-K} runs @code{make -w}, and the
+folders appear in Messages; @code{--no-print-directory} in the
+@code{Arguments} turns them off again.
+
 @subsection Compared with Turbo C
 
 @cindex Turbo C, compile box
