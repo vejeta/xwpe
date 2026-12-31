@@ -23,6 +23,8 @@
 #include <X11/Xutil.h>
 #include <X11/Xresource.h>
 #include <X11/Xatom.h>
+#include <string.h>
+#include <strings.h>   /* strcasecmp */
 #ifdef HAVE_X11_XKBLIB_H
 #include <X11/XKBlib.h>
 #endif
@@ -125,6 +127,103 @@ static double e_x_read_hidpi_scale(void)
  return scale;
 }
 
+/* The Unicode form of the default core font: the same cells as "8x13", with
+   the letters of most scripts, box drawing and block characters. */
+#define WPE_CORE_FONT_UNICODE \
+ "-misc-fixed-medium-r-normal--13-120-75-75-c-80-iso10646-1"
+
+/* The highest code point each character set shares with Unicode. */
+#define WPE_REACH_UNICODE 0xFFFF
+#define WPE_REACH_LATIN1  0xFF
+#define WPE_REACH_ASCII   0x7E
+
+/* Does the XLFD name end in this character set? */
+static int e_x_name_ends(const char *name, const char *charset)
+{
+ size_t len = strlen(name), tail = strlen(charset);
+
+ return len >= tail && strcasecmp(name + len - tail, charset) == 0;
+}
+
+/**
+ * e_x_font_reach - The highest code point a core font can be asked for.
+ *
+ * What the user gets: a font in another character set shows ASCII and
+ * stand-ins, never the wrong letter.
+ */
+static int e_x_font_reach(const XFontStruct *font)
+{
+ unsigned long atom;
+ char *name;
+ int reach = WPE_REACH_ASCII;
+
+ if (!e_x_conn_usable("the font"))
+  return reach;
+ if (!font || !XGetFontProperty((XFontStruct *)font, XA_FONT, &atom))
+  return reach;
+ name = XGetAtomName(WpeXInfo.display, (Atom)atom);
+ if (!name)
+  return reach;
+ if (e_x_name_ends(name, "iso10646-1"))
+  reach = WPE_REACH_UNICODE;
+ else if (e_x_name_ends(name, "iso8859-1"))
+  reach = WPE_REACH_LATIN1;
+ XFree(name);
+ return reach;
+}
+
+/* Do two core fonts give the editor the same fixed-width cell? */
+static int e_x_same_cell(const XFontStruct *a, const XFontStruct *b)
+{
+ return a->min_bounds.width == b->min_bounds.width &&
+        a->max_bounds.width == b->max_bounds.width &&
+        a->max_bounds.ascent == b->max_bounds.ascent &&
+        a->max_bounds.descent == b->max_bounds.descent;
+}
+
+/**
+ * e_x_core_font_unicode - Take the Unicode form of the default core font.
+ *
+ * What the user gets: where the core font draws the window, letters outside
+ * ASCII and whole frame lines, in cells of the same size.  A server without
+ * that font keeps the one already open.
+ */
+static void e_x_core_font_unicode(void)
+{
+ XFontStruct *wide;
+
+ if (!e_x_conn_usable("the font"))
+  return;
+ wide = XLoadQueryFont(WpeXInfo.display, WPE_CORE_FONT_UNICODE);
+ if (!wide)
+  return;
+ if (!WpeXInfo.font)
+  WpeXInfo.font = wide;
+ else if (e_x_same_cell(wide, WpeXInfo.font))
+ {
+  XFreeFont(WpeXInfo.display, WpeXInfo.font);
+  WpeXInfo.font = wide;
+ }
+ else
+  XFreeFont(WpeXInfo.display, wide);
+}
+
+/**
+ * e_x_core_font_ready - Settle which core font draws, and what it can show.
+ * @user_named: the user's resources name the font, which then stays.
+ */
+static void e_x_core_font_ready(int user_named)
+{
+ int core_draws = 1;
+
+#ifdef HAVE_XFT
+ core_draws = WpeXInfo.xftfont == NULL;
+#endif
+ if (core_draws && !user_named)
+  e_x_core_font_unicode();
+ WpeXInfo.font_reach = e_x_font_reach(WpeXInfo.font);
+}
+
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   WpeXFontGet - Get font settings from the X resources.
 
@@ -139,6 +238,7 @@ void WpeXFontGet(XrmDatabase xresdb, XrmQuark *name_list,
  char *font_name = "8x13";
  XrmRepresentation return_value;
  XrmValue xval;
+ int user_named = 0;
 
  wpe_font_dpi_scale = e_x_read_hidpi_scale();
  name_list[1] = XrmStringToQuark("font");
@@ -146,6 +246,7 @@ void WpeXFontGet(XrmDatabase xresdb, XrmQuark *name_list,
  if (XrmQGetResource(xresdb, name_list, class_list, &return_value, &xval))
  {
   font_name = (char *)xval.addr;
+  user_named = 1;
  }
  snprintf(wpe_font_name, sizeof(wpe_font_name), "%s", font_name);
  WpeXInfo.font = XLoadQueryFont(WpeXInfo.display, font_name);
@@ -183,6 +284,7 @@ void WpeXFontGet(XrmDatabase xresdb, XrmQuark *name_list,
     font_name);
   XFreeFont(WpeXInfo.display, WpeXInfo.font);
   WpeXInfo.font = XLoadQueryFont(WpeXInfo.display, "8x13");
+  user_named = 0;
   if (WpeXInfo.font == NULL)
   {
    fprintf(stderr, "Xwpe: unable to open font \"8x13\", exiting ...\n");
@@ -254,7 +356,7 @@ xft_done:
  }
 #endif
 
- return ;
+ e_x_core_font_ready(user_named);
 }
 
 /* e_x_publish_size_hints - Re-send WM_NORMAL_HINTS with the current font
@@ -317,6 +419,7 @@ int e_x_refit_font_for_dpi(void)
  if (WpeXInfo.font)
   { XFreeFont(WpeXInfo.display, WpeXInfo.font); WpeXInfo.font = NULL; }
  WpeXInfo.font = XLoadQueryFont(WpeXInfo.display, wpe_font_name);
+ WpeXInfo.font_reach = e_x_font_reach(WpeXInfo.font);
  if (WpeXInfo.font &&
      WpeXInfo.font->max_bounds.width == WpeXInfo.font->min_bounds.width)
   seed_h = WpeXInfo.font->max_bounds.ascent +

@@ -143,6 +143,28 @@ int  wpe_cell_utf8(int ch, unsigned char out[WPE_CELL_UTF8_MAX]);
 int  wpe_cell_store_refused(void);
 void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols);
 
+/**
+ * wpe_chrome_ascii - ASCII stand-in for a title-bar symbol, for a terminal or
+ * a font that cannot show it.
+ *
+ * What the user gets: the buttons stay visible and read as their action: 'x'
+ * close, '^' zoom, 'v' restore.
+ * Return: the stand-in, 0 when cp is no such symbol.
+ */
+static inline int wpe_chrome_ascii(int cp)
+{
+ switch (cp)
+ {
+  case 0x2715:           return 'x';   /* close box (multiplication X) */
+  case 0x25A1:                         /* white square (console zoom) */
+  case 0x25FB:           return '^';   /* white medium square (X11 zoom) */
+  case 0x25A3:           return 'v';   /* square with inner square (restore) */
+  case 0x1F512:          return '#';   /* lock (read-only file title bar) */
+  case 0x2699:           return '%';   /* gear (tool/output pane title bar) */
+  default:               return 0;
+ }
+}
+
 /* Place a decoded character, and the marks drawn with it, into the cells;
    handles the wide-character (CELL_WIDE + spacer) invariant.  Returns the
    extra column advance.  Shared by the editor (we_wind.c), the project view

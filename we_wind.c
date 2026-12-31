@@ -4174,7 +4174,7 @@ static int e_win_backs_file(FENSTER *f)
  return(ok);
 }
 
-/* Title-bar markers (Unicode; e_t_chrome_ascii has the non-UTF stand-ins).  The
+/* Title-bar markers (Unicode; wpe_chrome_ascii has the ASCII stand-ins).  The
    tool marker is a BMP, width-1, monochrome glyph on purpose: a wrench/tool
    emoji (0x1F527) is a wide colour SMP glyph that renders blank on some
    terminals (kitty) and tiny/misaligned in the Xft cell, whereas U+2699 paints

@@ -33,12 +33,14 @@ PCRE2_CFLAGS=-I/opt/freeware/include PCRE2_LIBS=-lpcre2-8`.
 `xwpe` was tried on AIX 7.3 with its window on the X server of another machine:
 typing, menus by mouse and by Alt, resize, open, save, copy and paste with
 another program, and quit all work. AIX has neither Xft, Cairo nor Pango, so the
-window is drawn with the X server's own font (`8x13`):
+window is drawn with the X server's own font (`8x13`, in its Unicode form when
+the server has it):
 
-- frames are drawn with `+`, `-` and `|`;
-- letters outside ASCII (é, ñ) are typed and saved right, but the window shows a
-  blank in their place. The terminal editor does not have this limit in a UTF-8
-  terminal and locale.
+- letters and frame lines the font has are drawn; a letter it lacks (Chinese,
+  emoji) shows as `?`, and is still typed and saved right;
+- a server without the Unicode form shows frames as `+`, `-` and `|`, and only
+  the letters of its own `8x13` (with ISO 8859-1: ASCII and é, ñ, ü and the
+  like).
 
 Without the fileset that holds `X11/extensions/XKBstr.h`, Ctrl and Alt keys are
 read from the first two keyboard layouts only.

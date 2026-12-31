@@ -8,7 +8,7 @@ unprintable, so the emit loop used to blank them -- the buttons silently
 vanished and the user had no visible close/zoom affordance.
 
 Fix (we_term.c): detect the locale's CODESET once (e_t_detect_unicode) and, on
-a non-UTF-8 terminal, substitute an ASCII stand-in (e_t_chrome_ascii: 'x'
+a non-UTF-8 terminal, substitute an ASCII stand-in (wpe_chrome_ascii: 'x'
 close, '^' zoom, 'v' restore) before the wcwidth() guard.  Box-drawing and the
 scrollbar are unaffected -- they use ncurses ACS, which ncurses downgrades to
 the VT100/ASCII line set on its own.
