@@ -103,6 +103,7 @@ we_SOURCES = \
   we_termrelease.c \
   we_keymap.c \
   we_keydec.c \
+  we_codeset.c \
   we_askkey.c \
   we_asktext.c \
   we_bindings.c \
@@ -221,6 +222,7 @@ we_LDADD = \
   $(EXECINFO_LIBS) \
   $(PTHREAD_LIBS) \
   $(LIBM) \
+  $(LIBICONV) \
   -lz
 
 # --- Native Wayland backend (optional, --with-wayland) ---
@@ -336,6 +338,7 @@ noinst_HEADERS = \
   we_thread.h \
   we_keymap.h \
   we_keydec.h \
+  we_codeset.h \
   we_keycode.h \
   we_bindings.h \
   we_bars.h \
@@ -574,7 +577,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_gdbtrust test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_symbols test_crash_say test_work
+check_PROGRAMS = test_synrow test_syntax_counts test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_codeset test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_gdbtrust test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_symbols test_crash_say test_work
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -1037,6 +1040,12 @@ test_keyspace_CFLAGS = $(TEST_CFLAGS)
 test_keydec_SOURCES = tests/test_keydec.c we_keydec.c we_keymap.c we_bindings.c
 test_keydec_CFLAGS = $(TEST_CFLAGS)
 
+# Which letter each byte of an 8-bit codeset is (we_codeset.c), asked by the
+# codeset's name in the C locale, so no locale has to be installed.
+test_codeset_SOURCES = tests/test_codeset.c we_codeset.c
+test_codeset_CFLAGS = $(TEST_CFLAGS)
+test_codeset_LDADD = $(LIBICONV)
+
 # The owner of a work that holds the key loop (we_cancel.c) with the keys, the
 # clock and the end request scripted: one look per interval however often the
 # work asks, an Esc ahead of the work never stops it, a WHOLE or finished level
@@ -1410,7 +1419,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_syntax_counts test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_debkeys test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_gdbtrust test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_crash_say test_work
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_keyspace test_keydec test_codeset test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_gdbtrust test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_nojit test_rowfind_utfcheck test_rowfind_split test_rowfind_bound test_rowfind_fold test_rowfind_dialect test_listsel test_listorder test_helpbuf test_number_parse test_errpat test_optval test_optline test_fmt test_numtext test_winkind test_winkind_open test_crash_say test_work
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -2967,6 +2976,7 @@ EXTRA_DIST = \
   tests/test_ai_revert_way_back.py \
   tests/test_ai_revert_killed.py \
   tests/test_ai_revert_links.py \
+  tests/byte_wchar_shim.c \
   tests/kill_step_shim.c \
   tests/test_ai_between_turns.py \
   tests/test_ai_review_list.py \

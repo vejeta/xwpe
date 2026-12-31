@@ -65,12 +65,17 @@ static void trace_put_all(int fd, const char *bytes, size_t len)
  * a disk that is full, costs the record and never the editor or the text in
  * it.  The write wears the write owner's size guard, which puts the signal
  * back as it found it once the record is out, so a program the editor starts
- * later still has the user's size limit.
+ * later still has the user's size limit.  The end is looked for first: macOS
+ * holds a write against the limit at the descriptor's own position, which in
+ * a file just opened to append is its start, and let the trace grow past the
+ * limit a line at a time.  A trace that is no file (a pipe, a terminal) has
+ * no end to look for and is written as it is.
  */
 void wpe_trace_put(int fd, const char *bytes, size_t len)
 {
  if (fd < 0 || !bytes)
   return;
+ (void)lseek(fd, 0, SEEK_END);
  wpe_write_guard_enter();
  trace_put_all(fd, bytes, len);
  wpe_write_guard_leave();

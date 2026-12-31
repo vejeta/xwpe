@@ -482,9 +482,7 @@ def test_keys_a_run_would_have_had_do_not_close_messages_behind_its_end(tmp_path
             if "--- End output ---" in _messages(w):
                 break
             w.key(key, delay=0.1)
-        for key in ("x", CTRL_W, "x", "\033", "x"):
-            w.key(key, delay=0.3)
-        w.key("cd\r", delay=0.3)
+        w.key_at_his_pace("x", CTRL_W, "x", "\033", "x", "cd\r", pace=0.3)      # inside the editor's second
         assert _top_window(w) == "Messages" and GOES_NOWHERE in _bottom(w), _text(w)
         w._drain(1.5)
         w.key(CTRL_W, delay=0.6)
