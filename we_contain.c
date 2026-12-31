@@ -18199,7 +18199,12 @@ static ContainRoomRec *contain_layer_new(const WpeContainView *v)
  rec->layer = 1;
  if (contain_room_record_write(rec, WPE_ROOM_LAYER) != 0 || !rec->journal[0] ||
      wpe_path_copy(contain_layer.room, sizeof contain_layer.room, path) != 0) {
-  contain_room_remove(rec);
+  WpeContainRoom made;
+
+  memset(&made, 0, sizeof made);
+  if (wpe_path_copy(made.path, sizeof made.path, path) == 0)
+   wpe_contain_room_drop(&made);
+  contain_layer.room[0] = '\0';
   return NULL;
  }
  contain_layer.unsure = 1;               /* this kernel has not yet taken these folders */

@@ -9,10 +9,12 @@ import os
 import pathlib
 import shutil
 import signal
-import subprocess
 
 import pytest
 
+import gui_owner
+import host_tools
+import procinfo
 from build_config import requires
 from host_tools import needs
 from test_ai_contain_tool_caches import RUN_POLL_S, SEED, _home, _put, _tree
@@ -133,26 +135,27 @@ def test_two_caches_do_not_mix(tmp_path):
 
 def _bwraps_below(pid):
     """The bubblewraps among the processes below @pid, which this row started."""
-    found, todo = [], [pid]
-    while todo:
-        one = todo.pop()
-        for task in pathlib.Path("/proc/%d/task" % one).glob("*/children"):
-            todo += [int(c) for c in task.read_text().split()]
-        if one != pid and pathlib.Path("/proc/%d/comm" % one).read_text().strip() == "bwrap":
-            found.append(one)
-    return found
+    return [one for one in procinfo.descendants(pid) if gui_owner.command_name(one) == "bwrap"]
 
 
-def _hold(cache, upper):
+def _hold(tmp_path, cache, upper):
     """A sandbox of the row's own on the folders a command of the editor's was given; None while they are taken."""
     work = upper.parent / ("w" + upper.name[1:])
-    held = subprocess.Popen(["bwrap", "--die-with-parent", "--dev-bind", "/", "/", "--overlay-src", str(cache),
-                             "--overlay", str(upper), str(work), "/mnt", "sh", "-c", "echo held; read word"],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    if held.stdout.readline() == "held\n":
+    argv = [host_tools._wrapper("bwrap"), "--die-with-parent", "--dev-bind", "/", "/", "--overlay-src", str(cache),
+            "--overlay", str(upper), str(work), "/mnt", "sh", "-c", "echo held; read word"]
+    held = gui_owner.current().launch(argv, gui_owner.tool_env(extra_env={"XWPE_TEST_TOOLS": "bwrap"}), None, str(tmp_path), "tool",
+                                      "a sandbox that still holds the folders", stdio=gui_owner.PIPES)
+    if held.proc.stdout.readline().strip() == b"held":
         return held
-    held.wait()
+    held.end()
     return None
+
+
+def _take_away(folder):
+    """Remove @folder as a logout would: the kernel's own folder in a work folder has no rights at all."""
+    for work in folder.glob("w*/work"):
+        work.chmod(0o700)
+    shutil.rmtree(folder)
 
 
 # @scenario SC-ai-contain-session-caches-killed
@@ -172,7 +175,7 @@ def test_the_command_after_a_killed_one_starts(tmp_path):
         a.answered()
 
         def take():
-            one = _hold(a.home / NPM, upper)
+            one = _hold(tmp_path, a.home / NPM, upper)
             if one:
                 held.append(one)
             return one is not None
@@ -183,7 +186,8 @@ def test_the_command_after_a_killed_one_starts(tmp_path):
             assert got == "JAR %s\na.jar\n" % NPM, got + a.traced()
             assert NOT_USED in a.traced()
         finally:
-            held[0].communicate("\n")
+            held[0].proc.communicate(b"\n", timeout=gui_owner.scaled(RUN_POLL_S))
+            held[0].end()
         again = a.run("again.txt")
         assert again == "ADDED\n", "the folder was free again and was not used:\n" + again + a.traced()
         rooms = a.rooms()
@@ -196,8 +200,7 @@ def test_a_layer_that_was_taken_away_is_made_again(tmp_path):
                           "echo AGAIN > ~/%s/more" % NPM, "cat ~/%s/more > again.txt" % NPM]) as a:
         a.run()
         first = a.rooms()[0]
-        subprocess.run(["chmod", "-R", "u+rwX", str(first)], check=True)
-        shutil.rmtree(first)
+        _take_away(first)
         got = a.run("got.txt")
         assert got == "a.jar\n", got + a.traced()
         a.run()
