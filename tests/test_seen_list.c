@@ -143,6 +143,17 @@ static void test_a_mount_point_is_told_without_a_look(void)
  chk("a name that only begins like it is none", wpe_seen_is_mount_point(AT_FDCWD, at("fa")), 0);
  chk("the same name in another folder is none", wpe_seen_is_mount_point(AT_FDCWD, at("other/far")), 0);
  chk("nor by that folder, open", wpe_seen_is_mount_point(fd, "other/far"), 0);
+ /* the last name is the one of a mount of this machine, the folder before it is the silent mount */
+ asked_far = 0;
+ chk("a name on the silent mount is none", wpe_seen_is_mount_point(AT_FDCWD, at("far/near")), 0);
+ chk("nor by a way through a link", wpe_seen_is_mount_point(AT_FDCWD, at("way/far/near")), 0);
+ if (getcwd(here, sizeof here) != NULL && chdir(base) == 0)
+ {
+  chk("nor from the working folder", wpe_seen_is_mount_point(AT_FDCWD, "far/near"), 0);
+  if (chdir(here) != 0)
+   fails++;
+ }
+ chk("and the silent mount was not looked at", asked_far, 0);
  close(fd);
 }
 

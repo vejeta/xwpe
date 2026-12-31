@@ -911,13 +911,29 @@ static int seen_beside_take(SeenBeside *b, int dirfd, const char *leaf)
  return(1);
 }
 
+/** seen_beside_may_look - Can the folder the name stands in be looked at without asking a silent mount?
+ *
+ * Its way is followed name by name, links too, and no name on another machine's mount is touched.  Below an
+ * open folder there is no way to follow: the caller reads in that folder already. */
+static int seen_beside_may_look(const SeenBeside *b)
+{
+ char here[WPE_PATH_SIZE], whole[WPE_PATH_SIZE];
+
+ if (b->lead[0] == '/')
+  return(wpe_seen_path_is_local(b->lead));
+ if (b->dirfd != AT_FDCWD || b->lead[0] == '\0')
+  return(1);
+ return(getcwd(here, sizeof here) != NULL && WPE_FMT_WHOLE(whole, "%s/%s", here, b->lead) == WPE_FMT_OK &&
+        wpe_seen_path_is_local(whole));
+}
+
 /** seen_beside_folder - Is the folder named @parent the one the name stands in? */
 static int seen_beside_folder(const SeenBeside *b, const char *parent)
 {
  struct stat there, here;
  int rc;
 
- if (stat(parent, &there) != 0)
+ if (!seen_beside_may_look(b) || stat(parent, &there) != 0)
   return(0);
  if (b->lead[0] != '\0')
   rc = fstatat(b->dirfd, b->lead, &here, 0);
@@ -929,8 +945,8 @@ static int seen_beside_folder(const SeenBeside *b, const char *parent)
 /** seen_list_beside - The mount that is @leaf of @dirfd, found by its folder, or -1.
  *
  * For a name that is not written as the table writes it: an open folder and an
- * entry, or a way through a link.  Only a folder of this machine's own mounts is
- * looked at to compare, so no silent mount is asked. */
+ * entry, or a way through a link.  Both folders that are compared lie on this
+ * machine's own mounts, so no silent mount is asked. */
 static int seen_list_beside(const WPE_PLATFORM_MOUNT_ENTRY *all, int n, int dirfd, const char *leaf)
 {
  SeenBeside b;
