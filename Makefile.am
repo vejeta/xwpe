@@ -1768,7 +1768,7 @@ TESTS += tests/check-debug-command.sh
 # put its line into.
 check_PROGRAMS += test_javasrc
 TESTS += test_javasrc
-test_javasrc_SOURCES = tests/test_javasrc.c we_javasrc.c we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
+test_javasrc_SOURCES = tests/test_javasrc.c we_testseam.c we_read.c we_seen.c we_path.c we_fmt.c
 test_javasrc_CFLAGS = $(TEST_CFLAGS)
 
 # One writer for each of the debugger's lists: the watch list is written only

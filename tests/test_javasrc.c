@@ -1,19 +1,45 @@
 /* test_javasrc.c -- unit test for what a Java source says of its classes.
- * Links we_javasrc.c and the read owner; no editor, no JDK -- always runs (no
- * skip).
+ * Includes we_javasrc.c and links the read owner; no editor, no JDK -- always
+ * runs (no skip).  The file is included so that each text it reads is given to
+ * it in exactly its own size, and a sanitizer sees a read beyond the end.
  *
  * jdb takes a breakpoint by the class its line was compiled into, so a name
  * read wrong is a breakpoint that never stops.  The names expected here are
  * those of javac's class files; tests/test_java_packages.py stops in the same
  * places with a real jdb.
  */
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "linebuf.h"
+#include "test_watchdog.h"
 #include "../we_javasrc.h"
+#include "../we_read.h"
+
+/** exact_read - wpe_read_text, the bytes in a block of their own size. */
+static char *exact_read(const char *path, const WpeReadAsk *ask, size_t *len,
+                        WpeReadOutcome *o)
+{
+	char *text = wpe_read_text(path, ask, len, o), *exact;
+
+	if (!text)
+		return NULL;
+	exact = malloc(*len ? *len : 1);
+	if (exact)
+		memcpy(exact, text, *len);
+	free(text);
+	return exact;
+}
+
+#define wpe_read_text exact_read
+#include "../we_javasrc.c"
+#undef wpe_read_text
+
+#define WATCHDOG_S 60
 
 static int fails;
 
@@ -213,8 +239,141 @@ static void test_a_pipe_is_not_read(void)
 	CHECK(wpe_javasrc_read(name) == NULL);
 }
 
+/* Two classes without a name; the line "HERE" is in the second, counted A$2.
+ * A class file A$1.class that holds that line says it is A$1. */
+static const char two_classes[] = "class A {\n B x = new B() {\n };\n"
+                                  " B y = new B() {\n  HERE\n };\n}\n";
+#define HERE_LINE 5
+
+/* A class file whose one method holds code of line HERE_LINE. */
+static const unsigned char built_class[] = {
+	0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 52,
+	0, 3,                                   /* constants */
+	1, 0, 4, 'C', 'o', 'd', 'e',
+	1, 0, 15, 'L', 'i', 'n', 'e', 'N', 'u', 'm', 'b', 'e', 'r',
+	'T', 'a', 'b', 'l', 'e',
+	0, 0x20, 0, 0, 0, 0,                    /* access, this, super */
+	0, 0,                                   /* interfaces */
+	0, 0,                                   /* fields */
+	0, 1,                                   /* methods */
+	0, 0, 0, 0, 0, 0,                       /* access, name, type */
+	0, 1,
+	0, 1, 0, 0, 0, 25,                      /* Code */
+	0, 1, 0, 1, 0, 0, 0, 1, 0xB1, 0, 0,     /* stack, locals, code, catches */
+	0, 1,
+	0, 2, 0, 0, 0, 6, 0, 1, 0, 0, 0, HERE_LINE,
+	0, 0                                    /* attributes of the class */
+};
+#define AT_FIRST_CONSTANT 10
+#define AT_CODE_LENGTH    57
+
+/* A folder of the test's own with the class file A$1.class in it. */
+static char built_dir[64], built_file[80];
+
+/** built_write - Make A$1.class hold the @len bytes at @bytes. */
+static void built_write(const unsigned char *bytes, size_t len)
+{
+	FILE *f = fopen(built_file, "wb");
+
+	CHECK(f && fwrite(bytes, 1, len, f) == len);
+	if (f)
+		fclose(f);
+}
+
+/** settled_as - The class of line HERE_LINE of @s once settled: 1 or 2 for
+ * A$1 or A$2, 0 for anything else. */
+static int settled_as(WpeJavaSource *s)
+{
+	const char *name;
+	int number = 0;
+
+	if (!s)
+		return 0;
+	wpe_javasrc_settle(s, HERE_LINE, built_dir);
+	name = wpe_javasrc_class_at(s, HERE_LINE);
+	if (name && !strcmp(name, "A$1"))
+		number = 1;
+	else if (name && !strcmp(name, "A$2"))
+		number = 2;
+	wpe_javasrc_free(s);
+	return number;
+}
+
+/** built_says - settled_as for the text, whose class files are all believed. */
+static int built_says(const unsigned char *bytes, size_t len)
+{
+	built_write(bytes, len);
+	return settled_as(wpe_javasrc_of_text(two_classes, strlen(two_classes), ""));
+}
+
+static void test_damaged_class_files(void)
+{
+	unsigned char bytes[sizeof built_class];
+	size_t len, at;
+	int got;
+
+	CHECK(built_says(built_class, sizeof built_class) == 1);
+	CHECK(built_says(built_class, 0) == 2);
+	for (len = 0; len <= sizeof built_class; len++)
+		CHECK(built_says(built_class, len) != 0);
+	/* every count and length in turn says 65535, or more than there is */
+	for (at = 0; at + 2 <= sizeof built_class; at++) {
+		memcpy(bytes, built_class, sizeof bytes);
+		memset(bytes + at, 0xFF, 2);
+		CHECK(built_says(bytes, sizeof bytes) != 0);
+	}
+	memcpy(bytes, built_class, sizeof bytes);
+	bytes[AT_FIRST_CONSTANT] = 99;          /* a kind nobody knows */
+	CHECK(built_says(bytes, sizeof bytes) == 2);
+	memcpy(bytes, built_class, sizeof bytes);
+	memset(bytes + AT_CODE_LENGTH, 0xFF, 4);
+	got = built_says(bytes, sizeof bytes);  /* cut where the file ends */
+	CHECK(got == 1);
+}
+
+/** file_dated - Set both times of @path to @when. */
+static void file_dated(const char *path, time_t when)
+{
+	struct timespec at[2] = { { when, 0 }, { when, 0 } };
+
+	CHECK(utimensat(AT_FDCWD, path, at, 0) == 0);
+}
+
+/* A class file older than its source was made from another text. */
+static void test_an_old_class_file_is_not_believed(void)
+{
+	const time_t saved = 1000000;
+	char source[80];
+	FILE *f;
+
+	snprintf(source, sizeof source, "%s/A.java", built_dir);
+	f = fopen(source, "w");
+	CHECK(f && fputs(two_classes, f) >= 0);
+	if (f)
+		fclose(f);
+	built_write(built_class, sizeof built_class);
+	file_dated(source, saved);
+	file_dated(built_file, saved - 1);
+	CHECK(settled_as(wpe_javasrc_read(source)) == 2);
+	file_dated(built_file, saved);
+	CHECK(settled_as(wpe_javasrc_read(source)) == 1);
+	unlink(source);
+}
+
+static void test_the_class_files(void)
+{
+	snprintf(built_dir, sizeof built_dir, "test_javasrc.%d.d", (int)getpid());
+	snprintf(built_file, sizeof built_file, "%s/A$1.class", built_dir);
+	CHECK(mkdir(built_dir, 0700) == 0);
+	test_damaged_class_files();
+	test_an_old_class_file_is_not_believed();
+	unlink(built_file);
+	CHECK(rmdir(built_dir) == 0);
+}
+
 int main(void)
 {
+	test_watchdog_arm("test_javasrc", WATCHDOG_S);
 	test_the_package();
 	test_members();
 	test_classes_in_methods();
@@ -228,6 +387,7 @@ int main(void)
 	test_the_folder_the_packages_lie_in();
 	test_the_options();
 	test_a_pipe_is_not_read();
+	test_the_class_files();
 	if (fails) {
 		printf("%d failure(s)\n", fails);
 		return 1;
