@@ -19,10 +19,7 @@
  * the text is drawn unclipped) says so and passes: it could not tell a clip
  * from none.
  */
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE                        /* RTLD_NEXT */
-#endif
-#include <dlfcn.h>
+#include "interpose.h"                     /* first: it asks for the GNU names */
 #include <stdint.h>
 #include <stdio.h>
 #include "linebuf.h"
@@ -385,8 +382,6 @@ static void row_ground(int scale)
   cairo_surface_destroy(seen);
 }
 
-typedef void *(*PixmanCreateBits)(int, int, int, uint32_t *, int);
-
 static int no_cell_surface;                /* 1: no picture of the size of the cell can be made */
 static int cell_surfaces_refused;
 
@@ -398,10 +393,10 @@ void *pixman_image_create_bits(int format, int width, int height,
 void *pixman_image_create_bits(int format, int width, int height,
                                uint32_t *bits, int stride)
 {
-  static PixmanCreateBits real;
+  static __typeof__(&pixman_image_create_bits) real;
 
   if (!real)
-    real = (PixmanCreateBits)dlsym(RTLD_NEXT, "pixman_image_create_bits");
+    real = WPE_REAL(pixman_image_create_bits);
   if (no_cell_surface && !bits && width == cell_w && height == cell_h)
   {
     cell_surfaces_refused++;
@@ -428,6 +423,9 @@ static void row_no_surface(void)
   cairo_surface_flush(s);
   if (cell_surfaces_refused == 0)
     printf("no surface: this system gave no way to refuse one, nothing shown\n");
+#ifdef __linux__
+  chk("a surface was refused", cell_surfaces_refused > 0);
+#endif
   chk("a character with no surface of its own is drawn",
       ink_between(s, cell_w * LEFT_CELLS, cell_w * (LEFT_CELLS + 1)));
   chk("  and the window can still be drawn on", cairo_status(cr) == CAIRO_STATUS_SUCCESS);

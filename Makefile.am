@@ -2143,6 +2143,7 @@ check_PROGRAMS += test_glyph_ink
 TESTS += test_glyph_ink
 test_glyph_ink_SOURCES = tests/test_glyph_ink.c
 test_glyph_ink_CFLAGS = $(AM_CFLAGS)
+test_glyph_ink_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_glyph_ink_LDADD = $(CAIRO_LIBS) $(PANGO_LIBS) -lm
 endif
 
