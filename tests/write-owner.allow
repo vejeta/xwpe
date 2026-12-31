@@ -62,6 +62,7 @@ we_contain.c|r8:contain_dns_step|1|keep|reads the text of a link of the resolver
 we_contain.c|r8:contain_walk_follow_link|1|keep|reads the text of a link the view shows, to walk the rest of a name as the kernel will: nothing is made, moved or removed
 we_contain.c|r8:contain_room_folders_make|1|keep|makes the empty in/, out/ and layers/ folders of a new room: no text of the user's is written
 we_contain.c|r8:contain_room_folder_make|1|keep|makes one empty folder of a room for the start to fill: no text of the user's is written
+we_contain.c|r8:contain_layer_home_make|1|keep|makes the empty folder in memory that holds the session folders of one user's editors: no text of the user's is written
 we_contain.c|r8:contain_layer_folder|1|keep|makes the empty upper and work folder of a cache in the session's layer: no text of the user's is written
 we_contain.c|r8:contain_layer_new|1|keep|takes away the empty folder it made a moment ago when no place is left to remember it
 we_contain.c|r24a:contain_layer_stands|2|keep|compares the folder at the layer's name with the identity kept in its record for the room's whole life, before the folder is handed to a command: a folder a logout took away is made again

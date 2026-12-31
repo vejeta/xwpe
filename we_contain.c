@@ -18216,11 +18216,15 @@ static int contain_layer_rights_keep(const WpeContainView *v)
 }
 
 /** contain_layer_drop - The session's layer goes; @note says what the pane tells the user about it. */
-static void contain_layer_drop(ContainRoomRec *rec, int note)
+static void contain_layer_drop(const ContainRoomRec *rec, int note)
 {
+ WpeContainRoom gone;
+
+ memset(&gone, 0, sizeof gone);
  contain_layer.room[0] = '\0';
  contain_layer.note = note;
- contain_room_remove(rec);
+ if (wpe_path_copy(gone.path, sizeof gone.path, rec->path) == 0)
+  wpe_contain_room_drop(&gone);
 }
 
 /** wpe_contain_layer_note_once - See we_contain.h. */

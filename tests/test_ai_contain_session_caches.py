@@ -25,7 +25,6 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 LAYER = "contain session cache layer "
 NOT_USED = "contain session cache layer not used: "
 TRY = "contain session cache try "
-DROPPED = "downloaded was dropped"
 GONE_NOTE = "downloads kept for the commands of an editor that ended were removed"
 NPM, MAVEN = ".npm/_cacache", ".m2/repository"
 
@@ -97,7 +96,7 @@ class Asked:
 
 def _pane_told(session):
     """Whether the pane, scrolled back if it has to be, says that downloads were dropped."""
-    return pane_says("\n".join(pane_text_with_history(session, [DROPPED.split()[-1]])), DROPPED)
+    return pane_says("\n".join(pane_text_with_history(session, ["dropped"])), "downloaded was dropped")
 
 
 def _gone(rooms):
@@ -316,7 +315,7 @@ def test_a_folder_allowed_for_reading_starts_the_downloads_anew(tmp_path):
 
 # @scenario SC-ai-contain-session-caches-bound
 def test_downloads_past_their_bound_go_and_the_pane_says_it(tmp_path):
-    big = "head -c 2000000 /dev/zero > ~/%s/big && wc -c < ~/%s/big > got.txt" % (NPM, NPM)
+    big = "dd if=/dev/zero of=$HOME/%s/big bs=1000 count=2000 2>/dev/null && wc -c < ~/%s/big > got.txt" % (NPM, NPM)
     with Asked(tmp_path, [big, "ls ~/%s > again.txt" % NPM],
                env_more={"XWPE_TEST_FAULT": "contain-layer-small-bound:1"}) as a:
         assert a.run("got.txt").strip() == "2000000", "the command that passed the bound lost its result"
