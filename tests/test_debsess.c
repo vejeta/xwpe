@@ -289,6 +289,16 @@ static void test_cli_where_rows_mark_the_innermost_frame_with_source(void)
 	chk_int("dbx: a value row is no frame",
 	        e_ds_take_where_row(&sess, E_DS_DBX,
 	                            line_of(text, 0, row, sizeof row)), 0);
+	/* abort() called by the user's function, as AIX's dbx lists it. */
+	e_ds_begin_stack(&sess);
+	chk_int("dbx: a frame of code without lines is a frame",
+	        e_ds_take_where_row(&sess, E_DS_DBX, "raise.raise(??) at 0xd0192228"), 1);
+	chk_int("dbx: so is the next",
+	        e_ds_take_where_row(&sess, E_DS_DBX, "abort.abort() at 0xd0205560"), 1);
+	e_ds_take_where_row(&sess, E_DS_DBX, "deeper(p = (nil)), line 7 in \"sig.c\"");
+	chk_int("dbx: the user's function is two frames up", sess.nframes, 3);
+	chk_int("dbx: at its line", sess.frames[2].line, 7);
+	chk_int("dbx: the first has none", sess.frames[0].line, E_DS_NO_LINE);
 }
 
 /* 9: where pdb stopped, and a68g's stop at its monitor prompt. */

@@ -1602,9 +1602,14 @@ static int e_ds_add_frame(E_D_SESSION *s, const E_DS_FRAME *fr)
  return(1);
 }
 
+/* How dbx's "where" writes a frame of code without lines:
+   "abort.abort() at 0xd0205560". */
+#define E_DS_DBX_FRAME_ADDRESS ") at 0x"
+
 /**
  * e_ds_named_row_frame - A row of gdb's or dbx's "where", or of sdb's and
- * xdb's "t": a frame when it names a line, or (gdb) starts "#N".
+ * xdb's "t": a frame when it names a line, or (gdb) starts "#N", or (dbx)
+ * names an address.
  */
 static int e_ds_named_row_frame(int backend, const char *row, E_DS_FRAME *fr)
 {
@@ -1622,6 +1627,8 @@ static int e_ds_named_row_frame(int backend, const char *row, E_DS_FRAME *fr)
  }
  fr->file[0] = '\0';
  fr->line = E_DS_NO_LINE;
+ if (backend == E_DS_DBX)
+  return(strstr(row, E_DS_DBX_FRAME_ADDRESS) != NULL);
  return(backend == E_DS_GDB &&
         e_ds_where_row_frame(row) != E_DS_NOT_FOUND);
 }
