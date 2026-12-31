@@ -1056,6 +1056,16 @@ def test_an_lsof_that_says_nothing_has_not_said_that_the_file_is_closed(monkeypa
     assert wpe_driver.save_is_done(os.getpid(), before, str(path)), "an editor that ended holds nothing"
 
 
+@pytest.mark.parametrize("installed,held", [("/usr/sbin/lsof", True), (None, False)])
+def test_an_lsof_that_hangs_is_not_one_that_is_not_installed(monkeypatch, tmp_path, installed, held):
+    """Without /proc: a hung lsof has not said that the file is closed, and the wait looks again; where
+    there is none the file's identity alone is the signal."""
+    monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    monkeypatch.setattr(procinfo, "_tool_output", lambda argv: None)
+    monkeypatch.setattr(procinfo.shutil, "which", lambda name: installed)
+    assert wpe_driver.editor_holds_open(os.getpid(), str(tmp_path / "t.c")) is held
+
+
 # @scenario SC-rows-observe-c5-3
 def test_a_save_that_landed_returns_at_once(tmp_path):
     path = tmp_path / "t.c"
