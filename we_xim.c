@@ -99,6 +99,56 @@ static int e_x_im_no_key(KeySym *keysym_return)
  return 0;
 }
 
+/* The input styles the editor can work with, best first: it draws neither the
+   half typed text nor a status line, so the input method shows them in a
+   window of its own (Nothing) or not at all (None). */
+static const XIMStyle e_x_im_styles[] =
+{
+ XIMPreeditNothing | XIMStatusNothing,
+ XIMPreeditNothing | XIMStatusNone,
+ XIMPreeditNone | XIMStatusNothing,
+ XIMPreeditNone | XIMStatusNone,
+};
+#define E_X_IM_STYLES ((int)(sizeof e_x_im_styles / sizeof e_x_im_styles[0]))
+
+/**
+ * e_x_im_style_offered - Tell whether an input method offers a style.
+ * @offered: what it offers.
+ * @style: the style asked about.
+ */
+static int e_x_im_style_offered(const XIMStyles *offered, XIMStyle style)
+{
+ int i;
+
+ for (i = 0; i < offered->count_styles; i++)
+  if (offered->supported_styles[i] == style)
+   return 1;
+ return 0;
+}
+
+/**
+ * e_x_im_pick_style - The best style both the editor and the method have.
+ *
+ * What the user gets is dead keys and Compose on every X library: which pairs
+ * of styles it offers differs (AIX has no status area window of its own), and
+ * a context asked for with a pair it lacks is refused.
+ * Return: the style, or 0 when there is none in common.
+ */
+static XIMStyle e_x_im_pick_style(void)
+{
+ XIMStyles *offered = NULL;
+ XIMStyle picked = 0;
+ int i;
+
+ if (XGetIMValues(e_x_im_method, XNQueryInputStyle, &offered, NULL) || !offered)
+  return 0;
+ for (i = 0; !picked && i < E_X_IM_STYLES; i++)
+  if (e_x_im_style_offered(offered, e_x_im_styles[i]))
+   picked = e_x_im_styles[i];
+ XFree(offered);
+ return picked;
+}
+
 /**
  * e_x_im_create_context - Make the context of the editor window.
  *
@@ -106,8 +156,13 @@ static int e_x_im_no_key(KeySym *keysym_return)
  */
 static XIC e_x_im_create_context(void)
 {
+ XIMStyle style = e_x_im_pick_style();
+
+ wpe_ui_trace("xim style=%#lx", (unsigned long)style);
+ if (!style)
+  return NULL;
  return XCreateIC(e_x_im_method,
-                  XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+                  XNInputStyle, style,
                   XNClientWindow, e_x_im_window,
                   XNFocusWindow, e_x_im_window, NULL);
 }

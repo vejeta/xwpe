@@ -30,8 +30,9 @@ refused the same way, with what it is (@samp{it is a pipe}) or its limit
 (@samp{it is larger than 16 MiB}); the project that was open stays open.  Saving
 the project list into a file the system refuses says the same and keeps the
 list in its window; closing the window then leaves it open until the file
-can be written.  A path longer than the system allows is refused by the
-system when the file is written, in the same words.
+can be written.  A path longer than the system allows (4096 bytes on Linux,
+1024 on macOS and the BSDs) is refused before anything is written, and the
+box gives the number.
 
 @section Project file syntax
 

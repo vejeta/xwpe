@@ -823,22 +823,14 @@ def editor_holds_open(pid, path):
     The editor cuts the file and then writes it through one descriptor that
     it closes only when the text is out and synced, so a file whose identity
     changed but is still held is a save half done.  Read from the editor's
-    own descriptor table (its pid, nothing of another process).  A system
-    with no such table (macOS) answers False: there the identity alone is
-    the signal."""
-    fd_dir = "/proc/%d/fd" % pid
+    own descriptor table (its pid, nothing of another process): /proc on
+    Linux, lsof(8) on macOS.  A system with neither answers False: there the
+    identity alone is the signal."""
     try:
-        target = os.path.realpath(path)
-        for name in os.listdir(fd_dir):
-            try:
-                if os.path.realpath(os.readlink(
-                        os.path.join(fd_dir, name))) == target:
-                    return True
-            except OSError:
-                continue
-    except OSError:
+        held = procinfo.descriptor_targets(pid)
+    except procinfo.Unanswerable:
         return False
-    return False
+    return os.path.realpath(path) in (held or [])
 
 
 def save_is_done(pid, before, path):

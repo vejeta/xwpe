@@ -884,7 +884,12 @@ belong to the @code{Xwpe} class.
 @table @code
 @item font (class Font)
 The font to use for text display.  Must be a fixed-width font.
-Default: @code{8x13}.
+Default: @code{8x13}.  Where this font draws the window (a build without
+Xft, or no usable Xft font) and you named none, the editor takes its Unicode
+form, @code{-misc-fixed-medium-r-normal--13-120-75-75-c-80-iso10646-1}, when
+the X server has it.  A character the font lacks shows as @samp{?}.  To see
+letters outside ASCII with a font you name, name an ISO 10646 or ISO 8859-1
+one.
 
 @item geometry (class Geometry)
 Preferred window size and position.  Sizes smaller than 80x25 are

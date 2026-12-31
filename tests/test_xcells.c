@@ -56,8 +56,8 @@ int e_x_refresh(void);
 #define LOSS_COL   7
 /* The cell whose request finds the loss, counted from 1. */
 #define LOSS_CELL  (LOSS_ROW * GRID_COLS + LOSS_COL + 1)
-/* The core route sends three requests a dirty cell: the run of cells before
-   it, and the two colour changes of the run it starts. */
+/* The core route sends three requests a dirty cell that is a run of its own:
+   the two colour changes of the run and its text. */
 #define CORE_A_CELL 3
 
 static int fails;
@@ -98,6 +98,13 @@ int e_x_conn_usable(const char *what)
 {
 	(void)what;
 	return !WpeXInfo.lost;
+}
+
+/* No key is decoded here; WeXterm.c, which reads the keyboard map, is not linked. */
+KeySym e_x_key_sym(KeyCode code, int layout)
+{
+	(void)code; (void)layout;
+	return NoSymbol;
 }
 
 int e_x_conn_step_usable(void)
@@ -142,12 +149,27 @@ int XFlush(Display *display)
 	return 1;
 }
 
-int XDrawImageString(Display *display, Drawable d, GC gc, int x, int y,
-                     const char *string, int length)
+int XDrawImageString16(Display *display, Drawable d, GC gc, int x, int y,
+                       const XChar2b *string, int length)
 {
 	(void)display; (void)d; (void)gc; (void)x; (void)y; (void)string;
 	(void)length;
 	note_request();
+	return 0;
+}
+
+/* The outlines of cells, which the editor holds back and sends together. */
+void e_print_xrect(int x, int y, int n);
+void e_flush_xrect();
+static int segments_drawn, segments_largest;
+
+int XDrawSegments(Display *display, Drawable d, GC gc, XSegment *segments,
+                  int count)
+{
+	(void)display; (void)d; (void)gc; (void)segments;
+	segments_drawn += count;
+	if (count > segments_largest)
+		segments_largest = count;
 	return 0;
 }
 
@@ -534,8 +556,8 @@ static void case_core_paints_every_cell(void)
 {
 	start_case(0);
 	e_x_refresh();
-	chk("core: three requests a dirty cell and one for the last run",
-		requests, GRID_CELLS * CORE_A_CELL + 1);
+	chk("core: three requests a dirty cell", requests,
+		GRID_CELLS * CORE_A_CELL);
 	chk("core: the flush follows the cells", flushes, 1);
 	chk("core: the server is still there", WpeXInfo.lost, 0);
 }
@@ -560,8 +582,99 @@ static void case_core_lost_before(void)
 	chk("core: ... and no flush", flushes, 0);
 }
 
+/* A font of two rows (0x00 and 0x01) of 256 columns that lists no glyph but
+   the ones set here; a code it lacks has no metrics at all. */
+static XCharStruct font_chars[512];
+
+static XFontStruct two_row_font(void)
+{
+	static const int there[] = { 'A', ' ', '?', 0xE9, 0x105 };
+	XFontStruct font;
+	size_t i;
+
+	memset(&font, 0, sizeof(font));
+	font.max_byte1 = 1;
+	font.max_char_or_byte2 = 255;
+	font.per_char = font_chars;
+	for (i = 0; i < sizeof(there) / sizeof(there[0]); i++)
+		font_chars[there[i]].width = 8;
+	return font;
+}
+
+/* What the core font is asked to draw: a letter it has as itself, one it
+   lacks as a stand-in, a frame as a line or in ASCII. */
+static void case_core_font_choice(void)
+{
+	XFontStruct font = two_row_font();
+	XFontStruct one_row;
+
+	chk("holds: a letter the font lists", e_x_font_holds(&font, 0xE9), 1);
+	chk("holds: a blank has a width", e_x_font_holds(&font, ' '), 1);
+	chk("holds: a letter of the second row", e_x_font_holds(&font, 0x105), 1);
+	chk("holds: a code with no metrics", e_x_font_holds(&font, 0xE8), 0);
+	chk("holds: a row past the last", e_x_font_holds(&font, 0x2500), 0);
+	chk("holds: a code no XChar2b holds", e_x_font_holds(&font, 0x1F512), 0);
+	chk("holds: without a font, ASCII", e_x_font_holds(NULL, 'A'), 1);
+	chk("holds: without a font, no more", e_x_font_holds(NULL, 0xE9), 0);
+
+	memset(&one_row, 0, sizeof(one_row));
+	one_row.min_char_or_byte2 = 32;
+	one_row.max_char_or_byte2 = 126;
+	chk("holds: a font without a list has its range",
+		e_x_font_holds(&one_row, 'z'), 1);
+	chk("holds: ... and nothing past it", e_x_font_holds(&one_row, 0xE9), 0);
+
+	chk("drawn: the letter itself",
+		e_x_core_code(&font, 0xFFFF, 0xE9), 0xE9);
+	chk("drawn: past what the character set shares, the stand-in",
+		e_x_core_code(&font, 0x7E, 0xE9), '?');
+	chk("drawn: a letter the font lacks",
+		e_x_core_code(&font, 0xFFFF, 0x0416), '?');
+	chk("drawn: a blank stays a blank",
+		e_x_core_code(&font, 0xFFFF, ' '), ' ');
+	chk("drawn: a cell never painted is a blank",
+		e_x_core_code(&font, 0xFFFF, -1), ' ');
+	chk("drawn: a frame in ASCII where the font has no line",
+		e_x_core_code(&font, 0xFFFF, 6), '|');
+	chk("drawn: the close button's stand-in",
+		e_x_core_code(&font, 0xFFFF, 0x2715), 'x');
+	font_chars[' '].width = 0;
+	chk("drawn: a blank, of a font that lists none",
+		e_x_core_code(&font, 0xFFFF, ' '), ' ');
+	chk("drawn: a no-break space the font lacks",
+		e_x_core_code(&font, 0xFFFF, 0xA0), ' ');
+	font.max_byte1 = 0;
+	font.per_char = NULL;
+	font.max_char_or_byte2 = 0x2600;
+	chk("drawn: a frame as a line where the font has it",
+		e_x_core_code(&font, 0xFFFF, 6), 0x2502);
+}
+
+/* More outlines of one kind than the editor holds back: each is drawn, and no
+   request carries more than there is room for. */
+#define OUTLINES_HELD 1000
+#define OUTLINES_DRAWN (OUTLINES_HELD + 5)
+
+static void case_outlines_past_the_room(void)
+{
+	int i;
+
+	start_case(0);
+	segments_drawn = 0;
+	segments_largest = 0;
+	extbyte[0] = 2;
+	for (i = 0; i < OUTLINES_DRAWN; i++)
+		e_print_xrect(0, 0, 0);
+	e_flush_xrect();
+	extbyte[0] = 0;
+	chk("outlines: each is drawn", segments_drawn, OUTLINES_DRAWN);
+	chk("outlines: no more at once than there is room for",
+		segments_largest, OUTLINES_HELD);
+}
+
 int main(void)
 {
+	case_core_font_choice();
 	if (wpe_grid_take(GRID_COLS, GRID_ROWS) != WPE_GRID_CHANGED)
 		printf("note: the grid took the size it already had\n");
 	chk("the grid is the size the counts are made of", MAXSCOL, GRID_COLS);
@@ -587,6 +700,7 @@ int main(void)
 	case_core_paints_every_cell();
 	case_core_lost_mid_row();
 	case_core_lost_before();
+	case_outlines_past_the_room();
 
 	if (fails) {
 		printf("test_xcells: %d failure(s)\n", fails);

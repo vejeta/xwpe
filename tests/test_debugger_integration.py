@@ -3476,15 +3476,18 @@ class DapRun:
         """The program's own PID, from the file it wrote."""
         return int(self.pidfile.read_text())
 
-    def stop_on_ready(self, w, also_done=False):
+    def stop_on_ready(self, w, also_done=False, while_starting=None):
         """A breakpoint on the "ready" line (and the "done" line), Ctrl-G R,
-        and wait for the mark on the first."""
+        what @while_starting does before the adapter answers, and wait for the
+        mark on the first."""
         _go_to_line(w, self.ready)
         w.key(CTRL_G, "b", delay=0.5)
         if also_done:
             _go_to_line(w, self.done)
             w.key(CTRL_G, "b", delay=0.5)
         w.key(CTRL_G, "r", delay=1.0)
+        if while_starting:
+            while_starting()
         assert _wait_for(w, lambda: _mark_line(w) == self.ready,
                          self.case["start_s"]), \
             "the adapter should stop on line %d:\n%s" \
@@ -3588,6 +3591,89 @@ def test_keys_reach_the_editor_while_the_program_runs_under_every_adapter(
             w.save()
             assert TYPED_WHILE_RUNNING in w.text(), \
                 "typing while the program runs should edit the source"
+    finally:
+        _kill_program_if_left(run)
+
+
+# A line as dlv's helper writes it to the terminal dlv was started on.  The
+# stand-in in front of dlv prints what its start names, then waits at its gate:
+# the editor has shown the line, or only its waiting line, before dlv answers.
+DLV_HELPER_LINE = "Got a connection, launched process __debug_bin."
+DLV_STARTS = {"slow": "", "says-a-line": DLV_HELPER_LINE}
+DLV_START_GATE = 2
+
+
+def _dlv_run_that_starts(tmp_path, monkeypatch, start):
+    """A run whose dlv starts the way @start names; the program stays between
+    its two lines."""
+    _need(*DAP_CASES["dlv"]["need"])
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    monkeypatch.setitem(DAP_CASES["dlv"], "env", {
+        "PATH": "%s:%s" % (bindir, os.environ["PATH"])})
+    run = DapRun(tmp_path, "dlv", how="stay")
+    says = "echo '%s'\n" % DLV_STARTS[start] if DLV_STARTS[start] else ""
+    (bindir / "dlv").write_text(
+        "#!/bin/sh\n%s%s\nexec '%s' \"$@\"\n"
+        % (says, run.gate.line("sh", fixed_pass=DLV_START_GATE),
+           shutil.which("dlv")))
+    (bindir / "dlv").chmod(0o755)
+    return run
+
+
+def _stop_once_the_start_is_seen(run, w, start):
+    """The first stop, with dlv let go only when the editor shows Messages and
+    the line of its start."""
+    def let_dlv_go():
+        assert run.gate.arrived(w, DLV_START_GATE), \
+            "the editor should start dlv:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: " Messages " in _screen(w) and
+                         DLV_STARTS[start] in _screen(w), STEP_TIMEOUT_S), \
+            "Messages should show the start:\n%s" % _screen(w)
+        run.gate.open(DLV_START_GATE)
+
+    run.stop_on_ready(w, while_starting=let_dlv_go)
+
+
+# @scenario SC-debug-36
+@pytest.mark.parametrize("start", list(DLV_STARTS))
+def test_letters_go_to_the_file_however_dlv_starts(tmp_path, monkeypatch,
+                                                   start):
+    """dlv takes its time, or its helper writes a line of its own to the
+    terminal: at the first stop the user is in his file, and what he types
+    there while the program runs on goes into the file."""
+    run = _dlv_run_that_starts(tmp_path, monkeypatch, start)
+    try:
+        with run.session as w:
+            _stop_once_the_start_is_seen(run, w, start)
+            w.key(CTRL_G, "r", delay=0.5)
+            w._drain(RUNNING_SETTLE_S)
+            w.key(*TYPED_WHILE_RUNNING, delay=0.15)
+            w.save()
+            assert TYPED_WHILE_RUNNING in w.text(), \
+                "typing while the program runs should edit the source"
+    finally:
+        _kill_program_if_left(run)
+
+
+# @scenario SC-debug-36
+def test_closing_messages_after_a_line_of_dlvs_helper_keeps_the_file_open(
+        tmp_path, monkeypatch):
+    """The helper's line opened Messages at the start.  Once the program runs
+    on from the first stop, F6 and Ctrl-W close Messages: the user was in his
+    file, so F6 brings Messages up, and the file's window stays open."""
+    run = _dlv_run_that_starts(tmp_path, monkeypatch, "says-a-line")
+    title = " %s " % run.case["file"]
+    try:
+        with run.session as w:
+            _stop_once_the_start_is_seen(run, w, "says-a-line")
+            w.key(CTRL_G, "r", delay=0.5)
+            w._drain(RUNNING_SETTLE_S)
+            w.key(F6, delay=0.3)
+            w.key(CTRL_W, delay=0.3)
+            assert _wait_for(w, lambda: " Messages " not in _screen(w) and
+                             title in _screen(w), STEP_TIMEOUT_S), \
+                "Messages should be closed and the file open:\n%s" % _screen(w)
     finally:
         _kill_program_if_left(run)
 

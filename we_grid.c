@@ -715,6 +715,23 @@ int wpe_cell_store_refused(void)
 }
 
 /**
+ * wpe_cell_store_take_refusal - Is there a first loss of marks to tell of?
+ *
+ * What the user gets: he is told once in a run that the screen shows letters
+ * without their accents, not at every such letter.
+ * Return: 1 the first time it is asked after a cell lost its marks, else 0.
+ */
+int wpe_cell_store_take_refusal(void)
+{
+ static int taken;
+
+ if (taken || cluster_refused == 0)
+  return 0;
+ taken = 1;
+ return 1;
+}
+
+/**
  * grid_put_cell - Write one cell, with the flags it carries, at (@x, @y).
  * @cell: the value; the attribute is set by the caller.
  *

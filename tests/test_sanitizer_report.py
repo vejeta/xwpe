@@ -78,8 +78,8 @@ def _end_of(program, folder, what, **more):
 @needs("gcc", "fact:sanitizers")
 @pytest.mark.parametrize("what,words", [
     ("undefined", ["hift exponent 41 is too large", "small.c:12", "in main"]),
-    ("address", ["heap-buffer-overflow", "small.c:17"]),
-    ("leak", ["4321 byte(s) leaked"]),
+    pytest.param("address", ["heap-buffer-overflow", "small.c:17"], marks=needs("fact:sanitizer-lines")),
+    pytest.param("leak", ["4321 byte(s) leaked"], marks=needs("fact:sanitizer-leaks")),
 ])
 def test_the_row_reads_what_the_sanitizer_reported(program, tmp_path, what, words):
     error = _end_of(program, tmp_path, what)

@@ -103,6 +103,7 @@
  X(GIT_SANDBOX_REFUSED, "git-sandbox-refused", 1, WPE_SEAM_ALWAYS, "as git-refused, and the run remembers the refusal for its side of git as a real refusal makes it remember it") \
  X(DEAF_WAIT, "deaf-wait", 0, WPE_SEAM_ALWAYS, "the key loop's first turn waits in a loop that watches the display but never polls the end request's pipe, as a loop with a bug does: only the end's own deadline can end the editor") \
  X(OPENPTY, "openpty", 0, WPE_SEAM_ALWAYS, "the system has no terminal to give a program: the editor's first N openpty calls are refused (we_child.c)") \
+ X(MAKE_KEEPS_FOLDERS, "make-keeps-folders", 0, WPE_SEAM_ALWAYS, "a make run by make does not say which folder it works in unless it is asked, as on macOS (we_prog.c)") \
  X(GDB_LOSES_INTERRUPTS, "gdb-loses-interrupts", 0, WPE_SEAM_ALWAYS, "gdb does not hand a SIGINT on to its program, as on NetBSD, so the program gets it (we_debug.c)") \
  X(GDB_TRAPS_A_CALL, "gdb-traps-a-call", 0, WPE_SEAM_ALWAYS, "a function of the program called where an interrupt cut a step short meets a SIGTRAP, as under FreeBSD's gdb (we_debug.c)") \
  X(GDB_HOLDS_THE_END, "gdb-holds-the-end", 0, WPE_SEAM_ALWAYS, "gdb holds the program at its exit, as where the system throws away unread text when the program ends (we_debug.c)") \

@@ -159,10 +159,14 @@ static void row_full(void)
   }
   chk_int("a store that just fits refuses nothing",
           wpe_cell_store_refused(), 0);
+  chk_int("  and has nothing to tell", wpe_cell_store_take_refusal(), 0);
   make(&c, 'z', MARK_ACUTE, MARK_GRAVE, MARK_DOT_BELOW);
   handle = wpe_cell_of_cluster(&c);
   chk_int("a full store keeps the letter", handle, 'z');
   chk_int("  and counts the refusal", wpe_cell_store_refused(), 1);
+  chk_int("  which is told", wpe_cell_store_take_refusal(), 1);
+  wpe_cell_of_cluster(&c);
+  chk_int("  once", wpe_cell_store_take_refusal(), 0);
   make_nth(&c, 0);
   chk_int("a cluster already held is still found",
           wpe_cell_scalars(wpe_cell_of_cluster(&c), out), 4);

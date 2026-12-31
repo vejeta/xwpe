@@ -532,6 +532,12 @@ time; any other size is tried as usual.  A shrink needs no new memory, so a
 shrink is always taken, also when the system refuses the smaller planes:
 xwpe then goes on using the planes it has.
 
+@cindex accents, too many different ones
+A letter typed with its accents as characters of their own is drawn from a
+store of 65536 different ones.  Past that, in the same run of xwpe, a new one
+shows without its accents, and a box says so once.  The text and the file
+keep them, and a new start of xwpe shows them again.
+
 @cindex start, terminal too large
 @cindex geometry, larger than the screen
 @cindex start, memory refused

@@ -20,6 +20,18 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* After 65536 different letters with combining accents in one run, new ones
+  show without their accents. A box now says so once, and that your file keeps
+  them; before, nothing was said.
+* On macOS and the BSDs, which take a path of 1024 bytes and not of 4096, a
+  folder or file longer than that is refused with "longer than the system
+  allows" and the number. Before, Show Definition passed over an include
+  folder that long without a word, and a configuration folder or a new project
+  that long was tried first and then refused in the system's words.
+* On macOS, an error from a make that make ran in a sub folder opens the file of
+  that folder. Before, a file of the same name in the folder above was opened,
+  because the system's make does not say which folder it works in. Execute Make
+  (Alt-K) asks it now, with make -w.
 * On OpenBSD with the gdb package installed, debugging Rust and the question
   about the folders your gdb settings trust start egdb, not the system's gdb 6.3.
 * The File-Manager's folder tree opens on the folder you are in, also when it
@@ -37,7 +49,18 @@ Bugs fixed in 1.6.x:
   refusals, signals and exit code are read, the program reads what you type
   instead of the editor's commands, and Finish function sends "return".
   Tried in a whole session on AIX 7.3; sdb and xdb only against stand-ins.
-* xwpe builds on AIX again.
+* xwpe builds on AIX again, the graphical editor too: it no longer needs
+  libXext, nor the headers of Xlib's keyboard extension, and dead keys work
+  with AIX's input method.  Tried on AIX 7.3 with the window on another
+  machine's X server.
+* A graphical editor built without Xft, or with no usable Xft font, showed a
+  blank for every letter outside ASCII, although it was typed and saved right.
+  It now draws the letters and frame lines that the X server's font has, and
+  '?' for a letter the font lacks.
+* In a graphical editor built without Xft, lines of the message or buttons
+  shown before no longer run through the words of the bottom row, and a very
+  large window with more than a thousand button outlines no longer writes past
+  the room kept for them.
 * On a terminal of eight colours (TERM=xterm) the line the debugger stopped
   on was black text on black.
 * On FreeBSD the last text of a program that printed and ended at once was
@@ -296,6 +319,10 @@ Bugs fixed in 1.6.x:
   stopping inside it.  The question where Python keeps its libraries is asked
   outside your project and ends after 30 seconds.  Rows:
   tests/test_pause_in_a_wait.py.
+* Under the debug adapters, a line the debugger itself wrote while it started
+  no longer puts Messages on top when you run on from the first stop.  What
+  you typed for your file went to the program, and Ctrl-W after F6 closed the
+  file and not Messages.
 * Under the debug adapters, a step out of a library's code that takes long
   (F8 off the comparison a sort of many elements calls) no longer runs
   without a word: after two seconds the status row says "Still leaving the

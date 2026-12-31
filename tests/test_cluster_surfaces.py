@@ -1,6 +1,7 @@
 """A letter and its accent take one cell wherever a column is counted.
 
 test_beautify_lays_out_accents_as_it_lays_out_letters
+test_more_accented_letters_than_the_screen_can_hold_are_told_of_once
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_cluster_surfaces.py
 """
@@ -41,3 +42,55 @@ def test_beautify_lays_out_accents_as_it_lays_out_letters(tmp_path, shape):
         made[name] = _beautified(folder, SHAPES[shape].replace("%s", letter))
     got = made["accented"].replace(NFD_E, "e").split("\n")
     assert got == made["plain"].split("\n"), got
+
+
+# More different letters with two marks than the screen's store holds (65536),
+# in lines and a terminal large enough to show them in a few pages.
+STORE_HOLDS = 65536
+LETTERS_A_LINE = 100
+TALL_COLS, TALL_ROWS = 110, 60
+LINES = STORE_HOLDS // LETTERS_A_LINE + 2 * TALL_ROWS
+FIRST_MARK, MARKS = 0x300, 64
+PAGE_DOWN = "\033[6~"
+MARKS_LOST = "show without accents now"
+TRACE_NAME = "ui.trace"
+
+
+def _nth_letter(n):
+    """The n-th of many different letters: a base and two marks."""
+    return (chr(ord("a") + n // (MARKS * MARKS))
+            + chr(FIRST_MARK + n // MARKS % MARKS)
+            + chr(FIRST_MARK + n % MARKS))
+
+
+def test_more_accented_letters_than_the_screen_can_hold_are_told_of_once(tmp_path):
+    """Past its store the screen shows a new letter without its accents.  The
+    user is told so in a box, once, and the file he saves has them all."""
+    text = "".join(
+        "".join(_nth_letter(line * LETTERS_A_LINE + i)
+                for i in range(LETTERS_A_LINE)) + "\n"
+        for line in range(LINES))
+    trace = tmp_path / TRACE_NAME
+    with WpeSession(str(tmp_path), text, filename="t.txt",
+                    cols=TALL_COLS, rows=TALL_ROWS,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        assert not any(MARKS_LOST in row for row in w.display()), \
+            "told before anything was lost"
+        for _ in range(LINES // (TALL_ROWS // 2)):
+            w.key(PAGE_DOWN, delay=0.1)
+            if any(MARKS_LOST in row for row in w.display()):
+                break
+        assert any(MARKS_LOST in row for row in w.display()), \
+            "\n".join(w.display())
+        w.key("\r", delay=0.5)
+        for _ in range(3):
+            w.key(PAGE_DOWN, delay=0.2)
+        assert not any(MARKS_LOST in row for row in w.display()), \
+            "\n".join(w.display())
+        w.key("Z", delay=0.3)
+        w.key(*SAVE, delay=0.6)
+        assert w.alive()
+    saved = (tmp_path / "t.txt").read_text(encoding="utf-8")
+    assert "Z" in saved
+    assert saved.replace("Z", "", 1) == text
+    assert trace.read_text(errors="replace").count(MARKS_LOST) == 1

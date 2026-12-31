@@ -805,24 +805,6 @@ static void e_t_detect_codeset(void)
  e_t_keydec_reset();
 }
 
-/* e_t_chrome_ascii - ASCII stand-in for a Unicode chrome symbol glyph, for a
-   terminal that cannot show it.  Returns 0 when cp is not a known chrome glyph,
-   so ordinary text keeps its normal (wcwidth-guarded) path.  The stand-ins read
-   as their action: 'x' close, '^' zoom/maximize, 'v' restore. */
-static int e_t_chrome_ascii(int cp)
-{
- switch (cp)
- {
-  case 0x2715:           return 'x';   /* close box (multiplication X) */
-  case 0x25A1:                         /* white square (console zoom) */
-  case 0x25FB:           return '^';   /* white medium square (X11 zoom) */
-  case 0x25A3:           return 'v';   /* square with inner square (restore) */
-  case 0x1F512:          return '#';   /* lock (read-only file title bar) */
-  case 0x2699:           return '%';   /* gear (tool/output pane title bar) */
-  default:               return 0;
- }
-}
-
 extern int cur_x, cur_y;
 extern struct termios otermio, ntermio, ttermio;
 #ifdef TERMCAP
@@ -2673,7 +2655,7 @@ int e_t_refresh()
        buttons.  Borders/scrollbar are unaffected (they use ncurses ACS). */
     if (!e_t_unicode_term && c > 127)
     {
-     int fb = e_t_chrome_ascii(c);
+     int fb = wpe_chrome_ascii(c);
      if (fb)
       c = fb;
      else if (e_t_locale_cols(c) < 0)

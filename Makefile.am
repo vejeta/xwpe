@@ -4620,6 +4620,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_click_popup_gui.py \
   tests/x11/test_click_table_gui.py \
   tests/x11/test_drag_notes_once.py \
+  tests/x11/test_core_font.py \
   tests/x11/test_cursor_block_left.py \
   tests/x11/test_press_beside.py \
   tests/x11/test_double_click_word.py \

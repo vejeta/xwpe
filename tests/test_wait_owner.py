@@ -9,8 +9,10 @@ import pyte
 import pytest
 
 import gui_owner
+import procinfo
 import wpe_driver
 from edit_model import oracle
+from host_tools import needs
 from test_wait_scale import (  # noqa: F401  (clock is the fixture the rows use)
     TransientSession, at_scale, clock, use_clock)
 
@@ -413,6 +415,27 @@ FINEST_WINDOW_S = 1.0
 FINEST_LOOKS_MIN = 15       # 20 are due in the window; the poll alone gives 10
 
 
+class SteppedDriverClock:
+    """The driver's time and select on a clock that only their own waits move,
+    so a row counts the looks a wait takes and not the speed of the machine.
+    The terminal it selects on never has anything to read."""
+
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        monkeypatch.setattr(wpe_driver, "time", self)
+        monkeypatch.setattr(wpe_driver, "select", self)
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def select(self, _read, _write, _error, seconds):
+        self.now += seconds
+        return [], [], []
+
+
 # @scenario SC-harness-trace-wait-T0
 def test_the_finest_turn_is_honoured_on_a_quiet_editor(
         request, monkeypatch):
@@ -421,6 +444,7 @@ def test_the_finest_turn_is_honoured_on_a_quiet_editor(
     whole poll (0.1 s) instead of what is left of the turn."""
     at_scale(monkeypatch, 1)
     session, _, _ = _session_with_a_pty(request)
+    SteppedDriverClock(monkeypatch)
     looks = []
     assert wpe_driver.wait_until(
         session, lambda: looks.append(True) or False, FINEST_WINDOW_S,
@@ -761,6 +785,7 @@ def test_a_turn_of_a_closed_terminal_rests_for_the_turn_asked(monkeypatch):
     the wait looks about CLOSED_WINDOW_S / CLOSED_TURN_S times, not
     CLOSED_WINDOW_S / TURN_S.  Red when the rest is TURN_S."""
     at_scale(monkeypatch, 1)
+    SteppedDriverClock(monkeypatch)
     looks = []
 
     def ready():
@@ -1003,6 +1028,17 @@ def test_a_save_whose_file_changed_but_is_still_held_open_has_not_landed(tmp_pat
         with pytest.raises(gui_owner.OwnerTimeout):
             wpe_driver.await_rewrite_gui(os.getpid(), before, str(path), 0.3,
                                          lambda: "still held open")
+
+
+@needs("lsof")
+def test_a_held_file_is_seen_where_there_is_no_proc(monkeypatch, tmp_path):
+    """A system without /proc (macOS) is asked with lsof: a file still held
+    open for its write is seen as held, and as let go once it is closed."""
+    monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
+    path = tmp_path / "t.c"
+    with open(str(path), "w"):
+        assert wpe_driver.editor_holds_open(os.getpid(), str(path))
+    assert not wpe_driver.editor_holds_open(os.getpid(), str(path))
 
 
 # @scenario SC-rows-observe-c5-3
