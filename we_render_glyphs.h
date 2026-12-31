@@ -261,10 +261,11 @@ static void wpe_glyph_smooth_gray(cairo_t *cr, PangoLayout *layout)
 static int wpe_glyph_place(cairo_matrix_t *place, PangoLayout *layout,
                            const char *utf8, int u8len, int cells_px)
 {
+ static const cairo_matrix_t unmoved = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
  EUtf8Cluster c;
  int shift;
 
- cairo_matrix_init_identity(place);
+ *place = unmoved;
  e_utf8_cluster_at((const unsigned char *)utf8, u8len, &c);
  shift = wpe_glyph_mark_shift(layout, utf8, u8len, cells_px);
  place->x0 = shift;

@@ -134,8 +134,8 @@ def test_a_letter_drawn_composed_is_saved_as_it_was_typed(xwpe):
     seeded = STACKED_TEXT.encode("utf-8")
     xwpe.key("End", "z", "F2")
     wanted = seeded.replace(b"cursor", b"cursorz")
-    holds_within(lambda: path.read_bytes() == wanted, "the file saved", WAIT_S)
-    assert path.read_bytes() == wanted
+    assert holds_within(lambda: path.read_bytes() == wanted, "the file saved",
+                        WAIT_S), path.read_bytes()
 
 
 def _load_support():

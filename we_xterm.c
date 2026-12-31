@@ -444,13 +444,14 @@ static int e_xft_compose(const int *scalars, int n, int *base)
 static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_idx)
 {
  int scalars[WPE_CELL_SCALARS_MAX];
- int letter, n = wpe_cell_scalars(sc, scalars);
- int i = e_xft_compose(scalars, n, &letter);
- FcChar32 base = (FcChar32)letter;
+ int i, letter, n = wpe_cell_scalars(sc, scalars);
+ FcChar32 base;
  XRectangle cell = { px, py, cells_px, WpeXInfo.font_height };
  /* one ASCII letter fits the fixed-width font by itself */
  int clipped = n > 1 || scalars[0] >= X_ASCII_END;
 
+ i = e_xft_compose(scalars, n, &letter);
+ base = (FcChar32)letter;
  if (clipped)
   XftDrawSetClipRectangles(WpeXInfo.xftdraw, 0, 0, &cell, 1);
  XftDrawString32(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
