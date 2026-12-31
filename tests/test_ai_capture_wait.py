@@ -154,7 +154,7 @@ class Held:
         """Wait until the review round's first git has started and is the git the stand-in holds, and return
         the pid the editor named for it."""
         held = gui_owner.family_started(self.trace, gui_owner.ROUND_BOX, 60, nth=self.looks + 1)
-        gui_owner.wait_for(self.standin.held_pids, "the round's git to wait on the hold", 30,
+        gui_owner.wait_for(lambda: self.standin.held_under(held), "the round's git to wait on the hold", 30,
                            state_fn=lambda: _trace_text(self.trace)[-400:])
         self.standin.assert_held_under(held)
         return held

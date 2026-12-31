@@ -113,6 +113,11 @@ class GitStandin:
         """The numbers the stand-ins wrote as they began to wait."""
         return [int(name[len(HELD_PREFIX):]) for name in os.listdir(self.dir) if name.startswith(HELD_PREFIX)]
 
+    def held_under(self, pid):
+        """The held gits that descend from @pid, for a row to wait on.  held_pids alone may name for a moment
+        a child this process has just forked, which still has the fifo open and is no git."""
+        return [held for held in self.held_pids() if descends_from(held, pid)]
+
     def assert_held_under(self, pid):
         """Raise HoldOnAnotherStart unless a git is held and every held git descends from @pid, the leader
         the editor said it started."""

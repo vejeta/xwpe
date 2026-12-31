@@ -308,7 +308,7 @@ def test_the_stand_in_inside_the_sandbox_holds_the_rounds_first_git_and_not_the_
         try:
             _launch(s)
             held = family_started(trace, ROUND_BOX, 60)
-            gui_owner.wait_for(standin.held_pids, "the round's git to wait on the hold", 30,
+            gui_owner.wait_for(lambda: standin.held_under(held), "the round's git to wait on the hold", 30,
                                state_fn=lambda: "\n".join(_lines(trace)[-20:]))
             standin.assert_held_under(held)
             _wait_words(s, "reading the changes", what="the round's box")
@@ -337,7 +337,7 @@ def test_a_start_made_inside_another_start_is_held_by_its_own_family_and_pairs(t
         try:
             _launch(s)
             held = family_started(trace, LOOK_BEFORE_BOX, 60)
-            gui_owner.wait_for(standin.held_pids, "the look's git to wait on the hold", 30,
+            gui_owner.wait_for(lambda: standin.held_under(held), "the look's git to wait on the hold", 30,
                                state_fn=lambda: "\n".join(_lines(trace)[-20:]))
             standin.assert_held_under(held)
             _wait_words(s, LOOK_BEFORE_WORDS, what="the box of the check before the command")
