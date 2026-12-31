@@ -5795,6 +5795,18 @@ static void wpe_child_slot_fill(WpeChildSlot *w, WpeChild *c,
 }
 
 /**
+ * wpe_child_start_forked - After the fork, in the editor: what only the child
+ * needs is let go of, for it has its own copy.
+ * @w: the words; @kv: the pair of the group's keeper.
+ */
+static void wpe_child_start_forked(WpeChildWords *w, int *kv)
+{
+ wpe_child_words_free(w);
+ close(w->report_wr);
+ wpe_child_keeper_forked(kv);
+}
+
+/**
  * wpe_child_start - Start a program for the editor, its end watched.
  * @spec: what to run and how; @c: receives the process and its descriptors
  * (the caller's, valid until the end is reported); @ended: called once,
@@ -5862,9 +5874,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  if (pid == 0)
   wpe_child_exec(spec, p, &t, &keep, &words, editor, channel, keeper_end);
  wpe_child_fork_gate_open(&held);
- wpe_child_words_free(&words);   /* the child has its own copy */
- close(words.report_wr);
- wpe_child_keeper_forked(kv);
+ wpe_child_start_forked(&words, kv);
  if (pid < 0)
  {
   wpe_child_channel_close(kv);
