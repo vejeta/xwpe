@@ -36,7 +36,7 @@ import pytest
 import deep_folder
 from build_config import skip_on_a_sanitizer_build
 from host_tools import require
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, file_identity, wait_until
 
 SEED = "int main(void){return 0;}\n"
 RC_TEXT = "[General]\nTab : 5\n"
@@ -204,7 +204,8 @@ def test_an_options_file_over_the_bound_is_refused_whole(short_dir):
 
 
 BUILD_SECONDS = 3.0
-BUILT_LINE = "0 errors, 0 warnings"      # what Messages says when a build succeeded
+BUILD_START_S = 15.0        # the header check is over and the compiler started by then
+BUILT_LINE = "0 errors, 0 warnings"     # what Messages says when a build succeeded
 OLDER_SECONDS = 10                       # how much older than the object the source is made
 
 
@@ -218,9 +219,9 @@ def test_a_source_that_includes_the_terminal_does_not_take_the_users_keys(short_
 
     The object must be one this editor built, so the row builds a good source
     first and then puts the include on disk.  The second build's start is the
-    proof: Messages no longer holds the first build's "0 errors" line.  What
-    the compiler then does with /dev/tty is the compiler's and is not
-    asserted."""
+    proof: it removes the first build's object.  What the compiler then does
+    with /dev/tty is the compiler's: one takes it for an empty file, and
+    Messages then reads as after the first build."""
     require("gcc")
     work, home = _folders(short_dir)
     with WpeSession(str(work), SEED, env_extra=_env(home), cols=WIDE, rows=TALL) as s:
@@ -233,11 +234,13 @@ def test_a_source_that_includes_the_terminal_does_not_take_the_users_keys(short_
         # the editor trusts an object only when its record still matches.
         older = os.stat(work / "t.o").st_mtime - OLDER_SECONDS
         os.utime(work / "t.c", (older, older))
-        s.key(F9, delay=BUILD_SECONDS)
-        shown = _screen(s)
+        built = file_identity(work / "t.o")
+        s.key(F9)
+        started = wait_until(s, lambda: file_identity(work / "t.o") != built, tmo=BUILD_START_S,
+                             what="the first build's object to go")
         assert s.alive(), "the editor does not answer"
-        assert "gcc -c" in shown and BUILT_LINE not in shown, \
-            "F9 did not start a build: the editor is reading the terminal:\n" + shown
+        assert started, "F9 did not start a build, the object is still the first one's %s:\n%s" \
+            % (built, _screen(s))
 
 
 def _open_project_from_files_panel(session, name):

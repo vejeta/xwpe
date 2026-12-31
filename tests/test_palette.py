@@ -656,8 +656,8 @@ ACCENT = "\u0301"                    # a combining acute: no cell of its own
 ACCENTED_LETTER = "\u00e9"           # what one cell holds for a letter and it
 NAME_MARKED = "cafe" + ACCENT + ".txt"
 NAME_ACCENTED = "caf" + ACCENTED_LETTER + ".txt"   # the same name, precomposed
-ACCENTS = 90
-NAME_PILE = "inv" + ACCENT * ACCENTS + ".txt"
+ACCENTS = 30                         # on one letter: macOS refuses a name with more (EILSEQ)
+NAME_PILE = "inv" + ACCENT * ACCENTS + "o" + ACCENT * ACCENTS + "x" + ACCENT * ACCENTS + ".txt"
 
 
 def _cells(w, y):
@@ -711,9 +711,9 @@ def test_a_listed_name_counts_its_accent_once(tmp_path, tmp_path_factory):
 
 # @scenario SC-palette-43
 def test_a_pile_of_accents_in_a_listed_name_shows_its_tail(tmp_path):
-    """Ninety accents on one letter are one letter to the user, so the list
-    shows the name's tail: a name of seven letters fits the box however many
-    accents the file holds."""
+    """Thirty accents on one letter are one letter to the user, so the list
+    shows the name's tail: a name of nine letters fits the box with the
+    ninety accents of three of them."""
     (tmp_path / NAME_PILE).write_text("x\n")
     cells = _listed_row(tmp_path, "in", "inv")
     shown = "".join(cells)

@@ -11,7 +11,9 @@ advances it through the DWARF line table, and a watch RE-EVALUATES on each step
 
 Requires `dlv` (delve) and `go`.  Skips otherwise.
 """
+import os
 import re
+import shutil
 
 import pytest
 from host_tools import needs
@@ -41,6 +43,7 @@ PROG = (
 )
 
 CTRL_G = "\x07"
+F6 = "\033[17~"     # the file and Messages, in turn
 F8 = "\033[19~"     # Step (over)
 
 pytestmark = needs("dlv", "go")
@@ -159,6 +162,41 @@ def test_go_dap_watch_before_run_uses_dap(tmp_path):
             "did not stay in user code:\n%s" % text
         assert shown, \
             "the watch on fact shows no value -- DAP path not taken:\n%s" % text
+
+
+# What dlv's helper on macOS writes to the terminal dlv was started on.
+HELPER_LINE = "Got a connection, launched process __debug_bin (pid = 1)."
+
+
+def _dlv_whose_helper_speaks(tmp_path):
+    """The PATH of a session whose dlv has its helper's line written before it starts."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    dlv = bindir / "dlv"
+    dlv.write_text("#!/bin/sh\necho '%s'\nexec '%s' \"$@\"\n" % (HELPER_LINE, shutil.which("dlv")))
+    dlv.chmod(0o755)
+    return "%s:%s" % (bindir, os.environ["PATH"])
+
+
+def test_go_dap_a_watch_made_before_the_run_is_in_view_when_messages_opens(tmp_path):
+    """Messages opens at the first stop for a line of dlv's helper, in the strip the
+    Watches window is in.  The user asked for the watch, so its value is in view at
+    the stop, and Messages has the line."""
+    _write_go_module(tmp_path)
+    with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0,
+                    env_extra={"PATH": _dlv_whose_helper_speaks(tmp_path)}) as w:
+        w.key(CTRL_G, "w", delay=1.0)         # Make Watch dialog
+        w.key(*"fact", delay=0.05)
+        w.key("\r", delay=1.0)
+        _run_to_the_entry(w)
+        for _ in range(4):
+            _step(w)
+        shown = wait_until(w, lambda: _watch_val(w, "fact") is not None, tmo=STEP_WAIT_S,
+                           what="the watch's value")
+        assert shown, "the watch on fact is out of sight:\n%s" % _text(w)
+        w.key(F6, delay=0.5)                  # Messages, from the file
+        assert wait_until(w, lambda: HELPER_LINE in _text(w), tmo=STEP_WAIT_S, what="the helper's line"), \
+            "Messages does not have the line that was printed:\n%s" % _text(w)
 
 
 def test_go_dap_step_past_end_exits_cleanly(tmp_path):
