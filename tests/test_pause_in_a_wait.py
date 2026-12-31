@@ -18,7 +18,7 @@ import pytest
 import gui_owner
 import program_gate
 from host_tools import STUBS_DIR, gdb_program, gdb_stub_path, require, stand_in_head
-from wpe_driver import CURRENT_LINE_BG, WpeSession, active_window_title, wait_trace, wait_until
+from wpe_driver import WpeSession, active_window_title, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
@@ -3742,16 +3742,6 @@ def _library(tmp_path):
 ACTIVE_TITLE = "\u2715"                # the close button: only the active window's title has it
 
 
-def _marked_in_the_active_window(w):
-    """The marked line, counted from the active window's title, wherever on
-    the screen the windows closed since have left it."""
-    rows = w.rows_with_bg(CURRENT_LINE_BG)
-    titles = [y for y, row in enumerate(w.display(drain=0)) if ACTIVE_TITLE in row]
-    if not rows or not titles:
-        return None
-    return rows[0] - titles[0]
-
-
 def _active_title(w):
     return "".join(row for row in w.display(drain=0) if ACTIVE_TITLE in row)
 
@@ -3761,7 +3751,7 @@ def _stop_on_line(w, line):
     w.key(*([DOWN] * (line - 1)), delay=0.3)
     w.key(CTRL_G, "b", delay=0.5)
     w.key(CTRL_G, "r", delay=1.0)
-    assert wait_until(w, lambda: _marked_in_the_active_window(w) == line, PAUSE_START_S,
+    assert wait_until(w, lambda: w.mark_line() == line, PAUSE_START_S,
                       what="the stop on line %d" % line), _text(w)
 
 
@@ -3877,14 +3867,14 @@ def test_f7_into_a_library_file_he_has_open_shows_it_under_pdb(tmp_path):
         _stop_on_line(w, CALL_LINE)
         w.key(F7, delay=1.5)
         assert wait_until(w, lambda: "helper.py" in _active_title(w)
-                          and _marked_in_the_active_window(w) in LIBRARY_HELPER_LINES,
+                          and w.mark_line() in LIBRARY_HELPER_LINES,
                           PAUSE_STOP_S, what="the stop inside the library file"), _text(w)
         w.key(DOWN, DOWN, delay=0.3)
         w.key(CTRL_G, "b", delay=0.5)                     # in the library, below the stop
         w.key(CTRL_W, delay=0.8)
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: "helper.py" in _active_title(w)
-                          and _marked_in_the_active_window(w) == 3, PAUSE_STOP_S,
+                          and w.mark_line() == 3, PAUSE_STOP_S,
                           what="the stop on his breakpoint in the library"), _text(w)
 
 

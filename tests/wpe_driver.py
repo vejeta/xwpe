@@ -3038,12 +3038,13 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         its top border and its bottom border below it, so Messages and Watches
         are left out.  The row of source line N as drawn is the Nth of them.
 
-        The first window starts on row 1, column 0.  A window cascaded over it
+        The first window starts on row 1, column 0, or lower and further in
+        where the windows before it were closed.  A window cascaded over it
         starts one row down and one column in, its title row drawn right after
         the side of the one behind; the last such border drawn is the window
         in front."""
         disp = self.display(drain=drain)
-        top, left = 1, 0
+        top, left = self._first_window_corner(disp)
         while top + 1 < len(disp):
             row = disp[top + 1][left:]
             if not (row.startswith(FRAME_SIDE + FRAME_TOP_LEFT)
@@ -3056,6 +3057,18 @@ class WpeSession(HisPace, procinfo.ChildAsker):
                 last = y
                 break
         return range(top + 1, last)
+
+    @staticmethod
+    def _first_window_corner(disp):
+        """Row and column of the top left corner of the rearmost window drawn
+        in @disp: below the menu bar and the rows no window covers."""
+        for top in range(1, len(disp)):
+            row = disp[top].lstrip()
+            if row.startswith(FRAME_TOP_LEFT):
+                return top, len(disp[top]) - len(row)
+            if row:
+                break
+        return 1, 0
 
     def rows_with_bg(self, bg, drain=0.0):
         """Screen rows of the source window carrying background colour `bg`.
