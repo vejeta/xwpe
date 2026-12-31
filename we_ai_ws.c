@@ -12467,7 +12467,10 @@ static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen
 /* The commits above the checkpoint's head that no remote branch holds, and which branch HEAD is on. */
 #define WS_RUN_UNSHARED_FMT \
  "log --no-show-signature --decorate=full --format=%%H%%x09%%D -n %d %s..HEAD --not --remotes --"
-#define WS_HEAD_ON "HEAD -> "         /* how git writes the branch HEAD is on beside a commit */
+/* Where pushes go and what they leave here; the version is always set, so an answer with nothing else is one too. */
+#define WS_RUN_REMOTES \
+ "config -z --get-regexp '^(remote|branch)\\.|^core\\.repositoryformatversion$'"
+#define WS_HEAD_ON "HEAD -> "        /* how git writes the branch HEAD is on beside a commit */
 static char WS_RUN_HEAD_UNKNOWN[] = "[AI] git did not say where HEAD stands: commits of the assistant's git work may stay";
 
 static const WpeAiWaitWords ws_words_history = {
@@ -12487,6 +12490,8 @@ static struct {
   int  printed;                /* the command's output says that it made this one */
  }      own[WS_OWN_COMMITS_MAX];
  int    nown;
+ int    push_ran;              /* a command of the run was a push: it may have left nothing here that shows it */
+ int    maybe_pushed;          /* why r names no reset: others may have the commits */
  /* what the review found, for the last line of r */
  int    stays, reset, left;    /* commits that stay; how many `git reset --soft` takes back; HEAD elsewhere */
  char   first[WS_OBJECT_ID_ROOM];           /* the short name of the newest of them */
@@ -12519,17 +12524,25 @@ static void ws_run_git_checkpoint(const char *out)
                     ws_run_git.then_head[0];
 }
 
-/** ws_run_git_asked - Git's answer about the history, malloc'd, waited for as a level the user can stop; or NULL. */
-static char *ws_run_git_asked(const char *args)
+/** ws_run_git_asked_whole - Git's answer about the history, malloc'd, waited for as a level the user can stop; or
+ * NULL.  @len: receives its length, for an answer with zero bytes in it. */
+static char *ws_run_git_asked_whole(const char *args, size_t *len)
 {
  WpeAiWaitScope scope;
- size_t len;
  char *out;
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_history, 0);
- out = ws_git_answer(ck_dir, args, 0, &len);
+ out = ws_git_answer(ck_dir, args, 0, len);
  wpe_ai_wait_scope_leave(&scope);
  return out;
+}
+
+/** ws_run_git_asked - ws_run_git_asked_whole for an answer in lines. */
+static char *ws_run_git_asked(const char *args)
+{
+ size_t len;
+
+ return ws_run_git_asked_whole(args, &len);
 }
 
 /** ws_run_git_log - The commits on either side of two heads, malloc'd, or NULL when git did not say. */
@@ -12804,6 +12817,19 @@ static void ws_run_git_first(const WsCommitWhere *w)
                     wpe_path_copy(ws_run_git.then_sym, sizeof ws_run_git.then_sym, w->sym) == 0;
 }
 
+/** wpe_ai_command_may_push - See we_ai.h. */
+void wpe_ai_command_may_push(const char *command)
+{
+ static const char push[] = "push", stash[] = "stash ", ends[] = " \t\n;&|()<>'\"`";
+ const char *at = command;
+ size_t n = sizeof push - 1, s = sizeof stash - 1;
+
+ for (; (at = strstr(at, push)) != NULL; at += n)
+  if ((at == command || strchr(ends, at[-1])) && strchr(ends, at[n]) &&     /* the end of the text is one too */
+      !((size_t)(at - command) >= s && strncmp(at - s, stash, s) == 0))
+   ws_run_git.push_ran = 1;
+}
+
 /** wpe_ai_git_work_begins - See we_ai.h. */
 void wpe_ai_git_work_begins(void)
 {
@@ -12958,12 +12984,111 @@ static int ws_decorated_by_head(const char *names, const char *sym)
         (names[arrow + l] == '\0' || names[arrow + l] == ',' || names[arrow + l] == '\n');
 }
 
+/** The settings that say where a push goes and what it leaves here, as `git config -z --get-regexp` hands them. */
+typedef struct { const char *text; size_t len; } WsPushConf;
+
+/** ws_push_conf_next - The next setting from @at on.  @value: receives its value.  Return: its key, or NULL. */
+static const char *ws_push_conf_next(const WsPushConf *c, size_t *at, const char **value)
+{
+ const char *key = c->text + *at, *nl;
+
+ if (*at >= c->len) return NULL;
+ *at += strlen(key) + 1;
+ nl = strchr(key, '\n');
+ *value = nl ? nl + 1 : "";
+ return key;
+}
+
+/** ws_push_key_is - Is @key "<section>.<name>.<var>", with @len bytes of @name? */
+static int ws_push_key_is(const char *key, const char *section, const char *name, size_t len, const char *var)
+{
+ size_t s = strlen(section), v = strlen(var);
+
+ return strncmp(key, section, s) == 0 && strncmp(key + s, name, len) == 0 && key[s + len] == '.' &&
+        strncmp(key + s + len + 1, var, v) == 0 && (key[s + len + 1 + v] == '\n' || !key[s + len + 1 + v]);
+}
+
+/** ws_push_spec_keeps - Does the fetch line @spec keep a remote branch here for the branch @sym? */
+static int ws_push_spec_keeps(const char *spec, const char *sym)
+{
+ const char *from = spec + (*spec == '+'), *to = strchr(from, ':'), *star;
+ size_t len = to ? (size_t)(to - from) : 0, tail;
+
+ if (!to || strncmp(to + 1, "refs/remotes/", strlen("refs/remotes/")) != 0) return 0;
+ star = memchr(from, '*', len);
+ if (!star) return strlen(sym) == len && strncmp(sym, from, len) == 0;
+ tail = len - (size_t)(star - from) - 1;
+ return strlen(sym) >= len - 1 && strncmp(sym, from, (size_t)(star - from)) == 0 &&
+        strncmp(sym + strlen(sym) - tail, star + 1, tail) == 0;
+}
+
+/** ws_push_remote_keeps - Is @name (@len bytes) a remote whose fetch lines keep a remote branch for @sym? */
+static int ws_push_remote_keeps(const WsPushConf *c, const char *name, size_t len, const char *sym)
+{
+ const char *key, *value;
+ size_t at = 0;
+ int keeps = 0;
+
+ while ((key = ws_push_conf_next(c, &at, &value)) != NULL) {
+  if (!ws_push_key_is(key, "remote.", name, len, "fetch")) continue;
+  if (*value == '^') return 0;                       /* some branches are left out: not judged further */
+  keeps = keeps || ws_push_spec_keeps(value, sym);
+ }
+ return keeps;
+}
+
+/** ws_push_conf_shows - Would a push to any place these settings name leave a remote branch here? */
+static int ws_push_conf_shows(const WsPushConf *c, const char *sym)
+{
+ const char *key, *value, *branch = ws_branch_word(sym), *name, *dot;
+ size_t at = 0, r = strlen("remote."), b = strlen(branch);
+
+ while ((key = ws_push_conf_next(c, &at, &value)) != NULL) {
+  name = value;
+  if (ws_push_key_is(key, "branch.", branch, b, "remote") || ws_push_key_is(key, "branch.", branch, b, "pushremote") ||
+      strncmp(key, "remote.pushdefault\n", r + strlen("pushdefault\n")) == 0) {
+   if (strcmp(name, ".") != 0 && !ws_push_remote_keeps(c, name, strlen(name), sym)) return 0;   /* an address too */
+   continue;
+  }
+  if (strncmp(key, "remote.", r) != 0) continue;
+  name = key + r;
+  for (dot = key + strcspn(key, "\n"); dot > name && *dot != '.'; dot--)
+   ;
+  if (dot > name && (ws_push_key_is(key, "remote.", name, (size_t)(dot - name), "url") ||
+                     ws_push_key_is(key, "remote.", name, (size_t)(dot - name), "pushurl")) &&
+      !ws_push_remote_keeps(c, name, (size_t)(dot - name), sym))
+   return 0;
+ }
+ return 1;
+}
+
+/**
+ * ws_push_would_show - Would a push of the branch @sym have left a remote branch in this repository?
+ *
+ * What the user gets: a commit that others may have is not called safe to take back because nothing here shows
+ * the push, as after a clone of one branch, a remote with no fetch line, or a branch that goes to an address.
+ * Return: 0 also when git did not say.
+ */
+static int ws_push_would_show(const char *sym)
+{
+ WsPushConf c;
+ char *out = ws_run_git_asked_whole(WS_RUN_REMOTES, &c.len);
+ int shows;
+
+ if (!out) return 0;
+ c.text = out;
+ shows = ws_push_conf_shows(&c, sym);
+ free(out);
+ return shows;
+}
+
 /**
  * ws_run_git_can_reset - May the last line of `r` still name `git reset --soft`?
  *
  * The review may have stood open for an hour: a commit of the user's on top since then would be the one the
  * command takes away, and a pushed commit is not to be taken back alone.  So git is asked now whether HEAD is
- * where the review saw it, on that branch, and whether no remote branch holds any of the commits.
+ * where the review saw it, on that branch, and whether no remote branch holds any of the commits.  Where a push
+ * would leave no remote branch, or a command of the run was one, nobody can tell, and the reset is not named.
  */
 static int ws_run_git_can_reset(void)
 {
@@ -12978,16 +13103,20 @@ static int ws_run_git_can_reset(void)
  there = out && strncmp(out, ws_run_git.at_head, id) == 0 && out[id] == '\t' &&
          ws_decorated_by_head(out + id + 1, ws_run_git.at_sym);
  for (at = out; at && *at; at++) lines += *at == '\n';
+ ws_run_git.maybe_pushed = out && (!*out || (there && lines != ws_run_git.reset));
  free(out);
- return there && lines == ws_run_git.reset;
+ if (!there || lines != ws_run_git.reset) return 0;
+ ws_run_git.maybe_pushed = ws_run_git.push_ran || !ws_push_would_show(ws_run_git.at_sym);
+ return !ws_run_git.maybe_pushed;
 }
 
 /** ws_run_git_last_line - The last line of a whole revert when git keeps something.  Return: 1 when said in @out. */
 static int ws_run_git_last_line(char *out, size_t n)
 {
  if (ws_run_git.stays == 0 && !ws_run_git.left) return 0;
+ ws_run_git.maybe_pushed = 0;
  if (!ws_run_git_can_reset()) ws_run_git.reset = 0;
- wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset);
+ wpe_ckrec_stays_line(out, n, ws_run_git.stays, ws_run_git.first, ws_run_git.reset, ws_run_git.maybe_pushed);
  return 1;
 }
 

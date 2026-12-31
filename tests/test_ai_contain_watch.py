@@ -677,6 +677,16 @@ def _other_branch(ws):
     _git(ws, "checkout", "-q", "-b", "elsewhere")
 
 
+def test_no_reset_is_offered_when_head_can_no_longer_be_read(tmp_path):
+    """HEAD is damaged while the review stands: r says that git did not say where it is, and names no command."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN],
+                                      before_r=lambda: (ws / ".git" / "HEAD").write_text("no ref and no commit\n"))
+    assert STAYS in said[0] and "git did not say where HEAD stands" in said[-1], said
+    assert OFFER_RESET not in "".join(last) and ALL_BACK not in "".join(last), last
+
+
 @pytest.mark.parametrize("meanwhile", [_commit_by_me, _push, _amend, _other_branch])
 def test_no_reset_is_offered_for_a_branch_that_changed_while_the_review_stood(tmp_path, meanwhile):
     """What the review saw may be an hour old: r offers the reset only when it still takes back what it says."""
@@ -687,7 +697,44 @@ def test_no_reset_is_offered_for_a_branch_that_changed_while_the_review_stood(tm
     assert last and OFFER_RESET not in last[0] and ALL_BACK not in last[0], last
 
 
-@pytest.mark.parametrize("work", ["git commit --amend -am again", "git checkout --detach; git commit -am loose",
+MAYBE_PUSHED = "may have been pushed"
+ALL_BRANCHES = "+refs/heads/*:refs/remotes/origin/*"
+
+
+@pytest.mark.parametrize("fetch, tracked, offered", [
+    (ALL_BRANCHES, None, True),                                   # a push would show, and none does
+    (None, None, False),                                          # a remote that keeps no branch here
+    ("+refs/heads/only:refs/remotes/origin/only", None, False),   # a clone of another branch alone
+    (ALL_BRANCHES, "/nowhere/else", False)],                      # the branch goes to an address
+    ids=["shows", "no_fetch_line", "other_branch_only", "an_address"])
+def test_the_reset_is_offered_only_where_a_push_would_show(tmp_path, fetch, tracked, offered):
+    """Where a push leaves no remote branch behind, r cannot tell whether others have the commit: it says so."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    branch = host_git.run(["-C", str(ws), "symbolic-ref", "--short", "HEAD"], check=True,
+                          stdout=subprocess.PIPE, text=True).stdout.strip()
+    _git(ws, "config", "remote.origin.url", "/nowhere")
+    if fetch:
+        _git(ws, "config", "remote.origin.fetch", fetch)
+    if tracked:
+        _git(ws, "config", "branch.%s.remote" % branch, tracked)
+    _, _, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN])
+    short = _head(ws)[0]
+    assert last == [("[AI] files reverted; commit %s stays (git reset --soft HEAD~1 undoes it)" if offered else
+                     "[AI] files reverted; the commit %s stays: it " + MAYBE_PUSHED) % short], last
+
+
+@pytest.mark.parametrize("command, offered", [("git push ../there HEAD:refs/heads/x", False),
+                                              ("git stash push; echo pushd", True)], ids=["push", "stash"])
+def test_a_push_of_the_run_to_an_address_takes_the_reset_away(tmp_path, command, offered):
+    """A push to an address leaves nothing in the repository; `git stash push` is none."""
+    ws = tmp_path / "ws"
+    _named_repo(ws)
+    _, _, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN, "TOOL run_command " + command])
+    assert last and (OFFER_RESET in last[0]) == offered and (MAYBE_PUSHED in last[0]) != offered, last
+
+
+@pytest.mark.parametrize("work", ["git commit --amend -am again","git checkout --detach; git commit -am loose",
                                   "git commit -am one; git merge --no-ff -m two side"])
 def test_no_reset_is_offered_for_other_work_than_commits_in_a_line(tmp_path, work):
     """An amend, a commit on no branch, a merge: `git reset --soft HEAD~N` is not what undoes them."""

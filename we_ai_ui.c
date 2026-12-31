@@ -27243,8 +27243,9 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
  net = ai_command_net(arg, web, with_net);  /* judged before its own output counts as read */
  ai_taint_note_command(arg);        /* whatever it prints is text read from here on */
  ai_result_from_command(arg);
+ wpe_ai_command_may_push(arg);
  if (with_git) wpe_ai_git_identity_hand(f);
- if (with_git) wpe_ai_git_work_begins();       /* where HEAD stands now: what the command adds is the run's */
+ if (with_git) wpe_ai_git_work_begins();     /* where HEAD stands now: what the command adds is the run's */
  step = ai_tool_command_start(arg, 1, with_git, net, text);
  if (with_git && step != AI_STEP_WAITS) wpe_ai_git_work_never_ran();
  ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */

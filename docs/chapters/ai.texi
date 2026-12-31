@@ -2282,6 +2282,10 @@ review says so under its first line, also when no file differs.  @kbd{r} puts
 files back and leaves commits and branches as they are: its last line says
 that the commits stay, and names @samp{git reset --soft HEAD~@var{n}} when they
 are the newest of the branch, all the assistant's, and on no remote branch.
+Where a push would leave no remote branch in your repository (a clone of one
+other branch, a remote with no fetch line, a branch that goes to an address),
+or when the assistant ran a push itself, it says that the commits may have been
+pushed and names no reset.
 A commit is called the assistant's when git said so in the output of its command
 (@samp{[main 1a2b3c4] subject}).  When it did not, as with @samp{git commit -q},
 the review says that the commit was made during the assistant's git work: it may

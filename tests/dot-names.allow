@@ -4,6 +4,8 @@ we_ai_ws.c|define|WS_OLD_SESSION_FILE|the old session file's own name
 we_ai_ws.c|function|ws_rel_stays_inside|a ".." component of a path, not a name in a folder
 we_ai_ws.c|function|ws_path_resolve_dots|path folding
 we_ai_ws.c|function|ws_source_like|file extensions
+we_ai_ws.c|function|ws_push_key_is|the dots between the parts of a git setting's name
+we_ai_ws.c|function|ws_push_conf_shows|the same, and "." as git writes "this repository" for a branch's remote
 we_ai_ws.c|define|WS_ATTRIBUTES_FILE|the attributes file a run may change (D175)
 we_gitscan.c|define|GS_DOTGIT|the enumerator's own name for a git entry
 we_ai_ckrec.c|function|ck_listed_is_hidden|the folder "." for a path with no slash
