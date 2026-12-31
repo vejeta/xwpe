@@ -2821,17 +2821,21 @@ static int e_window_overwrites(const FENSTER *f)
  * or picked in front of another emoji comes out as it was typed.  Its first
  * half joins the emoji behind it for a moment, and the cursor, which never
  * stands inside a place, is then behind both; the rest still goes in where
- * the first half ended.  Any other key and any other change of the text in
- * between ends that.
+ * the first half ended.  Any other key, any other change of the text and any
+ * other move of the cursor in between ends that, and a character @c that does
+ * not go on with the sequence goes in at the cursor.
  */
-static int e_typed_column(BUFFER *b)
+static int e_typed_column(BUFFER *b, int c)
 {
  int x = b->key_inside;
 
  b->key_inside = 0;
- if (x > 0 && x < b->b.x && b->typed_serial == b->text_serial)
-  return(x);
- return(b->b.x);
+ if (x <= 0 || x >= b->b.x || b->typed_serial != b->text_serial ||
+     b->typed_at.x != b->b.x || b->typed_at.y != b->b.y)
+  return(b->b.x);
+ if (!e_utf8_sequence_goes_on(wpe_row_bytes(b, b->b.y, NULL), x, c))
+  return(b->b.x);
+ return(x);
 }
 
 /**
@@ -2848,7 +2852,7 @@ static void e_key_insert(FENSTER *f, BUFFER *b, SCHIRM *s, int c)
 {
  unsigned char run[E_PASTE_RUN_MAX + E_UTF8_CHAR_MAX];
  int n = e_codepoint_to_utf8(c, run), more = 0;
- int x = e_typed_column(b), y = b->b.y;
+ int x = e_typed_column(b, c), y = b->b.y;
 
  if (e_paste_text_streams() && e_u_paste_text_take != NULL && !e_window_limited(f) &&
      !e_window_overwrites(f))     /* there each character takes a place of its own */
@@ -2860,6 +2864,7 @@ static void e_key_insert(FENSTER *f, BUFFER *b, SCHIRM *s, int c)
  {
   b->typed_inside = x + n + more;
   b->typed_serial = b->text_serial;
+  b->typed_at = b->b;
  }
  if (more > 0)
   e_buffer_paste_stretch(b);

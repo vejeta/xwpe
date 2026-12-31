@@ -783,6 +783,16 @@ static inline int e_utf8_ends_in_half_sequence(const unsigned char *s, int n)
         e_utf8_is_regional(e_utf8_unit_base(s, n, e_utf8_cluster_before(s, n, n))));
 }
 
+/** e_utf8_sequence_goes_on - Does the character @cp go on with the emoji
+    sequence the first @n bytes of @s end in the middle of: an emoji behind a
+    joiner, a letter of a flag behind another? */
+static inline int e_utf8_sequence_goes_on(const unsigned char *s, int n, int cp)
+{
+ if (e_utf8_is_regional(cp))
+  return(!e_utf8_ends_in_joiner(s, 0, n) && e_utf8_ends_in_half_sequence(s, n));
+ return(e_utf8_is_pictographic(cp) && e_utf8_ends_in_joiner(s, 0, n));
+}
+
 /**
  * e_utf8_place_end - Where the place that starts at @pos ends.
  * @s: the text; @pos: a place boundary; @len: the bytes that may be read.

@@ -503,6 +503,13 @@ TYPED_BEFORE = {
     "two flags before a flag": (FRANCE, (HOME, SPAIN + SPAIN, "x"), SPAIN * 2 + "x" + FRANCE),
     # a key in between: the cursor is where it is seen, behind the place
     "a move in between": (GIRL + "z", (HOME, MAN, ZWJ, RIGHT, LEFT, "x"), MAN + ZWJ + GIRL + "xz"),
+    # what does not go on from the first half goes in at the cursor
+    "a letter after a joiner": (GIRL + "z", (HOME, MAN + ZWJ, "x"), MAN + ZWJ + GIRL + "xz"),
+    "a letter after half a flag": (FRANCE + "z", (HOME, SPAIN[0], "x"), SPAIN[0] + FRANCE[0] + "x" + FRANCE[1] + "z"),
+    "a paste of letters after a joiner": (GIRL + "z", (HOME, MAN + ZWJ, PASTE_BEGIN + "pq" + PASTE_END),
+                                          MAN + ZWJ + GIRL + "pqz"),
+    "a paste of the second half": (GIRL + "z", (HOME, MAN + ZWJ, PASTE_BEGIN + WOMAN + "pq" + PASTE_END),
+                                   MAN + ZWJ + WOMAN + "pq" + GIRL + "z"),
 }
 
 
