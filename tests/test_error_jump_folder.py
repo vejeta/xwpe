@@ -13,6 +13,7 @@ went is read from disk: a letter is typed where the cursor landed and saved.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_error_jump_folder.py
 """
 import os
+import shutil
 
 import pytest
 
@@ -126,6 +127,50 @@ def test_a_make_that_speaks_the_users_language_is_followed(tmp_path, locale):
     _tree(tmp_path, [BOOM % (TOP, 3)], sub_make=True)
     screen = _jump_between_two(tmp_path, env)
     assert _marked(tmp_path) == [(SUB, 3)], screen
+
+
+# macOS' make, GNU make 3.81, as far as folders go: a make run by make says nothing of its folder unless it was asked
+# with -w, which goes down to every make below it and which --no-print-directory takes back.  The folder stands between
+# a back tick and a quote, and a failed recipe's line names no line of the makefile.  The work is done by the make of
+# this host, and every build here fails.  ASKED stands for the letter w of MAKEFLAGS, which a make 4 drops beside --no-print-directory.
+SILENT_MAKE = r"""#!/bin/sh
+folder=.
+before=
+for word in "$@"; do
+  case $word in
+    -w|--print-directory) ASKED=1 ;;
+    --no-print-directory) ASKED= ;;
+  esac
+  [ "$before" = -C ] && folder=$word
+  before=$word
+done
+export ASKED
+said=make
+[ "${MAKELEVEL:-0}" -gt 0 ] && said="make[$MAKELEVEL]"
+folder=$(cd "$folder" && pwd -P)
+[ -n "$ASKED" ] && echo "$said: Entering directory \`$folder'"
+"%s" "$@" --no-print-directory MAKE="$0" 2>&1 | sed 's/\*\*\* \[[^]]*: /*** [/'
+[ -n "$ASKED" ] && echo "$said: Leaving directory \`$folder'"
+exit 2
+"""
+
+
+def _silent_make(ws):
+    """The environment of an editor on a system whose make keeps its folders to itself."""
+    tools = ws / "tools"
+    tools.mkdir()
+    (tools / "make").write_text(SILENT_MAKE % shutil.which("make"))
+    (tools / "make").chmod(0o755)
+    return {"PATH": "%s:%s" % (tools, os.environ["PATH"]), "XWPE_TEST_FAULT": "make-keeps-folders:1"}
+
+
+# @scenario SC-compile-43
+@pytest.mark.parametrize("name, wanted", [(TOP, SUB), ("./b.c", SUB), ("../b.c", TOP)], ids=["plain", "dot", "up"])
+def test_a_make_that_keeps_its_folders_to_itself_is_asked_for_them(tmp_path, name, wanted):
+    """The make of macOS: of two files of one name, the error of the make of sub/ goes to the one in sub/."""
+    _tree(tmp_path, [BOOM % (name, 3)], sub_make=True)
+    screen = _jump_between_two(tmp_path, _silent_make(tmp_path))
+    assert _marked(tmp_path) == [(wanted, 3)], screen
 
 
 # The lines around a make of sub/ as other catalogues of GNU make print them.
@@ -452,7 +497,7 @@ def _make_and_type(folder):
 def test_one_file_listed_twice_is_not_told_of_as_two(tmp_path):
     """FILES names b.c and ./b.c, and the compiler quotes no line."""
     folder = _project(tmp_path, WRONG, listed="b.c ./b.c")
-    (folder.ws / "Makefile").write_text("all:\n\t@gcc -fno-diagnostics-show-caret -c b.c\n")
+    (folder.ws / "Makefile").write_text("all:\n\t@gcc -fno-caret-diagnostics -c b.c\n")     # the name clang and gcc share
     screen = _make_and_type(folder)
     assert _typed_at(folder.ws, "b.c") == [2], screen
     assert OTHERS not in screen, screen

@@ -10569,11 +10569,27 @@ int e_messages_return(FENSTER *f)
 /* What Execute Make starts, and what its plan and question call it. */
 #define E_MAKE_PROGRAM    "make"
 #define E_MAKE_WHAT_ASKED "make arguments"
+#define E_MAKE_SAY_FOLDER "-w"
+
+/**
+ * e_make_keeps_folders - Must make be asked for the folders it works in?
+ *
+ * The jump to an error reads them, so that of two files of one name the one
+ * the compiler meant is opened.
+ */
+static int e_make_keeps_folders(void)
+{
+ return(WPE_PLATFORM_MAKE_KEEPS_FOLDERS ||
+        wpe_test_fault_count(WPE_TEST_FAULT_MAKE_KEEPS_FOLDERS) != 0);
+}
 
 /**
  * e_make_plan_make - The plan of Execute Make.
  * @f: the active window; @args: the Arguments make gets; @own: 1 when they
  * are the user's own.
+ *
+ * The question for the folders stands before the Arguments, so a
+ * --no-print-directory among them still has the last word.
  *
  * make runs in the active file's folder (the project's, when one is open)
  * and runs the folder's Makefile, which the box says.  The user's own
@@ -10596,6 +10612,8 @@ static WpeStartPlan *e_make_plan_make(FENSTER *f, const char *args, int own)
  if (dir)
   FREE(dir);
  wpe_startplan_word(plan, E_MAKE_PROGRAM, WPE_WORD_PROGRAM, WPE_FROM_EDITOR, NULL);
+ if (e_make_keeps_folders())
+  wpe_startplan_word(plan, E_MAKE_SAY_FOLDER, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
  if (!own)
   from = e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_ARGS_KEY, args);
  if (from == WPE_FROM_FOLDER)
@@ -10615,6 +10633,8 @@ static char *e_make_shown(const char *args)
 {
  char *text = e_prog_text_add(NULL, E_MAKE_PROGRAM);
 
+ if (e_make_keeps_folders())
+  text = e_prog_text_add(text, E_MAKE_SAY_FOLDER);
  text = e_prog_text_add(text, args);
  if (!text)
   text = WpeStrdup(E_MAKE_PROGRAM);

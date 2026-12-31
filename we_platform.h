@@ -275,6 +275,20 @@ static inline int wpe_platform_record_lock(int fd, int how)
 # define WPE_PLATFORM_BIRTH_SET_ANY 0
 #endif
 
+/**
+ * WPE_PLATFORM_MAKE_KEEPS_FOLDERS - Must the system's make be asked to say which folder a make below it works in?
+ *
+ * GNU make says so by itself in a make that make ran.  macOS' /usr/bin/make
+ * (3.81) does not, so an error printed there cannot be told from one of the
+ * folder above.  Asked with -w it is GNU make as well.  Elsewhere 0: a make
+ * that is not GNU's may not know -w (OpenBSD).  Always defined.
+ */
+#if defined(__APPLE__)
+# define WPE_PLATFORM_MAKE_KEEPS_FOLDERS 1
+#else
+# define WPE_PLATFORM_MAKE_KEEPS_FOLDERS 0
+#endif
+
 #define WPE_PLATFORM_STAT_BIRTH_NONE         0
 #define WPE_PLATFORM_STAT_BIRTHTIM           1
 #define WPE_PLATFORM_STAT_BIRTHTIMESPEC      2

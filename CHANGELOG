@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On macOS, an error from a make that make ran in a sub folder opens the file of
+  that folder. Before, a file of the same name in the folder above was opened,
+  because the system's make does not say which folder it works in. Execute Make
+  (Alt-K) asks it now, with make -w.
 * On OpenBSD with the gdb package installed, debugging Rust and the question
   about the folders your gdb settings trust start egdb, not the system's gdb 6.3.
 * The File-Manager's folder tree opens on the folder you are in, also when it
