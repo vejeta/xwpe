@@ -12,7 +12,7 @@ import signal
 import pytest
 
 import gui_owner
-from wpe_driver import WpeSession, incoherence
+from wpe_driver import WpeSession, incoherence, wait_until
 
 # The file the rows that count their runs, and the one that says the editor
 # was up, write to (named by the parent).
@@ -94,6 +94,12 @@ def test_a_row_holding_an_editor_waits_forever(tmp_path):
         note_in(STARTED_FILE_VAR)
         while True:
             s._drain(0.3)
+
+
+def test_a_row_waits_for_what_never_comes(tmp_path):
+    traced = {"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+    with WpeSession(str(tmp_path), "SHOWN-AT-THE-CUT\n", filename="t.c", env_extra=traced) as s:
+        wait_until(s, lambda: False, NEVER_S, what="what never comes")
 
 
 def test_a_wait_that_swallows_every_exception(tmp_path):

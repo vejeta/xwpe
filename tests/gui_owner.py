@@ -1368,6 +1368,7 @@ class RowClock:
         self.armed = False
         self.pending = False
         self.last_wait = ""
+        self._shows = None
         self._previous = None
         self._deferring = set()
         self._own_file = None
@@ -1380,9 +1381,22 @@ class RowClock:
         """Never cut a row inside a call of the function with this code."""
         self._deferring.add(code)
 
-    def note_wait(self, what):
-        """Remember what the row waits for, for the message of a cut."""
+    def note_wait(self, what, shows=None):
+        """Remember what the row waits for, for the message of a cut, and
+        @shows, which gives the text of what the editor shows at the cut."""
         self.last_wait = what
+        self._shows = shows
+
+    def _what_it_shows(self):
+        """The editor of the last wait as it stands, "" when none is known.  A
+        wait as long as the budget never comes to its own message, so the cut
+        says what that would have said.  No fault of it takes the cut's place."""
+        if self._shows is None:
+            return ""
+        try:
+            return "\n" + self._shows()
+        except Exception as exc:
+            return "\nthe editor of the last wait cannot be shown: %r" % exc
 
     def arm(self, row, budget_s):
         """Start the clock of @row for @budget_s seconds.  Only the main
@@ -1391,7 +1405,7 @@ class RowClock:
         if threading.current_thread() is not threading.main_thread():
             return
         self.row, self.budget_s, self.pending = row, budget_s, False
-        self.last_wait = ""
+        self.note_wait("")
         self._previous = signal.signal(signal.SIGALRM, self._on_alarm)
         signal.setitimer(signal.ITIMER_REAL, budget_s)
         self.armed = True
@@ -1454,8 +1468,8 @@ class RowClock:
                 pass        # a standard error that cannot take it: the cut still says why
         raise RowOverBudget(
             "RowOverBudget: %s ran past its budget of %.1f s (scale %.1f); "
-            "last wait: %s\nthe row stood at:\n%s" % (self.row, self.budget_s, wait_scale(),
-                                                       waited, stack))
+            "last wait: %s\nthe row stood at:\n%s%s" % (self.row, self.budget_s, wait_scale(),
+                                                         waited, stack, self._what_it_shows()))
 
 
 ROW_CLOCK = RowClock()

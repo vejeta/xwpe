@@ -908,6 +908,20 @@ def release_fifo_hold(fifo, tmo=HOLD_READ_WAIT_S, state_fn=None):
         os.close(fd)
 
 
+def _shown_at_a_cut(session):
+    """What a row cut by its clock says of @session: the end of each trace it
+    writes, and its screen where it is a terminal's.  Reads nothing more from
+    the editor."""
+    env = getattr(getattr(session, "owned", None), "env", None) or {}
+    said = ui_trace_tail(env.get("XWPE_UI_TRACE"))
+    if env.get("XWPE_AI_TRACE"):
+        said += "\n" + ui_trace_tail(env["XWPE_AI_TRACE"])
+    screen = getattr(session, "screen", None)
+    if isinstance(screen, pyte.Screen):
+        said += "\nthe screen:\n" + "\n".join(screen.display)
+    return said
+
+
 def wait_until(session, ready, tmo=12, what="the awaited state",
                turn_s=TURN_S):
     """Drain the editor, one turn at a time (0.4 s unless @turn_s is
@@ -926,7 +940,7 @@ def wait_until(session, ready, tmo=12, what="the awaited state",
     TURN_S, else a ValueError): the grain is never stretched by the scale."""
     turn_s = _checked_turn(turn_s)
     end = _wait_deadline(tmo)
-    gui_owner.ROW_CLOCK.note_wait(what)
+    gui_owner.ROW_CLOCK.note_wait(what, lambda: _shown_at_a_cut(session))
     while time.time() < end:
         gui_owner.ROW_CLOCK.check()
         started = time.time()
@@ -954,7 +968,7 @@ def watch_for(session, seconds, look, turn_s=TURN_S):
     budget is checked on every turn."""
     turn_s = _checked_turn(turn_s)
     end = _wait_deadline(seconds)
-    gui_owner.ROW_CLOCK.note_wait("a window of %s s to watch" % seconds)
+    gui_owner.ROW_CLOCK.note_wait("a window of %s s to watch" % seconds, lambda: _shown_at_a_cut(session))
     while time.time() < end:
         gui_owner.ROW_CLOCK.check()
         started = time.time()

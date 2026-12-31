@@ -22,6 +22,7 @@ INNER_TIMEOUT_S = 150
 # What the child may take beyond the budget: its start, the editor's start
 # and end ladder.
 BUDGET_S = "3"
+SHOWN_BUDGET_S = "12"       # the editor is up and its file drawn by then, on a slow machine too
 LONG_BUDGET_S = "600"
 # The seconds a cut run may take to reach the row that hangs and leave its
 # mark.  The cut waits for that mark and comes as soon as it is there, so a
@@ -110,6 +111,26 @@ def test_a_row_that_waits_forever_holding_an_editor_is_cut_and_the_editor_ended(
         tmp_path, ["test_a_row_holding_an_editor_waits_forever"], BUDGET_S)
     assert_cut_clean(status, text, marks, "%s.0 s" % BUDGET_S)
     assert lines_of(marks, "started") == 1, "the row never held its editor:\n" + text[-800:]
+
+
+# @scenario SC-platform-row-clock-01
+def test_a_wait_as_long_as_the_budget_still_shows_the_editor(tmp_path):
+    """Such a wait never comes to the row's own message, so the cut shows the
+    screen and the end of the editor's trace."""
+    status, text, _marks = inner_run(
+        tmp_path, ["test_a_row_waits_for_what_never_comes"], SHOWN_BUDGET_S)
+    assert status == 1 and "RowOverBudget" in text, text[-1500:]
+    assert "last wait: what never comes" in text, text[-1500:]
+    assert "the screen:" in text and "SHOWN-AT-THE-CUT" in text, text[-3000:]
+    assert "ui trace (last" in text, text[-3000:]
+
+
+def test_an_editor_that_cannot_be_shown_does_not_replace_the_cut():
+    clock = gui_owner.RowClock()
+    clock.row, clock.budget_s = "a row", 1.0
+    clock.note_wait("a thing", lambda: 1 // 0)
+    with pytest.raises(gui_owner.RowOverBudget, match="(?s)last wait: a thing.*cannot be shown"):
+        clock._expire(sys._getframe())
 
 
 def test_a_wait_that_swallows_every_exception_is_still_cut(tmp_path):

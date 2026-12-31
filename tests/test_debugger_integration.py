@@ -12013,8 +12013,8 @@ def test_the_script_under_pdb_does_not_inherit_ignored_sigint(tmp_path):
 # are ignored, write it to a file, and then wait at a stay line the row never
 # opens (tests/program_gate.py), so they are alive at the line the row breaks
 # on.  They ask by a call every system has, not by /proc, which macOS and the
-# BSDs lack.  signal() answers what stood before, and 1 is SIG_IGN.  Go and Rust leave SIGINT alone unless it was ignored when
-# they started; Rust's runtime ignores SIGPIPE itself, so that signal is only
+# BSDs lack.  signal() answers what stood before, and 1 is SIG_IGN.  Go and
+# Rust leave SIGINT alone unless it was ignored when they started; Rust's runtime ignores SIGPIPE itself, so that signal is only
 # asked of the Go program.  The Go program imports what the gate's own line
 # uses ("fmt", "os" and "time"); Rust's line needs no import.
 GO_SIGMASK_PROG = (
