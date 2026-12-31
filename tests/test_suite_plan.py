@@ -19,7 +19,7 @@ import pytest
 import gui_owner
 from mode_premise import folder_mode_is_obeyed
 
-HERE =os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))
 HARNESS = os.path.join(HERE, "harness")
 SUITE_PLAN = os.path.join(HARNESS, "suite_plan.py")
 sys.path.insert(0, HARNESS)
@@ -506,7 +506,7 @@ def test_what_other_sessions_left_in_the_shared_folder_is_no_row(tmp_path, monke
     """pytest prints the path of a left folder it cannot remove; one with "::" in it read as a row."""
     folder_mode_is_obeyed(str(tmp_path), 0)
     shared = tmp_path / "shared"
-    left =shared / ("pytest-of-" + getpass.getuser()) / "garbage-1" / "a::b" / "closed"
+    left = shared / ("pytest-of-" + getpass.getuser()) / "garbage-1" / "a::b" / "closed"
     left.mkdir(parents=True)
     left.parents[2].chmod(0o700)
     (left / "f").write_text("x")

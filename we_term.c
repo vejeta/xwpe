@@ -1904,7 +1904,7 @@ static void e_t_joining_write(int on)
 }
 
 /**
- * e_t_joining_learned -The terminal said whether it joins emoji sequences.
+ * e_t_joining_learned - The terminal said whether it joins emoji sequences.
  * @state: the mode's state, WPE_KEYDEC_MODE_ON for on and to be switched.
  *
  * What was drawn until now was drawn joined, so the screen is painted whole
