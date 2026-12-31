@@ -12,6 +12,8 @@
 #ifndef WE_CLIP_H
 #define WE_CLIP_H
 
+#include <stddef.h>
+
 /* e_b64_encode - standard RFC 4648 base64.
  *
  * Encodes in[0..inlen) into out as a NUL-terminated base64 string.  Used to

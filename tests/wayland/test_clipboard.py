@@ -310,7 +310,7 @@ STEADY_S = 0.3             # between the pieces of the owner that never ends
 # or one more line at a time, for as long as the gate file is there.
 HALF_CAT = """#!/bin/sh
 [ -e '{gate}' ] || exec /bin/cat "$@"
-/usr/bin/head -c {sent} "$@"
+/usr/bin/head -c {sent} "$@"    # gnu-ok: FreeBSD's head has -c too, and Wayland runs nowhere else
 while [ -e '{gate}' ]; do {then}sleep {pause}; done
 """
 THEN = {"silent": "", "steady": "echo one more line; "}
