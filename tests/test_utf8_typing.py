@@ -11,9 +11,16 @@ a code as text by its number alone.  These type one character of each script --
 including U+0130, whose codepoint (304) was exactly Alt-N's key number -- and
 assert the bytes reached disk.
 """
+import os
+
 import pytest
+import gui_owner
 import wpe_driver
+from host_tools import needs
 from wpe_driver import WpeSession
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BUILD_S = 60
 
 TYPEABLE = [
     ("latin1_eacute",    "é"),      # 233    - control, always worked
@@ -91,3 +98,57 @@ def test_a_letter_typed_in_the_sessions_locale_is_one_letter(tmp_path, locale, c
         disk = s.disk()
     assert disk.startswith(("A" + ch + "B").encode("utf-8")), (
         "typed %r in %s (codeset %s) -- disk=%r" % (ch, locale, codeset, disk))
+
+
+# The byte D6 is the Cyrillic zhe in KOI8-R and in ISO-8859-5 and the O with
+# two dots in Latin-1, whose number it has in Unicode.  Each locale, a letter
+# of its set, its byte, and a letter the set lacks.
+SHOWN_IN_A_BYTE = [
+    ("en_US.iso885915", "€", b"\xa4", "¤"),
+    ("ru_RU.koi8r", "ж", b"\xd6", "Ö"),
+]
+
+
+@pytest.fixture(scope="module")
+def byte_wchars(tmp_path_factory):
+    """A library that gives the editor the wide characters of macOS and the BSDs."""
+    lib = str(tmp_path_factory.mktemp("shim") / "byte_wchar_shim.so")
+    gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-o", lib,
+                        os.path.join(HERE, "byte_wchar_shim.c"), "-ldl"], BUILD_S, check=True)
+    return lib
+
+
+def _typed_and_shown(tmp_path, locale, letter, byte, stranger, preload=None):
+    """In @locale the file's @letter is written to the terminal as @byte, the
+    @stranger the set lacks as a question mark and not as the letter that has
+    its number, and @letter typed reaches the file as itself."""
+    try:
+        env = wpe_driver.system_locale_env({"LC_ALL": locale})
+    except wpe_driver.LocaleNotHere as gone:
+        pytest.skip(str(gone))
+    if preload:
+        env["LD_PRELOAD"] = preload
+    seed = "C" + letter + "D" + stranger + "E\n"
+    with WpeSession(str(tmp_path), seed, filename="t.txt", env_extra=env) as s:
+        assert b"C" + byte + b"D?E" in bytes(s.raw), bytes(s.raw)
+        s.key("A" + letter + "B", delay=0.25)
+        s.save()
+        disk = s.disk()
+    assert disk == ("A" + letter + "B" + seed).encode("utf-8"), disk
+
+
+@pytest.mark.parametrize("locale,letter,byte,stranger", SHOWN_IN_A_BYTE,
+                         ids=[row[0] for row in SHOWN_IN_A_BYTE])
+def test_an_8_bit_terminal_shows_the_letters_of_its_set(tmp_path, locale, letter, byte, stranger):
+    _typed_and_shown(tmp_path, locale, letter, byte, stranger)
+
+
+@needs("cc", "fact:ld-preload")
+@pytest.mark.skipif(gui_owner.is_sanitizer_build(wpe_driver.WPE_BIN),
+                    reason="a sanitizer wants to be the first library")
+@pytest.mark.parametrize("locale,letter,byte,stranger", SHOWN_IN_A_BYTE,
+                         ids=[row[0] for row in SHOWN_IN_A_BYTE])
+def test_the_same_where_a_wide_character_is_the_byte(tmp_path, byte_wchars, locale, letter, byte,
+                                                     stranger):
+    """macOS and the BSDs: a wchar_t of an 8-bit locale is not Unicode."""
+    _typed_and_shown(tmp_path, locale, letter, byte, stranger, preload=byte_wchars)

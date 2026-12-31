@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On macOS and the BSDs a letter typed in a terminal whose locale is not UTF-8
+  (KOI8-R, ISO-8859-5, ISO-8859-15) reached the file as the Latin-1 letter of
+  the same byte: a Cyrillic letter as an accented one, the euro sign as U+00A4.
+* On macOS a trace file went on growing past the session's file size limit.
 * AIX's own dbx works: its prompt, stops, watches, breakpoint numbers,
   refusals, signals and exit code are read, the program reads what you type
   instead of the editor's commands, and Finish function sends "return".
