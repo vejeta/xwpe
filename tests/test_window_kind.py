@@ -1139,10 +1139,6 @@ DEBUG_SOURCE = (
 )
 DEBUG_BREAK_LINE = 4             # int x = 3;
 DEBUG_START_WAIT_S = 30
-# The user's file is open under p.c, so p.c opens one row down and right of
-# it, and the driver's mark_line (which counts rows from the top border of a
-# single window) reports the stopped line one row further down.
-CASCADE_ROWS_BELOW = 1
 DEBUG_STEP_WAIT_S = 10
 UNDEFINED_WATCH = "xyz"
 STACK_FRAME_MARK = "#0"          # the innermost frame, as gdb prints it
@@ -1330,8 +1326,7 @@ def stop_at_the_breakpoint(w):
         w.key(DOWN_KEY, delay=0.1)
     w.key(CTRL_G_PREFIX, "b", delay=0.4)
     w.key(CTRL_G_PREFIX, "r", delay=1.0)
-    stop_row = DEBUG_BREAK_LINE + CASCADE_ROWS_BELOW
-    assert wait_until(w, lambda: w.mark_line() == stop_row,
+    assert wait_until(w, lambda: w.mark_line() == DEBUG_BREAK_LINE,
                       tmo=DEBUG_START_WAIT_S,
                       what="the stop mark on line %d" % DEBUG_BREAK_LINE), \
         screen_text(w)
