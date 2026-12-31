@@ -25,7 +25,8 @@ INJECTED = "AIContain : off"
 BAD_NAME = "good\n" + INJECTED + "\nAIContainLookups : on"
 MODEL_PICKED = "fine-model"
 SENTENCE_START = "Not saved:"
-PROJECT_SENTENCE = "Left out of the project file"
+NOTHING_SAVED = ("Nothing was saved. The address, model or CA file of a provider is too long or has a '|' in it.")
+PROJECT_SENTENCE ="Left out of the project file"
 
 
 def _models_server(models):
@@ -135,46 +136,50 @@ def _save_provider_as(s, name):
     s.key("\r", delay=0.8)
 
 
+def _nothing_saved(s):
+    """Does the box on the screen say that nothing was saved, as the option file cannot hold the provider?"""
+    return NOTHING_SAVED in " ".join(box_text_if_drawn(s.display(drain=0.4), "Message").split())
+
+
 def _save_provider_with_model(tmp_path, model, name="odd"):
     home = str(tmp_path / "home")
     persist.write_xwperc(home, ["AIBackend : 1", "AIEndpoint : http://127.0.0.1:1/v1",
                                 "AIPolicy : ask", "AIContain : strict",
                                 "AIProvider : keep|http://k/v1|km|"])
-    shown = ""
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL=model) as s:
         persist.open_dialog(s)
         _save_provider_as(s, name)                      # writes the file at once
-        shown = "\n".join(s.display(drain=0.4))
-        if SENTENCE_START in shown:
-            s.key("\r", delay=0.6)                      # the sentence's OK
+        refused = _nothing_saved(s)
+        if refused:
+            s.key("\r", delay=0.6)                      # the box's OK
         s.key("\033o", delay=0.8)                      # the dialog's Ok
-    return home, shown
+    return home, refused
 
 
 # @scenario SC-optline-03
 def test_a_provider_with_a_bar_is_left_out_and_the_rest_is_saved(tmp_path):
-    home, shown = _save_provider_with_model(tmp_path, "m|x")
+    home, refused = _save_provider_with_model(tmp_path, "m|x")
     saved = persist.read_xwperc(home)
     assert persist.provider_lines(saved) == ["AIProvider : keep|http://k/v1|km|"], saved
     assert _lines(saved, "AIContain") == ["AIContain : strict"], saved
-    assert SENTENCE_START in shown and "AIProvider" in shown, shown
+    assert refused, "no box said that nothing was saved"
 
 
 # @scenario SC-optline-04
 def test_a_provider_with_a_line_break_is_left_out_and_the_rest_is_saved(tmp_path):
-    home, shown = _save_provider_with_model(tmp_path, "m\n" + INJECTED)
+    home, refused = _save_provider_with_model(tmp_path, "m\n" + INJECTED)
     saved = persist.read_xwperc(home)
     assert persist.provider_lines(saved) == ["AIProvider : keep|http://k/v1|km|"], saved
     assert _lines(saved, "AIContain") == ["AIContain : strict"], saved
-    assert SENTENCE_START in shown and "AIProvider" in shown, shown
+    assert refused, "no box said that nothing was saved"
 
 
 # @scenario SC-optline-05
 def test_a_good_provider_is_still_saved_whole(tmp_path):
-    home, shown = _save_provider_with_model(tmp_path, "m\u00fcnchen:8b")
+    home, refused = _save_provider_with_model(tmp_path, "m\u00fcnchen:8b")
     saved = persist.read_xwperc(home)
     assert "AIProvider : odd|http://127.0.0.1:1/v1|m\u00fcnchen:8b|" in saved, saved
-    assert SENTENCE_START not in shown, shown
+    assert not refused, "a box said that nothing was saved"
 
 
 # @scenario SC-optline-06
@@ -262,13 +267,13 @@ def test_the_same_refusal_is_said_once_in_a_session(tmp_path):
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
         persist.open_dialog(s)
         _save_provider_as(s, "odd")
-        said.append(SENTENCE_START in _screen(s))
-        s.key("\r", delay=0.6)                          # the sentence's OK
+        said.append(_nothing_saved(s))
+        s.key("\r", delay=0.6)                          # the box's OK
         s.key("\033o", delay=0.8)                      # the dialog's Ok saves again
-        said.append(SENTENCE_START in _screen(s))
+        said.append(_nothing_saved(s) or SENTENCE_START in _screen(s))
         persist.open_dialog(s)
         s.key("\033o", delay=0.8)
-        said.append(SENTENCE_START in _screen(s))
+        said.append(_nothing_saved(s) or SENTENCE_START in _screen(s))
     assert said == [True, False, False], said
 
 
@@ -520,16 +525,16 @@ def test_a_second_provider_that_is_lost_is_said_again(tmp_path):
     with persist.session(tmp_path, home, XWPE_AI_ENABLE="1", XWPE_AI_MODEL="m|x") as s:
         persist.open_dialog(s)
         _save_provider_as(s, "odd")
-        first = _screen(s)
-        s.key("\r", delay=0.5)                          # the sentence's OK: back in the dialog
+        first = _nothing_saved(s)
+        s.key("\r", delay=0.5)                          # the box's OK: back in the dialog
         s.key("\033v", delay=1.0)
         s.key("\033[B", delay=0.3)
         s.key("\033[B", delay=0.3)
         s.key("\r", delay=0.7)
         persist.type_text(s, "other")
         s.key("\r", delay=0.8)
-        second = _screen(s)
-    assert SENTENCE_START in first and SENTENCE_START in second, (first, second)
+        second = _nothing_saved(s)
+    assert first and second, (first, second)
 
 
 # @scenario SC-optline-31
@@ -751,12 +756,12 @@ def test_a_provider_the_file_cannot_hold_is_not_called_saved_and_gets_no_key_fil
         persist.type_text(s, "a-key-for-odd")
         s.key("\t", delay=0.3)
         _save_provider_as(s, "odd")
-        refused = _screen(s)
+        refused = _nothing_saved(s)
         s.key("\r", delay=0.5)
         dialog = _screen(s)
         s.key("\033v", delay=1.0)
         listed = _screen(s)
-    assert SENTENCE_START in refused, refused
+    assert refused, "no box said that nothing was saved"
     assert "AI settings" in dialog and "(saved)" not in dialog, dialog
     assert "keep" in listed and "odd" not in listed, listed
     held = [p.name for p in (tmp_path / "home").rglob("*") if p.is_file() and b"a-key-for-odd" in p.read_bytes()]

@@ -308,8 +308,7 @@ def test_interrupted_pair(tmp_path, nth, how):
 def _providers(s, name):
     persist.open_dialog(s)
     ol._save_provider_as(s, name)                      # writes the file at once
-    shown = screen(s)
-    said = ol.SENTENCE_START in shown
+    said = ol._nothing_saved(s)
     if said:
         s.key("\r", delay=0.6)
     return said
@@ -327,10 +326,9 @@ def test_a_second_other_provider_that_is_lost_is_said(tmp_path):
         assert "Save provider as" in screen(s), screen(s)
         persist.type_text(s, "other")
         s.key("\r", delay=0.8)
-        shown = screen(s)
+        second = ol._nothing_saved(s)
     print(read(persist.xwperc_path(home)).decode())
-    assert first
-    assert ol.SENTENCE_START in shown, shown
+    assert first and second, (first, second)
 
 
 # -- 3. files of the user ----------------------------------------------------
