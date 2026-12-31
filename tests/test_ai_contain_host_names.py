@@ -254,4 +254,4 @@ def test_a_toolchain_home_with_a_credentials_file_still_runs_its_tool_and_hides_
     assert run.report, "the hosted command never ran:\n" + run.pane
     assert run.report["tool"] == "toolok", "the tool under ~/.cargo was lost: %s" % run.report
     assert _read(run, cache) == "registry", "the toolchain home was not shown: %s" % run.report["read"]
-    assert _read(run, secret).startswith(ERR), "the credentials file is readable: %s" % run.report["read"]
+    assert _read(run, secret) == "", "the credentials file is not an empty one: %s" % run.report["read"]
