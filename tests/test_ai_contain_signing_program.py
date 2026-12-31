@@ -10,6 +10,7 @@ the agent, so the commit object says it.
 """
 import errno
 import os
+import pathlib
 import select
 import shlex
 import signal
@@ -30,6 +31,8 @@ from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _head
 from test_ai_contain_d185_commit import (RUN_EDIT, COMMIT_ENDS, _env, _open_review, _press_c,
                                          _end_of_commit, _out, _review_again)
+from test_ai_open_run_dated import mounts  # noqa: F401 (a fixture)
+from test_ai_revert_full_disk import SmallDisk, mount_program
 
 pytestmark = [
     requires("enable-ai"),
@@ -741,3 +744,116 @@ def test_an_editor_killed_between_the_two_starts_leaves_the_review_as_it_was(tmp
         expect_trace(s, trace, "changeset n=1", 60)         # the next start offers the review again
         wait_box_keys(s, trace, REVIEW_SETTLED)
     assert (_head(row.ws, tmp_path), (row.ws / ".git" / "index").read_bytes()) == was
+
+
+# signs like the stand-in above, once the row has written to the pipe
+SIGNS_WHEN_TOLD = SSH_SIGNER.replace("echo ran", 'read go < "${GIT_DIR:-.git}/xwpe-test-held"\necho ran', 1)
+LIMIT_S = 20    # what a git of the row may take: the run and the review need far less
+NOT_IN_TIME = "commit the changeset: git did not finish within %d s (Command limit in" % LIMIT_S
+NO_ROOM = "No space left on device"
+
+
+class Stopped:
+    """A repository signed by the user's own program, whose commit stops on the way: nothing of it may stay."""
+
+    def __init__(self, tmp_path):
+        self.row, self.tmp_path = Signing(tmp_path, "ssh"), tmp_path
+        self.row.users_program("gpg.ssh.program", "ssh")
+        self.ws = self.row.ws
+        self.more = {"HOME": str(self.row.home), "SSH_AUTH_SOCK": self.row.agent_path}
+
+    def signs_when_told(self):
+        Signing._program(self.ws / "my-signer", SIGNS_WHEN_TOLD)
+        os.mkfifo(self.ws / ".git" / "xwpe-test-held")
+
+    def stands(self):
+        return _head(self.ws, self.tmp_path), (self.ws / ".git" / "index").read_bytes()
+
+    def tell(self, s, before):
+        """Call @before() while the signer waits, then let it sign."""
+        held, pipe = str(self.ws / ".git" / "xwpe-test-held"), []
+
+        def signer_reads():
+            try:
+                pipe.append(os.open(held, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError as e:
+                assert e.errno == errno.ENXIO, e
+                return False
+            return True
+
+        assert wait_until(s, signer_reads, 60, what="the signing"), "\n".join(s.display(drain=0))
+        before()
+        os.write(pipe[0], b"go\n")
+        os.close(pipe[0])
+
+    def stops(self, says, starts, at_review=None, signing=None):
+        """Press c: nothing is committed, the pane @says why, and the review stands again with its keys.
+        @at_review, @signing: called at that moment."""
+        env, trace = _env(self.tmp_path, RUN_EDIT, self.more)
+        self.ui = str(self.tmp_path / "ui.trace")
+        env["XWPE_UI_TRACE"] = self.ui
+        with WpeSession(str(self.row.ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+            _open_review(s, trace)
+            was = self.stands()
+            if at_review:
+                at_review()
+            _press_c(s)
+            if signing:
+                self.tell(s, signing)
+            _end_of_commit(s, trace)
+            pane = " ".join(" ".join(pane_text_with_history(s, [NOT_COMMITTED])).split())
+            _review_again(s, trace, 2)
+            assert self.stands() == was, _trace_text(trace)[-800:]
+            assert not (self.ws / ".git" / "index.lock").exists()
+        assert _trace_text(trace).count(STARTED) == starts, _trace_text(trace)[-800:]
+        assert says in pane, pane[-600:]
+
+
+# @scenario SC-ai-signing-stopped-1
+def test_the_time_limit_while_the_signer_waits_commits_nothing(tmp_path):
+    """A signer that waits for a password nobody gives: the limit ends it, and the pane says that."""
+    row = Stopped(tmp_path)
+    row.signs_when_told()
+    row.more["XWPE_AI_TOOL_TIMEOUT"] = str(LIMIT_S)
+    row.stops(NOT_IN_TIME, starts=2)
+
+
+# @scenario SC-ai-signing-stopped-2
+@needs("nsenter", "fact:bind-mount")
+@pytest.mark.parametrize("at_signing", [False, True], ids=["at-the-staging", "at-the-signing"])
+def test_a_full_disk_of_the_project_at_a_signed_commit_commits_nothing(tmp_path, monkeypatch, at_signing):
+    row = Stopped(tmp_path)
+    if at_signing:
+        row.signs_when_told()
+    row.dir = row.ws                                # what the small disk asks a row for
+    disk = SmallDisk(row, tmp_path, monkeypatch)
+    row.ws = disk.dir
+    try:
+        if at_signing:
+            row.stops(NO_ROOM, starts=2, signing=disk.fill)
+        else:
+            row.stops(NO_ROOM, starts=1, at_review=disk.fill)
+    finally:
+        disk.end()
+
+
+# @scenario SC-ai-signing-stopped-3
+@needs("nsenter", "fact:bind-mount")
+def test_a_full_disk_where_git_works_at_a_signed_commit_commits_nothing(tmp_path, mounts, monkeypatch):
+    """The disk with the editor's working folder is full, the one with the project is not."""
+    row, small = Stopped(tmp_path), tmp_path / "small"
+    row.signs_when_told()
+    small.mkdir()
+    row.dir = row.ws
+    mounts.do("%s -t tmpfs -o size=8m,mode=700 tmpfs %s" % (shlex.quote(mount_program()), shlex.quote(str(small))))
+    mounts.enter(row, tmp_path, monkeypatch)
+    row.ws = row.dir
+    row.more["TMPDIR"] = str(small)
+    filler = pathlib.Path(procinfo.path_as_seen_by(mounts.holder.pid, small)) / "filler"
+
+    def fill():
+        with open(filler, "wb", buffering=0) as fh:
+            while os.statvfs(filler.parent).f_bavail:
+                fh.write(b"x" * 4096)
+
+    row.stops(NO_ROOM, starts=2, signing=fill)
