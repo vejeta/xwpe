@@ -15,7 +15,7 @@ import pytest
 
 import gui_owner
 from host_tools import require
-from wpe_driver import WpeSession, wait_until, watch_for
+from wpe_driver import WpeSession, wait_until
 
 CTRL_F9 = "\033[20;5~"
 CTRL_C = "\x03"
@@ -25,7 +25,6 @@ LED = {"XWPE_TEST_FAULT": "terminal-outlives:1"}
 RUN_END_S = 40
 JAVA_S = 90
 GONE_S = 10
-STOPPED_S = 2.5                   # past the second FreeBSD holds a leader's end
 RETURN_LINE = "Return-Code: %d"
 
 HEAD = r"""#include <errno.h>
@@ -100,8 +99,8 @@ def test_a_killed_program_reports_its_signal(tmp_path, sig):
 
 
 def test_ctrl_z_does_nothing_and_ctrl_c_ends_the_program_and_its_child(tmp_path):
-    body = " if (fork() == 0) { FILE *f = fopen(\"later\", \"w\"); fprintf(f, \"%d\", (int)getpid()); fclose(f);" \
-           " for (;;) pause(); }\n while (access(\"later\", F_OK) != 0) usleep(10000);\n" + WAITS
+    body = " FILE *f;\n pid_t later = fork();\n if (later == 0) for (;;) pause();\n" \
+           " f = fopen(\"later\", \"w\");\n fprintf(f, \"%d\", (int)later);\n fclose(f);\n" + WAITS
     with _run(tmp_path, body) as w:
         w.key(CTRL_F9, delay=0.5)
         assert _shown(w, "READY"), _screen(w)
@@ -115,15 +114,16 @@ def test_ctrl_z_does_nothing_and_ctrl_c_ends_the_program_and_its_child(tmp_path)
 
 def test_the_text_stays_when_a_child_lives_on_and_the_editor_reads_late(tmp_path):
     """The two ways FreeBSD lost it: the terminal still open in a child, and an editor that reads a second late."""
-    body = " facts();\n if (fork() == 0) { signal(SIGHUP, SIG_IGN); sleep(6); _exit(0); }\n" \
-           " while (access(\"go\", F_OK) != 0) usleep(10000);"
+    body = " facts();\n if (fork() == 0) for (;;) pause();\n fclose(fopen(\"go\", \"r\"));"
+    os.mkfifo(str(tmp_path / "go"))
     with _run(tmp_path, body) as w:
         w.key(CTRL_F9, delay=0.5)
         assert wait_until(w, lambda: (tmp_path / "facts").exists(), RUN_END_S, what="the program")
+        program = _facts(tmp_path)[0]
         os.kill(w.proc.pid, signal.SIGSTOP)
         try:
             (tmp_path / "go").write_text("")
-            watch_for(w, STOPPED_S, lambda: False)
+            gui_owner.wait_for(lambda: not gui_owner.process_running(program), "the program's end", GONE_S)
         finally:
             os.kill(w.proc.pid, signal.SIGCONT)
         assert _shown(w, RETURN_LINE % 5), _screen(w)
@@ -143,7 +143,7 @@ JAVA = """public class P {
   public static void main(String[] a) throws Exception {
     java.nio.file.Files.write(java.nio.file.Paths.get("facts.new"), ("" + ProcessHandle.current().pid()).getBytes());
     java.nio.file.Files.move(java.nio.file.Paths.get("facts.new"), java.nio.file.Paths.get("facts"));
-    while (!new java.io.File("go").exists()) Thread.sleep(20);
+    new java.io.FileInputStream("go").read();
     System.out.println("last words");
     Runtime.getRuntime().halt(5);
   }
@@ -153,6 +153,7 @@ JAVA = """public class P {
 
 def test_a_program_under_jdb_has_such_a_terminal_too(tmp_path):
     require("jdb", "javac")
+    os.mkfifo(str(tmp_path / "go"))
     with WpeSession(str(tmp_path), JAVA, filename="P.java", wait=2.0, env_extra=LED) as w:
         w.key(DEBUG_RUN, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None, JAVA_S, what="the first stop"), _screen(w)

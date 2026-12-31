@@ -27,6 +27,7 @@ we_gitdoor.c|wpe_gitdoor_hear|1|loop|gd_own|the editor's end does not wait and i
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
 we_child.c|wpe_child_hold_on_fd|1|child||a held start reads the helper's words when the loop says the channel is readable, within the start's own deadline, and asks again after EINTR
 we_child.c|wpe_child_last_words_round|1|loop||the master of a terminal whose program has ended, made non-blocking here and read once
+we_child.c|wpe_child_led_read|1|child||one number between the processes of a led start, on their own blocking pipe: every other end is closed when its process ends, so it ends too; asks again after EINTR
 we_child.c|wpe_child_hold_on_gate|1|loop|wpe_test_hold_open|a test's gate fifo, opened non-blocking when the start is held and read when the loop says it is readable; the bytes are thrown away
 we_child.c|wpe_child_keeper_read|1|child||the editor's end of a keeper's socket waits at most its receive time limit, set when the pair is made, and asks again after EINTR
 we_child.c|wpe_child_recv_now|1|child||reads the keeper's socket without waiting; throws away an answer that came too late, until nothing is there
