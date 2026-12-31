@@ -2879,6 +2879,7 @@ static int e_d_gdb_stop_is_trace_trap(void);               /* (below) */
 static int e_d_gdb_settle_later(ECNT *cn, int owed, int why);  /* (below) */
 static void e_d_gdb_stopped(FENSTER *f);                   /* (below) */
 static int e_d_gdb_sync_on_loop(ECNT *cn);                 /* (below) */
+static int e_d_hold_stop_taken(ECNT *cn);                  /* (below) */
 
 /* gdb: a line protocol answered on one pipe, a prompt at each stop.  A
    breakpoint changed while the program runs is applied by interrupting it.
@@ -4017,8 +4018,9 @@ static void e_d_run_take_kept_pause(void)
 }
 
 /**
- * e_d_run_on_stop - The debugger stopped the program: mark where, then
- * tidy up after the run, and go on to the cursor if Go to cursor asked.
+ * e_d_run_show_the_stop - The stop is the user's: mark where the program
+ * stands and tidy up after the run.
+ * @cn: the editor.
  *
  * A backend whose stop is not the user's yet (pdb stopped in Python's own
  * code) sends its next command and keeps the run going from @stopped: the
@@ -4026,23 +4028,36 @@ static void e_d_run_take_kept_pause(void)
  * its stop's questions on the fd loop (gdb) does the tidying in its own
  * requests and ends with e_d_run_stop_tail once they are answered.
  */
-static void e_d_run_on_stop(void)
+static void e_d_run_show_the_stop(ECNT *cn)
 {
  const E_D_RUN_OPS *ops = e_d_run.ops;
- ECNT *cn = e_d_run.cn;
 
- e_d_run_unwatch();
- e_d_stop_has_words = 0;
- e_d_run.stop_on_loop = 0;
- e_d_run_take_kept_pause();
- if (e_d_run_interrupt_handled(cn))
-  return;
  e_d_dialogue_stopped(cn);
  ops->stopped(e_d_run_window(cn));
  if (e_d_run_going() || e_d_run.stop_on_loop)
   return;
  e_d_run_stop_chores(e_d_run_window(cn));
  e_d_run_stop_tail(cn, ops);
+}
+
+/**
+ * e_d_run_on_stop - The debugger stopped the program: a stop the editor made
+ * for itself is dealt with unseen, every other one is the user's, who then
+ * sees it marked and goes on to the cursor if Go to cursor asked.
+ */
+static void e_d_run_on_stop(void)
+{
+ ECNT *cn = e_d_run.cn;
+
+ e_d_run_unwatch();
+ e_d_stop_has_words = 0;
+ e_d_run.stop_on_loop = 0;
+ if (e_d_hold_stop_taken(cn))
+  return;
+ e_d_run_take_kept_pause();
+ if (e_d_run_interrupt_handled(cn))
+  return;
+ e_d_run_show_the_stop(cn);
 }
 
 /**
@@ -5458,9 +5473,12 @@ static int e_d_quit_state(FENSTER *f)
  if (!e_d_swtch)
   return 0;
  /* A debugger that never answered is not spoken to: it is ended below. */
+ /* A program its debugger kills takes unread text with it on some systems. */
+ if (e_deb_type == DEB_GDB && e_d_pty_master >= 0)
+  e_d_pty_drain();
  if (e_d_quit_can_be_asked())
   e_d_send_quit(e_d_quit_command());
- jdb_trace("e_d_quit_basic: quitting debugger type=%d\n", e_deb_type);
+ jdb_trace("e_d_quit_basic:quitting debugger type=%d\n", e_deb_type);
  kbdflgs = fcntl(0, F_GETFL, 0 );
  fcntl(0, F_SETFL, kbdflgs & ~O_NONBLOCK);
  e_d_swtch = 0;
@@ -26518,9 +26536,94 @@ static int e_d_gdb_line_ends_with(const char *line, const char *tail)
  return(len >= n && !strcmp(line + len - n, tail));
 }
 
+/* ---- the program held at its exit: gdb's words for it ------------------ */
+
+#define E_D_HOLD_FUNC_MAX     128
+#define E_D_HOLD_WORDS_MAX    48
+#define E_D_HOLD_HIT_FMT      "Breakpoint %d"
+#define E_D_HOLD_THREAD_LEAD  "Thread "
+#define E_D_HOLD_THREAD_HIT   " hit "
+#define E_D_HOLD_PLACE_IN     " in "
+
+/* Where the system throws away unread text with the program's end, gdb gets a
+   breakpoint of the editor's on _exit, and the program waits there until its
+   terminal has been read. */
+static struct
+{
+ int number;                   /* gdb's, below 0; 0: the program is not held */
+ int met;                      /* the stop being read is the hold's */
+ int his;                      /* a breakpoint of the user's stopped it there too */
+ char func[E_D_HOLD_FUNC_MAX]; /* the function it stopped in */
+} e_d_hold;
+
+/**
+ * e_d_hold_after_number - What follows the hold's number where @line says it
+ * stopped the program: "Breakpoint -1.1, ..." or "Thread 2.1 ... hit
+ * Breakpoint -1.1, ...".
+ * Return: that, or NULL for every other line.
+ */
+static const char *e_d_hold_after_number(const char *line)
+{
+ char words[E_D_HOLD_WORDS_MAX];
+ const char *at = line, *after;
+
+ if (!e_d_hold.number ||
+     wpe_fmt_whole(words, sizeof words, E_D_HOLD_HIT_FMT, e_d_hold.number) != WPE_FMT_OK)
+  return(NULL);
+ if (!strncmp(line, E_D_HOLD_THREAD_LEAD, sizeof(E_D_HOLD_THREAD_LEAD) - 1))
+ {
+  at = strstr(line, E_D_HOLD_THREAD_HIT);
+  if (!at)
+   return(NULL);
+  at += sizeof(E_D_HOLD_THREAD_HIT) - 1;
+ }
+ if (strncmp(at, words, strlen(words)))
+  return(NULL);
+ after = at + strlen(words);
+ return(*after == '.' || *after == ',' ? after : NULL);
+}
+
+/**
+ * e_d_hold_met_in - Note that the hold stopped the program in the function
+ * named at the start of @place, up to its end or a space.
+ */
+static void e_d_hold_met_in(const char *place)
+{
+ size_t len = strcspn(place, " ");
+
+ if (len >= sizeof e_d_hold.func)
+  len = sizeof e_d_hold.func - 1;
+ memcpy(e_d_hold.func, place, len);
+ e_d_hold.func[len] = '\0';
+ e_d_hold.met = 1;
+}
+
+/**
+ * e_d_hold_takes_line - Is @line part of what gdb says of the hold's stop?
+ * The user never reads it: that line and all that follows it until gdb's
+ * prompt.
+ * Return: 1 when it is.
+ */
+static int e_d_hold_takes_line(const char *line)
+{
+ const char *place, *in;
+
+ if (e_d_hold.met)
+  return(1);
+ place = e_d_hold_after_number(line);
+ if (!place || !(place = strstr(place, ", ")))
+  return(0);
+ place += 2;
+ in = strstr(place, E_D_HOLD_PLACE_IN);
+ if (place[0] == '0' && in)
+  place = in + sizeof(E_D_HOLD_PLACE_IN) - 1;
+ e_d_hold_met_in(place);
+ return(1);
+}
+
 /**
  * e_d_gdb_run_line_own - The run's reader found @line: is it the one that
- * says the run began?
+ * says the run began, or one the user is not to read?
  *
  * The user reads "Starting program: ..." in Messages as soon as gdb says
  * it, as before; neither line is taken for part of the stop.
@@ -26530,6 +26633,8 @@ static int e_d_gdb_run_line_own(const char *line)
 {
  ECNT *cn = e_d_run.cn ? e_d_run.cn : WpeEditor;
 
+ if (e_d_hold_takes_line(line))
+  return(1);
  if (e_d_gdb_awaits.start &&
      !strncmp(e_d_msg[ERR_STARTPROG], line, E_D_GDB_START_LEAD))
  {
@@ -32074,6 +32179,214 @@ static int e_d_gdb_sync_on_loop(ECNT *cn)
  return(e_d_ga_sync_with(cn, e_d_gdb_sync_steps));
 }
 
+/* ---- the program held at its exit: set, judged, let go ---- */
+
+#define E_D_HOLD_MARK     "xwpe-hold "
+/* Internal, so it takes none of the user's numbers and is not listed;
+   -qualified, so a method of his named _exit is not taken too.  None where
+   the program has an _exit of its own that gdb can see. */
+#define E_D_HOLD_SET      "python print('xwpe-hold', 0 if gdb.lookup_global_symbol('_exit') or " \
+                          "gdb.lookup_static_symbol('_exit') else " \
+                          "gdb.Breakpoint('-qualified _exit', internal=True).number)"
+#define E_D_HOLD_LIST     "info breakpoints"
+#define E_D_HOLD_HIT_WORDS "already hit "
+
+/**
+ * e_d_hold_wanted - Does the user lose a program's last words here unless it
+ * is held at its exit?  The system is asked at the first session of the
+ * editor; a test asks for the hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
+ */
+static int e_d_hold_wanted(void)
+{
+ static int lost = -1;
+
+ if (wpe_test_fault_count(WPE_TEST_FAULT_GDB_HOLDS_THE_END) != 0)
+  return(1);
+ if (lost < 0)
+  lost = (wpe_child_last_words_kept() == 0);
+ return(lost);
+}
+
+/** e_d_gu_hold_cmd - A new gdb: have it hold the program at its exit, where that is needed. */
+static int e_d_gu_hold_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ memset(&e_d_hold, 0, sizeof e_d_hold);
+ if (!e_d_hold_wanted())
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_HOLD_SET) == WPE_FMT_OK);
+}
+
+/**
+ * e_d_gu_hold_answered - gdb's number for the hold.  A gdb without Python, or
+ * too old for -qualified, answers none and the program runs as it did; what
+ * gdb says of a function it has not loaded yet is no refusal of the user's.
+ */
+static int e_d_gu_hold_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ const char *at = strstr(ans->text, E_D_HOLD_MARK);
+ int number = at ? atoi(at + sizeof(E_D_HOLD_MARK) - 1) : 0;
+
+ (void)how; (void)ctx;
+ e_d_hold.number = number < 0 ? number : 0;
+ return(E_D_STEP_NEXT);
+}
+
+/**
+ * e_d_hold_row_in - Does a row of "info breakpoints" place a breakpoint in
+ * the function the program stopped in?  "in _exit at ..." or "<_exit+4>".
+ */
+static int e_d_hold_row_in(const char *row, size_t len)
+{
+ char in[E_D_HOLD_FUNC_MAX + 8], at[E_D_HOLD_FUNC_MAX + 8];
+ const char *p;
+
+ if (wpe_fmt_whole(in, sizeof in, " in %s ", e_d_hold.func) != WPE_FMT_OK ||
+     wpe_fmt_whole(at, sizeof at, "<%s", e_d_hold.func) != WPE_FMT_OK)
+  return(0);
+ p = strstr(row, in);
+ if (p && p < row + len)
+  return(1);
+ p = strstr(row, at);
+ return(p && p < row + len && (p[strlen(at)] == '>' || p[strlen(at)] == '+'));
+}
+
+/**
+ * e_d_hold_new_breakpoint - Does @row of "info breakpoints" begin another
+ * breakpoint, and not one more place of the one above it?
+ */
+static int e_d_hold_new_breakpoint(const char *row)
+{
+ size_t digits = strspn(row, "0123456789");
+
+ return(digits > 0 && row[digits] != '.');
+}
+
+/**
+ * e_d_hold_is_his_too - Did a breakpoint of the user's stop the program where
+ * the hold did?  gdb names only the hold's number then: his shows in the list
+ * alone, hit and placed in that function.
+ * @list: gdb's answer to "info breakpoints".
+ */
+static int e_d_hold_is_his_too(const char *list)
+{
+ const char *row, *end;
+ int hit = 0, there = 0;
+ size_t len;
+
+ for (row = list; *row; row = *end ? end + 1 : end)
+ {
+  end = row + strcspn(row, "\n");
+  len = (size_t)(end - row);
+  if (e_d_hold_new_breakpoint(row))
+  {
+   if (hit && there)
+    return(1);
+   hit = there = 0;
+  }
+  if (e_d_hold_row_in(row, len))
+   there = 1;
+  if (strstr(row, E_D_HOLD_HIT_WORDS) && strstr(row, E_D_HOLD_HIT_WORDS) < end)
+   hit = 1;
+ }
+ return(hit && there);
+}
+
+static int e_d_hold_list_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_HOLD_LIST) == WPE_FMT_OK);
+}
+
+static int e_d_hold_list_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how; (void)ctx;
+ e_d_hold.his = e_d_hold_is_his_too(ans->text);
+ return(E_D_STEP_NEXT);
+}
+
+static const E_D_STEP e_d_hold_steps[] =
+{
+ { e_d_hold_list_cmd, e_d_hold_list_answered },
+ { NULL, NULL }
+};
+
+/**
+ * e_d_hold_let_go - The program has said all it had to say: read it and let
+ * it end.  A Pause pressed meanwhile is over with the program, and nothing is
+ * left to do of the step or the line he asked for.
+ */
+static void e_d_hold_let_go(void)
+{
+ e_d_pause_follow = NULL;
+ e_d_pause_kept_is_taken();
+ e_d_run.pause = E_D_PAUSE_NONE;
+ e_d_ga.pause_asked = 0;
+ e_d_drain_pty_to_messages(1);
+ e_d_out_show();                   /* what gdb said before the hold */
+ wpe_ui_trace("the program's end is let go");
+ e_d_gdb_awaits.cont = 1;
+ e_d_run_go_on_now(E_D_GDB_CONTINUE);
+}
+
+/**
+ * e_d_hold_judged - gdb has said whose the stop is: the user's own is shown,
+ * the hold's alone is let go unseen.
+ * @ok: 0 when the answer was given up on: the program stays stopped and the
+ * status row says why; @ctx: the context.
+ */
+static void e_d_hold_judged(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ ECNT *cn = st->cn;
+
+ e_d_async_pending = 0;
+ e_d_gs_free(st);
+ if (!e_d_ga_chain_ended())
+  return;
+ if (!end->ok)
+ {
+  e_refresh_editor_bars(cn);       /* stopped: the stepping keys again */
+  return;
+ }
+ if (!e_d_hold.his)
+ {
+  e_d_hold_let_go();
+  return;
+ }
+ e_d_run.stop_on_loop = 0;
+ e_d_run_take_kept_pause();
+ e_d_run_show_the_stop(cn);
+}
+
+/**
+ * e_d_hold_stop_taken - Was the stop just read the hold's?  Then gdb is asked
+ * whether a breakpoint of the user's is there too, while for him the program
+ * still runs.
+ * @cn: the editor.
+ * Return: 1 when the stop is dealt with here.
+ */
+static int e_d_hold_stop_taken(ECNT *cn)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+
+ if (!e_d_hold.met)
+  return(0);
+ e_d_hold.met = 0;
+ e_d_hold.his = 0;
+ e_d_gdb_awaits_forget();
+ e_d_run_settle(cn);               /* an interrupt on its way is answered first */
+ e_d_run.interrupt_for = E_D_INT_NONE;
+ e_d_run.int_taken = 0;
+ e_d_run.stop_on_loop = 1;
+ e_d_gs_reset(st, cn);
+ e_d_ga.pause_asked = 0;
+ e_d_async_pending = 1;
+ e_d_ga_owe_settle(e_d_run.int_owed);
+ e_d_ga_chain_start(cn, e_d_hold_steps, st, e_d_hold_judged, E_D_GA_SYNC);
+ return(1);
+}
+
 /* ---- commands of the user's at a stop ---- */
 
 /**
@@ -32913,6 +33226,7 @@ static const E_D_STEP e_d_gdb_set_up_steps[] =
  { e_d_gu_width_cmd,   e_d_gs_ignore_answer },
  { e_d_gu_height_cmd,  e_d_gs_ignore_answer },
  { e_d_gu_tty_cmd,     e_d_gs_ignore_answer },
+ { e_d_gu_hold_cmd,    e_d_gu_hold_answered },
  { e_d_gu_ask_all_cmd, e_d_gu_ask_all_answered },
  { e_d_gu_env_all_cmd, e_d_gs_ignore_answer },
  { e_d_gu_ask_messages_cmd, e_d_gu_ask_messages_answered },
@@ -39556,6 +39870,7 @@ static const E_D_STEP e_d_gdbmi_set_up_steps[] =
  { e_d_gm_width_cmd,    e_d_gs_ignore_answer },
  { e_d_gm_height_cmd,   e_d_gs_ignore_answer },
  { e_d_gm_tty_cmd,      e_d_gs_ignore_answer },
+ { e_d_gu_hold_cmd,     e_d_gu_hold_answered },
  { e_d_gu_ask_all_cmd,  e_d_gu_ask_all_answered },
  { e_d_gu_env_all_cmd,  e_d_gs_ignore_answer },
  { e_d_gu_ask_messages_cmd, e_d_gu_ask_messages_answered },
@@ -40047,6 +40362,9 @@ static void e_d_gm_take_stop(const E_GDBMI_RECORD *r)
  e_d_gm.stop_seen = 1;
  e_d_runs.stopped = 1;
  e_d_gm.finished = (!reason || !strcmp(reason, E_D_GDBMI_FINISHED)) && !e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER);
+ if (e_d_hold.number && e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER) &&
+     atoi(e_gdbmi_get(r, E_D_GDBMI_BREAK_NUMBER)) == e_d_hold.number && e_gdbmi_get(r, "frame.func"))
+  e_d_hold_met_in(e_gdbmi_get(r, "frame.func"));
  snprintf(e_d_gm.meaning, sizeof e_d_gm.meaning, "%s", meaning ? meaning : "");
  e_d_gm.trace_trap = kind && !strcmp(kind, E_D_GDB_TRACE_TRAP);
  e_d_gm_addr[0] = '\0';

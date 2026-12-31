@@ -7093,6 +7093,86 @@ int wpe_child_run_to_file_plan(const struct WpeStartPlan *plan, char *const argv
                         WPE_CAPTURE_ASKS_ESC));
 }
 
+/* ---- what a terminal keeps of a program that has ended ----------------- */
+
+#define WPE_LAST_WORDS            "last-words"
+#define WPE_LAST_WORDS_ROUNDS     5       /* one loss is the proof */
+#define WPE_LAST_WORDS_LIMIT_MS   2000    /* a shell that says one word */
+#define WPE_LAST_WORDS_GOT_MAX    64
+
+/**
+ * wpe_capture_on_terminal - Run @argv as the leader of the session of the
+ * terminal @slave and wait until it has ended.
+ * Return: 1 when it ran and ended, 0 when it could not be run or did not end.
+ */
+static int wpe_capture_on_terminal(int slave, char *const argv[])
+{
+ WpeCapture cap, *outer = wpe_capture_now;
+ WpeChildSpec spec;
+ int result;
+
+ memset(&cap, 0, sizeof cap);
+ cap.deaf = WPE_CAPTURE_IGNORES_ESC;
+ cap.status = WPE_CAPTURE_STATUS_LOST;
+ wpe_capture_spec(&spec, NULL, argv, NULL, "the terminal");
+ spec.io = WPE_CHILD_IO_TTY_PATH;
+ spec.tty_fd = slave;
+ spec.stdin_null = 0;
+ spec.stderr_to_stdout = 0;
+ cap.what = spec.what;
+ if (wpe_capture_begin(&cap, &spec) < 0)
+  return(0);
+ result = wpe_capture_wait(&cap, WPE_LAST_WORDS_LIMIT_MS);
+ wpe_capture_finish(&cap);
+ wpe_capture_now = outer;
+ return(result == WPE_CAPTURE_ENDED);
+}
+
+/**
+ * wpe_child_last_words_round - One program writes a word on a new terminal
+ * and ends; the word is read after that.
+ * Return: 1 when the word is there, 0 when the system threw it away, -1 when
+ * the question could not be asked.
+ */
+static int wpe_child_last_words_round(void)
+{
+ static char *const argv[] = { "/bin/sh", "-c", "echo " WPE_LAST_WORDS, NULL };
+ char name[WPE_CHILD_TTY_PATH_SIZE], got[WPE_LAST_WORDS_GOT_MAX];
+ int master, slave, kept = -1;
+ ssize_t n;
+
+ if (wpe_child_pty_make(&master, &slave, name, sizeof name) != 0)
+  return(-1);
+ if (wpe_capture_on_terminal(slave, argv) &&
+     fcntl(master, F_SETFL, fcntl(master, F_GETFL, 0) | O_NONBLOCK) == 0)
+ {
+  n = read(master, got, sizeof got - 1);
+  got[n > 0 ? n : 0] = '\0';
+  kept = (strstr(got, WPE_LAST_WORDS) != NULL);
+ }
+ close(slave);
+ close(master);
+ return(kept);
+}
+
+/**
+ * wpe_child_last_words_kept - Does this system keep what a program wrote last
+ * on its terminal when nobody read it before the program ended?
+ *
+ * Linux keeps it.  FreeBSD throws it away when the program leads the
+ * terminal's session, as a program under gdb does, so there the user loses
+ * the last lines unless the program is held until they are read.
+ * Return: 1 kept, 0 lost, -1 when it could not be asked.
+ */
+int wpe_child_last_words_kept(void)
+{
+ int round, kept = 1;
+
+ for (round = 0; kept == 1 && round < WPE_LAST_WORDS_ROUNDS; round++)
+  kept = wpe_child_last_words_round();
+ return(kept);
+}
+
 /**
  * wpe_capture_succeeded - Did the command run and exit with status 0?
  * @result: what wpe_child_capture or wpe_child_run_to_file returned;
