@@ -1267,11 +1267,11 @@ int wpe_write_sync_before_bits(int fd, mode_t mode, int durable)
 {
  if ((mode & WRITE_SPECIAL_BITS) != 0)
  {
-  if (fsync(fd) != 0)
+  if (wpe_platform_fsync(fd) != 0)
    return(errno);
   return(0);
  }
- if (durable && fdatasync(fd) != 0)
+ if (durable && wpe_platform_fdatasync(fd) != 0)
   return(errno);
  return(0);
 }
@@ -6381,7 +6381,7 @@ static int write_record_put(int fd, const char *bytes, size_t len, int flush)
  err = o.err;
  if (again < 0)
   return(err != 0 ? err : errno);
- if (flush && err == 0 && fsync(again) != 0)
+ if (flush && err == 0 && wpe_platform_fsync(again) != 0)
   err = errno;
  close(again);
  return(err);
@@ -6417,7 +6417,7 @@ static void write_record_sync_folder(const char *path)
  fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
  if (fd < 0)
   return;
- (void)fsync(fd);
+ (void)wpe_platform_fsync(fd);
  close(fd);
 }
 
@@ -6534,7 +6534,7 @@ int wpe_write_record_add(const char *path, const char *bytes, size_t len, int fl
  err = write_record_may_grow(fd, &size);
  if (err == 0)
   err = write_record_add_bytes(fd, bytes, len, size);
- if (err == 0 && flush && fsync(fd) != 0)
+ if (err == 0 && flush && wpe_platform_fsync(fd) != 0)
   err = errno;
  close(fd);
  if (err != 0)
@@ -6938,7 +6938,7 @@ static int write_aside_open(WpeWriteAside *a, const char *text, int *err)
  }
  a->made = 1;
  *err = write_aside_all(fd, text, strlen(text));
- if (*err == 0 && fsync(fd) != 0)
+ if (*err == 0 && wpe_platform_fsync(fd) != 0)
   *err = errno;
  if (*err != 0)
  {
@@ -7329,7 +7329,7 @@ static int write_aside_in_place(WpeWriteAside *a, const char *text)
  }
  if (err == 0 && ftruncate(fd, (off_t)len) != 0)
   err = errno;
- if (err == 0 && fsync(fd) != 0)
+ if (err == 0 && wpe_platform_fsync(fd) != 0)
   err = errno;
  if (err != 0)
   (void)write_aside_put_back(fd, a->old, a->old_len, (off_t)a->old_len);

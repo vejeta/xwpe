@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "we_fmt.h"
+#include "we_platform.h"
 #include "we_read.h"
 #include "we_write.h"
 #include "we_places.h"
@@ -1271,7 +1272,7 @@ static int fileop_job_finish_move(FileJob *j)
  WpeFileOpOutcome *o = j->o;
 
  o->dst_kept = 0;
- if (fsync(j->dirfd) != 0)
+ if (wpe_platform_fsync(j->dirfd) != 0)
   return(fileop_fail(o, WPE_FILEOP_STEP_CLOSE, errno));
  if (fileop_test_hook(FILEOP_HOOK_REMOVE_SOURCE))
   return(fileop_fail(o, WPE_FILEOP_STEP_REMOVE_SOURCE, EACCES));

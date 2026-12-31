@@ -51,6 +51,8 @@
 #     call neither half has.
 # 18. Only we_platform.h names st_mtim and st_ctim, which macOS calls
 #     st_mtimespec and st_ctimespec.
+# 19. Only we_platform.h calls fsync and fdatasync: on macOS they leave the
+#     text in the drive's memory, and wpe_platform_fsync does not.
 #
 # Exit: 0 clean, 1 a row failed, 2 the script could not run.
 
@@ -780,6 +782,28 @@ else
 	if [ -n "$TIME_HITS" ]; then
 		fail "a file's time is named as one system names it (use WPE_STAT_MTIM or WPE_STAT_CTIM):"
 		echo "$TIME_HITS"
+	else
+		ROWS=$((ROWS + 1))
+	fi
+fi
+
+# Row 19: on macOS fsync leaves the text in the drive's memory, which a power cut empties.
+# wpe_platform_fsync goes on to the disk, so no product source calls the system's by itself.
+bare_flush()
+{
+	grep -nE '(^|[^A-Za-z0-9_])(fsync|fdatasync)[[:space:]]*\(' "$@" /dev/null | grep -vE '^(\./)?we_platform\.h:'
+}
+printf 'int f(int fd) { return fsync(fd); }\n' > "$WORK/flush-a.c"
+printf 'int f(int fd) { return wpe_platform_fsync(fd) | wpe_platform_fdatasync(fd); }\n' > "$WORK/flush-b.c"
+if [ -z "$(bare_flush "$WORK/flush-a.c")" ]; then
+	fail "row 19: a file that calls fsync is not found: the row is blind"
+elif [ -n "$(bare_flush "$WORK/flush-b.c")" ]; then
+	fail "row 19: the owner's own names are taken for the system's"
+else
+	FLUSH_HITS=$(cd "$SRCDIR" && bare_flush ./*.c ./*.h tools/*.c tools/*.h 2>/dev/null)
+	if [ -n "$FLUSH_HITS" ]; then
+		fail "a text is flushed with the system's call (use wpe_platform_fsync or wpe_platform_fdatasync):"
+		echo "$FLUSH_HITS"
 	else
 		ROWS=$((ROWS + 1))
 	fi

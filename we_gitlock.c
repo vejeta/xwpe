@@ -31,6 +31,7 @@
 #include "we_far.h"
 #include "we_fmt.h"
 #include "we_gitlock.h"
+#include "we_platform.h"
 #include "we_seen.h"
 
 #define GITLOCK_TAIL   ".lock"     /* git's own rule: who writes a file holds this name beside it */
@@ -111,7 +112,7 @@ static void gitlock_finish(const char *path, const char *from, const char *to)
   while (at < len && (n = pwrite(fd, to + at, len - at, (off_t)at)) > 0)
    at += (size_t)n;
   if (at == len && ftruncate(fd, (off_t)len) == 0)
-   (void)fsync(fd);
+   (void)wpe_platform_fsync(fd);
  }
  close(fd);
 }

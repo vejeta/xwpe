@@ -18,6 +18,7 @@ pread|SYSCALL|one system call: reads the file at a place, takes no lock and allo
 pwrite|SYSCALL|one system call: writes the file at a place, takes no lock and allocates nothing
 ftruncate|SAFE|in the list
 fsync|SAFE|in the list
+fcntl|SAFE|in the list: on macOS it has the drive write what fsync gave it (wpe_platform_fsync)|optional
 unlink|SAFE|in the list
 memcmp|SAFE|in the list|optional
 bcmp|SAFE|memcmp as a compiler spells it where only equality is asked: bytes compared, no lock and no allocation|optional

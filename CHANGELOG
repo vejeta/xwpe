@@ -30,6 +30,9 @@ Bugs fixed in 1.6.x:
 * r in the assistant's review puts many files back faster: git is started about
   twice for each file, and not six times. On a slow Mac 200 files took half a
   minute.
+* On macOS the copies the editor keeps of your text, and its own records, are
+  asked onto the disk itself and not only into the drive's memory, which a power
+  cut empties.
 * On macOS and the BSDs, which take a path of 1024 bytes and not of 4096, a
   folder or file longer than that is refused with "longer than the system
   allows" and the number. Before, Show Definition passed over an include

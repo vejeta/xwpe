@@ -200,6 +200,34 @@ static inline int wpe_platform_record_lock(int fd, int how)
 #endif
 
 /**
+ * wpe_platform_fsync - fsync(), so that the text survives a power cut.
+ * wpe_platform_fdatasync - The same for fdatasync().
+ *
+ * What the user gets: a copy the editor keeps before it writes over a file is
+ * there after the power went.  On macOS fsync() ends when the drive has the
+ * bytes in its own memory, which a power cut empties; F_FULLFSYNC has the
+ * drive write them.  A file system that does not know the request (a network
+ * folder) has done what it can with fsync(), whose answer is the one given.
+ */
+#if defined(__APPLE__)
+# include <fcntl.h>
+# include <unistd.h>
+static inline int wpe_platform_fsync(int fd)
+{
+ if (fsync(fd) != 0)
+  return -1;
+# ifdef F_FULLFSYNC
+ (void)fcntl(fd, F_FULLFSYNC);
+# endif
+ return 0;
+}
+# define wpe_platform_fdatasync(fd) wpe_platform_fsync(fd)
+#else
+# define wpe_platform_fsync(fd) fsync(fd)
+# define wpe_platform_fdatasync(fd) fdatasync(fd)
+#endif
+
+/**
  * WPE_PLATFORM_STATX_BTIME - Does the system have statx with a birth time?
  * WPE_PLATFORM_STAT_BIRTH - Which member of struct stat carries a birth time.
  *
