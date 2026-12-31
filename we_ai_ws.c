@@ -23927,13 +23927,27 @@ int wpe_ai_changeset_older_waits(void)
  return found;
 }
 
+/**
+ * ws_review_in_the_way - Does the checkpoint that is held still have something to show, so that an older review waits?
+ *
+ * What the user gets: a session of the hosted engine that changed nothing leaves no review of its own, and the
+ * review he left for later is offered at its end.
+ */
+static int ws_review_in_the_way(void)
+{
+ int found_nothing = ck_look_files == 0 && ck_look_unknown == 0 && !ws_run_git_keeps();      /* WS_LOOK_NONE: not looked */
+
+ if (!wpe_ai_changeset_unseen()) return 0;
+ return !(found_nothing && wpe_ai_changeset_older_waits());
+}
+
 /** wpe_ai_changeset_load_kept - See we_ai.h. */
 int wpe_ai_changeset_load_kept(FENSTER *f, WpeAiLeftReview *left)
 {
  WpeCkfRun *run;
 
  memset(left, 0, sizeof *left);
- if (!f || wpe_ai_changeset_unseen() || ck_back_way) return 0;     /* the older one waits: its place still holds a revert he can take back */
+ if (!f || ws_review_in_the_way() || ck_back_way) return 0;     /* the older one waits: its place still holds a revert he can take back */
  if (ck_aside_n == 0 && wpe_ckf_runs(NULL, 0) <= 0) return 0;
  run = calloc(1, sizeof *run);
  if (!run) return 0;
