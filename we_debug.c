@@ -5563,7 +5563,8 @@ static void e_d_ask_debugger_to_quit(void)
 
 /**
  * e_d_quit_state - End the debugger and drop everything the editor kept of
- * the session, drawing and writing nothing to the terminal.
+ * the session.  At most the bottom row names the keys again, when a waiting
+ * line stood there; the full screen mode is not left here.
  * @f: the window on top.
  *
  * Return: 1 when the full screen mode still owes the terminal its leave

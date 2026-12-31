@@ -7602,7 +7602,7 @@ static int wpe_child_last_words_round(const struct WpeStartPlan *plan)
  * terminal's session, as a program under gdb does, so there the user loses
  * the last lines unless the program is held until they are read.  A system
  * that holds the program itself is not asked: the question would keep the
- * user waiting at every Run for a shell that does not end.
+ * user waiting at every Run for a shell that does not end in time.
  * @plan: the plan of wpe_child_last_words_argv; NULL only in the child
  * owner's own unit test, as every other start of the editor's needs one.
  * Return: 1 kept, 0 lost, -1 when it could not be asked.

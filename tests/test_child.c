@@ -2501,7 +2501,7 @@ static void test_the_question_about_last_words_is_answered_by_the_system(void)
 	if (strcmp(u.sysname, "FreeBSD") == 0)
 		chk("FreeBSD loses them", answer, 0);
 	if (strcmp(u.sysname, "Darwin") == 0)
-		chk("macOS holds the program until they are read", answer, 1);
+		chk("macOS keeps them", answer, 1);
 	chk("it left nothing open", open_fds(), before);
 }
 
@@ -2920,6 +2920,8 @@ static void test_a_slow_capture_is_named_with_its_deadline(void)
 		printf("SKIP: the quick command took %ld ms here, so it may be named\n", took);
 	else
 	{
+		if (said[0] != '\0')
+			printf("REPORT said during a quick command: %s\n", said);
 		chk_true("and says nothing", said[0] == '\0');
 		chk_true("and has nothing to take back", taken_back[0] == '\0');
 	}
