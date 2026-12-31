@@ -451,10 +451,12 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
       else if (c == CLE || c == CtrlB)
       {  if(fw->ja <= 0)  return(c);
 	 else  fw->ja--;
+	 if(fw->srcha < 0) nsu = 0;
       }
       else if (c == CRI || c == CtrlF)
       {  if(fw->ja > len-2)  return(c);
 	 else  fw->ja++;
+	 if(fw->srcha < 0) nsu = 0;
       }
       else if (c == BUP)
       {  if(fw->nf <= 0)  return(c);
