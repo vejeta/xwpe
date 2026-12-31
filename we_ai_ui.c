@@ -20949,14 +20949,13 @@ static void ai_opt_key_hold(const char *provider, int claude, const char *key, c
  k->at = at ? strdup(at) : NULL;
 }
 
-/* What the key field was last given to show, NULL for empty: only a text that differs from it was typed. */
-static char *g_ai_opt_shown_key;
+/* The key field's count of edits when the key in it was last taken: a higher one, and he has typed it again. */
+static unsigned g_ai_opt_key_taken;
 
-/** ai_opt_key_show - Note @key as what the key field shows. */
-static void ai_opt_key_show(const char *key)
+/** ai_opt_key_anew - The key field was given another key to show, or none: nothing typed in it is taken yet. */
+static void ai_opt_key_anew(void)
 {
- free(g_ai_opt_shown_key);
- g_ai_opt_shown_key = key ? strdup(key) : NULL;
+ g_ai_opt_key_taken = 0;
 }
 
 /**
@@ -21027,7 +21026,7 @@ static void ai_opt_keys_drop(void)
  g_ai_opt_keys = NULL;
  free(g_ai_opt_saved_as);
  g_ai_opt_saved_as = NULL;
- ai_opt_key_show(NULL);
+ ai_opt_key_anew();
  ai_opt_opened_at(-1, NULL);
  ai_opt_listed_at(NULL);
 }
@@ -21098,16 +21097,11 @@ static void ai_set_cafile(const char *text)
  e_ai_cafile = (*ca) ? strdup(ca) : NULL;
 }
 
-/** ai_opt_key_typed - The key typed into the field reading @text (free it), or NULL: it is blank, or still
-    shows what it was given to show. */
-static char *ai_opt_key_typed(const char *text)
+/** ai_opt_key_typed - The key typed into the field @w (free it), or NULL: it is blank, or the user has not
+    touched what it was given to show.  Typed or pasted over with the same key, it counts as typed. */
+static char *ai_opt_key_typed(const W_O_WRSTR *w)
 {
- char *typed = ai_opt_typed(text);
- if (typed && g_ai_opt_shown_key && strcmp(typed, g_ai_opt_shown_key) == 0) {
-  free(typed);
-  return NULL;
- }
- return typed;
+ return w->edits ? ai_opt_typed(w->txt) : NULL;
 }
 
 /* Adopt an API key typed in the dialog's key field as the session key, so it is
@@ -21116,14 +21110,16 @@ static char *ai_opt_key_typed(const char *text)
  * @claude, for the Claude API.  A field that was not typed in leaves the current
  * key untouched.  A key already adopted stays with its address while the
  * Endpoint field is not edited (@address_edited), so a server taken from the
- * list does not inherit it, and stays the kind it was adopted as.
+ * list does not inherit it, and stays the kind it was adopted as.  Typed or
+ * pasted once more, it is for the address and the kind that stand now.
  * Returns 1 if a key was typed. */
-static int ai_set_typed_key(const char *text, const char *at, int address_edited, int claude)
+static int ai_set_typed_key(const W_O_WRSTR *w, const char *at, int address_edited, int claude)
 {
- char *typed = ai_opt_key_typed(text);
+ char *typed = ai_opt_key_typed(w);
  int again;
  if (!typed) return 0;
- again = e_ai_key && e_ai_key_for && strcmp(e_ai_key, typed) == 0;
+ again = e_ai_key && e_ai_key_for && strcmp(e_ai_key, typed) == 0 && w->edits == g_ai_opt_key_taken;
+ g_ai_opt_key_taken = w->edits;
  if (again && (!address_edited || e_ai_key_claude != claude)) {
   free(typed);
   return 1;
@@ -21290,7 +21286,7 @@ static int ai_opt_commit_connection_fields(W_OPTSTR *o)
  if (o->wn > AI_OPT_CAFILE_WSTR)
   ai_set_cafile(o->wstr[AI_OPT_CAFILE_WSTR]->txt);
  if (o->wn > AI_OPT_KEY_WSTR)
-  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR]->txt, blank ? NULL : e_ai_endpoint, address_edited,
+  key_typed = ai_set_typed_key(o->wstr[AI_OPT_KEY_WSTR], blank ? NULL : e_ai_endpoint, address_edited,
                                ai_opt_dialog_claude(o));
  return key_typed;
 }
@@ -21363,7 +21359,7 @@ static void ai_opt_server_picked(W_OPTSTR *o)
  if (o->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(o->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  if (o->wn <= AI_OPT_KEY_WSTR) return;
- typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]->txt);
+ typed = ai_opt_key_typed(o->wstr[AI_OPT_KEY_WSTR]);
  if (typed && (!e_ai_key || !e_ai_key_for || strcmp(e_ai_key, typed) != 0))
   ai_opt_say(AI_OPT_KEY_NOBODY_SAY);
  else if (typed && !wpe_ai_same_server(e_ai_key_for, e_ai_endpoint)) {
@@ -21374,7 +21370,7 @@ static void ai_opt_server_picked(W_OPTSTR *o)
  free(typed);
  (void) ai_opt_drop_nobodys_key();
  e_opt_field_show(o->wstr[AI_OPT_KEY_WSTR], NULL);
- ai_opt_key_show(NULL);
+ ai_opt_key_anew();
 }
 
 /* Model button action.  The scrollable picker (e_ai_pick) saves the screen it
@@ -21436,7 +21432,7 @@ static void ai_opt_sync_widgets(void)
  if (g_ai_opt_dlg->wn > AI_OPT_KEY_WSTR) {       /* show the loaded provider's key */
   char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE);
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_KEY_WSTR], k);
-  ai_opt_key_show(k);
+  ai_opt_key_anew();
   free(k);
  }
  ai_opt_mlabel();
@@ -22869,7 +22865,7 @@ int e_ai_options(FENSTER *f)
  { char *k = ai_opt_field_key(e_ai_provider, e_ai_backend == WPE_AI_CLAUDE); /* show the saved key */
    ai_opt_add_field(o, 5, 22, 14, 40, AltK,                                       /* wstr[2] */
                     ai_opt_variable_is_the_key() ? "API key (env):" : "API key (Alt-K):", k);
-   ai_opt_key_show(k); free(k); }
+   ai_opt_key_anew(); free(k); }
  e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 
 #ifdef WPE_AI_AGENT_HOST
@@ -27531,9 +27527,18 @@ static int ai_text_has_any(const char *text, const char *const *words)
 #define AI_GIT_NO_REPO_WORDS "not a git repository"
 #define AI_GIT_OUTER_FMT \
  "[AI] this folder is part of the repository at %s, whose other files are not shown to commands. List %s with " \
- "list_dir: the user is asked, and after Yes for this folder git status, diff, log and show work here."
+ "list_dir: the user is asked, and after Yes for this folder git status, diff, log%s here."
+/* What else runs then: not promised where git work stays refused (a linked worktree, a submodule). */
+#define AI_GIT_OUTER_READS " and show work"
+#define AI_GIT_OUTER_WORKS ", show and [git] work run"
+/* Git work below the top: what stopped at a file outside the folder. */
+#define AI_GIT_READ_ONLY_WORDS "Read-only file system"
+#define AI_GIT_BELOW_GUARDED_FMT "[AI] " CONTAIN_GIT_OUTSIDE_WORDS "; open %s to change to it"
+#define AI_GIT_BELOW_LOCKED_FMT \
+ "[AI] files outside the opened folder are read-only to commands; open %s to run this. " \
+ "What a git command changed in this folder before it stopped stays: look with git status."
 /* Room for that line: the folder is named twice. */
-#define AI_GIT_HINT_MAX (sizeof AI_GIT_OUTER_FMT + 2 * WPE_PATH_SIZE)
+#define AI_GIT_HINT_MAX (sizeof AI_GIT_OUTER_FMT + sizeof AI_GIT_OUTER_WORKS + 2 * WPE_PATH_SIZE)
 
 /**
  * ai_git_outer_line - The offer to show the repository above the workspace.
@@ -27544,13 +27549,37 @@ static int ai_text_has_any(const char *text, const char *const *words)
 static const char *ai_git_outer_line(ai_async_op *op, char *line)
 {
  char top[WPE_PATH_SIZE];
+ const char *runs;
 
  if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top))
   return NULL;
+ runs = wpe_contain_outer_git_may_run() ? AI_GIT_OUTER_WORKS : AI_GIT_OUTER_READS;
  if (!wpe_ai_scope_can_grant(top) || strcmp(top, ai_outer_repo_refused) == 0 ||
-     wpe_fmt_whole(line, AI_GIT_HINT_MAX, AI_GIT_OUTER_FMT, top, top) != WPE_FMT_OK)
+     wpe_fmt_whole(line, AI_GIT_HINT_MAX, AI_GIT_OUTER_FMT, top, top, runs) != WPE_FMT_OK)
   return NULL;
  op->outer_repo_offered = 1;
+ return line;
+}
+
+/**
+ * ai_git_below_line - Why git work below the top of a repository stopped at the files outside.
+ * @line: AI_GIT_HINT_MAX bytes; @output: what the command printed.
+ * Return: @line when the guard of a branch change spoke, or git could not write a file outside, else NULL.
+ *
+ * What the user and the model get: merge, rebase, stash and reset --hard end with git's own words,
+ * and this line says what is in the way and where the same command works.
+ */
+static const char *ai_git_below_line(char *line, const char *output)
+{
+ char top[WPE_PATH_SIZE];
+ int guarded = strstr(output, CONTAIN_GIT_OUTSIDE_WORDS) != NULL;
+
+ if (!guarded && (!strstr(output, AI_GIT_READ_ONLY_WORDS) || ai_text_has_any(output, ai_git_protected_names)))
+  return NULL;
+ if (!wpe_contain_outer_repo_top(top, sizeof top) ||
+     wpe_fmt_whole(line, AI_GIT_HINT_MAX, guarded ? AI_GIT_BELOW_GUARDED_FMT : AI_GIT_BELOW_LOCKED_FMT, top)
+     != WPE_FMT_OK)
+  return NULL;
  return line;
 }
 
@@ -27571,6 +27600,8 @@ static const char *ai_git_outer_line(ai_async_op *op, char *line)
 static const char *ai_git_hint_line(ai_async_op *op, char *line, const char *output, int status, int with_git)
 {
  if (output && strstr(output, AI_GIT_NO_REPO_WORDS) && ai_git_outer_line(op, line))
+  return line;
+ if (with_git && output && ai_git_below_line(line, output))
   return line;
  if (status == 0 || !output || !strstr(output, ".git") || !ai_text_has_any(output, ai_git_blocked_words))
   return NULL;
@@ -27595,6 +27626,17 @@ static char *ai_result_with_git_hint(ai_async_op *op, char *result, int status, 
   ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  wpe_ai_trace("agent git refusal: %s", line);
  return ai_result_end_with(result, strdup(line));
+}
+
+/** ai_result_with_left_behind - Say in the result and the pane that HEAD moved past files outside; @note: or NULL. */
+static char *ai_result_with_left_behind(ai_async_op *op, char *result, const char *note)
+{
+ if (!note)
+  return result;
+ if (op && e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, note, AI_ROLE_ERROR, 0);
+ wpe_ai_trace("agent git left behind: %s", note);
+ return ai_result_end_with(result, strdup(note));
 }
 
 /* What the model reads after a command that failed for want of a network it was not given. */
@@ -27708,6 +27750,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  int web_ended = g_ai_page.web_ended;
  int closed = g_ai_page.net_closed, home_state = g_ai_page.home_state;
  char first[AI_TOOL_FAILED_LINE_MAX], home_note[AI_HOME_HINT_MAX];
+ const char *moved;
 
  (void)ud;
  WPE_FMT_SHOWN(home_note, "%s", g_ai_page.home_note);
@@ -27718,8 +27761,9 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_end_with(result, note);
  if (web_ended)
   status = AI_TOOL_STATUS_OK;            /* the pane has said why it ended: no failure, and no hint, is added to it */
- if (with_git) wpe_ai_git_work_ends(result);
+ moved = with_git ? wpe_ai_git_work_ends(result) : NULL;       /* asked of the command's own words */
  result = ai_result_with_git_hint(op, result, status, with_git);
+ result = ai_result_with_left_behind(op, result, moved);
  result = ai_result_with_net_hint(result, status, closed);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
  result = ai_result_with_watch_notes(op, result);

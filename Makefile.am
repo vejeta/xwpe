@@ -431,6 +431,7 @@ noinst_HEADERS = \
   we_rowfind.h \
   we_rowfind_dialect.h \
   we_rowfind_fold.h \
+  we_compose.h \
   we_rowread.h \
   we_symbols.h \
   we_symwin.h \
@@ -2761,6 +2762,7 @@ EXTRA_DIST = \
   old/xwpe.1_gr \
   tests/README.md \
   tests/run-tests.sh \
+  tests/test_rowroom.c \
   tests/check-one-owner.sh \
   tests/one-owner.allow \
   tests/check-maintainability.sh \
@@ -3120,6 +3122,8 @@ EXTRA_DIST = \
   tests/test_rowfind_dialect.c \
   tests/test_rowfind_fold_table.py \
   tools/gen-rowfind-fold.py \
+  tests/test_compose_table.py \
+  tools/gen-compose-table.py \
   tests/test_symbols.c \
   tests/check-symbols-languages.sh \
   tests/symbols \

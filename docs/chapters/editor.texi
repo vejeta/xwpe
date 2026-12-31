@@ -116,7 +116,9 @@ the accents typed after it (a letter and the combining marks that follow it)
 are one character: the screen draws them in one cell, the keys step over them
 together, and @key{Backspace} and @key{Delete} both take the letter with all its
 accents, not the last accent alone, as the assistant's input row does.  An
-accent with no letter before it is a character of its own.  An emoji
+accent with no letter before it is a character of its own.  An xwpe built
+without Cairo draws the font's own accented letter when the font has one for
+the letter and its accents; the file keeps what was typed.  An emoji
 sequence is one character for the keys: emoji joined by a zero-width joiner
 (a family), a flag (two regional letters, paired from the start of a run of
 them, so four letters are two flags), an emoji with its skin tone, and a

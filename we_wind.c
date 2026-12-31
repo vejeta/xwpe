@@ -6887,6 +6887,7 @@ static void e_schr_lst_pick(char *str, int len, const char *pick)
    }
    if (wpe_field_take(pick, str, (size_t)len + 1) != 0)
       str[0] = '\0';
+   e_field_note_edit();             /* taking an earlier entry is the user's edit */
 }
 
 int e_schr_lst_wsv(char *str, int xa, int ya, int n, int len, int ft,

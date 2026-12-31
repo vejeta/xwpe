@@ -103,6 +103,41 @@ def test_the_selection_covers_the_letter_with_its_accent(xwpe):
                  _cells(image, PRECOMPOSED, 0, COMPARED_COLS))
 
 
+# Pairs of lines that have one picture: a letter and two accents and the letter
+# that has both (a below and above, then two above), and a letter that has one
+# of the two, with the other left to draw over it.
+STACKED = [("a\u0323\u0302", "\u1ead"), ("u\u0308\u0304", "\u01d6"),
+           ("e\u0301\u0304", "\u00e9\u0304")]
+STACKED_TEXT = "".join(
+    "cursor\n" if not typed else "x%sy\nx%sy\n" % (typed, whole)
+    for typed, whole in [("", "")] + STACKED)
+STACKED_SEED = {"XWPE_TEST_SOURCE": STACKED_TEXT.encode("utf-8"),
+                "XWPE_TEST_FILE": "t.txt"}
+
+
+@pytest.mark.parametrize("xwpe", [STACKED_SEED], indirect=True)
+def test_a_letter_with_two_accents_is_drawn_as_the_letter_that_has_them(xwpe):
+    """Both spellings of each pair have one picture."""
+    image = xwpe.screenshot()
+    assert _has_ink(_cells(image, 1, 1)), "no letter where one is expected"
+    unlike = [ascii(typed) for k, (typed, _) in enumerate(STACKED)
+              if not _same(_cells(image, 1 + 2 * k, 0, COMPARED_COLS),
+                           _cells(image, 2 + 2 * k, 0, COMPARED_COLS))]
+    assert not unlike, "drawn unlike the letter that has the accents: %s" \
+        % ", ".join(unlike)
+
+
+@pytest.mark.parametrize("xwpe", [STACKED_SEED], indirect=True)
+def test_a_letter_drawn_composed_is_saved_as_it_was_typed(xwpe):
+    """Saved, the file holds the letters and the accents it held."""
+    path = pathlib.Path(xwpe.srcfile)
+    seeded = STACKED_TEXT.encode("utf-8")
+    xwpe.key("End", "z", "F2")
+    wanted = seeded.replace(b"cursor", b"cursorz")
+    assert holds_within(lambda: path.read_bytes() == wanted, "the file saved",
+                        WAIT_S), path.read_bytes()
+
+
 def _load_support():
     """The terminal rows' stand-in server.  Its module goes by another name
     here: this folder has a module of the same name."""

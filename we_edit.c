@@ -6419,8 +6419,11 @@ static int e_car_ret_split_open(BUFFER *b, SCHIRM *s, int opens)
   r = e_buffer_insert_blank(b, y + 1, E_BUFFER_STEP_COVERED);
  if (r != E_BUFFER_OK)
  {
-  e_buffer_change_end(b);
-  wpe_buffer_say_nomem(b, "a line break");
+  e_buffer_change_refuse(b);
+  if (r == E_BUFFER_NOMEM)
+   wpe_buffer_say_nomem(b, "a line break");
+  else
+   wpe_buffer_say_shape(b, "a line break");
   return(r);
  }
  if (y < b->mxlines - 1)
@@ -7542,6 +7545,26 @@ static int e_del_pull_bytes(BUFFER *b, int y, int kept)
 }
 
 /**
+ * e_del_pull_up - Bring the first @n bytes of the row below row @y up, to
+ * column @at of row @y.
+ *
+ * Without the memory for it the words stay below: nothing is lost, the row is
+ * only shorter than it could be, and the status row says so.
+ * Return: the bytes brought up, @n or 0.
+ */
+static int e_del_pull_up(BUFFER *b, int y, int at, int n)
+{
+ if (n <= 0)
+  return(0);
+ if (e_buffer_row_bytes_put(b, y, at, wpe_row_from(b, y + 1, 0), n) != E_BUFFER_OK)
+ {
+  wpe_buffer_say_nomem(b, "the line pulled up");
+  return(0);
+ }
+ return(n);
+}
+
+/**
  * e_del_nchar - Delete @n bytes at (@x, @y), pulling the words of the soft
  * rows below up behind them.
  * @b, @s: the buffer and its screen.
@@ -7599,15 +7622,12 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
   else
    i = e_del_pull_bytes(b, y, len - n);
   if (wpe_row_byte(b, y+1, i) == WPE_WR) i++;
+  i = e_del_pull_up(b, y, len - n, i);
   if (i > 0)
   {
-   for (j = 0; j < i; ++j)
-    *(b->bf[y].s+len-n+j) = wpe_row_byte(b, y+1, j);
-   *(b->bf[y].s+len-n+i) = '\0';
    /* Row y has its new length before the row below is taken out: the
       deletion of that row pulls marks that stand past a row's length back
       inside it, and a block end carried up here must keep its place. */
-   e_row_remeasure(b, y);
    e_buffer_row_head_joined(b, y, len - n, i);
    e_del_nchar(b, s, 0, y+1, i);
   }
@@ -7646,25 +7666,14 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
  */
 static int e_ins_wrap_tail_down(BUFFER *b, int ya, int c)
 {
- int tail, hard, k;
+ int moved = wpe_row_len(b, ya) - c + wpe_row_ends_line(b, ya);  /* the tail, its break */
 
- if (e_buffer_insert_blank(b, ya + 1, E_BUFFER_STEP_COVERED) != E_BUFFER_OK)
+ if (e_buffer_insert_room(b, ya + 1, moved, E_BUFFER_STEP_COVERED) != E_BUFFER_OK)
  {
   wpe_buffer_say_nomem(b, "the line wrap");
   return(E_BUFFER_NOMEM);
  }
- hard = wpe_row_ends_line(b, ya);
- tail = wpe_row_len(b, ya) - c;
- for (k = 0; k < tail; k++)
-  b->bf[ya + 1].s[k] = wpe_row_byte(b, ya, c + k);
- b->bf[ya + 1].s[tail] = '\0';
- if (hard)
- {
-  b->bf[ya + 1].s[tail] = WPE_WR;
-  b->bf[ya + 1].s[tail + 1] = '\0';
- }
- e_row_remeasure(b, ya + 1);
- return(E_BUFFER_OK);
+ return(e_buffer_row_bytes_put(b, ya + 1, 0, wpe_row_from(b, ya, c), moved));
 }
 
 /**
@@ -7967,41 +7976,24 @@ static int e_ins_row_overflows(BUFFER *b, int ya, int n)
 }
 
 /**
- * e_ins_bytes_at - Put @n bytes of @s into row @ya at column @xa, the rest
- * of the row, its line break and its zero moved right by @n.
- *
- * The bytes the user typed land where the cursor was and the row stays a
- * row: its line break and the zero after it move with its text, so its
- * length and byte count are right when measured again.  The row has room
- * (e_ins_row_overflows is false).
- */
-static void e_ins_bytes_at(BUFFER *b, int ya, int xa, const unsigned char *s, int n)
-{
- int j, end = wpe_row_len(b, ya);
-
- if (wpe_row_ends_line(b, ya))
-  end++;
- for (j = end; j >= xa; --j)
-  b->bf[ya].s[j + n] = wpe_row_byte(b, ya, j);
- for (j = 0; j < n; ++j)
-  b->bf[ya].s[xa + j] = s[j];
-}
-
-/**
  * e_ins_run_here - Put the @n bytes of @s into row @ya at @xa, which has
  * room for them, and leave the cursor behind them.
  *
  * The block marks behind the insertion move right with their text.
+ * Return: E_BUFFER_OK, or the refusal with the row as it was.
  */
-static void e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
-                           int xa, int ya, int n)
+static int e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
+                          int xa, int ya, int n)
 {
+ int r;
+
  if (e_ins_row_overflows(b, ya, n) && e_ins_refused_wide(b, ya, n))
-  return;
- e_ins_bytes_at(b, ya, xa, s, n);
- e_row_remeasure(b, ya);
+  return(E_BUFFER_RANGE);
+ if ((r = e_buffer_row_bytes_insert(b, ya, xa, s, n)) != E_BUFFER_OK)
+  return(r);
  e_buffer_text_inserted(b, ya, xa, n);
  e_buffer_cursor_set(b, ya, xa + n);
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -8013,20 +8005,24 @@ static void e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
  * below through the same wrapping insert, which may wrap that row in turn.
  * The run is never split, so what the user typed stands together in one
  * row; the bracket of the change keeps every row it touched for Ctrl-U.
+ *
+ * A refusal goes up to the caller: a wrap moves the tail of a row down
+ * through this insert, and only a tail that went in may be cut off its row.
+ * Return: E_BUFFER_OK, or the refusal with every byte of the text there and
+ * the run not put in.
  */
-static void e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
-                              int xa, int ya, int n)
+static int e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
+                             int xa, int ya, int n)
 {
- int c = e_ins_wrap_point(b, ya, xa, n);
+ int c = e_ins_wrap_point(b, ya, xa, n), r;
 
- if (e_ins_cut_row(b, sch, ya, c) != E_BUFFER_OK)
-  return;
+ if ((r = e_ins_cut_row(b, sch, ya, c)) != E_BUFFER_OK)
+  return(r);
  if (e_ins_run_stays(xa, c))
- {
-  e_ins_run_here(b, sch, s, xa, ya, n);
-  return;
- }
- e_ins_nchar(b, sch, s, xa - c, ya + 1, n);
+  return(e_ins_run_here(b, sch, s, xa, ya, n));
+ if (e_ins_nchar(b, sch, s, xa - c, ya + 1, n) == E_CHAR_REFUSED)
+  return(E_BUFFER_NOMEM);
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -8081,6 +8077,30 @@ static void e_ins_row_shut_again(BUFFER *b, int ya, int was_missing)
 }
 
 /**
+ * e_ins_rows_reserved - Do the rows a run of @n bytes into row @ya writes
+ * have their room?  Row @ya, and when it must wrap every row below of the
+ * same line, which may each take the tail of the one above.
+ *
+ * Asked before a byte moves, so when memory runs out the text stays as it
+ * was and the status row says so.  Return: 1 when they have.
+ */
+static int e_ins_rows_reserved(BUFFER *b, int ya, int n)
+{
+ int most = E_BUFFER_ROW_BYTES(E_BUFFER_ROW_TEXT_MAX(b)), y = ya;
+ int wraps = e_ins_row_overflows(b, ya, n);
+
+ do
+ {
+  if (e_buffer_row_reserve(b, y, most) != E_BUFFER_OK)
+  {
+   wpe_buffer_say_nomem(b, "the text put in");
+   return(0);
+  }
+ } while (wraps && !wpe_row_ends_line(b, y) && ++y < b->mxlines);
+ return(1);
+}
+
+/**
  * e_ins_short_nchar - Put in a run of at most one row inside the change
  * bracket, so one Ctrl-U gives the text and its rows back.
  * Return: as e_ins_nchar.
@@ -8088,20 +8108,22 @@ static void e_ins_row_shut_again(BUFFER *b, int ya, int was_missing)
 static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
                              int ya, int n)
 {
- int was_missing = (ya >= b->mxlines);
+ int was_missing = (ya >= b->mxlines), r;
 
  if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
- if (e_ins_refused_here(b, xa, ya, n))
+ if (e_ins_refused_here(b, xa, ya, n) || !e_ins_rows_reserved(b, ya, n))
+  r = E_BUFFER_RANGE;
+ else if (e_ins_row_overflows(b, ya, n))
+  r = e_ins_wrapped_run(b, sch, s, xa, ya, n);
+ else
+  r = e_ins_run_here(b, sch, s, xa, ya, n);
+ if (r != E_BUFFER_OK)
  {
   e_ins_row_shut_again(b, ya, was_missing);
-  e_buffer_change_end(b);
+  e_buffer_change_refuse(b);
   return(E_CHAR_REFUSED);
  }
- if (e_ins_row_overflows(b, ya, n))
-  e_ins_wrapped_run(b, sch, s, xa, ya, n);
- else
-  e_ins_run_here(b, sch, s, xa, ya, n);
  e_char_change_close(b, n);
  sc_txt_4(ya, b, 0);
  return(b->b.x);

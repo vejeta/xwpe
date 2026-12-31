@@ -320,6 +320,34 @@ int e_pasted_control_byte(int c)
 /* How many control bytes of the paste that streams were left out. */
 static int e_paste_left_out_n = 0;
 
+/* Whether the user changed the text of the field being edited, and whether such a text reached the field's caller. */
+static int e_field_edit_now = 0;
+static int e_field_edit_given = 0;
+
+/**
+ * e_field_note_edit - The user changed the field's text: typed, pasted, deleted, or took an earlier entry.
+ *
+ * What the user gets: what he typed counts as typed even when it reads the same as what the field showed.
+ */
+void e_field_note_edit(void)
+{
+ e_field_edit_now = 1;
+}
+
+/**
+ * e_field_take_edit - Did the field hand over a text the user changed?  Asked once: the answer is forgotten.
+ *
+ * Return: 1 when it did; 0 when the user only looked, or left the change behind with Esc.
+ */
+int e_field_take_edit(void)
+{
+ int given = e_field_edit_given;
+
+ e_field_edit_now = 0;
+ e_field_edit_given = 0;
+ return given;
+}
+
 /* What the words for a full input start with, and the room for them with the
    line about the bytes left out. */
 #define E_INPUT_LIMIT_WORDS_HEAD " Input at its limit"
@@ -437,7 +465,21 @@ static int e_field_insert(unsigned char *tmp, int *l, int *jc,
  for (i = 0; i < u8len; i++) tmp[*jc+i] = u8[i];
  *l += u8len;
  *jc += u8len;
+ e_field_note_edit();
  return(1);
+}
+
+/**
+ * e_field_replace_shown - What comes next replaces the text the field opened with, as the first letter does.
+ * @tmp, @l, @jc: the field's text, length and caret.
+ */
+static void e_field_replace_shown(unsigned char *tmp, int *l, int *jc)
+{
+ if (*l > 0)
+  e_field_note_edit();
+ tmp[0] = '\0';
+ *l = 0;
+ *jc = 0;
 }
 
 /**
@@ -454,11 +496,7 @@ static void e_field_type_wide_char(unsigned char *tmp, int *l, int *jc,
  int u8len = e_dialog_encode_char(c, u8);
 
  if (first == 1)
- {
-  tmp[0] = '\0';
-  *l = 0;
-  *jc = 0;
- }
+  e_field_replace_shown(tmp, l, jc);
  e_field_insert(tmp, l, jc, u8, u8len, max);
 }
 
@@ -737,6 +775,31 @@ static int e_field_paste_fit(const unsigned char *text, int len, int room)
 }
 
 /**
+ * e_field_paste_line - Paste the clipboard's first line into a field, at its caret.
+ * @tmp, @l, @jc, @max: the field's text, length, caret and room.
+ * @len: the bytes of the line, as e_field_clipboard_len() gave them.
+ * @replaces: 1 while the field shows the text it opened with: the paste then
+ *     takes its place, as a first letter does.
+ */
+static void e_field_paste_line(unsigned char *tmp, int *l, int *jc, int max,
+                               int len, int replaces)
+{
+ int i;
+
+ if (replaces)
+  e_field_replace_shown(tmp, l, jc);
+ len = e_field_paste_fit(wpe_row_bytes(e_window_text(WpeEditor->f[0]), 0, NULL), len, max - *l);
+ for (i = *l; i >= *jc; i--)
+  tmp[i+len] = tmp[i];
+ for (i = *jc; i < *jc + len; i++)
+  tmp[i] = wpe_row_byte(e_window_text(WpeEditor->f[0]), 0, i - *jc);
+ *jc += len;
+ *l += len;
+ if (len > 0)
+  e_field_note_edit();
+}
+
+/**
  * e_field_take_pasted_break - Keep a pasted line break in a field that hands
  * multi-line pastes over.
  * @tmp, @l, @jc, @max: the field's text, length, caret and room.
@@ -796,6 +859,8 @@ static void e_field_give_back(char *s, const unsigned char *tmp, int max)
   n = (size_t)max;
  memcpy(s, tmp, n);
  s[n] = '\0';
+ if (e_field_edit_now)
+  e_field_edit_given = 1;
 }
 
 /**
@@ -931,19 +996,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
       len = e_field_clipboard_len(0);
      if (!e_hold_until_release("a click that pastes into a field"))
       continue;          /* the click is not the user's: nothing is pasted */
-     if (first == 1)
-     {
-      tmp[0] = '\0';
-      l = 0;
-      jc = 0;
-     }
-     len = e_field_paste_fit(wpe_row_bytes(e_window_text(WpeEditor->f[0]), 0, NULL), len, max - l);
-     for (i = l; i >= jc; i--)
-      tmp[i+len] = tmp[i];
-     for (i = jc; i < jc + len; i++)
-      tmp[i] = wpe_row_byte(e_window_text(WpeEditor->f[0]), 0, i-jc);
-     jc += len;
-     l += len;
+     e_field_paste_line(tmp, &l, &jc, max, len, first == 1);
     }
    }
    else
@@ -971,19 +1024,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     len = e_field_clipboard_len(1);
    else
     len = e_field_clipboard_len(0);
-   if (first == 1)
-   {
-    tmp[0] = '\0';
-    l = 0;
-    jc = 0;
-   }
-   len = e_field_paste_fit(wpe_row_bytes(e_window_text(WpeEditor->f[0]), 0, NULL), len, max - l);
-   for (i = l; i >= jc; i--)
-    tmp[i+len] = tmp[i];
-   for (i = jc; i < jc + len; i++)
-    tmp[i] = wpe_row_byte(e_window_text(WpeEditor->f[0]), 0, i-jc);
-   jc += len;
-   l += len;
+   e_field_paste_line(tmp, &l, &jc, max, len, first == 1);
   }
   else if (c == WPE_DC && !sond)
   {
@@ -995,6 +1036,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
      tmp[i] = tmp[i+clen];
     jc = prev;
     l -= clen;
+    e_field_note_edit();
    }
   }
   else if (c == ENTF || (!sond && c == CtrlD))
@@ -1006,6 +1048,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     for (i = jc; i <= l - clen; i++)
      tmp[i] = tmp[i+clen];
     l -= clen;
+    e_field_note_edit();
    }
   }
   else if (!sond && c == CtrlT)
@@ -1016,6 +1059,8 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
      tmp[i] = tmp[i+c];
     l -= c;
    }
+   if (c > 0)
+    e_field_note_edit();
   }
   else if (!sond && c == CtrlO)
   {
@@ -1026,6 +1071,8 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
     tmp[i] = tmp[i+c];
     jc -= c;
     l -= c;
+    if (c > 0)
+     e_field_note_edit();
    }
   }
   else if (first == 1 &&
@@ -1036,6 +1083,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
    tmp[u8len] = '\0';
    l = u8len;
    jc = u8len;
+   e_field_note_edit();
   }
   else if (((c != WPE_CR && c != WPE_TAB && c != WPE_BTAB && c != CtrlP &&
     c != CtrlN ) || sond) && wpe_code_is_control(c))

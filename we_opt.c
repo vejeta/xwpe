@@ -5315,6 +5315,7 @@ void e_opt_field_show(W_O_WRSTR *w, const char *value)
  int room = e_opt_field_room(text, E_SETTING_FIELD_ROOM);
  char *grown;
 
+ w->edits = 0;                                /* what stands in it now is not the user's typing */
  if (room > w->wmx)
  {
   grown = REALLOC(w->txt, (size_t)room + 1);
@@ -5452,6 +5453,7 @@ W_O_WRSTR **e_add_wrstr(int xt, int yt, int xw, int yw, int nw, int wmx,
  o->wstr[o->wn-1]->sw = sw;
  o->wstr[o->wn-1]->lines_key = 0;
  o->wstr[o->wn-1]->df = df;
+ o->wstr[o->wn-1]->edits = 0;
  wpe_field_memory_forget(&o->wstr[o->wn-1]->mem);
  strcpy(o->wstr[o->wn-1]->header, header);
  snprintf(o->wstr[o->wn-1]->txt, wmx + 1, "%s", txt);    /* the room is never less than the value */
@@ -7061,24 +7063,29 @@ static void e_opt_run_text_field(W_OPTSTR *o, struct opt_run *r, int i)
  int x = o->xa + w->xw;
  int y = o->ya + w->yw;
  char *tmp = MALLOC((w->wmx + 1) * sizeof(char));
- int c;
+ int c, edited;
 
  r->cold = r->c;
  /* The field holds at most wmx bytes and tmp has room for wmx + 1. */
  if (wpe_field_take(w->txt, tmp, (size_t)w->wmx + 1) != 0)
   tmp[0] = '\0';
+ (void) e_field_take_edit();                  /* an edit of another field is none of this one */
  if (!w->df)
   c = e_schreib_leiste_lines(tmp, x, y, w->nw, w->wmx, o->fwt, o->fws,
                            w->lines_key, &w->mem);
  else
   c = e_schr_lst_wsv(tmp, x, y, w->nw, w->wmx, o->fwt, o->fws, w->df, o->f,
                          &w->mem);
+ edited = e_field_take_edit();
 #if MOUSE
  if (c < 0)
   c = e_opt_mouse(o, c);
 #endif
  if (c != WPE_ESC)
+ {
   strcpy(w->txt, tmp);
+  w->edits += edited;
+ }
  r->c = c;
  e_opt_route_field_key(o, r, x, y);
  if (!e_opt_leaving_for_restart(r))

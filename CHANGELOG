@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* F9 said "nothing to build" after a change of a header that the compile
+  reached through @file (a response file), -Wp, or a long option such as
+  --include= or --include-directory=, or after a change of the response file
+  itself.  Both are compiled now.  So is a header that only a macro of yours
+  names for a package's header to include, as FreeType's
+  FT_CONFIG_OPTIONS_H does.
 * Save As and Block > Write did nothing, and said nothing, with Messages or
   another read-only window in front.  They write its text to the file you
   name now; the window stays what it was.
@@ -31,6 +37,12 @@ Bugs fixed in 1.6.x:
   found no repository and nothing said why.  The assistant is now told how to
   ask you to show the whole repository, read only; after your yes, git status,
   diff, log and show work.
+* With a subfolder of your repository open, the assistant's git work was
+  refused, and the refusal said that reading git still worked when it did not.
+  After your yes to reading the whole repository it now adds, commits and the
+  rest from the subfolder.  The files outside stay read-only: a checkout or a
+  switch to a branch that differs there, a stash that reaches there and a
+  bisect do not start and say so.
 * A commit the assistant made stayed after r, while the review said that all
   changes were reverted, or only that no files had changed.  The review names
   the commits now, and r says that they stay and how to take them back.
@@ -66,7 +78,15 @@ Bugs fixed in 1.6.x:
 * A signed commit made with `c` no longer lets your clean filters reach your
   ssh or gpg agent: they stage the files first, and only then is the commit
   made and signed.  When the settings that say how the repository signs
-  changed meanwhile, no commit is made and the pane says why.
+  changed meanwhile, no commit is made and the pane says why.  Where there
+  is no sandbox (macOS, BSD, or switched off), a filter that knows the path
+  of the agent's socket can still reach it.
+* With git 2.54 or newer, the editor's own git no longer runs the hooks your
+  settings name (`hook.<name>.command`).  `c` still runs them as your commit
+  hooks.
+* `c` commits on the branch you pressed it on.  When a filter of yours has
+  switched to another branch meanwhile, no commit is made and the pane says
+  which branch it was.
 * `c` no longer makes an unsigned commit when git did not say how the
   repository signs.  It makes none and says so.
 * A program the assistant left running could put a link in place of a folder
@@ -947,6 +967,10 @@ Bugs fixed in 1.6.x:
   typed is never searched past: the message says that nothing answered at it.
   A server that answers without giving a model is named with the reason: it
   wants a key, or it has none yet (with Ollama: ollama pull <model>).
+* In Options > AI, a key typed or pasted for a new Endpoint is that server's,
+  also when it is the key the field already showed: you are not asked for it
+  again after Ok or "Save current as...".  A key the field only shows, and you
+  did not touch, is still not sent to a new address.
 * Cancel in Options > AI now takes back everything in the session: the
   Endpoint, model, provider and key that Alt-M or Alt-V had already set stayed
   in use, although the dialog was cancelled.
@@ -4745,6 +4769,10 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* With subpixel smoothing (common on LCD screens) a wide symbol made smaller to
+  fit its cell no longer leaves a faint pixel in the cell beside it.  Built
+  without Cairo, a letter and its accent are drawn as the font's own letter.
 
 * In a project on a slow folder, a task, a question or a hosted session no
   longer starts with a long silence: "reading the project" shows with its

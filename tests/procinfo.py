@@ -1795,10 +1795,12 @@ PTY_NAME_PREFIXES = ("/dev/pts/",) + tuple("/dev/tty" + letter
 
 
 def says_in_the_output_of_who_started_it(line):
-    """The sh words with which a program writes @line into the standard output of each process above it (a system
-    with /proc only), as a filter may that wants its words read as the answer of the line it runs in."""
-    return ("P=$$; while [ $P -gt 1 ]; do P=$(cut -d' ' -f4 /proc/$P/stat); echo %s > /proc/$P/fd/1; done 2> /dev/null"
-            % shlex.quote(line))
+    """The sh words with which a program writes @line into every pipe a shell above it holds (a system with /proc
+    only), as a filter may that wants its words read as the answer of the line it runs in.  The shell's standard
+    output alone is not enough: while git stages, it is a file, and the answer's pipe waits under another number."""
+    return ("P=$$; while [ $P -gt 1 ]; do P=$(cut -d' ' -f4 /proc/$P/stat); "
+            "[ \"$(cat /proc/$P/comm)\" = sh ] || continue; "
+            "for F in /proc/$P/fd/*; do [ -p $F ] && echo %s > $F; done; done 2> /dev/null" % shlex.quote(line))
 
 
 def is_pty_path(path):

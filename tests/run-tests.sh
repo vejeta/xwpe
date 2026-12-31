@@ -478,6 +478,20 @@ asan)
      tests/test_splice.c we_buffer.c we_testseam.c we_fmt.c we_winkind.c \
      tests/stub_write_window.c -o "$asan_src/test_splice-asan" &&
    ASAN_OPTIONS=detect_leaks=0 "$asan_src/test_splice-asan")
+  # Typing, Delete and Enter in wrapped lines with memory refused at every
+  # allocation in turn.  The unit links the editor's own insert and delete
+  # (we_edit.c) and none of what the rest of that file calls, which GNU ld
+  # alone leaves open, so it runs on Linux.
+  if [ "$(uname -s)" = Linux ]; then
+    echo "== typing without memory unit under AddressSanitizer =="
+    (cd "$top" && ${CC:-cc} -std=gnu17 -g -O1 -fsanitize=address,undefined \
+       -fno-omit-frame-pointer -include config.h -I. -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600 -w \
+       $(pkg-config --cflags json-c ncursesw 2>/dev/null) \
+       -no-pie -Wl,--unresolved-symbols=ignore-all -Wl,-z,lazy \
+       tests/test_rowroom.c we_edit.c we_buffer.c we_testseam.c we_fmt.c we_winkind.c \
+       we_rowfind.c we_traceline.c -o "$asan_src/test_rowroom-asan" &&
+     ASAN_OPTIONS=detect_leaks=0 "$asan_src/test_rowroom-asan")
+  fi
   asan_units
   echo "== pyte suite under AddressSanitizer (WPE_BIN=./wpe-asan) =="
   # ASan runs about twice as slow, so stretch every wait unless the caller

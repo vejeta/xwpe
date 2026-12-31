@@ -87,6 +87,236 @@ def test_git_work_in_a_folder_inside_a_bigger_repository_is_refused(tmp_path):
     assert "top.txt" in shown, shown
 
 
+def test_the_refusal_below_the_top_says_how_to_allow_git_work(tmp_path):
+    """With the top not allowed to be read, the refusal names the two ways to allow it, and claims nothing
+    about reading git there."""
+    outer, ws = _subfolder(tmp_path)
+    results, _ = _run_turns_answering(tmp_path, ws, [GIT_TURN + "git status; echo ran"])
+    assert "Yes for this folder" in results[0] and "AIContainRead" in results[0], results[0]
+    assert "read-only git still works" not in results[0] and "ran" not in results[0], results[0]
+
+
+def _below(tmp_path):
+    """_subfolder whose commands can commit; (outer, sub, the branch)."""
+    outer, ws = _subfolder(tmp_path)
+    _git(outer, "config", "user.name", "p")
+    _git(outer, "config", "user.email", "p@x")
+    _git(outer, "config", "commit.gpgsign", "false")
+    return outer, ws, _ref(outer, "--abbrev-ref", "HEAD")
+
+
+def _ref(folder, *args):
+    """What git says of HEAD in @folder."""
+    return host_git.run(["-C", str(folder), "rev-parse", *args], check=True,
+                        stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def _branch(outer, main, name, rel, text):
+    """A branch @name, one commit ahead of @main with @text in @rel; @main is checked out after."""
+    _git(outer, "checkout", "-q", "-b", name)
+    (outer / rel).write_text(text)
+    _git(outer, "add", rel)
+    _git(outer, "commit", "-q", "-m", name)
+    _git(outer, "checkout", "-q", main)
+
+
+def _run_listed(tmp_path, ws, turns, listed):
+    """The [git] or plain commands of @turns in @ws with @listed in AIContainRead; their results."""
+    results, _ = _run_turns_answering(tmp_path, ws, turns,
+                                      env_extra={"XWPE_AI_CONTAIN_READ": str(listed)})
+    assert len(results) == len(turns), results
+    return results
+
+
+def test_git_work_below_the_top_commits_and_removes_nothing(tmp_path):
+    """Yes for the top: add -A and commit from the folder record the folder's change and no removal."""
+    outer, ws, _ = _below(tmp_path)
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    results, boxes = _run_turns_answering(
+        tmp_path, ws, ["TOOL list_dir %s" % outer, GIT_TURN + "git add -A && git commit -qm by-ai; echo rc=$?"],
+        answer="f")
+    assert boxes == 1 and "rc=0" in results[1], (boxes, results)
+    changed = host_git.run(["-C", str(outer), "show", "--name-status", "--format=%s", "HEAD"],
+                           stdout=subprocess.PIPE, text=True).stdout.splitlines()
+    assert "M\tsub/u.c" in changed and not [c for c in changed if c.startswith("D\t")], changed
+    assert all(c.split("\t")[1].startswith("sub/") for c in changed[1:] if c), changed
+    assert (outer / "top.txt").read_text() == "outside the workspace\n"
+
+
+def _changed(outer):
+    """git's short status of what the whole repository tracks."""
+    return host_git.run(["-C", str(outer), "status", "--porcelain", "--untracked-files=no"],stdout=subprocess.PIPE, text=True).stdout
+
+
+def test_a_stash_that_reaches_outside_starts_nothing_and_one_of_the_folder_works(tmp_path):
+    """With a change of the user's outside, a stash would keep the folder's change where pop cannot reach it:
+    it does not start; the way it names, a stash of the folder alone, goes and comes back."""
+    outer, ws, _ = _below(tmp_path)
+    (outer / "top.txt").write_text("the user's own\n")
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "git stash; echo rc=$?; git stash list; cat u.c",
+                                         GIT_TURN + "git stash push -q -- . && git stash pop -q; echo rc=$?"], outer)
+    assert "git stash push -- ." in results[0] and "rc=1" in results[0], results[0]
+    assert "stash@{" not in results[0] and "int changed;" in results[0], results[0]
+    assert "rc=0" in results[1] and (ws / "u.c").read_text() == SEED + "int changed;\n", results[1]
+    assert (outer / "top.txt").read_text() == "the user's own\n", results
+
+
+@pytest.mark.parametrize("command, says", [
+    ("git stash pop", "this stash changes files outside"), ("git bisect start", "git bisect changes to commits"),
+    ("git checkout side -- ../top.txt", "can only be read here")])
+def test_what_cannot_be_put_right_outside_starts_nothing(tmp_path, command, says):
+    """Each of these would leave the index, the stash or HEAD in a state its own undo refuses."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    (outer / "top.txt").write_text("the user's own\n")
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    _git(outer, "stash", "-q")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + command + "; echo rc=$?"], outer)
+    assert says in results[0] and "open %s" % outer in results[0] and "rc=1" in results[0], results[0]
+    assert _changed(outer) == "" and not (outer / ".git" / "BISECT_START").exists(), results[0]
+
+
+def test_a_repository_that_holds_a_hidden_place_is_not_open_to_git_work(tmp_path):
+    """A tracked folder that is the user's ~/.ssh is hidden from commands, so `add -A` would record it as removed."""
+    outer, ws, _ = _below(tmp_path)
+    (outer / "ssh").mkdir()
+    (outer / "ssh" / "config").write_text("Host x\n")
+    _git(outer, "add", "-A")
+    _git(outer, "commit", "-q", "-m", "ssh")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".ssh").symlink_to(outer / "ssh")
+    head = _ref(outer, "HEAD")
+    results, _ = _run_turns_answering(
+        tmp_path, ws, [GIT_TURN + "git add -A; git commit -qm by-ai; echo ran"],
+        env_extra={"XWPE_AI_CONTAIN_READ": str(outer), "HOME": str(home)})
+    assert "git work is not available in a folder of this bigger repository" in results[0], results
+    assert "ran" not in results[0].split() and _ref(outer, "HEAD") == head and _changed(outer) == "", results
+
+
+def test_a_top_listed_through_a_link_loses_nothing(tmp_path):
+    """AIContainRead names the repository by a way that goes through a link: add -A records no removal."""
+    outer, ws, _ = _below(tmp_path)
+    (tmp_path / "way").symlink_to(tmp_path)
+    (ws / "u.c").write_text(SEED + "int changed;\n")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "git add -A && git commit -qm by-ai; echo rc=$?"],
+                          tmp_path / "way" / "outer")
+    assert "rc=0" in results[0], results
+    said = host_git.run(["-C", str(outer), "show", "--name-status", "--format=", "HEAD"],
+                        stdout=subprocess.PIPE, text=True).stdout.splitlines()
+    assert "M\tsub/u.c" in said and not [s for s in said if s.startswith("D")], said
+
+
+@pytest.mark.parametrize("command", [
+    "git checkout side", "git switch side", "git checkout -", "git checkout --detach side",
+    "git checkout -qb new side", "git switch -c new side", "git checkout -B new side --",
+    "git checkout side...side", "git checkout far", "git checkout --no-such-option side",
+    "git -C . checkout -f side", "git checkout ':/side'", "GIT_WORK_TREE=. git checkout side",
+    "git --literal-pathspecs checkout side", "git switch -- side", "git switch --orphan x",
+    "git -c diff.relative=true checkout side", "git -c alias.co='checkout -q' co side"])
+def test_a_branch_that_differs_outside_is_not_changed_to(tmp_path, command):
+    """Below the top, no form of checkout or switch moves HEAD to files outside the folder that cannot
+    be written."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    _git(outer, "update-ref", "refs/remotes/origin/far", "side")
+    _git(outer, "config", "remote.origin.url", "/nowhere")
+    _git(outer, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    head = _ref(outer, "HEAD")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + command.replace("main", main) + "; echo rc=$?"], outer)
+    assert "this branch changes files outside the opened folder; open %s to change to it" % outer in results[0] \
+        and "rc=1" in results[0], results[0]
+    assert (_ref(outer, "HEAD"), _ref(outer, "--abbrev-ref", "HEAD")) == (head, main), results[0]
+    assert (outer / "top.txt").read_text() == "outside the workspace\n"
+
+
+def test_the_branch_changes_that_leave_the_files_outside_work(tmp_path):
+    """A new branch, a branch that differs only inside the folder, and a file taken back."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "near", "sub/u.c", "int near;\n")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "git checkout -q near && git switch -q -c fresh && "
+                                         "git checkout -q %s && echo x >> u.c && git checkout -- u.c && "
+                                         "echo y >> u.c && git checkout u.c && echo z >> u.c && "
+                                         "echo y | git checkout -p && git checkout -q -b more; echo rc=$?"
+                                         % main], outer)
+    assert "rc=0" in results[0] and _ref(outer, "--abbrev-ref", "HEAD") == "more", results[0]
+
+
+def test_hooks_and_config_of_the_top_stay_read_only(tmp_path):
+    """Git work below the top writes no hook and no setting of the repository."""
+    outer, ws, _ = _below(tmp_path)
+    before = (outer / ".git" / "config").read_text()
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "echo x > ../.git/hooks/pre-commit; echo rc=$?; "
+                                         "git config core.pager x; echo rc=$?"], outer)
+    assert not (outer / ".git" / "hooks" / "pre-commit").exists(), results[0]
+    assert (outer / ".git" / "config").read_text() == before, results[0]
+    assert results[0].count("rc=0") == 0 and results[0].count("rc=") == 2, results[0]
+
+
+def test_a_commit_made_below_the_top_is_named_and_stays(tmp_path):
+    """The review names the commit made from the folder, and r leaves it."""
+    outer, ws, _ = _below(tmp_path)
+    seen, said, last, _ = _to_the_review(tmp_path, ws, [GIT_TURN + "echo x >> u.c; git commit -am by-ai"],
+                                         listed=outer)
+    short, subject = _head(outer)
+    assert subject == "by-ai" and (ws / "u.c").read_text() == SEED, (short, subject, seen)
+    assert said == ["[AI] 1 commit made by the assistant stays: %s by-ai" % short], (said, seen)
+    assert last == ["[AI] files reverted; commit %s stays (git reset --soft HEAD~1 undoes it)" % short], last
+
+
+MOVED = "files outside the opened folder stay as they were before"
+
+
+@pytest.mark.parametrize("work, named", [
+    ("git add -A && git commit -qm by-ai", None), ("git reset -q --soft side", "top.txt"),
+    ("git reset -q side~1", None), ("git update-ref --no-deref HEAD side", "top.txt")])
+def test_only_a_file_outside_that_did_not_follow_head_is_named(tmp_path, work, named):
+    """A commit of what the user had staged outside, with a later change of his on the disk, says nothing."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    if not named:
+        (outer / "top.txt").write_text("staged by the user\n")
+        _git(outer, "add", "top.txt")
+        (outer / "top.txt").write_text("and changed again\n")
+        work = work.replace("add -A", "add .")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "echo x >> u.c; " + work + "; echo rc=$?"], outer)
+    assert "rc=0" in results[0] and (MOVED in results[0]) == bool(named), results[0]
+    assert not named or "before: %s. In a terminal at %s" % (named, outer) in results[0], results[0]
+
+
+def test_the_offer_promises_no_git_work_below_a_linked_worktree(tmp_path):
+    """Git work stays refused there, also after the yes, so the offer names the reading only."""
+    outer, _, _ = _below(tmp_path)
+    _git(outer, "worktree", "add", "-q", "-b", "wt", str(tmp_path / "wt"))
+    results, _ = _run_turns_answering(tmp_path, tmp_path / "wt" / "sub", ["TOOL run_command git status; echo x"])
+    assert OFFER in results[0] and "[git]" not in results[0], results[0]
+
+
+def test_a_checkout_by_an_alias_is_told_after_the_fact(tmp_path):
+    """An alias that starts a shell passes the guard by: the result and the pane say HEAD moved and which files
+    outside are old."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    _git(outer, "config", "alias.co", "!git checkout")
+    pane = []
+    results, _ = _run_turns_answering(
+        tmp_path, ws, [GIT_TURN + "git co -q side; echo rc=$?"], env_extra={"XWPE_AI_CONTAIN_READ": str(outer)},
+        then=lambda s: pane.append(pane_text_with_history(s, [MOVED])))
+    assert "rc=0" in results[0] and _ref(outer, "--abbrev-ref", "HEAD") == "side", results[0]
+    assert MOVED in results[0] and "top.txt" in results[0], results[0]
+    assert MOVED in "\n".join(pane[0]), pane[0]
+
+
+def test_a_merge_stopped_by_the_files_outside_says_why(tmp_path):
+    """git's own error for a merge gets the reason after it."""
+    outer, ws, main = _below(tmp_path)
+    _branch(outer, main, "side", "top.txt", "of the side branch\n")
+    results = _run_listed(tmp_path, ws, [GIT_TURN + "git merge -q side; echo rc=$?"], outer)
+    assert "rc=0" not in results[0] and "open %s" % outer in results[0], results[0]
+    assert (outer / "top.txt").read_text() == "outside the workspace\n"
+
+
 # @scenario SC-ai-contain-98
 def test_a_repository_made_in_a_folder_that_existed_is_set_aside(tmp_path):
     """G5: item 2, the folder existed at the start."""
@@ -307,14 +537,15 @@ def _traced(trace, head):
     return [line.split(head, 1)[1] for line in trace.splitlines() if head in line]
 
 
-def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None):
+def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=None):
     """Run the mock agent through @turns, wait for the review and press r when it has keys; (the screen as the
     review stood, the lines on what git keeps, the last lines of r, the trace).  @meanwhile: called while the
-    run works; @before_r: called while the review stands open."""
+    run works; @before_r: called while the review stands open; @listed: a folder in AIContainRead."""
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
+    more = {"XWPE_AI_CONTAIN_READ": str(listed)} if listed else {}
     env = agent_env(tmp_path, "@@TURN@@".join(list(turns) + ["DONE worked"]), HOME=str(home),
-                    XDG_STATE_HOME=str(tmp_path / "state"))
+                    XDG_STATE_HOME=str(tmp_path / "state"), **more)
     trace = tmp_path / "ai.trace"
     with WpeSession(str(ws), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")

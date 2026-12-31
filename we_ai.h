@@ -1012,9 +1012,11 @@ void  wpe_ai_git_identity_hand(struct FNST *f);
    the review can name the commits such a command made: they stay after r.  A commit made outside these two is
    not counted as the assistant's, and one made between them is called the assistant's only when @output, what the
    command printed (NULL when that is not known), holds git's own line about it.  Each asks git once; nothing is
-   asked for a command without git work.  _never_ran: the command was refused before it started; asks nothing. */
+   asked for a command without git work.  _never_ran: the command was refused before it started; asks nothing.
+   _ends returns what to tell the model and the user when HEAD moved and files outside the opened folder were
+   left as they were (below the top of a repository), else NULL; the text stands until the next _ends. */
 void  wpe_ai_git_work_begins(void);
-void  wpe_ai_git_work_ends(const char *output);
+const char *wpe_ai_git_work_ends(const char *output);
 void  wpe_ai_git_work_never_ran(void);
 /* Who a commit in this workspace would be made as when the project's own configuration names another than the
    user's files do for this folder: "NAME <ADDRESS>", with the committer when that is another, malloc'd; NULL when

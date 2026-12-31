@@ -948,7 +948,8 @@ Claude key from `ANTHROPIC_API_KEY` or a hand-made file goes to
 api.anthropic.com and `ANTHROPIC_BASE_URL` only, so a Claude proxy named only
 by `AIEndpoint` needs that variable or a typed key. A key held back is named in
 the pane with what to do. Type a key together with a new address and Ok moves
-both.
+both; it may be the key you already had, typed or pasted again. A key the field
+only shows stays with the address it was for.
 
 Host names are looked up before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
@@ -1934,7 +1935,21 @@ project that leads out counts as outside) and judges where a path really lands:
   your project read-only; the editor looks at it afterwards like after git work.
   Your own git settings are read-only; a signed commit also reaches
   the ssh agent's socket, or gpg's folder and agent, but your clean
-  filters run before that, where they cannot.
+  filters run before that, where they cannot. Where there is no sandbox
+  (macOS, BSD, or the sandbox switched off), a filter that knows the path of
+  the agent's socket can still reach it.
+  The editor's own git runs none of your hooks, the ones your settings name
+  (`hook.<name>.command`, git 2.54 and later) included; `c` runs them as
+  your commit hooks. Git 2.54 can switch such a hook off only by its name, so
+  with that version the editor reads the names from your settings first; when
+  git cannot say them, no git is started and the pane says git did not
+  answer. A hook that only the settings of a submodule name is not seen
+  there; git 2.55 has no such gap.
+  The commit goes to the branch you pressed `c` on: when `HEAD`
+  names another one by then, there is no commit. Where your hooks run on your
+  own files (no private copy: macOS, BSD), git itself makes the commit, and a
+  clean filter that switches branches while git stages for it can still move
+  the commit to the other branch.
   A command the assistant runs reads your repositories and cannot change them,
   unless the assistant marks it as git work with a leading `[git] `. Git work
   can add, commit, switch, branch and stash, and fetch while the web switch is
@@ -2069,18 +2084,29 @@ project that leads out counts as outside) and judges where a path really lands:
   sandbox. Git work needs the editor's state folder, which the record and
   what is set aside live in, so without one it is refused with a line, and a
   workspace that would show the state folder, or a part of it, makes the start
-  refused. Git work is not
-  available yet in a folder inside a
-  bigger repository (it would record the files outside as deleted), and the
-  assistant is told. When you open a subfolder of your repository and git
-  finds nothing there, the assistant can ask you to show it the whole
-  repository, read only. After your yes to that folder, `git status`, `diff`,
-  `log` and `show` work. The assistant can then read the other files of the
-  repository too, also those git does not hold (a `.env`, build output). To
-  commit, press `c` in the review, or open the repository's top folder. The editor does not
-  yet show what git work did to your
-  branches or undo it, and a command that deletes commits by hand is not
-  reported. Setting `safe.bareRepository` to `explicit`
+  refused. When you open a subfolder of your repository and git finds nothing
+  there, the assistant can ask you to show it the whole repository, read only.
+  After your yes to that folder (or with it in `AIContainRead`), `git status`,
+  `diff`, `log` and `show` work, and so does git work: `add`, `commit` and the
+  rest, with hooks, config and info read-only. Before that yes git work is
+  refused, and the refusal says how to allow it. The assistant can then read
+  the other files of the repository too, also those git does not hold (a
+  `.env`, build output). The files outside the folder stay read-only to
+  commands: a `git checkout` or `git switch` to a commit that differs there
+  starts nothing and says to open the top. The same holds for a `git stash` or
+  `git stash pop` that reaches files outside (`git stash push -- .` stashes the
+  folder alone), for files outside taken from a commit, and for `git bisect`.
+  `merge`, `rebase` and `reset --hard` that reach such a file end with git's own
+  error and the same reason; they can leave files of the folder changed, so look
+  with `git status`. Nothing of yours outside the folder is lost. When `HEAD`
+  moved another way (an alias that starts a shell, a script, `git reset`) and
+  files outside stay as they were before, the assistant and you are told
+  which. Changes you had staged outside the folder
+  go into a commit, as in your own shell. Below the top of a linked worktree or
+  a submodule, or of a home kept as a repository, git work is not available.
+  The review names the commits git work made; it does not take them back, and a
+  command that deletes commits by hand is not reported. Setting
+  `safe.bareRepository` to `explicit`
   in your own git config is recommended. A program on your `PATH` that is a
   link is followed only inside the folder tree its own `bin` folder belongs
   to (npm's `bin/x -> ../lib/node_modules/...`, ghcup, pipx, uv, Homebrew).

@@ -15,10 +15,13 @@
    editor and the test seam owner (we_testseam.c, libc only), so the C test
    links it with that file alone. */
 
+#include <assert.h>
 #include <limits.h>
+#include <stdint.h>
 #include "we_buffer.h"
 #include "we_rowread.h"    /* the one walk of a row: a unit and its cells */
 #include "we_testseam.h"
+#include "we_sanitize.h"
 
 /* tests only: 0, or how many allocations from now the first refusal is */
 static int buffer_fail_from = 0;
@@ -323,22 +326,25 @@ static int *buffer_brp(const BUFFER *b)
 
 /**
  * buffer_row_alloc - The memory of one empty row of a buffer @mx_x wide.
- * @out: receives the row.
+ * @bytes: the bytes of text the row will hold, 0 for an empty one; @out:
+ * receives the row.
  *
- * The one place a row of the owner gets its room: Max. Columns bytes of
- * text, the line break after them and the terminating zero, all zero from
+ * A row has room of its own: Max. Columns bytes of text, or @bytes when that
+ * is more, the line break after them and the terminating zero, all zero from
  * the start.  So a line exactly as long as Max. Columns is one row with its
- * line break, and no byte past a row's end is ever read as text.
+ * line break, text put in whole is never clipped, and no byte past a row's
+ * end is ever read as text.
  * Return: E_BUFFER_OK or E_BUFFER_NOMEM.
  */
-static int buffer_row_alloc(int mx_x, STRING *out)
+static int buffer_row_alloc(int mx_x, int bytes, STRING *out)
 {
- size_t room = (size_t)E_BUFFER_ROW_BYTES(mx_x);
+ int room = E_BUFFER_ROW_BYTES(bytes > mx_x ? bytes : mx_x);
 
- out->s = buffer_malloc(room);
+ out->s = buffer_malloc((size_t)room);
  if (out->s == NULL)
   return(E_BUFFER_NOMEM);
- memset(out->s, 0, room);
+ memset(out->s, 0, (size_t)room);
+ out->room = room;
  out->len = 0;
  out->nrc = 0;
  return(E_BUFFER_OK);
@@ -353,7 +359,7 @@ static int buffer_row_alloc(int mx_x, STRING *out)
  */
 int e_buffer_line_new(BUFFER *b, STRING *out)
 {
- return(buffer_row_alloc(b->mx.x, out));
+ return(buffer_row_alloc(b->mx.x, 0, out));
 }
 
 /**
@@ -470,9 +476,8 @@ static int buffer_rows_bounded(const BUFFER *b)
  *
  * At most Max. Columns bytes of text, ended by the line break or by the
  * zero (a row whose line goes on below), the zero right after the break,
- * and nothing but zero in the last byte of its room.  A row that keeps it
- * is saved with every byte and typed into without reaching past its
- * memory.  Return: 1 when it fits.
+ * all of it inside the row's own room, whose last byte is zero.  A row that
+ * keeps it is saved with every byte.  Return: 1 when it fits.
  */
 static int buffer_row_fits(const BUFFER *b, const STRING *l)
 {
@@ -483,9 +488,9 @@ static int buffer_row_fits(const BUFFER *b, const STRING *l)
  if (l->s[l->len] != WPE_WR && l->s[l->len] != '\0')
   return(0);
  hard = (l->s[l->len] == WPE_WR);
- if (l->nrc != l->len + hard || l->s[l->nrc] != '\0')
+ if (l->nrc != l->len + hard || l->nrc >= l->room || l->s[l->nrc] != '\0')
   return(0);
- return(l->s[E_BUFFER_ROW_BYTES(b->mx.x) - 1] == '\0');
+ return(l->s[l->room - 1] == '\0');
 }
 
 /* Can every one of @n lines go into @b?  The first that cannot is traced,
@@ -4199,20 +4204,120 @@ static int buffer_editor_splice(BUFFER *b, int y, int n_del, STRING *lines, int 
 }
 
 /**
- * e_buffer_insert_blank - Put an empty line at y.
+ * e_buffer_insert_room - Put an empty line at y with room for @bytes of text.
+ *
+ * A wrap makes the row its tail goes to with the memory the tail needs, so
+ * memory that runs out is said before a byte of the user's text moves.
  * Return: as e_buffer_splice.
  */
-int e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step)
+int e_buffer_insert_room(BUFFER *b, int y, int bytes, WpeBufferStep step)
 {
  STRING line;
  int r;
 
- if (e_buffer_line_new(b, &line) != E_BUFFER_OK)
+ if (buffer_row_alloc(b->mx.x, bytes, &line) != E_BUFFER_OK)
   return(E_BUFFER_NOMEM);
  r = e_buffer_splice(b, y, 0, &line, 1, NULL, 0, step);
  if (r != E_BUFFER_OK)
   free(line.s);
  return(r);
+}
+
+/**
+ * e_buffer_insert_blank - Put an empty line at y.
+ * Return: as e_buffer_splice.
+ */
+int e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step)
+{
+ return(e_buffer_insert_room(b, y, 0, step));
+}
+
+/**
+ * e_buffer_row_reserve - Make row @y hold @bytes bytes: its text, its line
+ * break and the terminating zero.
+ *
+ * Every write that makes a row longer asks first, so what the user types
+ * never lands past the row's memory.  A row that is short of room grows once
+ * to the most a row holds, the new bytes zero.  The row's bytes may move: no
+ * pointer into row @y is good afterwards.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the row as it was.
+ */
+int e_buffer_row_reserve(BUFFER *b, int y, int bytes)
+{
+ STRING *l = &b->bf[y];
+ int room = E_BUFFER_ROW_BYTES(E_BUFFER_ROW_TEXT_MAX(b));
+ unsigned char *s;
+
+ if (bytes <= l->room)
+  return(E_BUFFER_OK);
+ if (room < bytes)
+  room = bytes;
+ if ((s = buffer_realloc(l->s, (size_t)room)) == NULL)
+  return(E_BUFFER_NOMEM);
+ memset(s + l->room, 0, (size_t)(room - l->room));
+ l->s = s;
+ l->room = room;
+ return(E_BUFFER_OK);
+}
+
+/* In a debug or sanitizer build: the bytes copied into a row must not be its
+   own, which the reserve may move. */
+static void buffer_row_source_is_apart(const STRING *l, const unsigned char *s)
+{
+#if defined(DEBUG) || defined(WPE_BUILT_WITH_ASAN)
+ assert((uintptr_t)s < (uintptr_t)l->s || (uintptr_t)s >= (uintptr_t)l->s + (size_t)l->room);
+#else
+ (void)l;
+ (void)s;
+#endif
+}
+
+/**
+ * e_buffer_row_bytes_insert - Put the @n bytes of @s into row @y at column
+ * @x: the rest of the row, its line break and its zero move right.
+ *
+ * The bytes typed land where the cursor was and the row stays a row.  @s must
+ * not point into row @y.
+ * Return: E_BUFFER_OK, E_BUFFER_RANGE for a place outside the row, or
+ * E_BUFFER_NOMEM; only E_BUFFER_OK changes the row.
+ */
+int e_buffer_row_bytes_insert(BUFFER *b, int y, int x, const unsigned char *s, int n)
+{
+ STRING *l = &b->bf[y];
+ int end = l->nrc;
+
+ if (x < 0 || x > end || n < 0)
+  return(E_BUFFER_RANGE);
+ buffer_row_source_is_apart(l, s);
+ if (e_buffer_row_reserve(b, y, end + n + 1) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ memmove(l->s + x + n, l->s + x, (size_t)(end - x + 1));
+ memcpy(l->s + x, s, (size_t)n);
+ buffer_line_measure(l);
+ return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_row_bytes_put - Make row @y end in the @n bytes of @s, written
+ * from column @at on.
+ *
+ * What a wrap moves down and what a deletion pulls up comes in this way, its
+ * line break with it when @s holds one.  @s must not point into row @y.
+ * Return: as e_buffer_row_bytes_insert.
+ */
+int e_buffer_row_bytes_put(BUFFER *b, int y, int at, const unsigned char *s, int n)
+{
+ STRING *l = &b->bf[y];
+
+ if (at < 0 || at > l->nrc || n < 0)
+  return(E_BUFFER_RANGE);
+ buffer_row_source_is_apart(l, s);
+ if (e_buffer_row_reserve(b, y, at + n + 1) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ memmove(l->s + at, s, (size_t)n);
+ l->s[at + n] = '\0';
+ buffer_line_measure(l);
+ return(E_BUFFER_OK);
 }
 
 /**
@@ -4370,17 +4475,27 @@ int e_buffer_open_row(BUFFER *b, int y)
  return(e_buffer_insert_blank(b, y, E_BUFFER_STEP_COVERED));
 }
 
+/* Row @y would get @n bytes of text, more than a row holds: traced, so the
+   refused change names it. */
+static int buffer_too_wide(int y, int n)
+{
+ wpe_buffer_trace("buffer row too wide y=%d bytes=%d", y, n);
+ return(E_BUFFER_RANGE);
+}
+
 /* A copy of `n` bytes of `src` as a line of the buffer, with `term` as the
-   byte after them (WPE_WR or '\0'): at most a row's text, Max. Columns. */
+   byte after them (WPE_WR or '\0').  More than a row's text is refused: a
+   copy never loses bytes.  Return: E_BUFFER_OK, E_BUFFER_RANGE or
+   E_BUFFER_NOMEM. */
 static int buffer_line_from_bytes(BUFFER *b, const unsigned char *src, int n, int term,
                                   STRING *out)
 {
- if (e_buffer_line_new(b, out) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);
  if (n > E_BUFFER_ROW_TEXT_MAX(b))
-  n = E_BUFFER_ROW_TEXT_MAX(b);
+  return(buffer_too_wide(b->mxlines, n));
  if (n < 0)
   n = 0;
+ if (buffer_row_alloc(b->mx.x, n, out) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
  memcpy(out->s, src, (size_t)n);
  out->s[n] = (unsigned char) term;
  out->s[n + (term ? 1 : 0)] = '\0';
@@ -4403,15 +4518,16 @@ static int buffer_last_row_open(BUFFER *b, int y)
 
 /* @copy is a copy of row @y.  When that is the last row of the text and has no
    line break, the copy gets one: it goes where other lines are below it.
-   Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the copy as it was. */
+   Return: E_BUFFER_OK, or the refusal with the copy as it was. */
 static int buffer_copy_ends_line(BUFFER *b, int y, STRING *copy)
 {
  STRING ended;
+ int r;
 
  if (!buffer_last_row_open(b, y))
   return(E_BUFFER_OK);
- if (buffer_line_from_bytes(b, copy->s, copy->len, WPE_WR, &ended) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);
+ if ((r = buffer_line_from_bytes(b, copy->s, copy->len, WPE_WR, &ended)) != E_BUFFER_OK)
+  return(r);
  free(copy->s);
  *copy = ended;
  return(E_BUFFER_OK);
@@ -4431,8 +4547,8 @@ static int buffer_split_soft_end(BUFFER *b, int y, WpeBufferStep step)
  STRING head;
  int r;
 
- if (buffer_line_from_bytes(b, b->bf[y].s, b->bf[y].len, WPE_WR, &head) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);
+ if ((r = buffer_line_from_bytes(b, b->bf[y].s, b->bf[y].len, WPE_WR, &head)) != E_BUFFER_OK)
+  return(r);
  r = e_buffer_splice(b, y, 1, &head, 1, NULL, 0, step);
  if (r != E_BUFFER_OK)
   free(head.s);
@@ -4469,23 +4585,23 @@ int e_buffer_split_line(BUFFER *b, int y, int x, WpeBufferStep step, int head_te
   return(buffer_split_soft_end(b, y, step));
  if (x == 0)
  {
-  if (buffer_line_from_bytes(b, (const unsigned char *) "", 0, term, &pair[0]) != E_BUFFER_OK)
-   return(E_BUFFER_NOMEM);
+  if ((r = buffer_line_from_bytes(b, (const unsigned char *) "", 0, term, &pair[0])) != E_BUFFER_OK)
+   return(r);
   r = e_buffer_splice(b, y, 0, pair, 1, NULL, 0, step);
   if (r != E_BUFFER_OK)
    free(pair[0].s);
   return(r);
  }
- if (buffer_line_from_bytes(b, b->bf[y].s, x, term, &pair[0]) != E_BUFFER_OK)
-  return(E_BUFFER_NOMEM);
- if (e_buffer_line_new(b, &pair[1]) != E_BUFFER_OK)
+ tail_n = (int)strlen((char *) b->bf[y].s + x);   /* the text and its line break */
+ if (len - x > E_BUFFER_ROW_TEXT_MAX(b))
+  return(buffer_too_wide(y, len - x));
+ if ((r = buffer_line_from_bytes(b, b->bf[y].s, x, term, &pair[0])) != E_BUFFER_OK)
+  return(r);
+ if (buffer_row_alloc(b->mx.x, len - x, &pair[1]) != E_BUFFER_OK)
  {
   free(pair[0].s);
   return(E_BUFFER_NOMEM);
  }
- tail_n = (int)strlen((char *) b->bf[y].s + x);
- if (tail_n > E_BUFFER_ROW_TEXT_MAX(b) + 1)       /* the text and its line break */
-  tail_n = E_BUFFER_ROW_TEXT_MAX(b) + 1;
  memcpy(pair[1].s, b->bf[y].s + x, (size_t)tail_n);
  pair[1].s[tail_n] = '\0';
  buffer_line_measure(&pair[1]);
@@ -4669,7 +4785,7 @@ static int buffer_lines_push(STRING **lines, int *n, int *cap, int mx_x,
    *cap = *cap * 2 + 8;
   }
   l = &(*lines)[*n];
-  if (buffer_row_alloc(mx_x, l) != E_BUFFER_OK)
+  if (buffer_row_alloc(mx_x, seg, l) != E_BUFFER_OK)
    return(E_BUFFER_NOMEM);
   if (seg > 0)                  /* an empty line may come with no bytes at all */
    memcpy(l->s, str + start, (size_t)seg);
@@ -5273,10 +5389,12 @@ static int buffer_txn_end_line(WpeBufferTxn *t, BUFFER *b, int y, WpeBufferStep 
   return(t->refused);
  if ((line = buffer_array(1, sizeof(STRING))) == NULL)
   return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
- if (buffer_line_from_bytes(b, b->bf[y].s, b->bf[y].len, WPE_WR, line) != E_BUFFER_OK)
+ int r = buffer_line_from_bytes(b, b->bf[y].s, b->bf[y].len, WPE_WR, line);
+
+ if (r != E_BUFFER_OK)
  {
   free(line);
-  return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+  return(buffer_txn_refuse(t, r));
  }
  return(e_buffer_txn_splice(t, b, y, 1, line, 1, step));
 }
@@ -6092,24 +6210,24 @@ int e_buffer_txn_replay_lines(WpeBufferTxn *t, BUFFER *b, Undo *rec)
 }
 
 /* The bytes a copy of line l keeps: through its terminating zero, never
-   past the room of a row of the buffer's width. */
-static size_t buffer_line_kept_bytes(BUFFER *b, const STRING *l)
+   past the row's own room. */
+static size_t buffer_line_kept_bytes(const STRING *l)
 {
  int n = l->nrc + 1;
 
- if (n > E_BUFFER_ROW_BYTES(b->mx.x))
-  n = E_BUFFER_ROW_BYTES(b->mx.x);
+ if (n > l->room)
+  n = l->room;
  if (n < 1)
   n = 1;
  return((size_t)n);
 }
 
 /* Do two lines hold the same bytes, through the terminating zero? */
-static int buffer_lines_same_bytes(BUFFER *b, const STRING *l, const STRING *c)
+static int buffer_lines_same_bytes(const STRING *l, const STRING *c)
 {
  if (l->len != c->len || l->nrc != c->nrc)
   return(0);
- return(memcmp(l->s, c->s, buffer_line_kept_bytes(b, l)) == 0);
+ return(memcmp(l->s, c->s, buffer_line_kept_bytes(l)) == 0);
 }
 
 /* Is a char record ('a' 'r' 's' 'p') one a shell's inverse may be? */
@@ -6152,10 +6270,10 @@ static int buffer_txn_guards_hold(WpeBufferTxn *t, BUFFER *b, int y, int n_del,
  int row;
 
  if (g_top && (buffer_txn_view(t, b, y - 1, &l, &row) != E_BUFFER_OK ||
-               !buffer_lines_same_bytes(shell, l, &shell->bf[0])))
+               !buffer_lines_same_bytes(l, &shell->bf[0])))
   return(0);
  if (g_bot && (buffer_txn_view(t, b, y + n_del, &l, &row) != E_BUFFER_OK ||
-               !buffer_lines_same_bytes(shell, l, &shell->bf[shell->mxlines - 1])))
+               !buffer_lines_same_bytes(l, &shell->bf[shell->mxlines - 1])))
   return(0);
  return(1);
 }
@@ -6814,14 +6932,15 @@ static void buffer_txn_commit_rewrite(WpeBufferTxnSplice *sp)
  * Its bytes through the terminating zero, its length and count kept, so a
  * shell's guard row can be compared byte for byte afterwards, and a case
  * change or a block copy starts from exactly the row the user sees.  A line
- * wider than a row of @b is cut and measured again, and then no longer
- * matches.  Return: E_BUFFER_OK or E_BUFFER_NOMEM.
+ * wider than a row of @b is copied whole, so no byte of it is lost; the
+ * splice then says whether @b takes it.
+ * Return: E_BUFFER_OK or E_BUFFER_NOMEM.
  */
 int e_buffer_line_copy(BUFFER *b, const STRING *src, STRING *out)
 {
- size_t n = buffer_line_kept_bytes(b, src);
+ size_t n = buffer_line_kept_bytes(src);
 
- if (e_buffer_line_new(b, out) != E_BUFFER_OK)
+ if (buffer_row_alloc(b->mx.x, src->len, out) != E_BUFFER_OK)
   return(E_BUFFER_NOMEM);
  memcpy(out->s, src->s, n);
  out->len = src->len;
@@ -8327,6 +8446,7 @@ static int buffer_row_ended(BUFFER *b, const char *src, int len, int term, STRIN
  if (out->s == NULL)
   return(E_BUFFER_NOMEM);
  memset(out->s, 0, room);
+ out->room = (int)room;
  memcpy(out->s, src, (size_t)len);
  out->s[len] = (unsigned char) term;
  buffer_line_measure(out);
@@ -8711,6 +8831,33 @@ static int buffer_change_rows_keep(BUFFER *b, Undo *rec, int y, int n)
  return(E_BUFFER_OK);
 }
 
+/* Remember every mark and the modified count, for a change refused half way
+   (buffer_change_places_back). */
+static void buffer_change_places_note(BUFFER *b)
+{
+ POINT *m[BUFFER_MARKS_MAX];
+ int i, n = buffer_marks(b, m);
+
+ _Static_assert(sizeof b->change_marks == BUFFER_MARKS_MAX * sizeof(POINT), "a change keeps every mark");
+ for (i = 0; i < n; i++)
+  b->change_marks[i] = *m[i];
+ b->change_save = b->f != NULL ? b->f->save : 0;
+}
+
+/* The marks, the cursor and the modified count stand as they stood when the
+   change that kept @rec began. */
+static void buffer_change_places_back(BUFFER *b, const Undo *rec)
+{
+ POINT *m[BUFFER_MARKS_MAX];
+ int i, n = buffer_marks(b, m);
+
+ for (i = 0; i < n; i++)
+  *m[i] = b->change_marks[i];
+ b->b = rec->b;
+ if (b->f != NULL)
+  b->f->save = b->change_save;
+}
+
 /* Remember the rows next to the span and the row count: the change must
    leave them as they are, and the end of the bracket reads them again. */
 static void buffer_change_guards_note(BUFFER *b, int y, int n)
@@ -8800,6 +8947,7 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  rec->b = b->b;
  buffer_rec_block_note(b, rec);
  buffer_change_guards_note(b, y, n);
+ buffer_change_places_note(b);
  b->change_rec = rec;
  return(E_BUFFER_OK);
 }
@@ -9299,6 +9447,79 @@ void e_buffer_change_cursor_after(BUFFER *b)
 {
  if (b->change_depth == 1)
   b->change_cursor_after = 1;
+}
+
+/* The breakpoints of the span the open change's record @rec kept stand as
+   they stood: @n_now rows are there now.  The record holds as many as went,
+   so the list needs no room it did not have. */
+static void buffer_change_brk_back(BUFFER *b, const Undo *rec, int n_now)
+{
+ int *brp = buffer_brp(b);
+ int i, k;
+
+ if (brp == NULL)
+  return;
+ for (i = 1, k = 1; i <= brp[0]; i++)
+ {
+  if (brp[i] >= rec->span && brp[i] < rec->span + n_now)
+   continue;
+  brp[k++] = brp[i] < rec->span ? brp[i] : brp[i] + rec->n_old - n_now;
+ }
+ for (i = 0; i < rec->nbrk; i++)
+  brp[k++] = rec->span + rec->brk[i];
+ brp[0] = k - 1;
+}
+
+/* Put the rows the open change's record @rec kept back in place of the ones
+   that stand there now.  Nothing is allocated: memory has just run out. */
+static void buffer_change_rows_back(BUFFER *b, Undo *rec)
+{
+ int y = rec->span, was = b->mxlines, n_now = rec->n_old + was - b->change_lines, i;
+ int ends = buffer_line_ends_in(b, y, n_now);
+
+ buffer_change_brk_back(b, rec, n_now);
+ for (i = 0; i < n_now; i++)
+  free(b->bf[y + i].s);
+ memmove(b->bf + y + rec->n_old, b->bf + y + n_now, (size_t)(was - y - n_now) * sizeof(STRING));
+ for (i = 0; i < rec->n_old; i++)
+  b->bf[y + i] = rec->old[i];
+ b->mxlines = b->change_lines;
+ buffer_syntax_move(b, y, n_now, rec->n_old, was);
+ if (buffer_rows_told != NULL)
+  buffer_rows_told(b, y, n_now, rec->n_old);
+ buffer_change_places_back(b, rec);
+ if (buffer_keeps_history(b))
+  wpe_buffer_lines_moved(b, y, n_now, rec->n_old, buffer_line_ends_in(b, y, rec->n_old) - ends,
+                         NULL, 0, NULL, 0);
+ rec->n_old = 0;                        /* the buffer has them again */
+ buffer_syntax_flush(b);
+}
+
+/**
+ * e_buffer_change_refuse - Close the bracket of a change that could not be
+ * finished: the rows, the marks, the breakpoints, the cursor and the
+ * modified count are as they were before it.
+ *
+ * Typing that wraps moves the rest of a row down before the letters go in.
+ * When memory runs out between the two, the user finds the line as it was,
+ * with no step for Ctrl-U and no window that reads as changed.  An inner
+ * bracket is only closed; the outermost one puts the rows back, and needs no
+ * memory for it.
+ */
+void e_buffer_change_refuse(BUFFER *b)
+{
+ Undo *rec = b->change_rec;
+
+ if (b->change_depth == 1 && rec != NULL)
+  rec->n_new = rec->n_old + (b->mxlines - b->change_lines);
+ if (b->change_depth == 1 && rec != NULL && buffer_change_guards_hold(b, rec))
+ {
+  b->change_rec = NULL;
+  buffer_change_rows_back(b, rec);
+  e_buffer_record_free(rec);
+  wpe_buffer_trace("buffer change put back");
+ }
+ e_buffer_change_end(b);
 }
 
 /**

@@ -1036,3 +1036,105 @@ def test_the_start_removes_a_key_an_ended_editor_left_beside_its_place(tmp_path)
         _cancel(s)
     assert [p.name for p in left if p.exists()] == []
     assert alive.exists() and young.exists() and own.exists() and config.key() == SAVED
+
+
+PASTE_BEGIN, PASTE_END = "\033[200~", "\033[201~"  # what a terminal puts round a paste
+
+
+def _enter_key(s, how, key):
+    """Put @key into the key field, over what it shows: letter by letter, or as one terminal paste."""
+    _type_key(s, key if how == "typed" else PASTE_BEGIN + key + PASTE_END)
+
+
+def _one_with_a_saved_key(tmp_path, endpoint):
+    return Config(tmp_path, endpoint=endpoint, active="one", providers=[("one", endpoint)], keys=[("one", SAVED)])
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("button", ["ok", "save-as"])
+@pytest.mark.parametrize("how", ["typed", "pasted"])
+def test_the_same_key_entered_again_for_a_new_address_is_sent_there(tmp_path, server, other, how, button):
+    config = _one_with_a_saved_key(tmp_path, server.url)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_endpoint(s, other.url)
+        _enter_key(s, how, SAVED)
+        if button == "save-as":
+            _save_as(s, 1, "one")
+        _ok(s)
+        _asked(s, other)
+    assert other.got(SAVED) and not server.got(SAVED), (server.sent, other.sent)
+    moved = [line for line in config.lines() if line.startswith("AIProvider : one|%s|" % other.url)]
+    assert config.key("one") == SAVED and moved, config.lines()
+
+
+def _walk_through_the_key(s):
+    """Into the key field, along it both ways, a click in it, and out again with Tab."""
+    s.key("\033k", delay=0.3)
+    for moved in ("\033[H", "\033[C", "\033[F", "\033[D"):
+        s.key(moved, delay=0.1)
+    screen = s.screen.display
+    row = next(i for i, line in enumerate(screen) if "API key (Alt-K):" in line)
+    at = "%d;%d" % (screen[row].index("API key (Alt-K):") + 20, row + 1)     # a cell of the field, from 1
+    s.key("\033[<0;%sM" % at, delay=0.2)
+    s.key("\033[<0;%sm" % at, delay=0.3)
+    s.key("\t", delay=0.3)
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("seen", ["shown", "walked-through", "opened-again", "erased-at-the-end"])
+def test_a_key_only_looked_at_is_not_sent_to_a_new_address(tmp_path, server, other, seen):
+    config = _one_with_a_saved_key(tmp_path, server.url)
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        if seen == "opened-again":
+            _walk_through_the_key(s)
+            _ok(s)
+            _open_dialog(s)
+        _type_endpoint(s, other.url)
+        if seen == "walked-through":
+            _walk_through_the_key(s)
+        if seen == "erased-at-the-end":            # Delete past the last letter takes nothing away
+            s.key("\033k", delay=0.3)
+            s.key("\033[F", delay=0.1)
+            s.key("\033[3~", delay=0.3)
+        _ok(s)
+        _asked(s, other)
+    assert not other.got(SAVED), other.sent
+    assert config.key_path("one").read_text().split("\n")[0] == SAVED
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("button", ["ok", "cancel"])
+def test_a_key_typed_before_leaves_the_next_key_shown_untyped(tmp_path, server, other, button):
+    config = Config(tmp_path, endpoint=server.url, active="one", providers=[("one", server.url), ("two", server.url)],
+                    keys=[("one", SAVED), ("two", UNNAMED)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _enter_key(s, "typed", SAVED)
+        if button == "cancel":
+            _cancel(s)
+            _open_dialog(s)
+        _pick(s, 1)
+        _type_endpoint(s, other.url)
+        _ok(s)
+        _asked(s, other)
+    assert not other.got(UNNAMED) and not other.got(SAVED), other.sent
+
+
+# @scenario SC-ai-options-key-server
+@pytest.mark.parametrize("how", ["typed", "pasted"])
+def test_a_key_entered_again_after_the_address_was_already_taken_goes_with_it(tmp_path, server, other, how):
+    config = Config(tmp_path, endpoint=server.url, active="one", providers=[("one", server.url)])
+    with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
+        _open_dialog(s)
+        _type_key(s)
+        _ok(s)
+        _open_dialog(s)
+        _type_endpoint(s, other.url)
+        _ok(s)
+        _open_dialog(s)
+        _enter_key(s, how, KEY)
+        _ok(s)
+        _asked(s, other)
+    assert other.got(KEY) and not server.got(KEY), (server.sent, other.sent)

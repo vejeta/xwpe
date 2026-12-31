@@ -77,7 +77,8 @@ static int contain_runtime_touches(const char *real);
 static int contain_view_show_file(WpeContainView *v, const char *path);
 static int contain_dns_file_holds(const char *path, const char *text);
 static size_t contain_argv_count(char *const *argv);
-static int contain_git_note_place(const char *path, char *folder, size_t n, char *file, size_t fn);
+static int contain_git_note_place(const char *path, char *folder, size_t n, char *file, size_t fn,
+                                  const char *top, const char *sub);
 static void contain_say_reach(WpeContainView *v, const char *real, const char *why, const char *key);
 static int contain_cover_reach(WpeContainView *v);
 static int contain_credential_listed_note(WpeContainView *v, const char *real);
@@ -10014,12 +10015,96 @@ static int contain_git_show_elsewhere(WpeContainView *v, const char *top, const 
  return contain_git_entry(v, &e, 0, NULL) ? -1 : 0;
 }
 
-/** contain_git_note_show - Make the git note for the command's PATH @path and show it, read-only. */
-static int contain_git_note_show(WpeContainView *v, const char *path)
+static int contain_name_has_control(const char *name);
+
+/** contain_dir_shows - Does showing @dir, as the user chose it, show the folder @top? */
+static int contain_dir_shows(const char *dir, const char *top)
+{
+ char real[WPE_PATH_SIZE];
+
+ return dir[0] == '/' && realpath(dir, real) && contain_inside(top, real);
+}
+
+/** contain_top_granted - Did the user say Yes to reading @top, or a folder that holds it, for this session? */
+static int contain_top_granted(const char *top)
+{
+ char **dirs = NULL;
+ int n, i, shown = 0;
+
+ if (!contain_grants_fn)
+  return 0;
+ n = contain_grants_fn(&dirs);
+ for (i = 0; i < n; i++) {
+  shown = shown || contain_dir_shows(dirs[i], top);
+  free(dirs[i]);
+ }
+ free(dirs);
+ return shown;
+}
+
+/** contain_top_listed - Is @top, or a folder that holds it, in AIContainRead? */
+static int contain_top_listed(const char *top)
+{
+ const char *c = contain_names_in_force(WPE_CONTAIN_ENV_READ, contain_read_folders);
+ char tok[WPE_PATH_SIZE];
+ int rc;
+
+ while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END)
+  if (rc == CONTAIN_WORD_READ && contain_dir_shows(tok, top))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_top_may_show - May the repository @top with its git folder @gitdir be shown for git work?
+ *
+ * What the user gets: only a plain repository, with `.git` a folder at its top.  A linked worktree
+ * or a submodule keeps its data elsewhere; the home, a folder above it and a place of credentials
+ * are never shown whole.  A name the guard of a branch change cannot quote is left shut.
+ */
+static int contain_top_may_show(const char *top, const char *gitdir)
+{
+ char own[WPE_PATH_SIZE], home[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (wpe_git_entry_path(top, own, sizeof own) != 0 || strcmp(own, gitdir) != 0 || !contain_is_folder(own))
+  return 0;
+ if (wpe_user_home(home, sizeof home) == 0 && realpath(home, real) && contain_inside(real, top))
+  return 0;
+ return !strchr(top, '\'') && !contain_name_has_control(top) && !wpe_contain_holds_credentials(top);
+}
+
+/* How the repository above a folder stands: none, one git work cannot use, one the user has not
+   allowed to be read, one git work runs in. */
+enum { CONTAIN_OUTER_NONE, CONTAIN_OUTER_SHUT, CONTAIN_OUTER_UNREAD, CONTAIN_OUTER_SHOWN };
+
+/**
+ * contain_outer_state - The repository above @workspace, and whether git work may run in it.
+ * @top: its top, WPE_PATH_SIZE bytes; @sub: the folder's path below it, the same room.
+ * Return: CONTAIN_OUTER_*.
+ */
+static int contain_outer_state(const char *workspace, char *top, char *sub)
+{
+ char real[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+
+ if (!workspace || !realpath(workspace, real) ||
+     !contain_git_repo_find(real, top, gitdir, common, WPE_PATH_SIZE) || strcmp(top, real) == 0 ||
+     !contain_inside(real, top))
+  return CONTAIN_OUTER_NONE;
+ if (wpe_path_copy(sub, WPE_PATH_SIZE, real + strlen(top) + 1) != 0 || strchr(sub, '\'') ||
+     !contain_top_may_show(top, gitdir))
+  return CONTAIN_OUTER_SHUT;
+ return contain_top_granted(top) || contain_top_listed(top) ? CONTAIN_OUTER_SHOWN : CONTAIN_OUTER_UNREAD;
+}
+
+/**
+ * contain_git_note_show - Make the git note for the command's PATH @path and show it, read-only.
+ * @top, @sub: the repository above the folder and the folder in it where git work runs there, else "".
+ */
+static int contain_git_note_show(WpeContainView *v, const char *path, const char *top, const char *sub)
 {
  char folder[WPE_PATH_SIZE];
 
- if (!contain_git_note_place(path, folder, sizeof folder, v->git_note, sizeof v->git_note)) {
+ if (!contain_git_note_place(path, folder, sizeof folder, v->git_note, sizeof v->git_note, top, sub)) {
   v->git_note[0] = '\0';
   return 0;
  }
@@ -10043,10 +10128,24 @@ static int contain_view_git_elsewhere(WpeContainView *v, const char *path)
  for (i = 0; i < v->roots.n; i++) {
   if (contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top) &&
       contain_git_may_open(v, v->roots.v[i], top, gitdir, common) &&
-      (contain_git_show_elsewhere(v, top, gitdir, common) || contain_git_note_show(v, path)))
+      (contain_git_show_elsewhere(v, top, gitdir, common) || contain_git_note_show(v, path, "", "")))
    return -1;
  }
  return 0;
+}
+
+/**
+ * contain_view_git_below - Where git work runs below the top of its repository, put the guard of a
+ * branch change before git on the command's PATH.  Return: 0, or -1 out of memory.
+ */
+static int contain_view_git_below(WpeContainView *v, const WpeContainProfile *p, const char *workspace,
+                                  const char *path)
+{
+ char top[WPE_PATH_SIZE], sub[WPE_PATH_SIZE];
+
+ if (!p->with_git || contain_outer_state(workspace, top, sub) != CONTAIN_OUTER_SHOWN)
+  return 0;
+ return contain_git_note_show(v, path, top, sub);
 }
 
 /**
@@ -10857,8 +10956,8 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
      contain_user_reads_make(v) ||
      contain_lane_places(v) || contain_toolchains_make(v, getenv("PATH")) ||
      contain_build_caches_make(v, p) ||
-     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_home_hold(v, p) ||
-     contain_view_cover(v, p))
+     contain_git_protect_make(v, p) || contain_view_git_below(v, p, spec->cwd, in ? in->path : NULL) ||
+     contain_profile_places(v, p, spec) || contain_home_hold(v, p) || contain_view_cover(v, p))
   return -1;
  made = contain_links_make(v, spec);
  made = made ? made : contain_view_verify(v, p);
@@ -11968,6 +12067,82 @@ int wpe_contain_git_copy_settings(const char *hooks)
  return 0;
 }
 
+/* Hooks that a settings file names (hook.<name>.command, run at every hook.<name>.event): git 2.54 and later
+   run them whatever core.hooksPath says.  2.55 and later switch them off by the event's name, which every git
+   of the editor is told (an older git passes the words over); 2.54 knows the hook's own name alone, and is told
+   that too.  The events are all of githooks(5): one that is missing here is a program that runs. */
+static const char *const contain_git_events[] = {
+ "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg",
+ "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive", "update",
+ "proc-receive", "post-receive", "post-update", "reference-transaction", "push-to-checkout", "pre-auto-gc",
+ "post-rewrite", "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
+ "p4-post-changelist", "p4-pre-submit", "post-index-change",
+};
+#define CONTAIN_GIT_EVENTS      (sizeof contain_git_events / sizeof contain_git_events[0])
+#define CONTAIN_HOOK_SECTION    "hook."
+#define CONTAIN_HOOK_OFF_KEY    CONTAIN_HOOK_SECTION "%s.enabled"
+#define CONTAIN_HOOK_OFF_VALUE  "false"
+
+static char **contain_hook_names;         /* the names read last, for git 2.54 */
+static size_t contain_hook_names_n;
+
+/** wpe_contain_git_names_forget - See we_contain.h. */
+void wpe_contain_git_names_forget(void)
+{
+ while (contain_hook_names_n)
+  free(contain_hook_names[--contain_hook_names_n]);
+ free(contain_hook_names);
+ contain_hook_names = NULL;
+}
+
+/** contain_hook_name_keep - Keep the @len bytes at @name once; -1 out of memory. */
+static int contain_hook_name_keep(const char *name, size_t len)
+{
+ char **more;
+ size_t i;
+
+ for (i = 0; i < contain_hook_names_n; i++)
+  if (strlen(contain_hook_names[i]) == len && memcmp(contain_hook_names[i], name, len) == 0)
+   return 0;
+ more = realloc(contain_hook_names, (contain_hook_names_n + 1) * sizeof *more);
+ if (!more)
+  return -1;
+ contain_hook_names = more;
+ more[contain_hook_names_n] = strndup(name, len);
+ if (!more[contain_hook_names_n])
+  return -1;
+ contain_hook_names_n++;
+ return 0;
+}
+
+/** contain_hook_name_of - Keep the hook's name when the setting @key gives one a program or an event. */
+static int contain_hook_name_of(const char *key)
+{
+ const size_t section = strlen(CONTAIN_HOOK_SECTION);
+ const char *last = strrchr(key, '.');
+
+ if (strncmp(key, CONTAIN_HOOK_SECTION, section) != 0 || last < key + section ||
+     (strcmp(last, ".command") != 0 && strcmp(last, ".event") != 0))
+  return 0;
+ return contain_hook_name_keep(key + section, (size_t)(last - key) - section);
+}
+
+/** wpe_contain_git_names_take - See we_contain.h. */
+int wpe_contain_git_names_take(const char *keys, size_t len)
+{
+ const char *at, *end = keys + len;
+
+ wpe_contain_git_names_forget();
+ if (len && end[-1] != '\0')
+  return -1;                             /* cut short */
+ for (at = keys; at < end; at += strlen(at) + 1)
+  if (contain_hook_name_of(at) != 0) {
+   wpe_contain_git_names_forget();
+   return -1;
+  }
+ return 0;
+}
+
 /** contain_env_append_list - Give every entry of a fixed list, each name once; -1 out of memory. */
 static int contain_env_append_list(char **vec, size_t *n, const char *const *entries)
 {
@@ -12654,6 +12829,42 @@ static int contain_env_add_setting(char **vec, size_t *n, int at, const char *ke
  return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_VALUE "%d=%s", at, value));
 }
 
+/** contain_env_add_hook_off - Switch the hook or the event @name off, as the setting number @at. */
+static int contain_env_add_hook_off(char **vec, size_t *n, int at, const char *name)
+{
+ char *key = wpe_fmt_dup(CONTAIN_HOOK_OFF_KEY, name);
+ const int rc = key ? contain_env_add_setting(vec, n, at, key, CONTAIN_HOOK_OFF_VALUE) : -1;
+
+ free(key);
+ return rc;
+}
+
+/**
+ * contain_env_add_hooks_off - Tell git to run no hook a settings file names, beside the settings it is told already.
+ * @vec, @n: the vector under construction.  Return: 0, or -1 out of memory.
+ */
+static int contain_env_add_hooks_off(char **vec, size_t *n)
+{
+ int at = contain_env_settings(vec);
+ size_t i;
+
+ for (i = 0; i < CONTAIN_GIT_EVENTS; i++)
+  if (contain_env_add_hook_off(vec, n, at++, contain_git_events[i]) != 0)
+   return -1;
+ for (i = 0; i < contain_hook_names_n; i++)
+  if (contain_env_add_hook_off(vec, n, at++, contain_hook_names[i]) != 0)
+   return -1;
+ return contain_env_set_made(vec, n, wpe_fmt_dup(CONTAIN_GIT_SETTING_COUNT "=%d", at));
+}
+
+/** contain_runs_no_hooks - Is the git of @p one that runs no hook: the editor's own, or git work in namespaces? */
+static int contain_runs_no_hooks(const WpeContainProfile *p, int in_sandbox)
+{
+ if (p->view == WPE_CONTAIN_VIEW_GIT)
+  return !p->facts && p->git_form != WPE_CONTAIN_FORM_HOOKS;
+ return in_sandbox && p->with_git;
+}
+
 /**
  * contain_exported_keep - Keep @value for @key when it is one of the identity's keys; a later one replaces it.
  * @last: one slot a key; @value: NULL for a key written alone, which only a switch takes.
@@ -12876,7 +13087,8 @@ static size_t contain_env_room(const WpeContainProfile *p)
 {
  return CONTAIN_ENV_OWN_ENTRIES + CONTAIN_ENV_REPO_ENTRIES + CONTAIN_ENV_IDENTITY_ENTRIES + CONTAIN_ENV_END_ENTRY +
         contain_list_len(contain_sandbox_env) + contain_list_len(contain_git_work_env) +
-        contain_list_len(contain_git_facts_env) + contain_list_len(contain_git_view_env(p));
+        contain_list_len(contain_git_facts_env) + contain_list_len(contain_git_view_env(p)) +
+        2 * (CONTAIN_GIT_EVENTS + contain_hook_names_n);        /* a key and a value for each switch */
 }
 
 /** wpe_contain_test_env_make - The environment of @p as a command in namespaces (@in_sandbox) or not has it, for the unit tests. */
@@ -12911,6 +13123,8 @@ static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile
  if (contain_env_add_identity(vec, n, p, in_sandbox) != 0)
   return -1;
  if ((p->facts || contain_commits(p)) && contain_env_add_exported_identity(vec, n, from) != 0)
+  return -1;
+ if (contain_runs_no_hooks(p, in_sandbox) && contain_env_add_hooks_off(vec, n) != 0)   /* after the settings above */
   return -1;
  if (p->view != WPE_CONTAIN_VIEW_GIT)
   return 0;
@@ -13434,7 +13648,146 @@ static void contain_dns_own_drop(void)
    takes the program's place: whoever ends it by its process id ends git itself, and it gets the
    signals and descriptors it would have had.  The program stays only for a command that cannot
    change anything, with git in the foreground: no background job, which a shell starts with the
-   interrupt and quit signals ignored, and no descriptor of the command's taken. */
+   interrupt and quit signals ignored, and no descriptor of the command's taken.
+
+   Where git work runs in a folder below the top of its repository, the files outside the folder are
+   read-only: a checkout or a switch to a commit that differs from HEAD there would move HEAD, leave
+   those files old and end with 0.  Such a call starts nothing.  A word is a commit when git says so,
+   or when a remote's branch of that name would be taken for it.  Three more start nothing, since what
+   they leave cannot be put right by the command that undoes them: a stash that takes or brings changes
+   outside (the folder's part goes into it, and pop then refuses), files outside taken from a commit
+   (they stay staged), and a bisect (it changes from commit to commit).  An alias is read as the words
+   it stands for; one that starts a shell reaches git's own folder first and is not seen here: the
+   editor looks at HEAD after the command. */
+#define CONTAIN_GIT_GUARD_TEXT \
+ /* git with the call's own options before the command, asked in silence */ \
+ "xwpe_ask() { eval \"git $xwpe_pre --no-literal-pathspecs \\\"\\$@\\\"\" </dev/null 2>/dev/null; }\n" \
+ "xwpe_commit() {\n" /* the commit a word names, in xwpe_s */ \
+ " xwpe_w=$1; [ \"$1\" = - ] && xwpe_w='@{-1}'\n" \
+ " case $xwpe_w in\n" \
+ "  *...*) xwpe_l=${xwpe_w%%...*} xwpe_r=${xwpe_w#*...}\n" \
+ "   xwpe_s=$(xwpe_ask merge-base \"${xwpe_l:-HEAD}\" \"${xwpe_r:-HEAD}\") ;;\n" \
+ "  *) xwpe_s=$(xwpe_ask rev-parse -q --verify \"$xwpe_w\") &&\n" \
+ "   xwpe_s=$(xwpe_ask rev-parse -q --verify \"$xwpe_s^{commit}\") ;;\n" \
+ " esac\n" \
+ "}\n" \
+ "xwpe_differs() {\n" /* does the commit the word names differ from HEAD outside the folder? */ \
+ " xwpe_commit \"$1\" || xwpe_s=$(xwpe_ask for-each-ref '--format=%(objectname)' \"refs/remotes/*/$1\")\n" \
+ " for xwpe_c in $xwpe_s; do\n" \
+ "  xwpe_ask diff --no-ext-diff --no-relative --quiet HEAD \"$xwpe_c\" -- ':(top)' \":(top,exclude,literal)$xwpe_sub\" " \
+ ">/dev/null || return 0\n" \
+ " done\n" \
+ " return 1\n" \
+ "}\n" \
+ "xwpe_beyond() {\n" /* is one of the names read a file outside the folder? */ \
+ " while IFS= read -r xwpe_l; do\n" \
+ "  case $xwpe_l in \"$xwpe_sub\"/*|\\\"\"$xwpe_sub\"/*) ;; *) return 0 ;; esac\n" \
+ " done\n" \
+ " return 1\n" \
+ "}\n" \
+ "xwpe_reach() {\n" /* does a file outside the folder differ, for this diff? */ \
+ " xwpe_ask -c core.quotePath=false diff --no-ext-diff --no-relative --name-only \"$@\" | xwpe_beyond\n" \
+ "}\n" \
+ "xwpe_file() { eval \"xwpe_f$xwpe_i=\\$1\"; xwpe_files=\"$xwpe_files \\\"\\$xwpe_f$xwpe_i\\\"\"; }\n" \
+ "xwpe_checkout() {\n" \
+ " xwpe_i=0 xwpe_word= xwpe_files= xwpe_take= xwpe_dash= xwpe_odd= xwpe_orphan=\n" \
+ " for xwpe_a do\n" \
+ "  xwpe_i=$((xwpe_i+1))\n" \
+ "  [ -n \"$xwpe_dash\" ] && { xwpe_file \"$xwpe_a\"; continue; }\n" \
+ "  [ -n \"$xwpe_take\" ] && { xwpe_take=; continue; }\n" /* the new branch's name */ \
+ "  case $xwpe_a in\n" \
+ "   --) [ $xwpe_name = switch ] || xwpe_dash=1 ;;\n" \
+ "   --ours|--theirs|--pathspec-from-file*|--patch|--help|-h) return 1 ;;\n" /* HEAD stays */ \
+ "   --quiet|--force|--merge|--progress|--no-progress|--guess|--no-guess|--detach) ;;\n" \
+ "   --track|--track=*|--no-track|--conflict=*|--discard-changes|--ignore-other-worktrees) ;;\n" \
+ "   --overwrite-ignore|--no-overwrite-ignore|--recurse-submodules|--no-recurse-submodules) ;;\n" \
+ "   --create=*|--force-create=*) ;;\n" \
+ "   --create|--force-create) xwpe_take=1 ;;\n" \
+ "   --orphan=*) xwpe_orphan=1 ;;\n" \
+ "   --orphan) xwpe_orphan=1 xwpe_take=1 ;;\n" \
+ "   --*) xwpe_odd=1 ;;\n" \
+ "   -?*) xwpe_rest=${xwpe_a#-}\n" \
+ "    while [ -n \"$xwpe_rest\" ]; do\n" \
+ "     xwpe_c=${xwpe_rest%\"${xwpe_rest#?}\"}; xwpe_rest=${xwpe_rest#?}\n" \
+ "     case $xwpe_c in\n" \
+ "      q|f|m|t|d|l) ;;\n" \
+ "      p) return 1 ;;\n" \
+ "      b|B|c|C) [ -n \"$xwpe_rest\" ] || xwpe_take=1; xwpe_rest= ;;\n" \
+ "      *) xwpe_odd=1 ;;\n" \
+ "     esac\n" \
+ "    done ;;\n" \
+ "   *) if [ -z \"$xwpe_word\" ]; then xwpe_word=$xwpe_a; else xwpe_file \"$xwpe_a\"; fi ;;\n" \
+ "  esac\n" \
+ " done\n" \
+ " if [ $xwpe_name = switch ] && [ -n \"$xwpe_orphan\" ]; then\n" /* it takes every file away */ \
+ "  xwpe_ask ls-files -- ':(top)' \":(top,exclude,literal)$xwpe_sub\" | read -r xwpe_l; return\n" \
+ " fi\n" \
+ " [ -n \"$xwpe_word\" ] || return 1\n" \
+ " if [ -n \"$xwpe_odd\" ]; then\n" /* an option not known here may take a word: any of them can be the commit */ \
+ "  eval \"set -- \\\"\\$xwpe_word\\\" $xwpe_files\"\n" \
+ "  for xwpe_a do xwpe_differs \"$xwpe_a\" && return 0; done\n" \
+ "  return 1\n" \
+ " fi\n" \
+ " [ -n \"$xwpe_files\" ] || { xwpe_differs \"$xwpe_word\"; return; }\n" \
+ " xwpe_commit \"$xwpe_word\" && eval \"xwpe_reach \\\"\\$xwpe_s\\\" -- $xwpe_files\" || return 1\n" \
+ " xwpe_why=\"files outside the opened folder can only be read here; open $xwpe_top to change them\"\n" \
+ "}\n" \
+ "xwpe_stash() {\n" \
+ " xwpe_i=0 xwpe_word= xwpe_files= xwpe_take= xwpe_dash= xwpe_new= xwpe_known=--exclude-standard xwpe_c=push\n" \
+ " case ${1-} in\n" \
+ "  pop|apply) shift\n" \
+ "   for xwpe_a do case $xwpe_a in -*) ;; *) xwpe_word=$xwpe_a ;; esac; done\n" \
+ "   case $xwpe_word in '') xwpe_word='stash@{0}' ;; *[!0-9]*) ;; *) xwpe_word=\"stash@{$xwpe_word}\" ;; esac\n" \
+ "   xwpe_reach \"$xwpe_word^1\" \"$xwpe_word\" -- ':(top)' || return 1\n" \
+ "   xwpe_why=\"this stash changes files outside the opened folder; open $xwpe_top to take it back\"\n" \
+ "   return 0 ;;\n" \
+ "  push|save) xwpe_c=$1; shift ;;\n" \
+ "  ''|-*) ;;\n" \
+ "  *) return 1 ;;\n" \
+ " esac\n" \
+ " for xwpe_a do\n" \
+ "  xwpe_i=$((xwpe_i+1))\n" \
+ "  [ -n \"$xwpe_dash\" ] && { xwpe_file \"$xwpe_a\"; continue; }\n" \
+ "  [ -n \"$xwpe_take\" ] && { xwpe_take=; continue; }\n" /* the message */ \
+ "  case $xwpe_a in\n" \
+ "   --) xwpe_dash=1 ;;\n" \
+ "   -p|--patch|-h|--help|--pathspec-from-file*) return 1 ;;\n" \
+ "   --message) xwpe_take=1 ;;\n" \
+ "   --include-untracked) xwpe_new=1 ;;\n" \
+ "   --all) xwpe_new=1 xwpe_known= ;;\n" \
+ "   --*|-m?*) ;;\n" \
+ "   -*) case $xwpe_a in *u*) xwpe_new=1 ;; esac\n" \
+ "    case $xwpe_a in *a*) xwpe_new=1 xwpe_known= ;; esac\n" \
+ "    case $xwpe_a in *m) xwpe_take=1 ;; esac ;;\n" \
+ "   *) [ $xwpe_c = save ] || xwpe_file \"$xwpe_a\" ;;\n" /* the words of save are its message */ \
+ "  esac\n" \
+ " done\n" \
+ " [ -n \"$xwpe_files\" ] || xwpe_files=\"':(top)'\"\n" \
+ " eval \"xwpe_reach HEAD -- $xwpe_files\" || { [ -n \"$xwpe_new\" ] &&\n" \
+ "  eval \"xwpe_ask ls-files --others $xwpe_known --full-name -- $xwpe_files\" | xwpe_beyond; } || return 1\n" \
+ " xwpe_why=\"this stash would take changes outside the opened folder, which can only be read here; \"\n" \
+ " xwpe_why=\"${xwpe_why}stash this folder alone with git stash push -- . or open $xwpe_top\"\n" \
+ "}\n" \
+ "xwpe_bisect() {\n" \
+ " case ${1-} in ''|log|view|visualize|terms|help|-h|--help) return 1 ;; esac\n" \
+ " xwpe_why=\"git bisect changes to commits that can differ outside the opened folder; open $xwpe_top to run it\"\n" \
+ "}\n" \
+ "xwpe_outside() {\n" /* would this call leave files outside the folder half changed? */ \
+ " xwpe_find \"$@\"\n" \
+ " shift $xwpe_n\n" \
+ " case $xwpe_name in\n" \
+ "  ''|add|commit|diff|log|ls-files|rev-parse|show|status) return 1 ;;\n" \
+ "  checkout|switch|stash|bisect) ;;\n" \
+ "  *) [ $xwpe_deep -lt 5 ] && xwpe_c=$(xwpe_ask config --get \"alias.$xwpe_name\") || return 1\n" \
+ "   case $xwpe_c in ''|!*) return 1 ;; esac\n" \
+ "   xwpe_deep=$((xwpe_deep+1))\n" \
+ "   set -f; eval \"set -- $xwpe_pre \\$xwpe_c \\\"\\$@\\\"\"; set +f\n" \
+ "   xwpe_outside \"$@\"; return ;;\n" \
+ " esac\n" \
+ " [ \"$(xwpe_ask rev-parse --absolute-git-dir)\" -ef \"$xwpe_top/.git\" ] || return 1\n" /* another repository */ \
+ " xwpe_why=\"" CONTAIN_GIT_OUTSIDE_WORDS "; open $xwpe_top to change to it\"\n" \
+ " case $xwpe_name in stash|bisect) xwpe_$xwpe_name \"$@\" ;; *) xwpe_checkout \"$@\" ;; esac\n" \
+ "}\n"
 #define CONTAIN_GIT_NOTE_FMT \
  "#!/bin/sh\n" \
  "xwpe_keep= xwpe_sep= xwpe_rest=$PATH:\n" \
@@ -13444,25 +13797,29 @@ static void contain_dns_own_drop(void)
  " [ \"${xwpe_e:-.}\" -ef '%s' ] || { xwpe_keep=$xwpe_keep$xwpe_sep$xwpe_e; xwpe_sep=:; }\n" \
  "done\n" \
  "PATH=$xwpe_keep\n" \
- "xwpe_locked() {\n" /* is this a command that changes a repository it cannot write? */ \
- " xwpe_name= xwpe_sub= xwpe_skip= xwpe_n=0\n" \
+ "xwpe_top='%s' xwpe_sub='%s'\n" /* where git work may not change files outside: the top and the folder */ \
+ "xwpe_find() {\n" /* which git command is this? */ \
+ " xwpe_name= xwpe_arg= xwpe_skip= xwpe_n=0 xwpe_pre=\n" /* xwpe_pre: the words before it, quoted for eval */ \
  " for xwpe_a do\n" \
- "  [ -n \"$xwpe_name\" ] && { xwpe_sub=$xwpe_a; break; }\n" \
+ "  [ -n \"$xwpe_name\" ] && { xwpe_arg=$xwpe_a; break; }\n" \
  "  xwpe_n=$((xwpe_n+1))\n" \
- "  [ -n \"$xwpe_skip\" ] && { xwpe_skip=; continue; }\n" \
- "  case $xwpe_a in\n" \
- "   -C|-c|--git-dir|--work-tree|--namespace|--config-env) xwpe_skip=1 ;;\n" \
- "   --git-dir=*|--work-tree=*|--namespace=*|--config-env=*|-p|-P|--paginate|--no-pager) ;;\n" \
- "   --no-replace-objects|--literal-pathspecs|--no-optional-locks) ;;\n" \
- "   -*) break ;;\n" \
- "   *) xwpe_name=$xwpe_a ;;\n" \
- "  esac\n" \
+ "  if [ -n \"$xwpe_skip\" ]; then xwpe_skip=\n" \
+ "  else case $xwpe_a in\n" \
+ "   -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source) xwpe_skip=1 ;;\n" \
+ "   -h|--help|-v|--version|--exec-path|--html-path|--man-path|--info-path) break ;;\n" \
+ "   -*) ;;\n" \
+ "   *) xwpe_name=$xwpe_a; continue ;;\n" \
+ "  esac; fi\n" \
+ "  eval \"xwpe_p$xwpe_n=\\$xwpe_a\"; xwpe_pre=\"$xwpe_pre \\\"\\$xwpe_p$xwpe_n\\\"\"\n" \
  " done\n" \
+ "}\n" \
+ "%s" /* the guard of a branch change */ \
+ "xwpe_locked() {\n" /* is this a command that changes a repository it cannot write? */ \
  " case $xwpe_name in\n" \
  "  add|am|checkout|cherry-pick|commit|fetch|gc|merge|mv|pull|rebase|reset|restore|revert|rm|switch) ;;\n" \
  "  update-index|update-ref) ;;\n" \
- "  stash) case $xwpe_sub in list|show) return 1 ;; esac ;;\n" \
- "  branch|tag) case $xwpe_sub in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) return 1 ;; esac ;;\n" \
+ "  stash) case $xwpe_arg in list|show) return 1 ;; esac ;;\n" \
+ "  branch|tag) case $xwpe_arg in -d|-D|-m|-M|-a|-s|-f|-q|--delete|--move) ;; ''|-*) return 1 ;; esac ;;\n" \
  "  *) return 1 ;;\n" \
  " esac\n" \
  " xwpe_i=1 xwpe_total=$#\n" \
@@ -13474,22 +13831,30 @@ static void contain_dns_own_drop(void)
  " xwpe_d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir </dev/null 2>/dev/null) &&\n" \
  "  [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d\" ]\n" \
  "}\n" \
+ "xwpe_deep=0\n" \
+ "[ -n \"$xwpe_top\" ] && xwpe_outside \"$@\" && { printf 'xwpe: %%s\\n' \"$xwpe_why\" >&2; exit 1; }\n" \
+ "xwpe_find \"$@\"\n" \
  "xwpe_locked \"$@\" || exec '%s' \"$@\"\n" \
  "'%s' \"$@\"; xwpe_rc=$?\n" \
  "[ $xwpe_rc -ge 1 ] && [ $xwpe_rc -le 128 ] &&\n" /* 129 up: a usage error or a signal, nothing was tried */ \
  " echo 'xwpe: this repository is outside the workspace and is read-only here; commit in your own terminal.' >&2\n" \
  "exit $xwpe_rc\n"
-#define CONTAIN_GIT_NOTE_MOST (4 * WPE_PATH_SIZE + 3072)
+#define CONTAIN_GIT_NOTE_MOST (6 * WPE_PATH_SIZE + 3072 + sizeof CONTAIN_GIT_GUARD_TEXT)
 
-/** contain_git_note_write - Make @file, a program that runs @git and says why a change did not happen.  Return: 0 made. */
-static int contain_git_note_write(const char *file, const char *folder, const char *git)
+/**
+ * contain_git_note_write - Make @file, a program that runs @git and says why a change did not happen.
+ * @top, @sub: the repository above the opened folder and the folder's path in it where git work
+ * may run there, else "".  Return: 0 made.
+ */
+static int contain_git_note_write(const char *file, const char *folder, const char *git, const char *top,
+                                  const char *sub)
 {
  char text[CONTAIN_GIT_NOTE_MOST];
  WpeFileOpOutcome mode;
  WpeSeen shown;               /* the program as just written: the change of mode is for that file only */
 
- if (strchr(git, '\'') || strchr(folder, '\'') ||
-     WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, folder, git, git, git) != WPE_FMT_OK)
+ if (strchr(git, '\'') || strchr(folder, '\'') || strchr(top, '\'') || strchr(sub, '\'') ||
+     WPE_FMT_WHOLE(text, CONTAIN_GIT_NOTE_FMT, folder, top, sub, CONTAIN_GIT_GUARD_TEXT, git, git, git) != WPE_FMT_OK)
   return -1;
  if (contain_dns_file_holds(file, text))
   return 0;
@@ -13503,9 +13868,11 @@ static int contain_git_note_write(const char *file, const char *folder, const ch
  * contain_git_note_place - The program that stands before git on the PATH of a command whose repository
  * is read-only, made for this process.
  * @path: the command's PATH; @folder, @n: receive the folder to put first; @file, @fn: the program.
+ * @top, @sub: as contain_git_note_write takes them.
  * Return: 1 when it is made, else 0 (git then fails with its own words).
  */
-static int contain_git_note_place(const char *path, char *folder, size_t n, char *file, size_t fn)
+static int contain_git_note_place(const char *path, char *folder, size_t n, char *file, size_t fn,
+                                  const char *top, const char *sub)
 {
  char own[WPE_PATH_SIZE];
  char *git = path ? wpe_contain_resolve(CONTAIN_GIT_NOTE_NAME, path) : NULL;
@@ -13513,7 +13880,8 @@ static int contain_git_note_place(const char *path, char *folder, size_t n, char
 
  made = git && contain_dns_own_folder(own, sizeof own) &&
         wpe_path_join(folder, n, own, CONTAIN_GIT_NOTE_SUB) == 0 &&
-        wpe_path_join(file, fn, folder, CONTAIN_GIT_NOTE_NAME) == 0 && contain_git_note_write(file, folder, git) == 0;
+        wpe_path_join(file, fn, folder, CONTAIN_GIT_NOTE_NAME) == 0 &&
+        contain_git_note_write(file, folder, git, top, sub) == 0;
  free(git);
  return made;
 }
@@ -13853,7 +14221,7 @@ static ContainGitFacts contain_git_facts(const char *workspace)
  *
  * Such a workspace is shown without the files of the repository outside it,
  * so a `git add -A`, `commit -a` or `stash` there would record them as
- * deleted.  Git work is refused until the outside deletions are accounted for.
+ * deleted.  Git work is refused until the user allows the top to be read.
  * Return: 1 when the repository git would use lies above the workspace.
  */
 int wpe_contain_in_outer_repo(const char *workspace)
@@ -13886,6 +14254,17 @@ int wpe_contain_outer_repo_top(char *buf, size_t n)
  return 1;
 }
 
+/** wpe_contain_outer_git_may_run - See we_contain.h. */
+int wpe_contain_outer_git_may_run(void)
+{
+ char here[WPE_PATH_SIZE], top[WPE_PATH_SIZE], sub[WPE_PATH_SIZE];
+ int state = contain_outer_state(getcwd(here, sizeof here), top, sub);
+
+ return state == CONTAIN_OUTER_UNREAD || state == CONTAIN_OUTER_SHOWN;
+}
+
+static const char *contain_outer_refusal(const char *workspace);
+
 /** wpe_contain_git_work_refusal - See we_contain.h. */
 const char *wpe_contain_git_work_refusal(const char *workspace)
 {
@@ -13898,9 +14277,19 @@ const char *wpe_contain_git_work_refusal(const char *workspace)
   return WPE_CONTAIN_PARTIAL_REFUSAL;
  if (f.reftable)
   return WPE_CONTAIN_REFTABLE_REFUSAL;
- if (f.outer)
-  return WPE_CONTAIN_OUTER_REPO_REFUSAL;
- return NULL;
+ return f.outer ? contain_outer_refusal(workspace) : NULL;
+}
+
+/** contain_outer_refusal - What git work below the top of a repository is told, NULL when it may run. */
+static const char *contain_outer_refusal(const char *workspace)
+{
+ char here[WPE_PATH_SIZE], top[WPE_PATH_SIZE], sub[WPE_PATH_SIZE];
+ int state;
+
+ state = contain_outer_state(workspace ? workspace : getcwd(here, sizeof here), top, sub);
+ if (state == CONTAIN_OUTER_SHOWN)
+  return NULL;
+ return state == CONTAIN_OUTER_UNREAD ? WPE_CONTAIN_OUTER_REPO_REFUSAL : WPE_CONTAIN_OUTER_SHUT_REFUSAL;
 }
 
 /** wpe_contain_git_scan_partial - See we_contain.h. */
