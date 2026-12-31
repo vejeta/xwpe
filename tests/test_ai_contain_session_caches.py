@@ -467,8 +467,8 @@ def _left_then_hidden(tmp_path, kind, env_more=None):
         a.run()
         assert a.read("runs.txt") == "ran\n", "the command did not run once:\n" + "\n".join(a.s.display())
         assert SECRET not in a.read("got.txt"), "the user's key was read"
-        said = "".join("\n".join(pane_text_with_history(a.s, ["answer-0", "downloaded was dropped"])).split())
-        assert "downloadedwasdropped" in said, "the pane says it only at the next command:\n" + said
+        said = " ".join(" ".join(pane_text_with_history(a.s, ["downloaded was dropped"])).split())
+        assert "downloaded was dropped" in said, "the pane says it only at the next command:\n" + said
         assert a.run("third.txt") == "ran\n", "the command after it did not run"
         said = "".join("\n".join(pane_text_with_history(a.s, ["answer-0", "downloaded was dropped"])).split())
         assert said.count("downloadedwasdropped") == 1, said
