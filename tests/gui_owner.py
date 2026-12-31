@@ -2507,11 +2507,8 @@ def _base_env(home, runtime_dir):
         value = os.environ.get(name)
         if value is not None:
             env[name] = value
-    real_home = os.path.expanduser("~")
-    # Under the row's HOME the rustup shims would not find a toolchain;
-    # point them at the machine's, as the terminal driver does.
-    env.setdefault("RUSTUP_HOME", os.path.join(real_home, ".rustup"))
-    env.setdefault("CARGO_HOME", os.path.join(real_home, ".cargo"))
+    # Under the row's HOME the rustup shims would not find a toolchain.
+    env.update(engine_guard.rust_folders())
     env.update(LC_ALL=UTF8_LOCALE, LANG=UTF8_LOCALE, SHELL=TEST_SHELL,
                HOME=home, XDG_CONFIG_HOME="", XDG_STATE_HOME="", **GO_STAYS_OFFLINE)
     if runtime_dir is not None:

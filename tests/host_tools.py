@@ -149,7 +149,7 @@ def tool_usable(name, *args):
         return True
     try:
         return subprocess.run(
-            [path, *probe],
+            [path, *probe], env=dict(os.environ, **engine_guard.rust_folders()),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL, timeout=PROBE_TIMEOUT_S,
         ).returncode == 0
@@ -1310,8 +1310,17 @@ def pasta_step(folder, mount):
     link = os.path.join(upper, os.path.basename(PASTA_PROGRAM))
     if not os.path.islink(link):
         os.symlink(PASTA_STARTER_NAME, link)
-    return ("%s -t overlay overlay -o lowerdir=/usr/bin,upperdir=%s,workdir=%s /usr/bin || exit 1"
-            % (shlex.quote(mount), shlex.quote(upper), shlex.quote(work)))
+    return _overlay_step(mount, "/usr/bin", upper, work)
+
+
+def _overlay_step(mount, over, upper, work):
+    """The setup script's lines that lay @upper over the folder @over.
+
+    The kernel makes a folder with no permission at all inside @work and leaves it there: nobody could
+    remove a row's folder afterwards, so its owner may open it again."""
+    return ("%s -t overlay overlay -o lowerdir=%s,upperdir=%s,workdir=%s %s || exit 1\n%s 700 %s || exit 1"
+            % (shlex.quote(mount), over, shlex.quote(upper), shlex.quote(work), over,
+               shlex.quote(_core_program("chmod")), shlex.quote(os.path.join(work, "work"))))
 
 
 def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_folder, tools):
@@ -1334,8 +1343,7 @@ def _resolv_step(folder, resolv, mount, resolv_link, run_file, readlink, make_fo
     upper, work = os.path.join(folder, "etc-upper"), os.path.join(folder, "etc-work")
     for made in (upper, work):
         os.makedirs(made, exist_ok=True)
-    lines = ["%s -t overlay overlay -o lowerdir=/etc,upperdir=%s,workdir=%s /etc || exit 1"
-             % (shlex.quote(mount), shlex.quote(upper), shlex.quote(work)),
+    lines = [_overlay_step(mount, "/etc", upper, work),
              "%s /etc/resolv.conf && %s -s %s /etc/resolv.conf || exit 1"
              % (shlex.quote(tools["rm"]), shlex.quote(tools["ln"]), shlex.quote(resolv_link))]
     lines.append(hide_run)

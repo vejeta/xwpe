@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
+import types
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -144,6 +145,34 @@ def test_a_shim_that_does_not_run_is_not_usable(tmp_path, monkeypatch):
     good.write_text("#!/bin/sh\nexit 0\n")
     good.chmod(0o755)
     assert host_tools.tool_usable("lldb")
+
+
+@pytest.mark.parametrize("told", ["by nothing", "by the home", "by the variable"])
+def test_a_toolchain_of_the_account_is_found_under_a_scratch_home(tmp_path, monkeypatch, told):
+    """The shim of rustup looks below HOME: under a scratch HOME it found no
+    toolchain, and each row that needs rustc skipped on a machine that has it."""
+    import engine_guard
+    import host_tools
+    account, home, bin_dir = (tmp_path / name for name in ("account", "home", "bin"))
+    for folder in (account / ".rustup" / "toolchains", home / ".rustup", bin_dir):
+        folder.mkdir(parents=True)
+    shim = bin_dir / "rustc"
+    shim.write_text("#!/bin/sh\ntest -d \"${RUSTUP_HOME:-$HOME/.rustup}/toolchains\"\n")
+    shim.chmod(0o755)
+    monkeypatch.setattr(engine_guard.pwd, "getpwuid", lambda _uid: types.SimpleNamespace(pw_dir=str(account)))
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("RUSTUP_HOME", raising=False)
+    want = account
+    if told == "by the home":
+        (home / ".rustup" / "toolchains").mkdir()
+        want = home
+    if told == "by the variable":
+        want = tmp_path / "said"
+        (want / ".rustup" / "toolchains").mkdir(parents=True)
+        monkeypatch.setenv("RUSTUP_HOME", str(want / ".rustup"))
+    assert host_tools.tool_usable("rustc")
+    assert engine_guard.rust_folders()["RUSTUP_HOME"] == str(want / ".rustup")
 
 
 # @scenario SC-platform-host-tools-03
@@ -978,6 +1007,8 @@ def test_the_stub_host_hides_the_run_folder_of_the_machine(tmp_path, monkeypatch
     assert machine == "as it is" or resolver == RESOLVED_FILE, resolver
     assert others == [], "the stub host shows the /run of the machine: %r" % others
     assert ["text", "nameserver %s" % host_tools.STUB_ADDRESS] in said, said
+    closed = [folder for folder, _below, _files in os.walk(tmp_path) if not os.access(folder, os.R_OK | os.X_OK)]
+    assert closed == [], "folders nobody can remove are left: %r" % closed
 
 
 # @scenario SC-platform-host-tools-06

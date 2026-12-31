@@ -64,6 +64,7 @@ or the detector goes blind without an error; that pass adds its own canary.
 import fnmatch
 import hashlib
 import os
+import pwd
 import re
 import shlex
 import stat
@@ -192,6 +193,27 @@ SUITE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class GuardRefused(RuntimeError):
     """A row asked for something the guard never allows."""
+
+
+def rust_folders():
+    """{"RUSTUP_HOME": ..., "CARGO_HOME": ...}, where the shims of rustup find
+    the machine's toolchain under any HOME.
+
+    What the environment says wins; then the folders below HOME; then, when a
+    run was given a scratch HOME with no toolchain in it, those of the account.
+    So a row that needs rustc runs, and does not skip with "no rustc".  A
+    .rustup alone says nothing: the shim makes an empty one where it looks."""
+    home = os.path.expanduser("~")
+    account = pwd.getpwuid(os.getuid()).pw_dir
+    if not _has_toolchains(home) and _has_toolchains(account):
+        home = account
+    return {"RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or os.path.join(home, ".rustup"),
+            "CARGO_HOME": os.environ.get("CARGO_HOME") or os.path.join(home, ".cargo")}
+
+
+def _has_toolchains(home):
+    """True when rustup keeps its toolchains below @home."""
+    return os.path.isdir(os.path.join(home, ".rustup", "toolchains"))
 
 
 def is_live_file(path):
