@@ -2,7 +2,7 @@
 
 The editor writes the strings its terminal database gives (the ones that
 leave the alternate screen, the keypad and so on), and a row that checks
-those bytes asks the host's tput for them.  On a host whose database the
+those bytes asks the host's database for them.  On a host whose database the
 editor does not read (macOS, where Homebrew's ncurses has its own, newer
 entries than the system's) the two disagree about the same terminal and the
 row fails on a comparison between two databases, not on the editor.
@@ -15,6 +15,8 @@ folder, optionally changed by a function on its source (a row about a
 terminal whose Backspace is ^H changes that one capability).
 """
 import os
+import re
+import sys
 
 import gui_owner
 
@@ -22,6 +24,15 @@ TERM_NAME = "xterm-256color"       # the terminal every row runs under
 SOURCE_FILE = "entry.ti"
 DATABASE_FOLDER = "terminfo"
 TOOL_TIMEOUT_S = 30
+# Run in a process of its own: curses reads one terminal for each process.
+ASK_CAPABILITY = """import curses, sys
+curses.setupterm(sys.argv[1], sys.stdout.fileno())
+said = curses.tigetstr(sys.argv[2])
+if said is None:
+    sys.exit("no such capability: " + sys.argv[2])
+sys.stdout.buffer.write(said)
+"""
+PADDING = re.compile(rb"\$<[0-9.]+[*/]*>")
 
 
 def has_entry(term):
@@ -95,11 +106,15 @@ def environment(database):
 
 
 def string(cap, term=TERM_NAME, database=None):
-    """The bytes tput gives for the capability @cap of @term, from @database
-    when given, else from the host's own.
+    """The bytes of the string capability @cap of @term, from @database when
+    given, else from the host's own.
 
     A row that checks what the editor wrote at its end compares it with
-    these, so the database must be the one the editor was started with."""
-    return gui_owner.run_tool(["tput", "-T", term, cap], TOOL_TIMEOUT_S,
-                              check=True,
+    these, so the database must be the one the editor was started with.  The
+    database is asked through curses, as the editor asks it: the `tput` of a
+    system need not know a capability by its terminfo name (FreeBSD's takes
+    termcap names).  A capability the entry lacks fails the row."""
+    said = gui_owner.run_tool([sys.executable, "-I", "-c", ASK_CAPABILITY, term, cap],
+                              TOOL_TIMEOUT_S, check=True,
                               extra_env=_database_env(database)).stdout
+    return PADDING.sub(b"", said)       # a delay the terminal gets as time, not as bytes
