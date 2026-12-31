@@ -628,14 +628,14 @@
    "status": "new"
   },
   {
-   "id": "SC-edit-model-91",
+   "id": "SC-edit-model-92",
    "requirement": "Replace with OK takes one hit and stays there, so the next Replace takes the next one",
    "layer": "ncurses",
    "test": "tests/test_replace_one_by_one.py::test_a_second_replace_takes_the_next_occurrence",
    "status": "new"
   },
   {
-   "id": "SC-edit-model-91",
+   "id": "SC-edit-model-92",
    "requirement": "Replace with OK takes one hit and stays there, so the next Replace takes the next one",
    "layer": "ncurses",
    "test": "tests/test_replace_one_by_one.py::test_an_occurrence_answered_no_is_the_only_one_passed_over",
