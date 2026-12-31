@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* On macOS and the BSDs, where a path may have 1024 bytes, the assistant's box
+  asked you to approve a write to a longer name that the system then refused. The
+  box now says "name too long, nothing will be written".
 * Under gdb the debugging session ended by itself, with "Program exited.", when the
   program stopped on a line of your source that holds the word "exited". It goes on
   now. A program with more than one thread names its exit code at the end again.

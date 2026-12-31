@@ -7149,15 +7149,10 @@ static int ws_work_dir(char *buf, size_t sz);       /* the folder a relative pat
 
 static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
 {
- char cwd[WPE_PATH_RESOLVED_MAX];
+ char cwd[WPE_PATH_RESOLVED_MAX] = "";
  if (!path) return NULL;
- if (path[0] == '/') {
-  if (wpe_fmt_whole(buf, sz, "%s", path) != WPE_FMT_OK) return NULL;
-  return buf;
- }
- if (ws_work_dir(cwd, sizeof cwd) != 0) return NULL;
- if (wpe_fmt_whole(buf, sz, "%s/%s", cwd, path) != WPE_FMT_OK) return NULL;
- return buf;
+ if (path[0] != '/' && ws_work_dir(cwd, sizeof cwd) != 0) return NULL;
+ return wpe_path_absolute_in(cwd, path, buf, sz) == 0 ? buf : NULL;
 }
 
 /* ---- the read grants: directories beyond the workspace the assistant may read ---

@@ -36,6 +36,8 @@
   {"id": "SC-path-buffers-12", "requirement": "The Directory field takes the longest path and no more", "layer": "ncurses", "test": "tests/test_path_length.py::test_directory_field_takes_the_longest_path_and_no_more", "status": "new"},
   {"id": "SC-path-buffers-12a", "requirement": "The Directory field takes the longest path and no more", "layer": "asan", "test": "tests/test_path_length.py::test_directory_field_takes_the_longest_path_and_no_more", "status": "new"},
   {"id": "SC-path-buffers-13", "requirement": "A history entry longer than a field is not copied past it", "layer": "ncurses", "test": "tests/test_path_length.py::test_history_entry_longer_than_the_name_field_keeps_the_field", "status": "new"},
-  {"id": "SC-path-buffers-13a", "requirement": "A history entry longer than a field is not copied past it", "layer": "asan", "test": "tests/test_path_length.py::test_history_entry_longer_than_the_name_field_keeps_the_field", "status": "new"}
+  {"id": "SC-path-buffers-13a", "requirement": "A history entry longer than a field is not copied past it", "layer": "asan", "test": "tests/test_path_length.py::test_history_entry_longer_than_the_name_field_keeps_the_field", "status": "new"},
+  {"id": "SC-path-buffers-14", "requirement": "A path the assistant names is refused at the system's limit, not at the editor's room", "layer": "c-unit", "test": "test_ai_path_limit", "status": "new"},
+  {"id": "SC-path-buffers-15", "requirement": "An assistant's write or read past the system's limit is told as a name too long", "layer": "c-unit", "test": "test_ai_path_limit", "status": "new"}
  ]
 }
