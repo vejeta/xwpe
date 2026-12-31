@@ -32,7 +32,9 @@ Bugs fixed in 1.6.x:
 * A line with accents, Greek, Chinese or emoji wrapped before the column you
   set in Max. Columns.  Max. Columns now counts what you see on the screen,
   so a tab counts as wide as it is drawn: a line with tabs can wrap earlier
-  than it did.  The file you save is the same either way.
+  than it did.  The file you save is the same either way.  What a program
+  prints in Messages and what the assistant writes are measured the same way,
+  and a long line of a program is now cut after a blank, not inside a word.
 * Save As and Block > Write did nothing, and said nothing, with Messages or
   another read-only window in front.  They write its text to the file you
   name now; the window stays what it was.
