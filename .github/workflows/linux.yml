@@ -541,7 +541,8 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           export WPE_BIN="$PWD/wpe"
-          /tmp/ptenv/bin/python -m pytest -rs -n 2 -p no:cacheprovider \
+          python3 tests/harness/job_cut.py --after 12m --grace 60 -- \
+            /tmp/ptenv/bin/python -m pytest -rs -n 2 -p no:cacheprovider \
             tests/test_ai_contain_report.py::test_with_the_web_on_the_bar_says_the_network_is_open \
             tests/test_ai_contain_face.py::test_the_open_network_is_asked_for_and_reported \
             tests/test_ai_contain_swap.py::test_no_swap_starts_the_command_on_the_open_network_too \
