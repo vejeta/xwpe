@@ -503,6 +503,55 @@ jobs:
           python3 tests/harness/job_cut.py --after 25m --grace 120 -- \
             /tmp/ptenv/bin/python -m pytest -q -n 4 -p no:cacheprovider @asan-share.txt
 
+  plain-ubuntu:
+    name: Sandbox on Ubuntu as it is installed
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.shards != '' }}
+    runs-on: ubuntu-26.04
+    # Every other job lets any program make a user namespace, for the rows that
+    # mount folders of their own.  An installed Ubuntu does not: only programs
+    # with an AppArmor profile that says so may.  This job keeps the system's
+    # own setting and runs the rows that need nothing but the sandbox and its
+    # network, so what a user of Ubuntu gets is seen once in every run.  A row
+    # that skips is a failure here: it says the sandbox cannot be made.
+    timeout-minutes: 30
+    env:
+      TERM: "xterm-256color"
+      XWPE_TEST_SETTLE_MS: "400"
+      XWPE_TEST_WAIT_SCALE: "3"
+    steps:
+      - name: Download the built tree
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tree
+          path: /tmp/tree
+
+      - name: Unpack the tree
+        run: tar -xzf /tmp/tree/tree.tar.gz -C "$GITHUB_WORKSPACE"
+
+      - name: Install build, tool and GUI-test dependencies
+        run: sh tests/ci-install.sh
+
+      - name: Set up the pytest venv
+        run: sh tests/ci-venv.sh
+
+      - name: The sandbox and its network with Ubuntu's own setting
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          export WPE_BIN="$PWD/wpe"
+          /tmp/ptenv/bin/python -m pytest -rs -n 2 -p no:cacheprovider \
+            tests/test_ai_contain_report.py::test_with_the_web_on_the_bar_says_the_network_is_open \
+            tests/test_ai_contain_face.py::test_the_open_network_is_asked_for_and_reported \
+            tests/test_ai_contain_swap.py::test_no_swap_starts_the_command_on_the_open_network_too \
+            tests/test_ai_contain_end_ladder.py::test_a_killed_editor_takes_a_command_behind_pasta_with_it \
+            | tee plain-ubuntu.txt
+          if grep -q '^SKIPPED' plain-ubuntu.txt; then
+            echo "::error::a row of the sandbox was skipped on Ubuntu as it is installed"
+            exit 1
+          fi
+
   gate:
     name: Capability gates
     needs: [build, suite]
