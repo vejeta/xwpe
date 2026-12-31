@@ -236,7 +236,7 @@ def test_a_debugger_that_closes_its_output_is_not_said_to_have_died(tmp_path):
         _end_if_left(pid)
 
 
-NEW_START_IN_GRACE_S = 0.4   # well inside the owner's 2 s grace
+NEW_START_IN_GRACE_S = 0.4   # real seconds, which no scale stretches: well inside the owner's 2 s grace
 
 
 # @scenario SC-debug-88
@@ -254,10 +254,10 @@ def test_a_debugger_let_go_while_it_runs_is_not_said_to_have_ended(tmp_path):
             _start_session(w, tmp_path, "sdb")
             pid = _read_pid(tmp_path / STUB_PID_FILE)
             assert pid, "the stand-in wrote no PID"
-            w.key(CTRL_G, "r", delay=NEW_START_IN_GRACE_S)
+            w.key_at_his_pace(CTRL_G, "r", pace=NEW_START_IN_GRACE_S)
             assert not _gone(pid), "sdb should still run when the next " \
                 "session starts"
-            w.key(CTRL_G, "r", delay=0.5)
+            w.key_at_his_pace(CTRL_G, "r", pace=NEW_START_IN_GRACE_S)
             assert _wait_for(w, lambda: stopped in _screen(w), GONE_S), \
                 "Messages should say %r:\n%s" % (stopped, _screen(w))
             assert "ended unexpectedly" not in _screen(w), \
