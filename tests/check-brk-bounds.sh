@@ -282,7 +282,7 @@ AWK_SCAN='
       tail = after_close(rest, 1)
       outer = outer_call(before)
       if (tail ~ /^[ \t]*[-+\[]/) return 0
-      if (before ~ /(^|[^A-Za-z0-9_])(strcpy|strcat)[ \t]*\([ \t]*(\([^()]*\)[ \t]*)?$/) return 0
+      if (before ~ /(^|[^A-Za-z0-9_])(strcpy|strcat)[ \t]*\([ \t]*$/) return 0
       if (escapes_through(outer, tail)) return 0
       if (result_kept(outer, before, tail)) return 0
       if (copied_past_the_row(outer)) return 0
@@ -755,9 +755,9 @@ plant_generic() {
     printf 'static void planted_len_put(BUFFER *b, int y)\n{\n b->bf[y].len = 0;\n}\n'
     printf 'static void planted_row_free(BUFFER *b, int i)\n{\n FREE( b->bf[i].s );\n}\n'
     printf 'static void planted_strcpy_into(BUFFER *b, int y)\n{\n'
-    printf ' strcpy((char *) wpe_row_text(b, y, 0), "x");\n}\n'
+    printf ' strcpy(wpe_row_text(b, y, 0), "x");\n}\n'
     printf 'static void planted_strcat_into(BUFFER *b, int y)\n{\n'
-    printf ' strcat((char *)wpe_row_from(b, y, 1), "x");\n}\n'
+    printf ' strcat(wpe_row_from(b, y, 1), "x");\n}\n'
     # The shapes the rules above must let through.
     printf 'static int planted_next(BUFFER *b)\n{\n return 0;\n}\n'
     printf 'static WpeBufferPart planted_part_from_reader(BUFFER *b, int y, int from)\n{\n'
