@@ -304,7 +304,7 @@ int main(void)
 
 # @scenario SC-debug-14
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl names a thread on Linux only")
-@pytest.mark.parametrize("name", ["plain"])
+@pytest.mark.parametrize("name", ["plain", "a hit b"])
 @pytest.mark.parametrize("interface", INTERFACES)
 def test_a_program_of_two_threads_ends_with_its_code_and_unseen(tmp_path, interface, name):
     require("gdb", "gcc")

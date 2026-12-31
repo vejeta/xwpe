@@ -26764,19 +26764,18 @@ static struct
 static const char *e_d_hold_after_number(const char *line)
 {
  char words[E_D_HOLD_WORDS_MAX];
- const char *at = line, *after;
+ const char *lead = "", *at = line, *after;
 
- if (!e_d_hold.number ||
-     WPE_FMT_WHOLE(words, E_D_HOLD_HIT_FMT, e_d_hold.number) != WPE_FMT_OK)
-  return(NULL);
+ /* " hit " is looked for with the breakpoint behind it: the name of a thread
+    stands before it and may hold " hit " too. */
  if (!strncmp(line, E_D_HOLD_THREAD_LEAD, sizeof(E_D_HOLD_THREAD_LEAD) - 1))
- {
-  at = strstr(line, E_D_HOLD_THREAD_HIT);
-  if (!at)
-   return(NULL);
-  at += sizeof(E_D_HOLD_THREAD_HIT) - 1;
- }
- if (strncmp(at, words, strlen(words)))
+  lead = E_D_HOLD_THREAD_HIT;
+ if (!e_d_hold.number ||
+     WPE_FMT_WHOLE(words, "%s" E_D_HOLD_HIT_FMT, lead, e_d_hold.number) != WPE_FMT_OK)
+  return(NULL);
+ if (*lead)
+  at = strstr(line, words);
+ if (!at || strncmp(at, words, strlen(words)))
   return(NULL);
  after = at + strlen(words);
  return(*after == '.' || *after == ',' ? after : NULL);

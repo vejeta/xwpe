@@ -23,6 +23,8 @@ Bugs fixed in 1.6.x:
 * Under gdb the debugging session ended by itself, with "Program exited.", when the
   program stopped on a line of your source that holds the word "exited". It goes on
   now. A program with more than one thread names its exit code at the end again.
+* On systems where gdb holds the program at its exit so that its last text is read,
+  a thread with "hit" as a word of its name made that hidden stop show.
 * When a debugging session was ended while the editor waited for the debugger,
   "waiting for gdb to answer" stayed on the bottom row. The keys are named again.
 * F9 in a project whose CMP line names no compiler says "No Compiler specified".
