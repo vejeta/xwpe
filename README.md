@@ -48,7 +48,7 @@ fixes, and a 15-chapter Texinfo manual.
 
 | System | Terminal (`wpe`) | Graphical (`xwpe`) | Tried on |
 |--------|------------------|--------------------|----------|
-| **Linux** | yes | X11 and native Wayland | Debian, Ubuntu, Fedora, openSUSE, Arch |
+| **Linux** | yes | X11 and native Wayland | Debian, Ubuntu, Fedora, openSUSE, Arch, Gentoo |
 | **macOS** (Apple Silicon and Intel) | yes | native window (SDL2) or XQuartz | macOS 26 |
 | **FreeBSD** | yes | X11 | 15.1 |
 | **OpenBSD** | yes | X11 | 8.0 |
@@ -74,7 +74,8 @@ until a package reaches your distro, the from-source build works everywhere.
 | **openSUSE** | Tumbleweed package (landing) &middot; or build | [docs/install/opensuse.md](docs/install/opensuse.md) |
 | **Arch** | AUR: `yay -S xwpe` | [docs/install/arch.md](docs/install/arch.md) |
 | **macOS** | Homebrew tap &mdash; see guide | [docs/install/macos.md](docs/install/macos.md) |
-| **FreeBSD / OpenBSD / NetBSD** | build from source (ports update on the way) | [docs/install/bsd.md](docs/install/bsd.md) |
+| **Gentoo** | [GURU](https://wiki.gentoo.org/wiki/Project:GURU) repository, once enabled: `emerge app-editors/xwpe` | [BUILDING.md](BUILDING.md) |
+| **FreeBSD / OpenBSD / NetBSD** | in the ports: `devel/xwpe`, `editors/xwpe`, pkgsrc `editors/xwpe` | [docs/install/bsd.md](docs/install/bsd.md) |
 | **AIX** | build from source (terminal only) | [docs/install/aix.md](docs/install/aix.md) |
 | **Any UNIX, from source** | `autoreconf -fi && ./configure && make && sudo make install` | [BUILDING.md](BUILDING.md) |
 

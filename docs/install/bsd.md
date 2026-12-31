@@ -45,7 +45,8 @@ editor starts `egdb` before `gdb` on OpenBSD whenever it is there.
 On FreeBSD the system drops the last text of a program that prints and ends at
 once under gdb. The editor holds the program at its end until that text is
 read. This needs a gdb with Python, which the package `gdb` has; with another,
-stop at a breakpoint on the program's last line to read it all.
+stop at a breakpoint on the program's last line to read it all. A program that
+makes the exit system call itself, not through the C library, is not held.
 A Pause on FreeBSD while your program waits in a call (`read`, `sleep`, `open`)
 ends that call with "Interrupted system call" (`EINTR`) when the program goes on.
 On NetBSD only a `sleep` ends so; on Linux every call goes on waiting. gdb alone
@@ -72,18 +73,12 @@ Ollama work.
 
 ## Ports
 
-All three BSDs already package xwpe (at the old 1.5.30a):
+All three BSDs have xwpe 1.6.9 in their ports:
 [FreeBSD `devel/xwpe`](https://www.freshports.org/devel/xwpe/),
 [OpenBSD `editors/xwpe`](https://openports.pl/path/editors/xwpe) and
 [NetBSD pkgsrc `editors/xwpe`](https://pkgsrc.se/editors/xwpe).
 
-A 1.6.9 update has been submitted to each (the 1.5.30a/1.6.5 tarballs predate
-the portability fixes):
-
-- **FreeBSD** -- bug [296205](https://bugs.freebsd.org/bugzilla/show_bug.cgi?id=296205)
-  against `devel/xwpe`, with the patch attached.
-- **NetBSD** -- pull request to pkgsrc updating `editors/xwpe`.
-- **OpenBSD** -- update posted to the `ports@openbsd.org` list.
-
-Once these land, `pkg install xwpe` / `pkg_add xwpe` / `pkgin install xwpe` will
-give 1.6.9 directly.
+`pkg install xwpe`, `pkg_add xwpe` or `pkgin install xwpe` installs the version
+your release's packages were built from. That can still be 1.5.30a, from before
+the portability fixes (pkgsrc's quarterly branches 2026Q2 and 2026Q3 have it);
+build the port or the source then.
