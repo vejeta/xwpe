@@ -22,7 +22,6 @@ still pastes.
 """
 import os
 import shutil
-import signal
 import subprocess
 
 import pytest
@@ -104,10 +103,7 @@ class _StalledReader:
         return self
 
     def __exit__(self, *_exc):
-        try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass                 # all of it has ended
+        procinfo.end_group(self.proc.pid, why="the reader that takes nothing")
         self.proc.stdout.close()
         self.proc.wait()
 
