@@ -69,6 +69,31 @@ def test_x11_resize_sweep_survives(xwpe, tmp_path):
     _sweep(xwpe, tmp_path)
 
 
+# The bottom row and a little more, in pixels: the core font is 13 high.
+BOTTOM_BAND_PX = 20
+
+
+def _bottom_band(xwpe):
+    """The pixels of the bottom row."""
+    shot = xwpe.screenshot().convert("RGB")
+    return shot.crop((0, shot.height - BOTTOM_BAND_PX, shot.width, shot.height)).tobytes()
+
+
+@pytest.mark.parametrize("xwpe", [NO_FONT_ENV], indirect=True)
+def test_x11_bottom_row_keeps_no_outline_of_the_row_before(xwpe):
+    """With the core font the bottom row's buttons have outlines.  An Undo with
+    nothing to undo says so on that row; the next key brings the buttons back,
+    with no line of the message through their words."""
+    wait_for(lambda: _painted_pixels(xwpe.screenshot()) > PAINTED_MIN_PIXELS,
+             "the core-font editor to paint its window", 10.0)
+    xwpe.key("Right")
+    before = _bottom_band(xwpe)
+    xwpe.key("ctrl+u")
+    wait_for(lambda: _bottom_band(xwpe) != before, "the message on the bottom row", 5.0)
+    xwpe.key("Right")
+    wait_for(lambda: _bottom_band(xwpe) == before, "the buttons as they were", 5.0)
+
+
 # @scenario SC-x11-backbuf-01
 @pytest.mark.parametrize("xwpe", [dict(NO_FONT_ENV, XWPE_UI_TRACE=TRACE)], indirect=True)
 def test_x11_starts_and_survives_resize_without_an_xft_font(xwpe, tmp_path):
