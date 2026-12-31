@@ -2031,7 +2031,7 @@ static void e_t_stop_and_write_nothing(int sig)
  sigemptyset(&stop);
  sigaddset(&stop, sig);
  sigaction(sig, &plain, NULL);
- kill(getpid(), sig);
+ raise(sig);
  sigprocmask(SIG_UNBLOCK, &stop, &before);   /* it stops here */
  sigprocmask(SIG_SETMASK, &before, NULL);
  sigaction(sig, &e_t_our_tstp, NULL);

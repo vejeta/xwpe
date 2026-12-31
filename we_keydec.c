@@ -14,7 +14,6 @@
 #include "we_keycode.h"
 #include "we_keymap.h"
 #include "keys.h"
-#include "unixkeys.h"   /* the number of the mode that joins emoji sequences */
 
 /* Where the machine is: ground (waiting for a key), inside a UTF-8 character,
    after Esc, after Esc Esc, after Esc [ or Esc O (the sequence has no byte
@@ -74,6 +73,7 @@ enum {
 #define REPLY_MOK_FINAL     'm'
 #define REPLY_MOK_RESOURCE  4
 #define REPLY_MODE_MARK     '?'      /* "CSI ? mode ; state $ y" */
+#define REPLY_MODE_JOINING  2027     /* the mode that joins emoji sequences */
 #define REPLY_MODE_END      "$y"
 #define REPLY_MODE_END_LENGTH (sizeof REPLY_MODE_END - 1)
 #define PASTE_TAIL_LENGTH   4
@@ -648,7 +648,7 @@ static int keydec_joining_reply(const WpeKeyDec *d, WpeKeyDecEvent *ev)
  if (d->tail_n <= REPLY_MODE_END_LENGTH || d->tail[0] != REPLY_MODE_MARK ||
      memcmp(d->tail + d->tail_n - REPLY_MODE_END_LENGTH, REPLY_MODE_END, REPLY_MODE_END_LENGTH) != 0)
   return(0);
- if (!keydec_reply_numbers(d, REPLY_MODE_END_LENGTH, &mode, &state) || mode != E_T_JOINING_MODE)
+ if (!keydec_reply_numbers(d, REPLY_MODE_END_LENGTH, &mode, &state) || mode != REPLY_MODE_JOINING)
   return(0);
  ev->kind = WPE_KEYDEC_REPLY;
  ev->reply_kind = WPE_KEYDEC_REPLY_JOINING;

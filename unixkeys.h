@@ -98,7 +98,6 @@ extern char RE1, RE2, RE3, RE4, RE5, RE6, WBT;
 #define E_T_PRIVATE_MODES_OFF_STR E_T_KEYS_OFF_STR E_T_MOUSE_PASTE_OFF_STR
 /* Private mode 2027: the terminal draws a joined emoji sequence (a family, a skin tone) in the two cells of one
    picture.  The question is answered with "CSI ? 2027 ; n $ y"; n is 1 when it joins now and can be told not to. */
-#define E_T_JOINING_MODE  2027
 #define E_T_JOINING_ASK   "\033[?2027$p"
 #define E_T_JOINING_ON    "\033[?2027h"
 #define E_T_JOINING_OFF   "\033[?2027l"

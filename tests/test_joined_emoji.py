@@ -129,7 +129,7 @@ def test_a_program_gets_the_mode_back_and_the_editor_takes_it_before_it_paints(t
 
 
 JOB = '''#!%s
-"""A shell with one job: the editor in a group of its own, stopped once and continued."""
+"""A shell with one job: the editor in a group of its own, stopped at each SIGUSR1 and continued."""
 import os, signal, sys
 signal.signal(signal.SIGTTOU, signal.SIG_IGN)
 job = os.fork()
@@ -138,8 +138,7 @@ if job == 0:
     os.tcsetpgrp(0, os.getpid())
     signal.signal(signal.SIGTTOU, signal.SIG_DFL)
     os.execv(%r, ["wpe"] + sys.argv[1:])
-with open(%r, "w") as out:
-    out.write(str(job))
+signal.signal(signal.SIGUSR1, lambda *_: os.kill(job, signal.SIGTSTP))
 while True:
     _, state = os.waitpid(job, os.WUNTRACED)
     if not os.WIFSTOPPED(state):
@@ -154,17 +153,12 @@ while True:
 @pytest.fixture
 def stop_the_job(tmp_path, monkeypatch):
     """Start the editor as a job of a shell; calling the fixture stops it, and the shell brings it back at once."""
-    pid_file = str(tmp_path / "job.pid")
     job = tmp_path / "job" / "wpe"
     job.parent.mkdir()
-    job.write_text(JOB % (sys.executable, os.path.abspath(wpe_driver.WPE_BIN), pid_file))
+    job.write_text(JOB % (sys.executable, os.path.abspath(wpe_driver.WPE_BIN)))
     job.chmod(job.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(wpe_driver, "WPE_BIN", str(job))
-
-    def stop():
-        with open(pid_file) as fh:
-            os.kill(int(fh.read()), signal.SIGTSTP)
-    return stop
+    return lambda session: os.kill(session.proc.pid, signal.SIGUSR1)
 
 
 # @scenario SC-term-joined-06
@@ -174,7 +168,7 @@ def test_a_stop_gives_the_mode_back_and_the_repaint_after_it_has_it_off(tmp_path
         w.wrote(APART)
         w._drain(0.5)
         del w.raw[:]
-        stop_the_job()
+        stop_the_job(w)
         stopped = w.wrote(STOPPED)
         w.wrote(KEYS_ON, stopped)
         raw = bytes(w.raw)
@@ -196,7 +190,7 @@ def test_a_stop_while_a_program_has_the_terminal_writes_nothing(tmp_path, stop_t
         mark = shell_has_the_terminal(w)
         after = mark
         for _ in range(2):
-            stop_the_job()
+            stop_the_job(w)
             after = w.wrote(STOPPED, after) + len(STOPPED)
             w._drain(1.0)
         raw = bytes(w.raw)
