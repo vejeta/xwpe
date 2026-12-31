@@ -6196,6 +6196,9 @@ Changes
   when you point it inside the workspace, so the question stays short and
   `a` applies at once.
 
+* On a system without bubblewrap, a command of the assistant could end another
+  program of yours by setting a limit on its processor time, or slow it down
+  by its priority.  It can now set these for itself only.
 * The helper that holds a command without bubblewrap no longer ends every
   process of your user when it is left without its editor.  The hold "no signal
   to your other programs" is now shown with a process of your own that the

@@ -2426,7 +2426,10 @@ written, created, truncated, renamed or linked), @samp{inside-ro} (a place
 shown read-only inside a writable one cannot be changed by any name),
 @samp{net-off}, @samp{host-ipc} (no unix socket, shared memory or message
 queue of the host), @samp{signal} (no signal to a process that is not the
-command's own), @samp{terminal} (no terminal can be opened and none is
+command's own, and no limit, priority or schedule set for one: a limit on
+processor time would end it; a command sets its own with @command{ulimit} and
+@command{nice} as always, and which processors a process runs on is not
+held), @samp{terminal} (no terminal can be opened and none is
 held), @samp{filter}, @samp{nnp} and @samp{lifetime} (nothing the command
 started outlives it: the helper ends every process of the command's own when
 it ends, even one that started a session of its own).  @samp{xwpe-contain
@@ -2445,7 +2448,7 @@ instead, and the hold is shown when the name cannot be taken and no rule lets
 the program be written.  An editor run from inside its workspace starts
 commands; a program a rule lets be written is still a hold not shown.
 The @samp{signal} hold is shown with a @emph{witness}: a process of your own user that the helper makes before it restricts itself and
-that stays outside.  A signal to it must work before and be refused after.  A
+that stays outside.  A signal to it, and a limit set for it, must work before and be refused after.  A
 refusal that was already there before (a parent that belongs to root, as an
 orphan's does) is not taken for the hold.  The helper that ends everything
 at the end of a command shows this on itself too, and does it only while its

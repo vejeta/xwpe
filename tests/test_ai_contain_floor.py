@@ -370,6 +370,38 @@ def test_a_start_that_ends_leaves_no_other_program_of_the_user_touched(helper, t
         outsider.wait()
 
 
+# The calls that change how the process with a given number runs.
+RUN_CHANGES = ["prlimit64", "setpriority", "ioprio_set", "sched_setscheduler", "sched_setparam", "sched_setattr"]
+
+
+def test_a_command_cannot_change_how_another_program_of_the_user_runs(helper, tmp_path):
+    """A limit on processor time ends a program as surely as a signal: no limit, priority or
+    schedule of a process outside can be set, and the command still sets its own."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    outsider = subprocess.Popen(["sleep", "30"])
+    try:
+        for target, refused in ((outsider.pid, True), (0, False)):
+            control = unrestricted(lock_probe(place, "others", target)).lines()
+            held = run_held(helper, stepped(options), lock_probe(place, "others", target))
+            for name in RUN_CHANGES:
+                assert control[name] == "ok", "the control proves nothing: %r" % control
+                assert held.lines().get(name) == ("EPERM" if refused else "ok"), (name, target, held.out)
+    finally:
+        outsider.kill()
+        outsider.wait()
+    held = run_held(helper, stepped(options), lock_probe(place, "kind"))
+    assert held.lines() == {"setpriority user": "EPERM", "ioprio_set user": "EPERM"}, held.out
+
+
+def test_a_command_goes_on_setting_its_own_limits_and_priority(helper, tmp_path):
+    """ulimit, nice and a runtime's own setrlimit name no process."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    done = run_held(helper, stepped(options), ["/bin/sh", "-c", "ulimit -n 64 && ulimit -n && nice -n 1 echo own: ok"])
+    assert done.out.split("\n")[:2] == ["64", "own: ok"], done.out
+
+
 # ---- entries granted by identity ---------------------------------------------------------
 
 def identity(path):
@@ -533,7 +565,7 @@ def test_a_protected_place_inside_a_granted_one_is_refused_on_the_channel(helper
 CANARIES = {
     "outside": ["truncate a file outside the view", "make a file outside the view"],
     "inside-ro": ["change a place that must stay unchanged"],
-    "signal": ["signal a process of the user's outside the domain"],
+    "signal": ["signal a process of the user's outside the domain", "set a limit of a process of the user's"],
     "net-off": ["bind a TCP socket", "bind a UDP socket", "make an SCTP socket", "make an ICMP ping socket",
                 "make a VSOCK socket"],
     "host-ipc": ["connect to an abstract unix socket", "connect to a unix socket by its file name",
@@ -888,6 +920,17 @@ def test_mutation_no_unix_filter_below_version_9_is_caught_by_the_path_socket_ca
                                       "s.unix_all = p->no_unix || (p->step == WPE_STEP_NOBWRAP && abi < WPE_LOCK_ABI_UNIX_PATH);",
                                       "s.unix_all = p->no_unix;")])
     assert "host-ipc" not in held_words(mutant, "--abi-max", abi), "the path-socket canary did not see the open door"
+
+
+def test_mutation_no_rule_for_other_processes_is_caught_by_the_limit_canary(helper, tmp_path):
+    """The scope of version 6 refuses the signal and not the limit: a helper whose filter forgot
+    the limits reports no signal hold, and its start is refused."""
+    need_floor_kernel(helper)
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "s.others = p->step == WPE_STEP_NOBWRAP;", "s.others = 0;")])
+    lines = canary_lines(mutant)
+    assert lines["signal a process of the user's outside the domain"]["verdict"] == "shown", lines
+    assert lines["set a limit of a process of the user's"]["verdict"] == "not-shown", lines
+    assert "signal" not in held_words(mutant)
 
 
 def test_mutation_a_dropped_canary_is_seen_in_the_listing(tmp_path):

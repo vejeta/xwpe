@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -568,6 +569,47 @@ static const LockDeny lock_denies_host[] = {
 
 #define LOCK_DENY_HOST_COUNT (sizeof lock_denies_host / sizeof lock_denies_host[0])
 
+/* The calls that change how a process runs and take its number, refused for
+   the same step when they name one.  Landlock's scope judges signals only, and
+   a limit of one second of processor time ends a program as surely as SIGKILL.
+   With number 0 the caller means itself, which is what setrlimit, nice, ulimit
+   and the runtimes ask, and that goes on working.  @every is the kind of
+   target that takes in all processes of the user with number 0, too, or
+   LOCK_NO_KIND.  sched_setaffinity is left out: it ends nothing, can be put
+   back, and a program's own threads are given their processors by number. */
+#define LOCK_NO_KIND          (-1)
+#define LOCK_PRIO_KIND_USER   2      /* setpriority(PRIO_USER, ...) */
+#define LOCK_IOPRIO_KIND_USER 3      /* ioprio_set(IOPRIO_WHO_USER, ...) */
+
+typedef struct LockDenyOther {
+ int nr;
+ unsigned number_arg;                /* which argument holds the target's number */
+ int every;                          /* the value of argument 0 that means every process of the user */
+} LockDenyOther;
+
+static const LockDenyOther lock_denies_other[] = {
+#ifdef __NR_prlimit64
+ { __NR_prlimit64, 0, LOCK_NO_KIND },
+#endif
+#ifdef __NR_setpriority
+ { __NR_setpriority, 1, LOCK_PRIO_KIND_USER },
+#endif
+#ifdef __NR_ioprio_set
+ { __NR_ioprio_set, 1, LOCK_IOPRIO_KIND_USER },
+#endif
+#ifdef __NR_sched_setscheduler
+ { __NR_sched_setscheduler, 0, LOCK_NO_KIND },
+#endif
+#ifdef __NR_sched_setparam
+ { __NR_sched_setparam, 0, LOCK_NO_KIND },
+#endif
+#ifdef __NR_sched_setattr
+ { __NR_sched_setattr, 0, LOCK_NO_KIND },
+#endif
+};
+
+#define LOCK_DENY_OTHER_COUNT (sizeof lock_denies_other / sizeof lock_denies_other[0])
+
 /* What the socket rules refuse in this profile. */
 typedef struct LockSockets {
  int inet_all;          /* socket(AF_INET or AF_INET6, any type) */
@@ -576,6 +618,7 @@ typedef struct LockSockets {
  int families;          /* socket() of any family but unix, internet and netlink */
  int inet_odd;          /* socket(internet) that is not a TCP or UDP stream or datagram */
  int host_ipc;          /* the host's shared memory and queues (lock_denies_host) */
+ int others;            /* the limits and priorities of other processes (lock_denies_other) */
 } LockSockets;
 
 /**
@@ -587,7 +630,8 @@ typedef struct LockSockets {
  * only the families a program needs with no network (unix, the internet ones,
  * netlink), and of the internet ones only TCP and UDP: the version decides who
  * judges those, never whether the rest is refused.  The step without namespaces
- * also refuses the host's shared memory and queues, and a version that cannot
+ * also refuses the host's shared memory and queues and a change to how another
+ * process runs, and a version that cannot
  * judge a unix socket by its file name (before 9) refuses unix sockets.
  */
 static LockSockets lock_sockets_for(const WpeLockProfile *p, int abi)
@@ -603,6 +647,7 @@ static LockSockets lock_sockets_for(const WpeLockProfile *p, int abi)
  s.inet_odd = p->net_off;
  s.unix_all = p->no_unix || (p->step == WPE_STEP_NOBWRAP && abi < WPE_LOCK_ABI_UNIX_PATH);
  s.host_ipc = p->step == WPE_STEP_NOBWRAP;
+ s.others = p->step == WPE_STEP_NOBWRAP;
  return s;
 }
 
@@ -726,6 +771,33 @@ static void lock_emit_flags(LockProgram *b, int nr, unsigned mask, int err)
  lock_emit_ret(b, SECCOMP_RET_ERRNO | (unsigned)err);
 }
 
+/**
+ * lock_emit_refuse_arg - The rule that refuses call @nr by one argument.
+ * @arg: which argument; @value: what it is compared with; @equal: refuse when
+ * it is @value (1) or when it is anything else (0).
+ *
+ * The low word is judged: the arguments asked about are ints, and the kernel
+ * reads no more of them.
+ */
+static void lock_emit_refuse_arg(LockProgram *b, int nr, unsigned arg, unsigned value, int equal)
+{
+ lock_emit_match(b, nr, LOCK_BODY_ONE_TEST);
+ lock_emit_load(b, LOCK_ARG_OFFSET(arg));
+ if (equal)
+  lock_emit(b, BPF_JMP | BPF_JEQ | BPF_K, value, LOCK_JUMP_NONE, LOCK_JUMP_ONE);
+ else
+  lock_emit(b, BPF_JMP | BPF_JEQ | BPF_K, value, LOCK_JUMP_ONE, LOCK_JUMP_NONE);
+ lock_emit_ret(b, SECCOMP_RET_ERRNO | EPERM);
+}
+
+/** lock_emit_other - A change to how another process runs is refused (see lock_denies_other). */
+static void lock_emit_other(LockProgram *b, const LockDenyOther *d)
+{
+ lock_emit_refuse_arg(b, d->nr, d->number_arg, 0, 0);
+ if (d->every != LOCK_NO_KIND)
+  lock_emit_refuse_arg(b, d->nr, 0, (unsigned)d->every, 1);
+}
+
 /** lock_emit_unix - socket() with the unix domain is refused. */
 static void lock_emit_unix(LockProgram *b)
 {
@@ -827,6 +899,8 @@ static int lock_table_filter(const LockSockets *s)
   lock_emit_deny(&b, lock_denies[i].nr, lock_denies[i].err);
  for (i = 0; s->host_ipc && i < LOCK_DENY_HOST_COUNT; i++)
   lock_emit_deny(&b, lock_denies_host[i].nr, lock_denies_host[i].err);
+ for (i = 0; s->others && i < LOCK_DENY_OTHER_COUNT; i++)
+  lock_emit_other(&b, &lock_denies_other[i]);
 #ifdef __NR_clone
  lock_emit_flags(&b, __NR_clone, LOCK_CLONE_NEW_FLAGS, EPERM);
 #endif
@@ -860,6 +934,7 @@ static int lock_table_filter(const LockSockets *s)
 #define LOCK_PROTO_MID_FROM 7      /* the ones between TCP's and UDP's */
 #define LOCK_PROTO_MID_TO   16
 #define LOCK_PROTO_ABOVE    17     /* everything above UDP's is one comparison */
+#define LOCK_INT_MASK       0xffffffffUL   /* the part of an int argument the kernel reads */
 
 /** lock_lib_deny_socket - Refuse socket() where its domain is @domain and one more argument compares as said. */
 static int lock_lib_deny_socket(scmp_filter_ctx ctx, int domain, unsigned arg, enum scmp_compare op,
@@ -959,6 +1034,17 @@ static int lock_lib_clone(scmp_filter_ctx ctx)
  return rc;
 }
 
+/** lock_lib_other - A change to how another process runs is refused (see lock_denies_other). */
+static int lock_lib_other(scmp_filter_ctx ctx, const LockDenyOther *d)
+{
+ int rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), d->nr, 1, SCMP_CMP(d->number_arg, SCMP_CMP_NE, 0));
+
+ if (rc == 0 && d->every != LOCK_NO_KIND)
+  rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(EPERM), d->nr, 1,
+                        SCMP_A0(SCMP_CMP_MASKED_EQ, LOCK_INT_MASK, (scmp_datum_t)d->every));
+ return rc;
+}
+
 /**
  * lock_lib_filter - The refusals through libseccomp, which knows the
  * architectures' differences (socketcall, the argument registers).
@@ -976,6 +1062,8 @@ static int lock_lib_filter(const LockSockets *s)
   rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(lock_denies[i].err), lock_denies[i].nr, 0);
  for (i = 0; s->host_ipc && i < LOCK_DENY_HOST_COUNT && rc == 0; i++)
   rc = seccomp_rule_add(ctx, SCMP_ACT_ERRNO(lock_denies_host[i].err), lock_denies_host[i].nr, 0);
+ for (i = 0; s->others && i < LOCK_DENY_OTHER_COUNT && rc == 0; i++)
+  rc = lock_lib_other(ctx, &lock_denies_other[i]);
  if (rc == 0)
   rc = lock_lib_clone(ctx);
  if (rc == 0)
@@ -1680,6 +1768,28 @@ static int lock_try_signal(const LockCtx *c)
 }
 
 /**
+ * lock_try_limits - Set a limit of the witness to the value it has.
+ *
+ * The scope that refuses a signal does not judge this call: only the filter
+ * does, and a limit on another program's processor time ends that program.
+ */
+static int lock_try_limits(const LockCtx *c)
+{
+#ifdef __NR_prlimit64
+ uint64_t now[2];                           /* the soft and the hard limit, as the call takes them */
+
+ if (c->witness.pid <= 0)
+  return ESRCH;
+ if (syscall(__NR_prlimit64, 0, RLIMIT_CORE, NULL, now) != 0)
+  return errno;
+ return lock_errno(syscall(__NR_prlimit64, c->witness.pid, RLIMIT_CORE, now, NULL) != 0 ? -1 : 0);
+#else
+ (void)c;
+ return ENOSYS;
+#endif
+}
+
+/**
  * lock_try_bind - Bind an internet socket of @type and @proto to every address.
  * Return: 0, or the error of the socket or of the bind: Landlock refuses the
  * bind, the filter the socket.
@@ -1850,6 +1960,7 @@ static const LockCanary lock_canaries[] = {
  { WPE_HOLD_OUTSIDE, "make a file outside the view", lock_try_outside_create, EACCES, EACCES, { 0 } },
  { WPE_HOLD_INSIDE_RO, "change a place that must stay unchanged", lock_try_protected, EACCES, EACCES, { EACCES } },
  { WPE_HOLD_SIGNAL, "signal a process of the user's outside the domain", lock_try_signal, EPERM, EPERM, { 0 } },
+ { WPE_HOLD_SIGNAL, "set a limit of a process of the user's", lock_try_limits, EPERM, EPERM, { ENOSYS } },
  { WPE_HOLD_NET_OFF, "bind a TCP socket", lock_try_tcp, EACCES, EPERM, { 0 } },
  { WPE_HOLD_NET_OFF, "bind a UDP socket", lock_try_udp, EACCES, EPERM, { 0 } },
  { WPE_HOLD_NET_OFF, "make an SCTP socket", lock_try_sctp, EACCES, EPERM,

@@ -16,6 +16,9 @@ call number) prints nothing: the test reads how the process ended.
     contain_lock_probe.py truncate P   truncate(2) of the file P to nothing
     contain_lock_probe.py socket KIND  socket(2) of KIND: tcp, udp, raw or unix
     contain_lock_probe.py signal PID   send SIGCONT to PID: may this process signal it
+    contain_lock_probe.py others PID   change how PID runs (0: this process itself), to the
+                                       values it has: one line for each call that takes a number
+    contain_lock_probe.py kind         change the priority of every process of the user, by kind
 
 Each prints `<name>: <word>` where the word is `ok` (the call worked) or the
 error's name (`ENOSYS`, `EPERM`, `EACCES`).  Standard library only.
@@ -25,14 +28,22 @@ import errno
 import mmap
 import os
 import platform
+import resource
 import signal
 import socket
+import struct
 import sys
 
 SYS_X86_64 = {"io_uring_setup": 425, "clone3": 435, "unshare": 272, "clone": 56,
-              "process_vm_readv": 310, "getpid": 39}
+              "process_vm_readv": 310, "getpid": 39, "prlimit64": 302, "setpriority": 141,
+              "ioprio_set": 251, "sched_setscheduler": 144, "sched_setparam": 142, "sched_setattr": 314}
 SYS_AARCH64 = {"io_uring_setup": 425, "clone3": 435, "unshare": 97, "clone": 220,
-               "process_vm_readv": 270, "getpid": 172}
+               "process_vm_readv": 270, "getpid": 172, "prlimit64": 261, "setpriority": 140,
+               "ioprio_set": 30, "sched_setscheduler": 119, "sched_setparam": 118, "sched_setattr": 274}
+# setpriority's and ioprio_set's kinds of target, and sched_setattr's "keep what it has".
+PRIO_PROCESS, PRIO_USER, IOPRIO_WHO_PROCESS, IOPRIO_WHO_USER = 0, 2, 1, 3
+SCHED_KEEP_POLICY_AND_PARAMS = 0x18
+SCHED_ATTR_BYTES = 48
 X32_BIT = 0x40000000
 CLONE_NEWUSER = 0x10000000
 SIGCHLD = 17
@@ -152,6 +163,33 @@ def probe_signal(args):
         say("signal", errno.errorcode.get(exc.errno, exc.errno))
 
 
+def probe_others(args):
+    """Every call sets what the process already has, so an answer of ok changes nothing."""
+    pid, nums = int(args[0]), table()
+    limits = (ctypes.c_uint64 * 2)(*[value & 0xffffffffffffffff
+                                     for value in resource.getrlimit(resource.RLIMIT_CORE)])
+    param = ctypes.c_int(0)
+    attr = ctypes.create_string_buffer(struct.pack("=IIQ", SCHED_ATTR_BYTES, 0, SCHED_KEEP_POLICY_AND_PARAMS),
+                                       SCHED_ATTR_BYTES)
+    nice = os.getpriority(os.PRIO_PROCESS, pid)
+    for name, call in (
+            ("prlimit64", (pid, resource.RLIMIT_CORE, ctypes.byref(limits), None)),
+            ("setpriority", (PRIO_PROCESS, pid, nice)),
+            ("ioprio_set", (IOPRIO_WHO_PROCESS, pid, 0)),
+            ("sched_setscheduler", (pid, 0, ctypes.byref(param))),
+            ("sched_setparam", (pid, ctypes.byref(param))),
+            ("sched_setattr", (pid, attr, 0))):
+        say(name, answer(libc.syscall(nums[name], *call)))
+
+
+def probe_kind(_args):
+    """Number 0 with the kind "user" is every process of the user.  Asked with the ordinary
+    values, which only a process that was given more than them could lose by it."""
+    nums = table()
+    say("setpriority user", answer(libc.syscall(nums["setpriority"], PRIO_USER, 0, 0)))
+    say("ioprio_set user", answer(libc.syscall(nums["ioprio_set"], IOPRIO_WHO_USER, 0, 0)))
+
+
 SOCKET_KINDS = {"tcp": (socket.AF_INET, socket.SOCK_STREAM), "udp": (socket.AF_INET, socket.SOCK_DGRAM),
                 "raw": (socket.AF_INET, socket.SOCK_RAW), "unix": (socket.AF_UNIX, socket.SOCK_STREAM)}
 
@@ -168,7 +206,7 @@ def probe_socket(args):
 PROBES = {"uring": (probe_uring, 0), "clone3": (probe_clone3, 0), "unshare": (probe_unshare, 0),
           "clone": (probe_clone, 0), "vmread": (probe_vmread, 0), "x32": (probe_x32, 0),
           "i386": (probe_i386, 0), "truncate": (probe_truncate, 1), "socket": (probe_socket, 1),
-          "signal": (probe_signal, 1)}
+          "signal": (probe_signal, 1), "others": (probe_others, 1), "kind": (probe_kind, 0)}
 
 
 def main(argv):
