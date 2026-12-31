@@ -36,10 +36,11 @@ from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: e
 from test_utf8_border import SafeScreen
 from wpe_driver import (SERVER_START_HEADING, SERVER_START_RUN_IT, F2_KEY,
                         SAVE_LANDS_S, file_identity, save_is_done,
-                        wait_trace, wait_until)
+                        server_start_reads_keys, wait_trace, wait_until)
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 COLS, ROWS = 80, 30
+BOX_LOOK_S = 0.2     # how often a session looks whether the start box reads keys
 ESC = "\033"
 
 
@@ -82,15 +83,19 @@ class _Wpe:
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), WPE_BIN, [n for n, _ in files], workdir,
             workdir, self.master_fd, slave, (COLS, ROWS), extra_env=extra_env,
-            on_output=gui_owner.screen_feeder(
-                self.stream, after=self._answer_server_box),
+            on_output=gui_owner.screen_feeder(self.stream),
             read_in_waits=True)
         self.proc = self.owned.proc
         os.close(slave)
         self.drain(1.6)
 
     def drain(self, timeout):
-        gui_owner.read_for(timeout, "the editor's answer")
+        """Read for @timeout, answering the start box as soon as it reads
+        keys: that is said in the trace and need not come with new output."""
+        while timeout > 0:
+            gui_owner.read_for(min(timeout, BOX_LOOK_S), "the editor's answer")
+            self._answer_server_box()
+            timeout -= BOX_LOOK_S
 
     def _answer_server_box(self):
         """Run it, once, while the language server's start box is up."""
@@ -99,7 +104,8 @@ class _Wpe:
         if SERVER_START_HEADING not in "\n".join(self.screen.display):
             self._server_box_answered = False
             return
-        if not self._server_box_answered:
+        if (not self._server_box_answered
+                and server_start_reads_keys(self.owned.env.get("XWPE_UI_TRACE"))):
             self._server_box_answered = True
             os.write(self.master_fd, SERVER_START_RUN_IT.encode())
 

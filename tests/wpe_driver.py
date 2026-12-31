@@ -168,6 +168,21 @@ SERVER_START_RUN_IT = "\033r"
 SERVER_START_ASKED = "startcmd ask lsp/"
 SERVER_START_READS = gui_owner.asked("Command from this folder")
 
+
+def server_start_reads_keys(ui_trace):
+    """True once the start box on the screen takes a key as its answer.
+
+    Its heading reaches the terminal before that: the editor drops what was
+    typed before the whole box was drawn, so an answer sent on the sight of
+    the heading is lost where the terminal hands the box over in pieces.  The
+    trace at @ui_trace says when; a session without one is taken at its
+    screen."""
+    if not ui_trace:
+        return True
+    _, asked, since = gui_owner.trace_text(ui_trace).rpartition(SERVER_START_ASKED)
+    return bool(asked) and SERVER_START_READS in since
+
+
 # Pasting more than a pty holds.  The text goes in chunks, each written only
 # when the editor's terminal takes it, so a blocked editor blocks the paste
 # instead of the test.  The paste is "stalled" once the editor has taken
@@ -2571,22 +2586,10 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         if SERVER_START_HEADING not in "\n".join(self.screen.display):
             self._server_box_answered = False
             return
-        if not getattr(self, "_server_box_answered", False) and self._server_box_reads_keys():
+        if (not getattr(self, "_server_box_answered", False)
+                and server_start_reads_keys(getattr(self, "ui_trace", None))):
             self._server_box_answered = True     # once per box, until it closes
             os.write(self.input_fd, SERVER_START_RUN_IT.encode())
-
-    def _server_box_reads_keys(self):
-        """True once the start box on the screen takes a key as its answer.
-
-        Its heading reaches the terminal before that: the editor drops what
-        was typed before the whole box was drawn, so an answer sent on the
-        sight of the heading is lost where the terminal hands the box over in
-        pieces.  The trace says when; a session without one is taken at its
-        screen."""
-        if not getattr(self, "ui_trace", None):
-            return True
-        _, asked, since = gui_owner.trace_text(self.ui_trace).rpartition(SERVER_START_ASKED)
-        return bool(asked) and SERVER_START_READS in since
 
     # -- context manager -----------------------------------------------------
     def __enter__(self):
