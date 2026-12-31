@@ -1006,7 +1006,7 @@ static char *ai_capture_git_late_result(int timeout_s)
  char line[sizeof AI_CAPTURE_GIT_LATE_FMT + sizeof AI_CAPTURE_GIT_LATE_WHERE + 16];
  const char *where = timeout_s == e_ai_tool_timeout ? AI_CAPTURE_GIT_LATE_WHERE : "";
 
- snprintf(line, sizeof line, AI_CAPTURE_GIT_LATE_FMT "%s", timeout_s, where);
+ WPE_FMT_SHOWN(line, AI_CAPTURE_GIT_LATE_FMT "%s", timeout_s, where);
  return ai_strdup(line);
 }
 
