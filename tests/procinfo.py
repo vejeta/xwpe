@@ -290,6 +290,12 @@ def start_ticks(pid):
     return fields[START_FIELD]
 
 
+def started_at(pid):
+    """When pid started, as text to compare with a later answer for the same number: the kernel's
+    ticks, or the second ps(1) prints where there is no /proc.  None or empty when it is gone."""
+    return start_ticks(pid) or _ps_field(pid, "lstart")
+
+
 TIMER_TICKS = re.compile(r"^ticks:\s*(\d+)$", re.M)   # a timerfd's fdinfo line
 
 

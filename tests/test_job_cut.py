@@ -259,6 +259,33 @@ def test_nothing_of_a_killed_run_is_left_whatever_group_it_is_in(tmp_path, tool)
     assert not left, "processes of the run outlived the tool: %s" % left
 
 
+# @scenario SC-platform-job-cut-07
+@both_tools
+def test_nothing_is_left_of_a_run_that_ends_at_the_cut_without_its_children(tmp_path, tool):
+    """The command ends inside its grace while a child in a group of its own runs on."""
+    pids = tmp_path / "pids"
+    status, text, report = run_cut_at_mark(
+        tmp_path, ["leaver", pids], str(pids) + ".up", grace=ROOMY_GRACE_S, tool=tool)
+    assert status == STATUS_CUT, text
+    assert "unkilled" not in report, report
+    run = pids_in(pids)
+    assert len(run) == 2, run
+    left = [pid for pid in run if gui_owner.process_running(pid)]
+    assert not left, "processes of the run outlived the tool: %s" % left
+
+
+def test_a_pid_seen_at_the_cut_that_is_now_another_process_is_not_of_the_run(monkeypatch):
+    """The number of an ended process of the run went to a process of somebody else during the grace."""
+    starts = {4243: "then", 4244: "then", 4245: "then"}
+    job = job_cut.Job(["none"], signal.SIGINT)
+    monkeypatch.setattr(job_cut, "run_pids", lambda _job: list(starts))
+    monkeypatch.setattr(job_cut.procinfo, "started_at", starts.get)
+    job_cut.remember_the_run(job)
+    starts.update({4244: "later", 4245: None})
+    job_cut.recall_the_run(job)
+    assert job.known == {4243}
+
+
 # @scenario SC-platform-job-cut-14
 @both_tools
 def test_a_run_that_keeps_forking_while_it_is_killed_is_ended_within_a_bound(tmp_path, tool):

@@ -12,6 +12,8 @@ write their marks in on the command line.
   inner_job_cut.py ignore-interrupt READY
   inner_job_cut.py family PIDS            (a child and a grandchild, each in
                                            a group of its own)
+  inner_job_cut.py leaver PIDS            (ends at the interrupt and leaves a
+                                           child in a group of its own)
   inner_job_cut.py controller READY GOT CHILD_GOT
                                           (a controller and a worker in the
                                            controller's group, as pytest-xdist)
@@ -119,6 +121,17 @@ def mode_family(pids):
     note(pids, os.getpid())
     spawn_alone("family-child", pids)
     wait_forever()
+
+
+def mode_leaver(pids):
+    """End at the interrupt, inside the grace, and leave the child behind, as
+    a test run that is cut while one of its editors is open."""
+    note(pids, os.getpid())
+    spawn_alone("wait-forever", pids)
+    try:
+        wait_forever()
+    except KeyboardInterrupt:
+        return 0
 
 
 def mode_family_child(pids):
@@ -262,6 +275,8 @@ def run(argv):
         return mode_ignore_interrupt(*words)
     if mode == "family":
         return mode_family(*words)
+    if mode == "leaver":
+        return mode_leaver(*words)
     if mode == "family-child":
         return mode_family_child(*words)
     if mode == "wait-forever":

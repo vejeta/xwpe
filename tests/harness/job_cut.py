@@ -61,9 +61,10 @@ from this tool no longer meets it.  So the kill first stops the run, parents
 and children, until a walk finds nothing that is not stopped: a stopped
 process neither forks nor ends, so no child loses its parent before it is
 known.  Then all of it is killed, the children before their parents, and the
-kill is repeated until none is left.  What the report named, and what is still
-in COMMAND's own group, counts as the run also when its parent has ended.  The
-limit without a subreaper: a process that left the group and whose parent
+kill is repeated until none is left.  What was there when the cut was sent
+(told from a later process with the same number by when it started), what the
+report named, and what is still in COMMAND's own group, counts as the run also
+when its parent has ended.  The limit without a subreaper: a process that left the group and whose parent
 ended before the cut is not found.
 
 The report (--report, written on every end) is JSON: cut, killed, cut_by,
@@ -154,6 +155,10 @@ class Job:
         # The processes known to be of the run, whoever their parent is now;
         # a pid leaves the set at the first walk that finds it ended.
         self.known = set()
+        # Whether orphans of the run come back to this tool, and, where they
+        # do not, {pid: when it started} of the run as the cut found it.
+        self.gets_orphans = False
+        self.seen_at_cut = {}
         self.session = os.getsid(0)
         self.guard = None
         self.guard_pipe = -1
@@ -323,7 +328,7 @@ def start_run(job):
     Returns an exit status when it cannot be started (126 or 127), else None."""
     start_the_guard(job)
     watch_signals(job)
-    become_subreaper()
+    job.gets_orphans = become_subreaper()
     try:
         job.proc = subprocess.Popen(
             job.argv, env=environment_of_the_run(), process_group=0,
@@ -394,6 +399,25 @@ def wait_on_the_pipes(job, seconds):
         drain(job.fifo)
     numbers = drain(job.wake_read) if job.wake_read in ready else b""
     return now_asked, numbers
+
+
+def remember_the_run(job):
+    """Note every process of the run, and when each started, before the cut.
+
+    COMMAND may end inside its grace and leave a child in a group of its own;
+    where that child goes to another parent, only this note leads to it.  A
+    process table that cannot be read costs the note and never the cut."""
+    try:
+        job.seen_at_cut = {pid: procinfo.started_at(pid) for pid in run_pids(job)}
+    except (OSError, subprocess.SubprocessError) as err:
+        sys.stderr.write("job_cut: the run could not be listed before the cut: %s\n" % err)
+
+
+def recall_the_run(job):
+    """Count what remember_the_run noted as the run, less a number that is
+    another process now: that one is somebody else's and is left alone."""
+    job.known.update(pid for pid, start in job.seen_at_cut.items()
+                     if start is not None and procinfo.started_at(pid) == start)
 
 
 def cut_the_run(job, how):
@@ -593,8 +617,12 @@ def run_and_cut(job, deadline_s, grace_s):
     first = wait_for_end_or_deadline(job, deadline_s)
     if first == ENDED:
         return exit_status_of(job.proc.returncode)
+    if not job.gets_orphans:
+        remember_the_run(job)
     cut_the_run(job, first)
-    if wait_for_end_or_deadline(job, grace_s, watch_cut=False) == ENDED:
+    last = wait_for_end_or_deadline(job, grace_s, watch_cut=False)
+    recall_the_run(job)
+    if last == ENDED:
         return CUT_EXIT
     report_the_stuck_run(job)
     return KILL_EXIT
