@@ -497,7 +497,7 @@ def _make_and_type(folder):
 def test_one_file_listed_twice_is_not_told_of_as_two(tmp_path):
     """FILES names b.c and ./b.c, and the compiler quotes no line."""
     folder = _project(tmp_path, WRONG, listed="b.c ./b.c")
-    (folder.ws / "Makefile").write_text("all:\n\t@gcc -fno-caret-diagnostics -c b.c\n")     # the name clang and gcc share
+    (folder.ws / "Makefile").write_text("all:\n\t@gcc -c b.c 2>&1 | grep error:; false\n")     # gcc and clang name the option apart
     screen = _make_and_type(folder)
     assert _typed_at(folder.ws, "b.c") == [2], screen
     assert OTHERS not in screen, screen
