@@ -105,7 +105,8 @@ we_render_cairo.c|cr_ix_put_rect|1|below|one rectangle the guarded indexed prese
 # --- that includes it, so its calls are the including file's.
 we_render_glyphs.h|wpe_glyph_acs|26|below|a box glyph of one cell, drawn by cr_draw_acs
 we_render_glyphs.h|wpe_glyph_lock|19|below|the padlock of one cell, drawn by cr_draw_lock
-we_render_glyphs.h|wpe_glyph_show_text|9|below|one glyph of the guarded refresh, the call the crash was in, drawn by cr_draw_text_pango
+we_render_glyphs.h|wpe_glyph_show_text|7|below|one glyph of the guarded refresh, the call the crash was in, drawn by cr_draw_text_pango
+we_render_glyphs.h|wpe_glyph_show_letter|8|below|one ASCII letter of that refresh, drawn by wpe_glyph_show_text
 we_render_glyphs.h|wpe_glyph_needs_gray|1|below|the smoothing of that glyph, asked by wpe_glyph_show_text
 we_render_glyphs.h|wpe_glyph_smooth_gray|1|below|gray smoothing for that glyph, set by wpe_glyph_show_text
 
