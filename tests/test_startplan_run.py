@@ -36,6 +36,8 @@ BOX_WAIT = 12              # the box is up by then
 RUN_WAIT = 40              # gcc has built and run a small program by then
 SETTLE = 1.5               # whatever an answer leads to has started by then
 SERVER_WAIT = 8            # a stub server has started by then
+# A box is on the terminal this long before the editor looks at the keys.
+SLOW_TERMINAL = {"XWPE_TEST_FAULT": "frame-slow:600"}
 
 # A program that writes each argument it got, bracketed, to args.out.
 ARGS_PROGRAM = r'''#include <stdio.h>
@@ -353,13 +355,16 @@ def test_startplan_language_server_that_builds_asks_once(tmp_path):
 
 
 # @scenario SC-compile-30
-def test_startplan_server_rows_answer_the_box_once(tmp_path):
+@pytest.mark.parametrize("terminal", [{}, SLOW_TERMINAL], ids=["quick", "slow-terminal"])
+def test_startplan_server_rows_answer_the_box_once(tmp_path, terminal):
     """The rows that test a real server's features open their session with
     answer_server_start: the box comes up during a long wait and is
-    answered at once, and the server starts."""
+    answered at once, and the server starts.  On a slow terminal the box is
+    in view before the editor takes an answer, and an answer sent then is
+    dropped with the keys typed before the box."""
     folder = Folder(tmp_path)
     marker, env = _stub_server(folder, "rust-analyzer")
-    env.update(HOME=str(folder.home))
+    env.update(terminal, HOME=str(folder.home))
     with WpeSession(str(folder.ws), RUST_SEED, filename="main.rs", env_extra=env,
                     answer_server_start=True) as s:
         s.key(ALT_Q, delay=0.4)
