@@ -479,6 +479,169 @@ static void test_a_header_that_cannot_be_read(void)
  check("a pipe under a header's name is counted, not read", look("t.c", NULL, 0) == 1);
 }
 
+/** same - Look at t.c with two commands: the same headers, in the same order? */
+static int same(char *const *words, int n, char *const *as, int m)
+{
+ char first[MET_ROOM];
+
+ (void)look("t.c", as, m);
+ snprintf(first, sizeof first, "%s", met);
+ (void)look("t.c", words, n);
+ return !strcmp(first, met);
+}
+
+/** test_long_options - The long spellings count as the short ones. */
+static void test_long_options(void)
+{
+ static char *const folder[] = { "gcc", "-Iinc" };
+ static char *const folder_long[] = { "gcc", "--include-directory=inc" };
+ static char *const folder_apart[] = { "gcc", "--include-directory", "inc" };
+ static char *const after[] = { "gcc", "-idirafter", "inc" };
+ static char *const after_long[] = { "gcc", "--include-directory-after=inc" };
+ static char *const file[] = { "gcc", "-include", "real.h" };
+ static char *const file_long[] = { "gcc", "--include=real.h" };
+ static char *const file_apart[] = { "gcc", "--include", "real.h" };
+ static char *const macros[] = { "gcc", "-imacros", "real.h" };
+ static char *const macros_long[] = { "gcc", "--imacros=real.h" };
+ static char *const define[] = { "gcc", "-DH=\"real.h\"" };
+ static char *const define_long[] = { "gcc", "--define-macro=H=\"real.h\"" };
+
+ write_file("t.c", "#include \"i.h\"\n");
+ check("--include-directory=", same(WORDS(folder_long), WORDS(folder)));
+ check("--include-directory and the next word", same(WORDS(folder_apart), WORDS(folder)));
+ check("--include-directory-after=", same(WORDS(after_long), WORDS(after)));
+ write_file("t.c", "int x;\n");
+ check("--include=", same(WORDS(file_long), WORDS(file)) && !strcmp(met, "real.h"));
+ check("--include and the next word", same(WORDS(file_apart), WORDS(file)));
+ check("--imacros=", same(WORDS(macros_long), WORDS(macros)) && !strcmp(met, "real.h"));
+ write_file("t.c", "#include H\n");
+ check("--define-macro=", same(WORDS(define_long), WORDS(define)) && !strcmp(met, "real.h"));
+}
+
+/** test_words_for_the_preprocessor - Words the driver hands on. */
+static void test_words_for_the_preprocessor(void)
+{
+ static char *const folder[] = { "gcc", "-Wp,-Iinc" };
+ static char *const file[] = { "gcc", "-Wp,-include,real.h" };
+ static char *const handed[] = { "gcc", "-Xpreprocessor", "-include", "-Xpreprocessor", "real.h" };
+
+ write_file("t.c", "#include \"i.h\"\n");
+ (void)look("t.c", WORDS(folder));
+ check("-Wp,-Iinc is searched", !strcmp(met, "inc/i.h inc/beside.h"));
+ write_file("t.c", "int x;\n");
+ (void)look("t.c", WORDS(file));
+ check("-Wp,-include,FILE is met", !strcmp(met, "real.h"));
+ (void)look("t.c", WORDS(handed));
+ check("so is one behind -Xpreprocessor", !strcmp(met, "real.h"));
+}
+
+/** test_a_response_file - The words of @file count, also of one inside it. */
+static void test_a_response_file(void)
+{
+ static char *const one[] = { "gcc", "@flags" };
+ static char *const nested[] = { "gcc", "@outer" };
+ static char *const round[] = { "gcc", "@round" };
+ static char *const gone[] = { "gcc", "@nothing", "-Iinc" };
+ static char *const folder[] = { "gcc", "@inc" };
+ static char *const pipe_[] = { "gcc", "@pipe.flags" };
+ static char *const big[] = { "gcc", "@big" };
+ static char *const many[] = { "gcc", "@many" };
+ char *text;
+ size_t i, size = (size_t)2 << 20;
+
+ make_folder("with blank");
+ write_file("with blank/q.h", "int q;\n");
+ write_file("flags", "-Iinc\n\t-I 'with blank'  -Dunused=\\\"x\\\"\n");
+ write_file("t.c", "#include \"i.h\"\n#include <q.h>\n");
+ check("a response file leaves no doubt", look("t.c", WORDS(one)) == 0);
+ check("its folders are searched, a quoted one too",
+       strstr(met, "inc/i.h") && strstr(met, "with blank/q.h"));
+ check("the file is met itself", strstr(met, "flags") != NULL);
+ write_file("outer", "@flags\n");
+ (void)look("t.c", WORDS(nested));
+ check("so is what a file inside a file names", strstr(met, "inc/i.h") && strstr(met, "flags"));
+ write_file("t.c", "#include \"i.h\"\n");
+ write_file("round", "-Iinc @round @round\n");
+ check("a file that names itself leaves a doubt", look("t.c", WORDS(round)) != 0);
+ check("a missing one is met under its name, with no doubt",
+       look("t.c", WORDS(gone)) == 0 && strstr(met, "nothing") && strstr(met, "inc/i.h"));
+ write_file("t.c", "int x;\n");
+ check("a folder as one leaves a doubt", look("t.c", WORDS(folder)) != 0);
+ if (mkfifo("pipe.flags", 0600) == 0)
+  check("a pipe as one is not read", look("t.c", WORDS(pipe_)) != 0);
+ if ((text = malloc(size + 1)) == NULL)
+  exit(1);
+ memset(text, ' ', size);
+ text[size] = '\0';
+ write_file("big", text);
+ check("one over the size bound leaves a doubt", look("t.c", WORDS(big)) != 0);
+ for (i = 0; i < 100000; i += 2)
+  memcpy(text + i, "a ", 2);
+ text[i] = '\0';
+ write_file("many", text);
+ check("one with too many words leaves a doubt", look("t.c", WORDS(many)) != 0);
+ free(text);
+}
+
+/** test_a_response_file_changes - Its own change counts as a header's. */
+static void test_a_response_file_changes(void)
+{
+ static char *const one[] = { "gcc", "@changes" };
+ unsigned long long first, second;
+
+ write_file("changes", "-Iinc\n");
+ write_file("t.c", "int x;\n");
+ (void)look("t.c", WORDS(one));
+ first = look_states;
+ write_file("changes", "-Iinc -Isys\n");
+ (void)look("t.c", WORDS(one));
+ second = look_states;
+ check("a changed response file gives a new hash", first != second);
+ if (unlink("changes") != 0)
+  exit(1);
+ (void)look("t.c", WORDS(one));
+ check("so does a removed one", look_states != second);
+}
+
+/** test_a_package_takes_the_users_header - A macro's header the package includes. */
+static void test_a_package_takes_the_users_header(void)
+{
+ static char *const found[] = { "gcc", "-isystem", "/usr/include", "-Iinc", "-DCONF=<beside.h>" };
+ static char *const unfound[] = { "gcc", "-Iinc", "-DCONF=<beside.h>" };
+ static char *const quoted[] = { "gcc", "-DCONF=\"real.h\"" };
+
+ write_file("t.c", "#include <stdio.h>\n");
+ (void)look("t.c", WORDS(found));
+ check("the header of -D is met beside a package's header", strstr(met, "inc/beside.h") != NULL);
+ (void)look("t.c", WORDS(unfound));
+ check("so it is beside one of the compiler's own folders", strstr(met, "inc/beside.h") != NULL);
+ (void)look("t.c", WORDS(quoted));
+ check("so is a quoted one", strstr(met, "real.h") != NULL);
+ write_file("own.h", "#define OWN \"real.h\"\n");
+ write_file("t.c", "#include \"own.h\"\n#include <stdio.h>\n");
+ (void)look("t.c", NULL, 0);
+ check("so is a macro of the user's header", strstr(met, "real.h") != NULL);
+ write_file("t.c", "int x;\n");
+ (void)look("t.c", WORDS(unfound));
+ check("without a package's header it is not", strstr(met, "beside.h") == NULL);
+}
+
+/** test_a_macro_that_names_no_header - A string that is no header's name. */
+static void test_a_macro_that_names_no_header(void)
+{
+ static char *const words[] = { "gcc", "-DPROG=\"demo\"" };
+ unsigned long long first;
+
+ write_file("demo", "one\n");
+ write_file("t.c", "#include <stdio.h>\n");
+ (void)look("t.c", WORDS(words));
+ first = look_states;
+ write_file("demo", "one and two\n");
+ (void)look("t.c", WORDS(words));
+ check("the change of a file a string names changes nothing",
+       first == look_states && strstr(met, "demo") == NULL);
+}
+
 int main(void)
 {
  test_watchdog_arm("test_checkheader", GUARD_S);
@@ -497,6 +660,12 @@ int main(void)
  test_states();
  test_a_refused_save_ends_the_look();
  test_a_header_that_cannot_be_read();
+ test_long_options();
+ test_words_for_the_preprocessor();
+ test_a_response_file();
+ test_a_response_file_changes();
+ test_a_package_takes_the_users_header();
+ test_a_macro_that_names_no_header();
 
  printf("\n%d/%d tests passed\n", tests_passed, tests_run);
  if (chdir("..") == 0)

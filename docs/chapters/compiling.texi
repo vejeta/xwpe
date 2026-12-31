@@ -240,10 +240,23 @@ named by @option{-include} counts too, as does one named by a macro of your
 own files or of @option{-D}, and the folders of @env{CPATH},
 @env{C_INCLUDE_PATH} and @env{CPLUS_INCLUDE_PATH} are searched.  A header of
 an installed package counts when your own files include it from one of these
-folders; the headers it includes itself are not looked at.
+folders; the headers it includes itself are not looked at.  One exception:
+when a system or package header is included, every macro of your files or of
+@option{-D} whose text is a header's name (@code{<@var{file}>}, or
+@code{"@var{file}"} ending in @file{.h}, @file{.hh}, @file{.hpp},
+@file{.hxx} or @file{.inc}) counts as included, as that header may include
+it (FreeType's @code{FT_CONFIG_OPTIONS_H}, for one).
+
+The options are read as the compiler reads them: also from a response file
+(@option{@@@var{file}}, whose own change compiles again), from
+@option{-Wp,}, and in their long spellings (@option{--include=},
+@option{--include-directory=}, @option{--imacros=},
+@option{--define-macro=}).
+
 A source is compiled at every build when the scan cannot tell what it
-includes: a header named by a macro with arguments, or one on a network
-folder that does not answer.
+includes: a header named by a macro with arguments, one on a network folder
+that does not answer, or a response file that cannot be read whole (more than
+a megabyte of them, ten thousand words, or eight files inside one another).
 
 Crucially, it ignores @code{#include}s that are not actually in effect:
 those inside a @code{//} or @code{/* @dots{} */} comment, and those

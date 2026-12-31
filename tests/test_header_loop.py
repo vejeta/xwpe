@@ -23,6 +23,7 @@ BUILD_WAIT = 30
 DONE = "0 errors"
 CURRENT = "is up to date"
 CHAIN = 10000
+RUN_IT = "\033r"                  # Alt-R: Run it
 
 
 def _header(ws, name, includes, guarded=True):
@@ -230,3 +231,31 @@ def test_the_look_at_the_headers_leaves_no_file_open(tmp_path):
             _f9(s, CURRENT)
         after = procinfo.descriptor_targets(s.proc.pid)
     assert len(after) <= len(before), (before, after)
+
+
+# @scenario SC-compile-45
+def test_a_header_behind_a_response_file_is_compiled_again(tmp_path):
+    """CMPFLAGS may name a file of options: a header found through it is
+    compiled again when it changes."""
+    header = tmp_path / "inc" / "h1.h"
+    header.parent.mkdir()
+    header.write_text("#define H1 1\n")
+    (tmp_path / "flags").write_text("-Iinc\n")
+    (tmp_path / "main.c").write_text('#include "h1.h"\nint main(void) { return 0; }\n')
+    project = ("#\n# xwpe - project-file: p.prj\n#\n\nCMP=\tgcc\nCMPFLAGS=\t@flags\n"
+               "LDFLAGS=\nEXENAME=\tp\nCMPSWTCH=\tgnu\n\nFILES=\tmain.c\n\n")
+    (tmp_path / "p.prj").write_text(project)
+    made = tmp_path / "main.o"
+    with WpeSession(str(tmp_path), project, filename="p.prj",
+                    env_extra={"XWPE_UI_TRACE": str(tmp_path / "ui.trace")}) as s:
+        _f9(s, "Run it")          # the project's own options are asked about once
+        s.key(RUN_IT, delay=0.8)
+        assert wait_screen(s, DONE, tmo=BUILD_WAIT), "\n".join(s.display())
+        _f9(s, CURRENT)
+        old = made.stat().st_mtime_ns
+        header.write_text("#define H1 1234\n")
+        later = old / 1e9 + LATER
+        os.utime(str(header), (later, later))
+        s.key(F9, delay=0.8)
+        assert wait_until(s, lambda: made.stat().st_mtime_ns > old, BUILD_WAIT,
+                          what="a new object"), "\n".join(s.display())

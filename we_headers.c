@@ -43,6 +43,24 @@ static const struct {
 };
 /* The options that name a file read before the source. */
 static const char *const headers_file_options[] = { "-include", "-imacros" };
+/* The long spellings of the options the look reads.  Each takes its value
+   behind a "=" or in the next word. */
+static const struct {
+ const char *name, *as;
+} headers_long_options[] = {
+ { "--include-directory", "-I" }, { "--include-directory-after", "-idirafter" },
+ { "--include", "-include" }, { "--imacros", "-imacros" }, { "--define-macro", "-D" }
+};
+/* The words that only say who gets the next one. */
+static const char *const headers_handing[] = { "-Xpreprocessor", "-Xclang" };
+#define HEADERS_HANDED    "-Wp,"                /* its parts, parted by commas, are words */
+/* How far the words of a command are followed.  What lies beyond leaves a
+   doubt, so the source is compiled. */
+#define HEADERS_SAID_DEPTH 8                    /* response files inside one another    */
+#define HEADERS_SAID_MAX   10000                /* words, those of response files too   */
+#define HEADERS_SAID_BYTES WPE_READ_CONFIG_MAX  /* all the response files of a command  */
+/* The names a "..." text of a macro ends in when it is a header's. */
+static const char *const headers_suffixes[] = { ".h", ".hh", ".hpp", ".hxx", ".inc" };
 /* The directives that read a file. */
 #define HEADERS_NEXT "include_next"
 static const char *const headers_reading[] = { "include", HEADERS_NEXT, "import", "embed" };
@@ -62,18 +80,27 @@ typedef struct {
 } HeadersIndex;
 
 /* A header an include line leads to.  One of an installed package only gives
-   its state. */
+   its state; so does a response file, whose edits are saved as a header's. */
 typedef struct {
  int name;
  int package;
+ int words;
 } HeadersEdge;
 
 typedef struct {
  HeadersEdge *list;
  int n, room;
+ int system;                   /* a header of the system or of a package is among them */
 } HeadersEdges;
 
-/* Macros that include lines name. */
+/* What a command may still cost before its words are left alone. */
+typedef struct {
+ int words;
+ size_t bytes;
+ HeadersEdges *edges;          /* receives the response files */
+} HeadersSaying;
+
+/* Texts: macros that include lines name, or the words of the command. */
 typedef struct {
  const char **list;
  int n, room;
@@ -140,6 +167,8 @@ struct WpeHeadersKnown {
  int names_room, objects_room, folders_room, defines_room, wants_room;
  HeadersIndex by_name, by_object, by_folder, by_macro, by_want;
  HeadersEdges queue;           /* the headers of the look, in the order they were met */
+ HeadersWants said;            /* the words the compiler acts on                     */
+ int packaged;                 /* this look met a header of the system or a package  */
  char **texts;                 /* every text the lists point at                    */
  int texts_n, texts_room;
 };
@@ -707,26 +736,173 @@ static int headers_there(WpeHeadersKnown *known, const char *path)
  return what == HEADERS_SOMETHING && !S_ISDIR(wpe_seen_kind(&file));
 }
 
+/* ------------------------------------------- what the command says ---- */
+
+/** headers_said_add - Put @word behind the words the compiler acts on. */
+static void headers_said_add(WpeHeadersKnown *known, const char *word)
+{
+ HeadersWants *said = &known->said;
+ const char *copy = headers_text(known, wpe_fmt_dup("%s", word)), **list;
+
+ if (!copy ||
+     (list = headers_grown(known, said->list, said->n, &said->room, sizeof *list)) == NULL)
+  return;
+ said->list = list;
+ list[said->n++] = copy;
+}
+
+/** headers_said_long - Say a long spelling as the short one.  Return: 0 when @word is none. */
+static int headers_said_long(WpeHeadersKnown *known, const char *word)
+{
+ size_t k, len;
+
+ for (k = 0; k < HEADERS_COUNT(headers_long_options); k++)
+ {
+  len = strlen(headers_long_options[k].name);
+  if (strncmp(word, headers_long_options[k].name, len) || (word[len] && word[len] != '='))
+   continue;
+  headers_said_add(known, headers_long_options[k].as);
+  if (word[len])
+   headers_said_add(known, word + len + 1);
+  return 1;
+ }
+ return 0;
+}
+
+/** headers_hands_on - Does @word only say who gets the next one? */
+static int headers_hands_on(const char *word)
+{
+ size_t k;
+
+ for (k = 0; k < HEADERS_COUNT(headers_handing); k++)
+  if (!strcmp(word, headers_handing[k]))
+   return 1;
+ return 0;
+}
+
+/**
+ * headers_response_word - Cut the next word out of a response file's text.
+ * @at: where to go on, moved behind it.
+ *
+ * As gcc reads it: blanks part the words, quotes keep blanks in one, and a "\"
+ * gives the character behind it.
+ * Return: the word, or NULL when there is no more.
+ */
+static char *headers_response_word(char **at)
+{
+ char *in = *at, *out, *word, quote = 0;
+
+ while (isspace((unsigned char)*in))
+  in++;
+ if (!*in)
+  return NULL;
+ for (word = out = in; *in && (quote || !isspace((unsigned char)*in)); in++)
+  if (*in == '\\' && in[1])
+   *out++ = *++in;
+  else if (quote && *in == quote)
+   quote = 0;
+  else if (!quote && (*in == '"' || *in == '\''))
+   quote = *in;
+  else
+   *out++ = *in;
+ *at = *in ? in + 1 : in;
+ *out = '\0';
+ return word;
+}
+
+static void headers_say(WpeHeadersKnown *known, HeadersSaying *saying, const char *word, int depth);
+
+/**
+ * headers_response - Say the words of the response file @path.
+ *
+ * The file counts as a header of the command, so its own change compiles
+ * again.  One that cannot be read whole, within the bounds, leaves a doubt.
+ * Return: 0 when there is none: the word stays as written.
+ */
+static int headers_response(WpeHeadersKnown *known, HeadersSaying *saying, const char *path, int depth)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("response file", saying->bytes);
+ HeadersEdge edge = { HEADERS_NONE, 0, 1 };
+ WpeReadOutcome o;
+ WpeSeen file;
+ char *text = NULL, *at, *word;
+ size_t len;
+ int what;
+
+ if ((edge.name = headers_name(known, path)) != HEADERS_NONE)
+  headers_edge_add(known, saying->edges, edge);
+ if ((what = headers_look_at(known, path, &file)) == HEADERS_NOTHING)
+  return 0;
+ if (what == HEADERS_SOMETHING && depth < HEADERS_SAID_DEPTH)
+  text = wpe_read_text(path, &ask, &len, &o);
+ if (!text)
+ {
+  known->doubt = 1;
+  return 1;
+ }
+ saying->bytes -= len;
+ for (at = text; (word = headers_response_word(&at)) != NULL; )
+  headers_say(known, saying, word, depth + 1);
+ free(text);
+ return 1;
+}
+
+/** headers_say_parts - Say each of the parts of @list, which commas part. */
+static void headers_say_parts(WpeHeadersKnown *known, HeadersSaying *saying, const char *list, int depth)
+{
+ char *parts = wpe_fmt_dup("%s", list), *part, *next;
+
+ if (!parts)
+  known->doubt = 1;
+ for (part = parts; part; part = next)
+ {
+  if ((next = strchr(part, ',')) != NULL)
+   *next++ = '\0';
+  headers_say(known, saying, part, depth);
+ }
+ free(parts);
+}
+
+/**
+ * headers_say - Turn a word of the command into the words the compiler acts on.
+ * @saying: what is left of the bounds; @depth: of the response files around it.
+ */
+static void headers_say(WpeHeadersKnown *known, HeadersSaying *saying, const char *word, int depth)
+{
+ if (saying->words <= 0)
+ {
+  known->doubt = 1;
+  return;
+ }
+ saying->words--;
+ if (word[0] == '@' && word[1] && headers_response(known, saying, word + 1, depth))
+  return;
+ if (!strncmp(word, HEADERS_HANDED, strlen(HEADERS_HANDED)))
+  headers_say_parts(known, saying, word + strlen(HEADERS_HANDED), depth);
+ else if (!headers_hands_on(word) && !headers_said_long(known, word))
+  headers_said_add(known, word);
+}
+
 /**
  * headers_option - The next value of an option in the compile's words.
- * @ask: the words; @at: where to go on, 0 at first, moved on; @option: its
- * name, the value behind it or in the next word.
+ * @known: holds the words; @at: where to go on, 0 at first, moved on; @option:
+ * its name, the value behind it or in the next word.
  * Return: the value, or NULL when there is no more.
  */
-static const char *headers_option(const WpeHeadersAsk *ask, int *at, const char *option)
+static const char *headers_option(const WpeHeadersKnown *known, int *at, const char *option)
 {
  size_t len = strlen(option);
 
- while (*at < ask->nwords)
+ while (*at < known->said.n)
  {
-  const char *word = ask->words[(*at)++];
+  const char *word = known->said.list[(*at)++];
 
-  if (!word || strncmp(word, option, len))
+  if (strncmp(word, option, len))
    continue;
   if (word[len])
    return word + len;
-  if (*at < ask->nwords)
-   return ask->words[(*at)++];
+  if (*at < known->said.n)
+   return known->said.list[(*at)++];
  }
  return NULL;
 }
@@ -761,7 +937,7 @@ static char *headers_of_list(const char *variable, HeadersAt *at)
  * @at: where the search stands, all 0 at first, moved on; @quoted: 1 for "name".
  * Return: a new text, or NULL when there is no more.
  */
-static char *headers_next_folder(const WpeHeadersAsk *ask, HeadersAt *at, int quoted)
+static char *headers_next_folder(const WpeHeadersKnown *known, HeadersAt *at, int quoted)
 {
  const char *value;
  char *folder;
@@ -775,7 +951,7 @@ static char *headers_next_folder(const WpeHeadersAsk *ask, HeadersAt *at, int qu
    if ((folder = headers_of_list(headers_places[at->place].name, at)) != NULL)
     return folder;
   }
-  else if ((value = headers_option(ask, &at->at, headers_places[at->place].name)) != NULL)
+  else if ((value = headers_option(known, &at->at, headers_places[at->place].name)) != NULL)
    return wpe_fmt_dup("%s", value);
  }
  return NULL;
@@ -804,10 +980,10 @@ static int headers_of_package(WpeHeadersKnown *known, const char *path)
 /** headers_edge_to - Put the header under @path at the end of @edges. */
 static void headers_edge_to(WpeHeadersKnown *known, HeadersEdges *edges, const char *path, int package)
 {
- HeadersEdge edge;
+ HeadersEdge edge = { HEADERS_NONE, package, 0 };
 
+ edges->system |= package;
  edge.name = headers_name(known, path);
- edge.package = package;
  if (edge.name != HEADERS_NONE)
   headers_edge_add(known, edges, edge);
 }
@@ -826,13 +1002,12 @@ static int headers_same_folder(WpeHeadersKnown *known, const char *a, const char
 }
 
 /** headers_named_again - Is @folder one of those the search has still before it at @at? */
-static int headers_named_again(WpeHeadersKnown *known, const WpeHeadersAsk *ask, const char *folder,
-                               int quoted, HeadersAt at)
+static int headers_named_again(WpeHeadersKnown *known, const char *folder, int quoted, HeadersAt at)
 {
  char *next;
  int same = 0;
 
- while (!same && (next = headers_next_folder(ask, &at, quoted)) != NULL)
+ while (!same && (next = headers_next_folder(known, &at, quoted)) != NULL)
  {
   same = headers_same_folder(known, folder, next);
   free(next);
@@ -856,7 +1031,7 @@ static int headers_in_folders(WpeHeadersKnown *known, const WpeHeadersAsk *ask, 
  char *folder, *path;
  int found = 0, ends = 0, package;
 
- while (!ends && (folder = headers_next_folder(ask, at, quoted)) != NULL)
+ while (!ends && (folder = headers_next_folder(known, at, quoted)) != NULL)
  {
   path = wpe_fmt_dup("%s/%s", folder, name);
   if (path && headers_there(known, path))
@@ -864,7 +1039,7 @@ static int headers_in_folders(WpeHeadersKnown *known, const WpeHeadersAsk *ask, 
    package = headers_of_package(known, folder);
    headers_edge_to(known, edges, path, package);
    found = 1;
-   ends = !package && !headers_named_again(known, ask, folder, quoted, *at);
+   ends = !package && !headers_named_again(known, folder, quoted, *at);
   }
   free(path);
   free(folder);
@@ -904,6 +1079,8 @@ static void headers_find_one(WpeHeadersKnown *known, const WpeHeadersAsk *ask, c
   return;
  if (quoted || name[0] == '/')
   headers_edge_to(known, edges, name, 0);
+ else
+  edges->system = 1;           /* one of the compiler's own folders has it */
 }
 
 /**
@@ -1077,24 +1254,34 @@ static void headers_scan_file(WpeHeadersKnown *known, const WpeHeadersAsk *ask, 
  fclose(fp);
 }
 
-/** headers_of_the_command - Note what -include and -imacros name, and what -D defines. */
+/**
+ * headers_of_the_command - Note what -include and -imacros name, and what -D defines.
+ *
+ * The command's words are said anew, as a save may have written a response
+ * file.
+ */
 static void headers_of_the_command(WpeHeadersKnown *known, const WpeHeadersAsk *ask, HeadersEdges *edges)
 {
+ HeadersSaying saying = { HEADERS_SAID_MAX, HEADERS_SAID_BYTES, edges };
  const char *value;
  size_t k;
  int at;
 
+ known->said.n = 0;
+ for (at = 0; at < ask->nwords; at++)
+  if (ask->words[at])
+   headers_say(known, &saying, ask->words[at], 0);
  for (k = 0; k < HEADERS_COUNT(headers_file_options); k++)
-  for (at = 0; (value = headers_option(ask, &at, headers_file_options[k])) != NULL; )
+  for (at = 0; (value = headers_option(known, &at, headers_file_options[k])) != NULL; )
    headers_find_one(known, ask, "", value, 1, edges);
- for (at = 0; (value = headers_option(ask, &at, "-D")) != NULL; )
+ for (at = 0; (value = headers_option(known, &at, "-D")) != NULL; )
   headers_define(known, HEADERS_COMMAND, value, "=");
 }
 
 /** headers_text_read - Read what the file @i includes, unless this round did. */
 static void headers_text_read(WpeHeadersKnown *known, const WpeHeadersAsk *ask, int i)
 {
- HeadersEdges edges = { NULL, 0, 0 };
+ HeadersEdges edges = { NULL, 0, 0, 0 };
  HeadersWants wants = { NULL, 0, 0 };
  HeadersName *name = &known->names[i];
  int doubt = known->doubt;
@@ -1273,13 +1460,55 @@ static void headers_queue_macros(WpeHeadersKnown *known, const WpeHeadersAsk *as
  }
 }
 
+/** headers_name_of_a_header - The name in the text of a macro, when it is a header's. */
+static char *headers_name_of_a_header(const char *text, int *quoted)
+{
+ char *name = headers_quoted_name(text, quoted);
+ const char *dot;
+ size_t k;
+
+ if (!name || !*quoted)
+  return name;
+ dot = strrchr(name, '.');
+ for (k = 0; dot && k < HEADERS_COUNT(headers_suffixes); k++)
+  if (!strcmp(dot, headers_suffixes[k]))
+   return name;
+ free(name);
+ return NULL;
+}
+
+/**
+ * headers_queue_named - Queue every header a macro of this look names.
+ *
+ * A package's header may include what a macro of the user's names
+ * (FT_CONFIG_OPTIONS_H), and its text is not read.
+ */
+static void headers_queue_named(WpeHeadersKnown *known, const WpeHeadersAsk *ask)
+{
+ int d, quoted;
+ char *name;
+
+ for (d = 0; d < known->by_macro.n; d++)
+ {
+  const HeadersDefine *define = &known->defines[d];
+
+  if (!headers_defined_now(known, define) ||
+      (name = headers_name_of_a_header(define->text, &quoted)) == NULL)
+   continue;
+  headers_find_one(known, ask, known->names[define->owner].name, name, quoted, &known->queue);
+  free(name);
+ }
+}
+
 /** headers_more - Is there a header @i to look at? */
 static int headers_more(WpeHeadersKnown *known, const WpeHeadersAsk *ask, int i)
 {
- if (i == known->queue.n && known->news && known->by_want.n)
+ if (i == known->queue.n && known->news && (known->by_want.n || known->packaged))
  {
   known->news = 0;
   headers_queue_macros(known, ask);
+  if (known->packaged)
+   headers_queue_named(known, ask);
  }
  return i < known->queue.n;
 }
@@ -1294,6 +1523,7 @@ static void headers_expand(WpeHeadersKnown *known, const WpeHeadersAsk *ask, int
  name = &known->names[i];
  known->names[i].look = known->look;     /* its macros count from here on */
  known->news = 1;
+ known->packaged |= name->edges.system;
  known->doubt |= name->doubt;
  for (k = 0; k < name->edges.n; k++)
   headers_edge_add(known, &known->queue, name->edges.list[k]);
@@ -1345,6 +1575,7 @@ static void headers_look_begin(WpeHeadersKnown *known, const WpeHeadersAsk *ask,
 {
  known->look++;
  known->doubt = 0;
+ known->packaged = 0;
  known->queue.n = 0;
  known->by_want.n = 0;
  headers_unchain(&known->by_want);
@@ -1380,7 +1611,7 @@ static int headers_look_once(WpeHeadersKnown *known, const WpeHeadersAsk *ask, c
   known->doubt |= known->names[edge.name].silent;
   if (i)
    *states += known->names[edge.name].mark;
-  if (!edge.package && !known->names[edge.name].silent)
+  if (!edge.package && !edge.words && !known->names[edge.name].silent)
    headers_expand(known, ask, edge.name);
  }
  return any;
@@ -1405,6 +1636,7 @@ static void headers_empty(WpeHeadersKnown *known)
  free(known->defines);
  free(known->wants);
  free(known->queue.list);
+ free(known->said.list);
  headers_index_end(&known->by_name);
  headers_index_end(&known->by_object);
  headers_index_end(&known->by_folder);

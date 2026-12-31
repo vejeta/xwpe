@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* F9 said "nothing to build" after a change of a header that the compile
+  reached through @file (a response file), -Wp, or a long option such as
+  --include= or --include-directory=, or after a change of the response file
+  itself.  Both are compiled now.  So is a header that only a macro of yours
+  names for a package's header to include, as FreeType's
+  FT_CONFIG_OPTIONS_H does.
 * Save As and Block > Write did nothing, and said nothing, with Messages or
   another read-only window in front.  They write its text to the file you
   name now; the window stays what it was.
