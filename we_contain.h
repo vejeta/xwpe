@@ -925,11 +925,16 @@ typedef struct {
 typedef enum {
  WPE_CONTAIN_LAYER_ONE_COMMAND,  /* a layer that goes with the command */
  WPE_CONTAIN_LAYER_SESSION,      /* the session's */
- WPE_CONTAIN_LAYER_ASK           /* the session's, if a try with its folders starts */
+ WPE_CONTAIN_LAYER_ASK,          /* the session's, if a try with its folders starts */
+ WPE_CONTAIN_LAYER_ANEW          /* a new session layer: the command may write or read other folders now */
 } WpeContainLayerForm;
 
 /* Which layer a command gets over the caches.  Every doubt is the layer of one command, never a refusal. */
 WpeContainLayerForm wpe_contain_layer_form(const WpeContainLayerFacts *f);
+/* The words of the try that asks whether a sandbox starts with the layers @v names (wpe_contain_env_free). */
+char **wpe_contain_layer_try_words(const WpeContainView *v);
+/* What is still to be said about downloads that were dropped: 1 with the sentence in @buf, once, else 0. */
+int wpe_contain_layer_note_once(char *buf, size_t n);
 typedef struct {
  char path[WPE_PATH_SIZE];       /* the room's real path, "" when it is not made */
  WpeRoomKind kind;

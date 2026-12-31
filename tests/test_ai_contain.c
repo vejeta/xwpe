@@ -2923,7 +2923,28 @@ static void test_every_doubt_gives_the_layer_of_one_command(void)
 	f = good, f.has_room = 0;
 	chk("little room in memory", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
 	f = good, f.same_rights = 0;
-	chk("other folders to write or read", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
+	chk("other folders to write or read", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ANEW);
+	f.held = 1;
+	chk("... while a command still has the old one", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
+}
+
+/* @scenario SC-ai-contain-session-caches-try */
+static void test_the_try_of_the_session_layer_ends_with_its_program(void)
+{
+	WpeContainView v;
+	char **a;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_NS);
+	v.bwrap = "/usr/bin/bwrap";
+	chk("a cache", wpe_contain_list_add(&v.caches, "/c/npm"), 0);
+	chk("its upper", wpe_contain_list_add(&v.cache_uppers, "/m/u0"), 0);
+	chk("its work folder", wpe_contain_list_add(&v.cache_works, "/m/w0"), 0);
+	a = wpe_contain_layer_try_words(&v);
+	chk_true("the try names the upper, and its program is the sandbox's first process: nothing of bubblewrap's "
+	         "holds the upper when the try has ended",
+	         a && count_of(a, "--overlay") == 1 && count_of(a, "--as-pid-1") == 1);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
 }
 
 /* @scenario SC-ai-contain-words-argv */
@@ -13529,6 +13550,7 @@ int main(int argc, char **argv)
 	test_the_users_hooks_and_the_questions_keep_the_named_hooks();
 	test_a_cache_gets_the_sessions_upper_where_the_view_names_one();
 	test_every_doubt_gives_the_layer_of_one_command();
+	test_the_try_of_the_session_layer_ends_with_its_program();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();  /* last: the limit cannot be raised again */
 
 	drop_root();

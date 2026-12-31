@@ -18,6 +18,7 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <ftw.h>
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -114,14 +115,17 @@ static WpeContainList contain_layers_asked;   /* the folders contain_layers_work
  * @caches: the caches that have an upper in the room; the i-th has `u<i>` and `w<i>`.  @asking: the view being
  * made is that of a command the editor is starting.  @held: that start was given the layer and its run is not
  * known yet.  @unsure: the last end that used it was not seen to be clean, so the next start asks first.
+ * @whole: the run that holds it has the helper or the command as its sandbox's first process, so its end is
+ * the end of the whole sandbox.  @note: what the pane has still to say about downloads that were dropped.
  */
 static struct {
  char room[WPE_PATH_SIZE];
  WpeContainList roots, rw, grants, ro, caches;
- int asking, held, unsure;
+ int asking, held, unsure, whole, note;
 } contain_layer;
 
 static void contain_layer_take(WpeContainView *v);
+static int contain_layer_mask(WpeContainView *v);
 static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox);
 static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
@@ -4116,13 +4120,40 @@ static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *
  return contain_view_system(v);
 }
 
-/** contain_probe_layers - Give the probe's view the caches of @from (NULL for none) and their layers. */
+/**
+ * contain_probe_layers - Give the probe's view the caches of @from (NULL for none) and their layers.
+ *
+ * With layers the program is the sandbox's first process.  Otherwise bubblewrap answers as soon as the program
+ * ended, while its own first process and with it the layers are still there, and a start right after that is
+ * refused as busy.
+ */
 static int contain_probe_layers(WpeContainView *v, const WpeContainView *from)
 {
  if (!from)
   return 0;
+ v->as_pid1 = 1;
  return contain_list_add_all(&v->caches, &from->caches) || contain_list_add_all(&v->cache_uppers, &from->cache_uppers) ||
         contain_list_add_all(&v->cache_works, &from->cache_works) ? -1 : 0;
+}
+
+/** contain_probe_words - The words of a probe's start (contain_probe_run), or NULL. */
+static char **contain_probe_words(const char *bwrap, const char *pasta, const char *ip, int forward,
+                                  const WpeContainView *layered)
+{
+ char *program[2] = { (char *)CONTAIN_TRUE_PROGRAM, NULL };
+ WpeContainView v;
+ char **argv = NULL;
+
+ if (contain_probe_view(&v, bwrap, pasta, ip, forward) == 0 && contain_probe_layers(&v, layered) == 0)
+  argv = wpe_contain_ns_argv(&v, program);
+ wpe_contain_view_free(&v);
+ return argv;
+}
+
+/** wpe_contain_layer_try_words - See we_contain.h. */
+char **wpe_contain_layer_try_words(const WpeContainView *v)
+{
+ return contain_probe_words(v->bwrap, NULL, NULL, 0, v);
 }
 
 /**
@@ -4137,20 +4168,13 @@ static int contain_probe_layers(WpeContainView *v, const WpeContainView *from)
 static int contain_probe_run(const char *bwrap, const char *pasta, const char *ip, int forward,
                              const WpeContainView *layered)
 {
- WpeContainView v;
  WpeChildContain c;
- char *program[2] = { (char *)CONTAIN_TRUE_PROGRAM, NULL };
  char *const env[] = { (char *)"PATH=/usr/bin:/bin", NULL };
  char out[CONTAIN_PROBE_OUT];
  char **argv;
  int status = 0, ran, ok;
 
- if (contain_probe_view(&v, bwrap, pasta, ip, forward) != 0 || contain_probe_layers(&v, layered) != 0) {
-  wpe_contain_view_free(&v);
-  return 0;
- }
- argv = wpe_contain_ns_argv(&v, program);
- wpe_contain_view_free(&v);
+ argv = contain_probe_words(bwrap, pasta, ip, forward, layered);
  if (!argv)
   return 0;
  memset(&c, 0, sizeof c);
@@ -5157,7 +5181,7 @@ static int contain_masks_make(WpeContainView *v, const WpeContainProfile *p)
   return -1;
  if (contain_state[0] && contain_mask_add(v, contain_state))
   return -1;
- if (contain_layer.room[0] && contain_mask_add(v, contain_layer.room))    /* the session's downloads */
+ if (contain_layer_mask(v))                  /* every editor's downloads */
   return -1;
  if (wpe_home_state_dir(own, sizeof own) == 0 && contain_mask_add(v, own))
   return -1;
@@ -17523,7 +17547,17 @@ static int contain_journal_write(ContainRun *run)
 #define CONTAIN_LAYER_GONE_NOTE "[AI] downloads kept for the commands of an editor that ended were removed."
 #define CONTAIN_LAYER_FOLDER    "/dev/shm"       /* a file system in memory every command's own /dev hides */
 #define CONTAIN_LAYER_FREE_MIN  (2ULL << 30)     /* with less free there, a command keeps nothing */
+#define CONTAIN_LAYER_HOME_FMT  "%s/xwpe-layers-%ld"   /* holds the session folders of every editor of one user */
+#define CONTAIN_LAYER_SHARE     4                /* the downloads may take a quarter of the file system in memory */
+#define CONTAIN_LAYER_MOST      (4ULL << 30)     /* ... and never more than this */
+#define CONTAIN_LAYER_ENTRIES   150000L          /* ... nor more entries than a drop can remove */
+#define CONTAIN_LAYER_TINY      (1ULL << 20)     /* the bound a test asks for */
+#define CONTAIN_LAYER_WALK_FDS  16
+#define CONTAIN_LAYER_DROPPED_HEAD "[AI] what the assistant's commands had downloaded was dropped: "
+
+enum { CONTAIN_LAYER_NOTE_NONE, CONTAIN_LAYER_NOTE_RIGHTS, CONTAIN_LAYER_NOTE_PAST };
 #define CONTAIN_TRACE_LAYER     "contain session cache layer"
+#define CONTAIN_TRACE_TRY       "contain session cache try"
 #define CONTAIN_TRACE_NO_LAYER  "contain session cache layer not used:"
 #define CONTAIN_RECORD_ROOM_TAG "room"
 
@@ -18081,6 +18115,8 @@ void wpe_contain_room_drop(WpeContainRoom *r)
  memset(r, 0, sizeof *r);
 }
 
+static void contain_layer_ended(ContainRoomRec *rec, int clean);
+
 /**
  * contain_room_run_over - A start's run is over: its rooms are free, and one whose drop was owed goes.
  * @run: the run, about to be forgotten.
@@ -18099,10 +18135,10 @@ static void contain_room_run_over(const ContainRun *run)
   if (!rec->live || rec->run != run)
    continue;
   rec->run = NULL;
-  if (rec->layer && run->clean_end)
-   contain_layer.unsure = 0;              /* the sandbox that held it is gone: the next command need not ask */
   if (rec->drop_due)
    contain_room_remove(rec);
+  else if (rec->layer)
+   contain_layer_ended(rec, run->clean_end);
  }
 }
 
@@ -18118,8 +18154,10 @@ static void contain_room_run_begin(ContainRoomRec *rec, ContainRun *run)
 /** wpe_contain_layer_form - See we_contain.h. */
 WpeContainLayerForm wpe_contain_layer_form(const WpeContainLayerFacts *f)
 {
- if (!f->asked || f->held || !f->has_room || (f->made && !f->same_rights))
+ if (!f->asked || f->held || !f->has_room)
   return WPE_CONTAIN_LAYER_ONE_COMMAND;
+ if (f->made && !f->same_rights)
+  return WPE_CONTAIN_LAYER_ANEW;
  return !f->made || f->unsure ? WPE_CONTAIN_LAYER_ASK : WPE_CONTAIN_LAYER_SESSION;
 }
 
@@ -18177,6 +18215,119 @@ static int contain_layer_rights_keep(const WpeContainView *v)
         contain_list_add_all(&contain_layer.grants, &v->grants) || contain_list_add_all(&contain_layer.ro, &v->ro) ? -1 : 0;
 }
 
+/** contain_layer_drop - The session's layer goes; @note says what the pane tells the user about it. */
+static void contain_layer_drop(ContainRoomRec *rec, int note)
+{
+ contain_layer.room[0] = '\0';
+ contain_layer.note = note;
+ contain_room_remove(rec);
+}
+
+/** wpe_contain_layer_note_once - See we_contain.h. */
+int wpe_contain_layer_note_once(char *buf, size_t n)
+{
+ static const char *const why[] = {
+  [CONTAIN_LAYER_NOTE_RIGHTS] = "the folders they may read or write have changed.",
+  [CONTAIN_LAYER_NOTE_PAST] = "it grew past a quarter of /dev/shm, 4 GB or 150000 files."
+ };
+ const int note = contain_layer.note;
+
+ contain_layer.note = CONTAIN_LAYER_NOTE_NONE;
+ if (note == CONTAIN_LAYER_NOTE_NONE)
+  return 0;
+ return wpe_fmt_shown(buf, n, "%s%s", CONTAIN_LAYER_DROPPED_HEAD, why[note]) != WPE_FMT_FAILED;
+}
+
+static struct {
+ unsigned long long bytes, most;
+ long entries;
+} contain_layer_size;            /* the walk of contain_layer_past: nftw takes no argument of the caller's */
+
+/** contain_layer_count - One entry of the session's layer; stops the walk past a bound. */
+static int contain_layer_count(const char *path, const struct stat *st, int type, struct FTW *at)
+{
+ (void)path;
+ (void)at;
+ if (type != FTW_NS)
+  contain_layer_size.bytes += (unsigned long long)st->st_blocks * 512;
+ return ++contain_layer_size.entries > CONTAIN_LAYER_ENTRIES || contain_layer_size.bytes > contain_layer_size.most;
+}
+
+/**
+ * contain_layer_most - How many bytes the downloads of a session may take in memory: a quarter of the file
+ * system there, so the other programs that use it keep theirs.
+ */
+static unsigned long long contain_layer_most(void)
+{
+ struct statvfs s;
+ unsigned long long share;
+
+ if (wpe_test_fault_count(WPE_TEST_FAULT_CONTAIN_LAYER_SMALL_BOUND) != 0)
+  return CONTAIN_LAYER_TINY;
+ if (statvfs(CONTAIN_LAYER_FOLDER, &s) != 0)
+  return CONTAIN_LAYER_MOST;
+ share = (unsigned long long)s.f_blocks * s.f_frsize / CONTAIN_LAYER_SHARE;
+ return share < CONTAIN_LAYER_MOST ? share : CONTAIN_LAYER_MOST;
+}
+
+/** contain_layer_past - Has what commands left in @room grown past its bound? */
+static int contain_layer_past(const char *room)
+{
+ contain_layer_size.bytes = 0;
+ contain_layer_size.entries = 0;
+ contain_layer_size.most = contain_layer_most();
+ return nftw(room, contain_layer_count, CONTAIN_LAYER_WALK_FDS, FTW_PHYS) == 1;
+}
+
+/**
+ * contain_layer_ended - A run that held the session's layer is over.
+ * @rec: the layer's record, free again; @clean: the editor saw the command end well.
+ *
+ * What the user gets: the next command takes the layer at once where nothing can still hold it, and tries first
+ * where something may.  Downloads past their bound leave memory now and not only when the editor ends.
+ */
+static void contain_layer_ended(ContainRoomRec *rec, int clean)
+{
+ if (clean && contain_layer.whole)
+  contain_layer.unsure = 0;              /* the sandbox that held it is gone: the next command need not ask */
+ if (contain_layer_past(rec->path))
+  contain_layer_drop(rec, CONTAIN_LAYER_NOTE_PAST);
+}
+
+/** contain_layer_home - The folder in memory that holds every session folder of this user; its path goes to @out. */
+static int contain_layer_home(char *out, size_t n)
+{
+ return wpe_fmt_shown(out, n, CONTAIN_LAYER_HOME_FMT, CONTAIN_LAYER_FOLDER, (long)getuid()) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** contain_layer_home_make - Make that folder, or find it as this user's own and closed to others; 0 or -1. */
+static int contain_layer_home_make(char *out, size_t n)
+{
+ struct stat st;
+
+ if (contain_layer_home(out, n) != 0 || (mkdir(out, CONTAIN_ROOM_DIR_MODE) != 0 && errno != EEXIST))
+  return -1;
+ return lstat(out, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077) ? 0 : -1;
+}
+
+/**
+ * contain_layer_mask - Hide every editor's downloads from a view that shows the folder in memory.
+ * @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a command never reads what another editor's commands downloaded, also when he listed the
+ * folder in memory to be read.  The folder is made here, so that no editor can make it while the command runs.
+ */
+static int contain_layer_mask(WpeContainView *v)
+{
+ char home[WPE_PATH_SIZE];
+
+ if (contain_layer_home(home, sizeof home) != 0)
+  return 0;
+ if (contain_bound_under(v, home))
+  (void)contain_layer_home_make(home, sizeof home);      /* a folder of somebody else's is masked all the same */
+ return contain_mask_add(v, home);
+}
+
 /**
  * contain_layer_new - Make the folder of the session's layer in memory, with its record.
  * @v: the view it is made for.  Return: its record, or NULL.
@@ -18186,10 +18337,11 @@ static int contain_layer_rights_keep(const WpeContainView *v)
  */
 static ContainRoomRec *contain_layer_new(const WpeContainView *v)
 {
- char path[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
  ContainRoomRec *rec;
 
- if (contain_layer_rights_keep(v) != 0 || contain_room_made_at(CONTAIN_LAYER_FOLDER, path, sizeof path) != 0)
+ if (contain_layer_rights_keep(v) != 0 || contain_layer_home_make(home, sizeof home) != 0 ||
+     contain_room_made_at(home, path, sizeof path) != 0)
   return NULL;
  rec = contain_room_rec_new(path);
  if (!rec) {
@@ -18257,6 +18409,7 @@ static int contain_layer_places(WpeContainView *v)
  */
 static int contain_layer_starts(WpeContainView *v)
 {
+ contain_room_trace(CONTAIN_TRACE_TRY, contain_layer.room);
  if (contain_probe_run(v->bwrap, NULL, NULL, 0, v))
   return 1;
  wpe_contain_list_free(&v->cache_uppers);
@@ -18285,6 +18438,12 @@ static void contain_layer_take(WpeContainView *v)
  f.same_rights = rec && contain_layer_same_rights(v);
  f.unsure = contain_layer.unsure;
  form = wpe_contain_layer_form(&f);
+ if (form == WPE_CONTAIN_LAYER_ANEW) {
+  contain_layer_drop(rec, CONTAIN_LAYER_NOTE_RIGHTS);
+  rec = NULL;
+  form = WPE_CONTAIN_LAYER_ASK;
+ }
+ contain_layer.whole = v->as_pid1;
  if (form == WPE_CONTAIN_LAYER_ONE_COMMAND || (!rec && !contain_layer_new(v)) || contain_layer_places(v) != 0)
   return;
  if (form == WPE_CONTAIN_LAYER_ASK && !contain_layer_starts(v))

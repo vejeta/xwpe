@@ -24,6 +24,8 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 LAYER = "contain session cache layer "
 NOT_USED = "contain session cache layer not used: "
+TRY = "contain session cache try "
+DROPPED = "downloaded was dropped"
 GONE_NOTE = "downloads kept for the commands of an editor that ended were removed"
 NPM, MAVEN = ".npm/_cacache", ".m2/repository"
 
@@ -91,6 +93,11 @@ class Asked:
                 if room not in seen:
                     seen.append(room)
         return seen
+
+
+def _pane_told(session):
+    """Whether the pane, scrolled back if it has to be, says that downloads were dropped."""
+    return pane_says("\n".join(pane_text_with_history(session, [DROPPED.split()[-1]])), DROPPED)
 
 
 def _gone(rooms):
@@ -242,14 +249,82 @@ def test_a_killed_editor_s_room_goes_at_the_next_first_command(tmp_path):
 
 # @scenario SC-ai-contain-session-caches-mask
 def test_the_command_cannot_reach_the_layer_s_folder(tmp_path):
-    # other editors' folders can be there too: the row judges only the one of its own editor
-    look = 'for d in /dev/shm/r.*; do echo "$d:" $(ls "$d" 2>&1) >> got.txt; done; echo END >> got.txt'
-    with Asked(tmp_path, ["echo ADDED > ~/%s/new" % NPM, look], env_more={"XWPE_AI_CONTAIN_READ": "/dev/shm"}) as a:
+    name = "mine-%d" % os.getpid()
+    look = "find /dev/shm -name %s > got.txt 2>/dev/null; echo END >> got.txt" % name
+    with Asked(tmp_path, ["echo ADDED > ~/%s/%s" % (NPM, name), look],
+               env_more={"XWPE_AI_CONTAIN_READ": "/dev/shm"}) as a:
         a.run()
         got = a.run("got.txt")
         rooms = a.rooms()
         assert rooms, a.traced()
-        assert "%s:\n" % rooms[0] in got and got.endswith("END\n"), got
+        assert got == "END\n", got
+    _gone(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-others
+def test_a_command_never_sees_another_editor_s_downloads(tmp_path):
+    name = "theirs-%d" % os.getpid()
+    look = "find /dev/shm -name %s > got.txt 2>/dev/null; echo END >> got.txt" % name
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    with Asked(tmp_path / "one", ["echo ADDED > ~/%s/%s && echo wrote > got.txt" % (NPM, name)]) as one:
+        assert one.run("got.txt") == "wrote\n"
+        rooms = one.rooms()
+        assert list(rooms[0].glob("u*/%s" % name)), "the first editor kept nothing: the row judges nothing"
+        with Asked(tmp_path / "two", [look], env_more={"XWPE_AI_CONTAIN_READ": "/dev/shm"}) as two:
+            got = two.run("got.txt")
+            assert got == "END\n", "another editor's downloads are in sight:\n" + got
+    _gone(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-ended
+def test_a_command_that_ended_well_is_not_tried_again(tmp_path):
+    with Asked(tmp_path, ["echo ONE > ~/%s/new" % NPM, "cat ~/%s/new > got.txt" % NPM,
+                          "cat ~/%s/new > again.txt" % NPM]) as a:
+        a.run()
+        assert a.run("got.txt") == "ONE\n"
+        assert a.run("again.txt") == "ONE\n"
+        assert a.traced().count(TRY) == 1, "a command after one that ended well was tried first:\n" + a.traced()
+        rooms = a.rooms()
+    _gone(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-granted
+def test_a_folder_allowed_for_reading_starts_the_downloads_anew(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "o.txt").write_text("OUTSIDE\n")
+    turns = ["TOOL run_command echo ADDED > ~/%s/new" % NPM, "DONE answer-0",
+             "TOOL read_file %s" % (outside / "o.txt"), "DONE answer-1",
+             "TOOL run_command ls ~/%s > got.txt; echo MORE > ~/%s/more" % (NPM, NPM), "DONE answer-2",
+             "TOOL run_command cat ~/%s/more > again.txt 2>&1; true" % NPM, "DONE answer-3"]
+    with Asked(tmp_path, [], env_more={"XWPE_AI_MOCK_REPLY": "@@TURN@@".join(turns)}) as a:
+        a.run()
+        a.ask()
+        assert wait_until(a.s, lambda: pane_says("\n".join(a.s.display()), "f this folder"), RUN_POLL_S,
+                          what="the read box"), "\n".join(a.s.display())
+        a.s.key("f", delay=0.8)
+        a.answered()
+        got = a.run("got.txt")
+        assert got == "a.jar\n", "what was downloaded before the folder was allowed is still there:\n" + got
+        assert _pane_told(a.s), "the user is not told"
+        assert a.run("again.txt") == "MORE\n", "the new layer keeps nothing:\n" + a.traced()
+        rooms = a.rooms()
+        assert len(rooms) == 2, a.traced()
+    _gone(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-bound
+def test_downloads_past_their_bound_go_and_the_pane_says_it(tmp_path):
+    big = "head -c 2000000 /dev/zero > ~/%s/big && wc -c < ~/%s/big > got.txt" % (NPM, NPM)
+    with Asked(tmp_path, [big, "ls ~/%s > again.txt" % NPM],
+               env_more={"XWPE_TEST_FAULT": "contain-layer-small-bound:1"}) as a:
+        assert a.run("got.txt").strip() == "2000000", "the command that passed the bound lost its result"
+        rooms = a.rooms()
+        assert rooms and not rooms[0].exists(), "the downloads past their bound are still in memory"
+        assert a.run("again.txt") == "a.jar\n"
+        assert _pane_told(a.s), "the user is not told"
+        rooms = a.rooms()
     _gone(rooms)
 
 
