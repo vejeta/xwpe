@@ -24357,7 +24357,7 @@ static int e_d_first_key_is_step;
 /* What the first step after a change of the text says: the program is older
    than the source, so the mark may be a line off until it is built again. */
 #define E_D_SOURCE_CHANGED_SAY "Source changed since it was built; end the session and Run to build it again."
-#define E_D_BUILT_MAX 32
+#define E_D_BUILT_STEP 32       /* the sources a list of them grows by */
 
 /* The text of each source the session holds, taken when the session started
    (or, for a source opened later, when it was first shown at a stop): the
@@ -24371,12 +24371,37 @@ typedef struct {
  unsigned long hash;
  unsigned long said;
 } E_D_BUILT_REC;
-static E_D_BUILT_REC e_d_built[E_D_BUILT_MAX];
-static int e_d_nbuilt;
+static E_D_BUILT_REC *e_d_built;
+static int e_d_nbuilt, e_d_built_room;
 /* The same for the build that is about to start the session: the text each
    source had when the build read it, which the session takes over. */
-static E_D_BUILT_REC e_d_snap[E_D_BUILT_MAX];
-static int e_d_nsnap;
+static E_D_BUILT_REC *e_d_snap;
+static int e_d_nsnap, e_d_snap_room;
+
+/**
+ * e_d_built_slot - The next free record of a list of built texts, made longer
+ * when it is full, however many sources the user works in.
+ * @list, @room: the list and the records it has room for; @used: how many hold a text.
+ * Return: the record, or NULL with no memory: that source gets no word when it
+ * changes, and the trace says so.
+ */
+static E_D_BUILT_REC *e_d_built_slot(E_D_BUILT_REC **list, int *room, int used)
+{
+ E_D_BUILT_REC *longer;
+
+ if (used >= *room)
+ {
+  longer = realloc(*list, (size_t)(*room + E_D_BUILT_STEP) * sizeof **list);
+  if (longer == NULL)
+  {
+   wpe_ui_trace("built text of a source not kept: no memory");
+   return(NULL);
+  }
+  *list = longer;
+  *room += E_D_BUILT_STEP;
+ }
+ return(*list + used);
+}
 
 /**
  * e_d_text_hash - A fingerprint of the text of a buffer: its rows and where
@@ -24443,16 +24468,16 @@ static void e_d_built_note(FENSTER *f)
 {
  char key[E_D_STOP_PATH_MAX];
  struct BFF *b = e_window_text(f);
+ E_D_BUILT_REC *r;
 
- if (!b || e_d_nbuilt >= E_D_BUILT_MAX || !e_d_built_key(f, key, sizeof key))
+ if (!b || !e_d_built_key(f, key, sizeof key) || e_d_built_find(key) >= 0)
   return;
- if (e_d_built_find(key) >= 0)
+ r = e_d_built_slot(&e_d_built, &e_d_built_room, e_d_nbuilt);
+ if (r == NULL || WPE_FMT_WHOLE(r->key, "%s", key) != WPE_FMT_OK)
   return;
- if (WPE_FMT_WHOLE(e_d_built[e_d_nbuilt].key, "%s", key) != WPE_FMT_OK)
-  return;
- e_d_built[e_d_nbuilt].hash = e_d_text_hash(b);
- e_d_built[e_d_nbuilt].said = e_d_built[e_d_nbuilt].hash;
- e_d_built[e_d_nbuilt++].serial = b->text_serial;
+ r->hash = r->said = e_d_text_hash(b);
+ r->serial = b->text_serial;
+ e_d_nbuilt++;
 }
 
 /**
@@ -24465,11 +24490,19 @@ static void e_d_built_note(FENSTER *f)
  */
 static void e_d_built_note_open(ECNT *cn)
 {
+ E_D_BUILT_REC *r;
  int i;
 
- for (i = 0; i < e_d_nsnap && e_d_nbuilt < E_D_BUILT_MAX; i++)
-  if (e_d_built_find(e_d_snap[i].key) < 0)
-   e_d_built[e_d_nbuilt++] = e_d_snap[i];
+ for (i = 0; i < e_d_nsnap; i++)
+ {
+  if (e_d_built_find(e_d_snap[i].key) >= 0)
+   continue;
+  r = e_d_built_slot(&e_d_built, &e_d_built_room, e_d_nbuilt);
+  if (r == NULL)
+   break;
+  *r = e_d_snap[i];
+  e_d_nbuilt++;
+ }
  e_d_nsnap = 0;
  for (i = 1; i <= cn->mxedt; i++)
   if (e_window_text(cn->f[i]) && e_window_pane(cn->f[i]) == WPE_PANE_FILE)
@@ -24546,13 +24579,16 @@ void e_d_built_for_build(ECNT *cn)
   clock_gettime(CLOCK_REALTIME, &e_d_built_start);
   e_d_built_take(cn);
  }
- for (i = 1; i <= cn->mxedt && e_d_nsnap < E_D_BUILT_MAX; i++)
+ for (i = 1; i <= cn->mxedt; i++)
  {
   struct BFF *b = e_window_text(cn->f[i]);
-  E_D_BUILT_REC *r = &e_d_snap[e_d_nsnap];
+  E_D_BUILT_REC *r;
 
   if (!b || e_window_pane(cn->f[i]) != WPE_PANE_FILE)
    continue;
+  r = e_d_built_slot(&e_d_snap, &e_d_snap_room, e_d_nsnap);
+  if (r == NULL)
+   break;
   if (!e_d_built_key(cn->f[i], r->key, sizeof r->key))
    continue;
   r->hash = r->said = e_d_text_hash(b);

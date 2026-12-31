@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Debugger: "Source changed since it was built" was not said for a source when
+  32 others had been opened before it.
 * Every debug session with gdb's own adapter (gdb --interpreter=dap) ended
   with gdb crashing as it shut down, and left a core file with the system.
   gdb now exits cleanly.

@@ -487,6 +487,23 @@ def test_a_step_after_an_edit_says_the_source_changed_once_per_change(tmp_path):
 
 
 # @scenario SC-debug-03
+def test_the_source_opened_after_thirty_two_others_says_its_change_too(tmp_path):
+    """The word is given for every open source, not for the first 32."""
+    _need("gcc", "gdb")
+    others = []
+    for i in range(32):
+        name = "s%02d.h" % i
+        (tmp_path / name).write_text("int s%02d;\n" % i)
+        others.append(str(tmp_path / name))
+    with _c_session(tmp_path, args=tuple(others)) as w:
+        w.key(ZOOM_KEY, delay=0.5)           # the last window stands low, under 32 others
+        _start_c_session(w)
+        w.key("\r", delay=0.3)               # a line put in above the stop
+        w.key(F8, delay=0.3)
+        assert _status_row_says(w, CHANGED_SINCE_BUILT, STEP_TIMEOUT_S), _screen(w)
+
+
+# @scenario SC-debug-03
 def test_a_letter_typed_and_taken_back_is_no_change(tmp_path):
     """Ctrl-U gives the text back as it was built: the first step says
     nothing."""
