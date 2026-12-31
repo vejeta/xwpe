@@ -1537,6 +1537,7 @@ static int e_run_start(WpeStartPlan *plan)
  io.tty_fd = WPE_CHILD_NO_FD;
  io.tty_or_without = 1;   /* a system that refuses the terminal is told in
                              Messages, and the program still runs */
+ io.terminal_outlives = wpe_startplan_terminal_outlives();
  io.what = E_RUN_WHAT;
  e_run_prog.ended = 0;
  e_run_prog.status = 0;
@@ -1694,6 +1695,7 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
  wpe_progrow_end();               /* the program can print no more */
  e_run_release_sigint(&old_int);
  wpe_fd_close(pty_master);
+ wpe_child_terminal_let_go(&e_run_prog.child);
  if (!WpeIsXwin())
   e_t_mouse_tracking_resume();
  return ret;

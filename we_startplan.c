@@ -14,6 +14,7 @@
 #include "we_places.h"
 #include "we_fmt.h"
 #include "we_read.h"
+#include "we_testseam.h"
 #include "we_utf8.h"
 
 /* The nouns of a refusal; the plan says nothing of one, it reads less. */
@@ -1792,6 +1793,7 @@ static void startplan_spec(WpeChildSpec *spec, const WpeStartIo *io, char *const
  spec->side_pty_slave = io->side_pty_slave;
  spec->tty_fd = io->tty_fd;
  spec->tty_or_without = io->tty_or_without;
+ spec->terminal_outlives = io->terminal_outlives;
  spec->tty_path = io->tty_path;
  spec->say_failed = io->say_failed;
  spec->echo_argv = io->echo_argv;
@@ -2444,7 +2446,43 @@ WpeStartPlan *wpe_startplan_fixed(int kind, const char *name, char *const argv[]
 }
 
 /**
- * startplan_argv - The command line a short command's plan runs.
+ * wpe_startplan_last_words_lost - Does this system throw away what a program
+ * wrote last on its terminal, when it ends before that was read?
+ *
+ * The system is asked once, by a small program of the editor's on a terminal
+ * of its own, and again the next time when it gave no answer.
+ * Return: 1 when the text is lost, 0 when it is kept or could not be asked.
+ */
+int wpe_startplan_last_words_lost(void)
+{
+ static int kept = -1;
+ WpeStartPlan *plan;
+
+ if (kept >= 0)
+  return kept == 0;
+ plan = wpe_startplan_fixed(WPE_START_PROBE, "last words", wpe_child_last_words_argv);
+ if (plan)
+  kept = wpe_child_last_words_kept(plan);
+ wpe_startplan_free(plan);
+ return kept == 0;
+}
+
+/**
+ * wpe_startplan_terminal_outlives - Is the terminal of a program under Run or
+ * jdb to be led by a process of the editor's, which outlives the program?
+ *
+ * Only where the user would lose the program's last text otherwise; a test
+ * asks for it with XWPE_TEST_FAULT=terminal-outlives:1.
+ */
+int wpe_startplan_terminal_outlives(void)
+{
+ if (wpe_test_fault_count(WPE_TEST_FAULT_TERMINAL_OUTLIVES) != 0)
+  return 1;
+ return wpe_startplan_last_words_lost();
+}
+
+/**
+ * startplan_argv -The command line a short command's plan runs.
  * @p: the plan, answered.
  * Return: a malloc'd NULL-ended list of the plan's own words, in order, or
  * NULL when the plan may not run or out of memory.

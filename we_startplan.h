@@ -239,6 +239,7 @@ typedef struct {
  int side_pty_slave;
  int tty_fd;
  int tty_or_without;
+ int terminal_outlives;
  const char *tty_path;
  int say_failed;
  int echo_argv;
@@ -339,6 +340,8 @@ void wpe_startplan_mark_output(WpeStartPlan *p, int output);
 int wpe_startplan_relabel(WpeStartPlan *p, int index, int role, int from);
 void wpe_startplan_answered(WpeStartPlan *p, int verdict);
 WpeStartPlan *wpe_startplan_fixed(int kind, const char *name, char *const argv[]);
+int wpe_startplan_last_words_lost(void);
+int wpe_startplan_terminal_outlives(void);
 int wpe_startplan_capture(WpeStartPlan *p, char *out, size_t max, long deadline_ms,
                           int *status, const char *what);
 int wpe_startplan_capture_async(int kind, const char *name, char *const argv[], size_t max,

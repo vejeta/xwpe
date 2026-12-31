@@ -47,6 +47,8 @@ once under gdb. The editor holds the program at its end until that text is
 read. This needs a gdb with Python, which the package `gdb` has; with another,
 stop at a breakpoint on the program's last line to read it all. A program that
 makes the exit system call itself, not through the C library, is not held.
+Under Run (Ctrl-F9) and jdb a small process of the editor's holds the
+program's terminal until that text is read; it ends with the run.
 A Pause on FreeBSD while your program waits in a call (`read`, `sleep`, `open`)
 ends that call with "Interrupted system call" (`EINTR`) when the program goes on.
 On NetBSD only a `sleep` ends so; on Linux every call goes on waiting. gdb alone

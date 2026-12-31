@@ -200,6 +200,10 @@ typedef struct {
                                     it with the terminal on 0, 1 and 2 anyway
                                     (the Run menu's program); otherwise the
                                     child is not run */
+ int terminal_outlives;          /* with a terminal of its own: a process of the
+                                    editor's leads the session, so the program's
+                                    last text stays until it is read; ended by
+                                    wpe_child_terminal_let_go */
  const char *tty_path;           /* _TTY_PATH without tty_fd: a terminal opened
                                     by name, not made the controlling one */
  int say_failed;                 /* a terminal, directory or program that fails
@@ -330,6 +334,8 @@ typedef struct {
                                     wpe_child_command_errors() and to close, or WPE_CHILD_NO_FD */
  int errors_mark_due;            /* the sandbox's words may still come first on it: its mark
                                     has not been read yet */
+ int terminal_hold;              /* spec terminal_outlives: the editor's end of the pipe the
+                                    leader of the session waits on (above 2), or 0 for none */
 } WpeChild;
 
 /**
@@ -393,6 +399,7 @@ int  wpe_child_pty_make(int *master, int *slave, char *name, size_t n);
 /* The command wpe_child_last_words_kept runs, for the plan it is started with. */
 extern char *const wpe_child_last_words_argv[];
 int  wpe_child_last_words_kept(const struct WpeStartPlan *plan);
+void wpe_child_terminal_let_go(WpeChild *c);
 int  wpe_child_signal(WpeChild *c, int sig);
 int  wpe_child_signal_pid(WpeChild *c, int sig);
 int  wpe_child_signal_named(WpeChild *c, int pid, int sig);

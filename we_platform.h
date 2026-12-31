@@ -998,6 +998,41 @@ static inline int wpe_platform_die_with_parent(int sig)
 }
 
 /**
+ * wpe_platform_adopt_begin - From here until wpe_platform_adopt_end, a
+ * grandchild whose own parent ends becomes this process's child.
+ *
+ * What the user gets: a program started by a helper of the editor's is still
+ * the editor's own child, so its exit code and signal reach Messages as they
+ * are.  Linux (prctl) and FreeBSD (procctl) have the call.
+ * Return: 1 when it holds; 0 where the system has no such call, it refused, or
+ * this process adopts already for another reason.
+ */
+static inline int wpe_platform_adopt_begin(void)
+{
+#if defined(HAVE_SYS_PRCTL_H) && defined(PR_SET_CHILD_SUBREAPER)
+ int already = 1;
+
+ if (prctl(PR_GET_CHILD_SUBREAPER, &already, 0, 0, 0) != 0 || already)
+  return 0;
+ return prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0;
+#elif defined(HAVE_SYS_PROCCTL_H) && defined(PROC_REAP_ACQUIRE)
+ return procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == 0;
+#else
+ return 0;
+#endif
+}
+
+/** wpe_platform_adopt_end - Adopt no more; what was adopted stays a child. */
+static inline void wpe_platform_adopt_end(void)
+{
+#if defined(HAVE_SYS_PRCTL_H) && defined(PR_SET_CHILD_SUBREAPER)
+ prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0);
+#elif defined(HAVE_SYS_PROCCTL_H) && defined(PROC_REAP_ACQUIRE)
+ procctl(P_PID, 0, PROC_REAP_RELEASE, NULL);
+#endif
+}
+
+/**
  * wpe_platform_name_thread - Name the calling thread, so a process listing
  * shows what it is.
  * @name: at most 15 characters.

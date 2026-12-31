@@ -56,6 +56,7 @@ signal|SAFE|in the list
 sigprocmask|SAFE|in the list (the child is single threaded)
 stat|SAFE|in the list
 tcgetpgrp|SAFE|in the list
+tcsetpgrp|SAFE|in the list
 write|SAFE|in the list
 
 # --- thin wrappers of one system call, not in the list ---

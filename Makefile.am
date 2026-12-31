@@ -4142,6 +4142,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_debugged_output_whole.py \
   tests/test_debugged_program_terminal.py \
   tests/test_gdb_holds_the_end.py \
+  tests/test_terminal_outlives.py \
   tests/test_debugger_chain_outcome.py \
   tests/test_debugger_command_length.py \
   tests/test_default_compiler.py \
