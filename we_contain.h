@@ -616,6 +616,8 @@ typedef struct WpeContainView {
  WpeContainList cache_uppers;    /* the session's upper layer of each cache, same order; none: the layer is the sandbox's own
                                     memory and what a command writes there goes with the command */
  WpeContainList cache_works;     /* the work folder of each of those uppers, same order */
+ char layer_lock[WPE_PATH_SIZE]; /* the lock file of the session's layer the helper holds while this sandbox
+                                    lives, "" without the layer */
  WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
  WpeContainList overlay_works;   /* the work folder of each overlay, same order */
  int overlay_deep;               /* an overlay the hooks' form asked for has options past the mount page
@@ -935,6 +937,9 @@ WpeContainLayerForm wpe_contain_layer_form(const WpeContainLayerFacts *f);
 char **wpe_contain_layer_try_words(const WpeContainView *v);
 /* What is still to be said about downloads that were dropped: 1 with the sentence in @buf, once, else 0. */
 int wpe_contain_layer_note_once(char *buf, size_t n);
+/* 1 once, when the command that just ended never ran and the downloads it was given are dropped: its owner
+   starts it once more. */
+int wpe_contain_layer_again(void);
 typedef struct {
  char path[WPE_PATH_SIZE];       /* the room's real path, "" when it is not made */
  WpeRoomKind kind;

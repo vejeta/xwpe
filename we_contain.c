@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <ftw.h>
 #include <poll.h>
+#include <sys/file.h>                   /* flock: the lock of the session's layer */
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -117,11 +118,14 @@ static WpeContainList contain_layers_asked;   /* the folders contain_layers_work
  * known yet.  @unsure: the last end that used it was not seen to be clean, so the next start asks first.
  * @whole: the run that holds it has the helper or the command as its sandbox's first process, so its end is
  * the end of the whole sandbox.  @note: what the pane has still to say about downloads that were dropped.
+ * @lock: the editor's own hold on the room's lock file, its descriptor plus one, 0 without it.  @run: the
+ * run that was given the layer.  @again: that run's command never ran and is to be started once more.
  */
 static struct {
  char room[WPE_PATH_SIZE];
  WpeContainList roots, rw, grants, ro, caches;
- int asking, held, unsure, whole, note;
+ int asking, held, unsure, whole, note, lock, again;
+ const void *run;
 } contain_layer;
 
 static void contain_layer_take(WpeContainView *v);
@@ -2972,6 +2976,14 @@ static int contain_argv_hold(ContainVec *a, const WpeContainView *v)
  return contain_vec_add(a, WPE_CONTAIN_OPT_HOLD);
 }
 
+/** contain_argv_layer_lock - Tell the helper to hold the lock of the session's layer this sandbox mounts. */
+static int contain_argv_layer_lock(ContainVec *a, const WpeContainView *v)
+{
+ if (!v->layer_lock[0])
+  return 0;
+ return contain_vec_add2(a, WPE_CONTAIN_OPT_LAYER_LOCK, CONTAIN_LAYER_LOCK_INSIDE);
+}
+
 /**
  * contain_argv_helper - The helper and the restrictions it puts on itself, up to the command.
  * @a: the vector; @v: the view.
@@ -2984,7 +2996,7 @@ static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
 {
  return contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
         contain_argv_lock(a, v) || contain_argv_streams(a, v) || contain_argv_same(a, v) ||
-        contain_argv_hold(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+        contain_argv_hold(a, v) || contain_argv_layer_lock(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
 }
 
 /* The last stage of a sandbox that has no helper (the namespace step without one): the shell that
@@ -3055,6 +3067,8 @@ static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *co
  if (v->helper && v->helper[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->helper, v->helper))
   return -1;
  if (v->hosted_check && v->hosted_check[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->hosted_check, v->hosted_check))
+  return -1;
+ if (v->layer_lock[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->layer_lock, CONTAIN_LAYER_LOCK_INSIDE))
   return -1;
  if (v->chdir[0] && contain_vec_add2(a, CONTAIN_BW_CHDIR, v->chdir))
   return -1;
@@ -17553,6 +17567,8 @@ static int contain_journal_write(ContainRun *run)
 #define CONTAIN_LAYER_ENTRIES   150000L          /* ... nor more entries than a drop can remove */
 #define CONTAIN_LAYER_TINY      (1ULL << 20)     /* the bound a test asks for */
 #define CONTAIN_LAYER_WALK_FDS  16
+#define CONTAIN_LAYER_LOCK_NAME "lock"           /* the room's file whose lock a sandbox with the layer holds */
+#define CONTAIN_LAYER_LOCK_MODE 0600
 #define CONTAIN_LAYER_DROPPED_HEAD "[AI] what the assistant's commands had downloaded was dropped: "
 
 enum { CONTAIN_LAYER_NOTE_NONE, CONTAIN_LAYER_NOTE_RIGHTS, CONTAIN_LAYER_NOTE_PAST };
@@ -18116,6 +18132,7 @@ void wpe_contain_room_drop(WpeContainRoom *r)
 }
 
 static void contain_layer_ended(ContainRoomRec *rec, int clean);
+static void contain_layer_lock_give(void);
 
 /**
  * contain_room_run_over - A start's run is over: its rooms are free, and one whose drop was owed goes.
@@ -18292,6 +18309,7 @@ static int contain_layer_past(const char *room)
  */
 static void contain_layer_ended(ContainRoomRec *rec, int clean)
 {
+ contain_layer_lock_give();             /* the next start takes it anew, and sees whether the sandbox let go */
  if (clean && contain_layer.whole)
   contain_layer.unsure = 0;              /* the sandbox that held it is gone: the next command need not ask */
  if (contain_layer_past(rec->path))
@@ -18407,8 +18425,50 @@ static int contain_layer_places(WpeContainView *v)
  return 0;
 }
 
+/** contain_layer_lock_give - Let the editor's own hold on the layer's lock go. */
+static void contain_layer_lock_give(void)
+{
+ if (contain_layer.lock)
+  close(contain_layer.lock - 1);
+ contain_layer.lock = 0;
+}
+
 /**
- * contain_layer_starts - Does a sandbox start with the session's folders as @v names them?  A sandbox that
+ * contain_layer_lock_take - Hold the lock of the layer in @room, unless a sandbox still holds it; not waited for.
+ * Return: 0 with @v naming the lock file, or -1.
+ *
+ * What the user gets: a sandbox that outlived its command, the editor's helper or bubblewrap never shares
+ * the downloads with the next command, whatever this system's kernel would say to a second mount.
+ */
+static int contain_layer_lock_take(WpeContainView *v, const char *room)
+{
+ int fd;
+
+ contain_layer_lock_give();
+ if (wpe_path_join(v->layer_lock, sizeof v->layer_lock, room, CONTAIN_LAYER_LOCK_NAME) != 0)
+  return -1;
+ fd = open(v->layer_lock, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, CONTAIN_LAYER_LOCK_MODE);
+ if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0 && flock(fd, LOCK_SH | LOCK_NB) == 0) {
+  contain_layer.lock = fd + 1;
+  return 0;
+ }
+ if (fd >= 0)
+  close(fd);
+ v->layer_lock[0] = '\0';
+ return -1;
+}
+
+/** contain_layer_leave - The command of @v gets the layer of one command after all. */
+static void contain_layer_leave(WpeContainView *v)
+{
+ wpe_contain_list_free(&v->cache_uppers);
+ wpe_contain_list_free(&v->cache_works);
+ v->layer_lock[0] = '\0';
+ contain_layer_lock_give();
+}
+
+/**
+ * contain_layer_starts -Does a sandbox start with the session's folders as @v names them?  A sandbox that
  * is not quite gone still holds them, and a kernel may take no upper there; either would fail the command.
  */
 static int contain_layer_starts(WpeContainView *v)
@@ -18416,8 +18476,7 @@ static int contain_layer_starts(WpeContainView *v)
  contain_room_trace(CONTAIN_TRACE_TRY, contain_layer.room);
  if (contain_probe_run(v->bwrap, NULL, NULL, 0, v))
   return 1;
- wpe_contain_list_free(&v->cache_uppers);
- wpe_contain_list_free(&v->cache_works);
+ contain_layer_leave(v);
  contain_room_trace(CONTAIN_TRACE_NO_LAYER, "a try with its folders did not start");
  return 0;
 }
@@ -18448,8 +18507,18 @@ static void contain_layer_take(WpeContainView *v)
   form = WPE_CONTAIN_LAYER_ASK;
  }
  contain_layer.whole = v->as_pid1;
- if (form == WPE_CONTAIN_LAYER_ONE_COMMAND || (!rec && !contain_layer_new(v)) || contain_layer_places(v) != 0)
+ /* Without the helper as the sandbox's first process nothing would hold the lock: one command's layer. */
+ if (form == WPE_CONTAIN_LAYER_ONE_COMMAND || !v->helper || !v->helper[0] || !v->as_pid1 ||
+     (!rec && !(rec = contain_layer_new(v))))
   return;
+ if (contain_layer_lock_take(v, rec->path) != 0) {
+  contain_room_trace(CONTAIN_TRACE_NO_LAYER, "a sandbox still holds its lock");
+  return;
+ }
+ if (contain_layer_places(v) != 0) {
+  contain_layer_leave(v);
+  return;
+ }
  if (form == WPE_CONTAIN_LAYER_ASK && !contain_layer_starts(v))
   return;
  contain_layer.held = 1;
@@ -18469,8 +18538,10 @@ static int contain_layer_plan(WpeContainPlan *plan, const WpeContainProfile *p, 
  contain_layer.asking = 1;
  rc = wpe_contain_plan_make(plan, p, spec);
  contain_layer.asking = 0;
- if (rc != 0)
+ if (rc != 0) {
   contain_layer.held = 0;
+  contain_layer_lock_give();
+ }
  return rc;
 }
 
@@ -18489,6 +18560,8 @@ static void contain_layer_started(const WpeContainProfile *p, ContainRun *run)
  rec = contain_layer_rec();
  if (rec && run)
   contain_room_run_begin(rec, run);
+ else
+  contain_layer_lock_give();             /* no end will be seen: the sandbox's own hold is what stays */
 }
 
 /** wpe_contain_rooms_drop_all - See we_contain.h. */
@@ -19455,7 +19528,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   contain_run_drop(run);       /* it did not start: nothing to look at */
  }
  contain_layer_started(p, rc == 0 ? run : NULL);
- contain_not_made =contain_not_made_of_plan(p ? &plan : NULL, rc);   /* before the plan is freed; set after the replay's own starts, which set it too */
+ contain_not_made = contain_not_made_of_plan(p ? &plan : NULL, rc);   /* before the plan is freed; set after the replay's own starts, which set it too */
  contain_not_made_words_keep(p ? &plan : NULL, rc);
  if (p)
   wpe_contain_plan_free(&plan);

@@ -5,6 +5,7 @@ command to the next.  The user's own cache is never written.  Where the layer ca
 a layer of its own and runs as ever.  Each row has a stand-in cache in a home of its own and looks, at its end,
 that no folder of it is left in /dev/shm.
 """
+import fcntl
 import os
 import pathlib
 import shutil
@@ -144,17 +145,25 @@ def _bwraps_below(pid):
     return [one for one in procinfo.descendants(pid) if gui_owner.command_name(one) == "bwrap"]
 
 
-def _hold(tmp_path, cache, upper):
-    """A sandbox of the row's own on the folders a command of the editor's was given; None while they are taken."""
-    work = upper.parent / ("w" + upper.name[1:])
-    argv = [host_tools._wrapper("bwrap"), "--die-with-parent", "--dev-bind", "/", "/", "--overlay-src", str(cache),
-            "--overlay", str(upper), str(work), "/mnt", "sh", "-c", "echo held; read word"]
-    held = gui_owner.current().launch(argv, gui_owner.tool_env(extra_env={"XWPE_TEST_TOOLS": "bwrap"}), None, str(tmp_path), "tool",
-                                      "a sandbox that still holds the folders", stdio=gui_owner.PIPES)
-    if held.proc.stdout.readline().strip() == b"held":
-        return held
-    held.end()
-    return None
+def _lock(room, how):
+    """A hold of the row's own on the layer's lock file in @room, or None while somebody else's forbids it.
+
+    It stands for a sandbox that still lives.  Nothing is mounted, so no kernel can answer "busy" for it.
+    """
+    fd = os.open(room / "lock", os.O_RDONLY)
+    try:
+        fcntl.flock(fd, how | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _holders(room):
+    """The processes /proc/locks names for a lock on the layer's lock file."""
+    at = os.stat(room / "lock")
+    want = "%02x:%02x:%d" % (os.major(at.st_dev), os.minor(at.st_dev), at.st_ino)
+    return [int(f[4]) for f in (line.split() for line in open("/proc/locks")) if f[1] == "FLOCK" and f[5] == want]
 
 
 def _take_away(folder):
@@ -166,13 +175,16 @@ def _take_away(folder):
 
 # @scenario SC-ai-contain-session-caches-killed
 def test_the_command_after_a_killed_one_starts(tmp_path):
-    waits = "echo ADDED > ~/%s/new; mkfifo go; echo up > up.txt; read word < go" % NPM
+    waits = "echo ADDED > ~/%s/new; echo up > up.txt; sleep 600" % NPM   # killed below; a command may make no fifo
     held = []
     with Asked(tmp_path, [waits, "cat ~/%s/a.jar > got.txt; ls ~/%s >> got.txt" % (NPM, NPM),
                           "cat ~/%s/new > again.txt 2>&1; true" % NPM]) as a:
         a.ask()
         assert wait_until(a.s, (a.work / "up.txt").exists, RUN_POLL_S, what="the first command"), a.traced()
-        upper = next(p.parent for p in a.rooms()[0].glob("u*/new"))
+        room = a.rooms()[0]
+        assert any(pid != a.s.proc.pid for pid in _holders(room)), "the sandbox holds no lock of its own: %s" % _holders(room)
+        assert _bwraps_below(a.s.proc.pid), "no sandbox is running to be killed"
+        assert _lock(room, fcntl.LOCK_EX) is None, "the lock of a running command was free"
         for pid in _bwraps_below(a.s.proc.pid):
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -181,19 +193,19 @@ def test_the_command_after_a_killed_one_starts(tmp_path):
         a.answered()
 
         def take():
-            one = _hold(tmp_path, a.home / NPM, upper)
-            if one:
+            one = _lock(room, fcntl.LOCK_EX)
+            if one is not None:
+                fcntl.flock(one, fcntl.LOCK_SH)
                 held.append(one)
             return one is not None
 
-        assert wait_until(a.s, take, RUN_POLL_S, what="the folders to be free of the killed sandbox")
+        assert wait_until(a.s, take, RUN_POLL_S, what="the lock to be free of the killed sandbox")
         try:
             got = a.run("got.txt")
             assert got == "JAR %s\na.jar\n" % NPM, got + a.traced()
             assert NOT_USED in a.traced()
         finally:
-            held[0].proc.communicate(b"\n", timeout=gui_owner.scaled(RUN_POLL_S))
-            held[0].end()
+            os.close(held[0])
         again = a.run("again.txt")
         assert again == "ADDED\n", "the folder was free again and was not used:\n" + again + a.traced()
         rooms = a.rooms()

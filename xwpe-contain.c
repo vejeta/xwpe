@@ -44,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/types.h>
@@ -105,6 +106,7 @@ typedef struct {
  int exec_only;                         /* --exec: after the checks, become the program (a hosted engine) */
  int no_abstract;                       /* --no-abstract: it reaches no abstract socket made outside the sandbox */
  int parent_first;                      /* --parent-first: the editor is process 1, not an orphan's adopter */
+ int layer_held;                        /* --layer-lock: the lock is held, so everything ends before this does */
 } HelperPlaces;
 
 static volatile sig_atomic_t helper_child_ended;
@@ -603,6 +605,31 @@ static int helper_parent_option(HelperPlaces *places, char **argv, int *i)
 }
 
 /**
+ * helper_layer_option - Read --layer-lock PATH and take the shared lock on PATH.
+ * @places: receives that it is held; @argv, @argc: the command line; @i: where the word is, moved past both.
+ * Return: 1 when the word was --layer-lock and the lock is held, 0 when it is another, -1 when it cannot be.
+ *
+ * What the user gets: the downloads of the session are mounted by one sandbox at a time.  The descriptor
+ * is close-on-exec and this process is not dumpable, so no command can close it or give the lock up.
+ */
+static int helper_layer_option(HelperPlaces *places, char **argv, int argc, int *i)
+{
+ int fd;
+
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_LAYER_LOCK) != 0)
+  return 0;
+ if (*i + 1 >= argc)
+  return -1;
+ wpe_platform_not_dumpable();
+ fd = open(argv[*i + 1], O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+ if (fd < 0 || flock(fd, LOCK_SH | LOCK_NB) != 0)
+  return -1;
+ places->layer_held = 1;
+ *i += 2;
+ return 1;
+}
+
+/**
  * helper_wait_go - Tell the editor the sandbox is ready and wait for its one order.
  * Return: 1 for GO; 0 for ABORT, for the end of the channel (the editor is gone) or a failed write.
  *
@@ -688,6 +715,8 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, Help
    mine = helper_exec_option(places, argv, &i);
   if (mine == 0)
    mine = helper_parent_option(places, argv, &i);
+  if (mine == 0)
+   mine = helper_layer_option(places, argv, argc, &i);
   if (mine < 0)
    return -1;
   if (mine == 0 && wpe_lock_option(lock, argv, argc, &i) <= 0)
@@ -935,10 +964,15 @@ static int helper_give_up(unsigned missing)
  * the recorded one, not that its number is above 1.  @parent_first: the editor
  * said that it is the first process itself.
  */
-static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent, int parent_first)
+static int helper_may_end_everything(int step, const WpeLockResult *held, pid_t start_parent,
+                                     const HelperPlaces *places)
 {
+ /* A held layer, this program the sandbox's first: the kernel gives a first process's locks up before it
+    ends the others, so they are ended while the lock is still held.  Nothing outside can be reached. */
+ if (places->layer_held && getpid() == 1)
+  return 1;
  return wpe_contain_end_all_allowed(step, held->held, held->witnessed, (int)getppid(), (int)start_parent,
-                                    parent_first);
+                                    places->parent_first);
 }
 
 /**
@@ -1070,7 +1104,7 @@ int main(int argc, char **argv)
  }
  helper_tell(WPE_CONTAIN_STARTED_FLAG);
  status = helper_wait(command, &orig);
- if (helper_may_end_everything(step, &held, start_parent, places.parent_first))
+ if (helper_may_end_everything(step, &held, start_parent, &places))
   helper_end_everything();
  helper_tell(status);
  return helper_exit_code(status);
