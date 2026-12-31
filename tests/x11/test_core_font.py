@@ -3,10 +3,9 @@
 The editor opens the Unicode form of 8x13, so letters outside ASCII and the
 frame lines are drawn, and a letter the font lacks shows as '?'.
 """
-import time
-
 import pytest
 
+from conftest import wait_for
 from test_resize import NO_FONT_ENV
 
 # The cells of the default core font, and where the first letter of the file
@@ -42,10 +41,18 @@ def _ink(cell):
 
 
 def _painted(xwpe):
-    """The window once the cursor has left the first line."""
+    """The window once the file shows and the cursor has left its first
+    line."""
+    wait_for(lambda: _ink(_cell(xwpe.screenshot(), STAND_IN_AT)),
+             "the first line of the file", 10.0)
     xwpe.key("Down")
-    time.sleep(0.5)
     return xwpe.screenshot()
+
+
+def _wait_cell(xwpe, col, ready, what):
+    """The cell once it looks as `ready` wants it."""
+    wait_for(lambda: ready(_cell(xwpe.screenshot(), col).tobytes()), what, 5.0)
+    return _cell(xwpe.screenshot(), col)
 
 
 @pytest.mark.parametrize("xwpe", [CORE_FONT], indirect=True)
@@ -71,15 +78,16 @@ def test_a_letter_the_font_lacks_shows_the_stand_in(xwpe):
 
 @pytest.mark.parametrize("xwpe", [CORE_FONT], indirect=True)
 def test_the_cursor_leaves_the_letter_as_it_was(xwpe):
-    before = _cell(_painted(xwpe), LETTERS["\u00e9"])
+    col = LETTERS["\u00e9"]
+    before = _cell(_painted(xwpe), col)
     assert _ink(before), "the letter is not drawn"
     xwpe.key("Up")
-    time.sleep(0.5)
-    under = _cell(xwpe.screenshot(), LETTERS["\u00e9"])
-    assert under.tobytes() != before.tobytes(), "no block stands on the letter"
+    under = _wait_cell(xwpe, col, lambda now: now != before.tobytes(),
+                       "the block on the letter")
     assert _ink(under) == _ink(before), "the block shows another glyph"
-    after = _cell(_painted(xwpe), LETTERS["\u00e9"])
-    assert after.tobytes() == before.tobytes()
+    xwpe.key("Down")
+    _wait_cell(xwpe, col, lambda now: now == before.tobytes(),
+               "the letter as it was once the block left")
 
 
 @pytest.mark.parametrize("xwpe", [CORE_FONT], indirect=True)

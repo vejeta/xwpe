@@ -157,6 +157,8 @@ static int e_x_font_reach(const XFontStruct *font)
  char *name;
  int reach = WPE_REACH_ASCII;
 
+ if (!e_x_conn_usable("the font"))
+  return reach;
  if (!font || !XGetFontProperty((XFontStruct *)font, XA_FONT, &atom))
   return reach;
  name = XGetAtomName(WpeXInfo.display, (Atom)atom);
@@ -190,6 +192,8 @@ static void e_x_core_font_unicode(void)
 {
  XFontStruct *wide;
 
+ if (!e_x_conn_usable("the font"))
+  return;
  wide = XLoadQueryFont(WpeXInfo.display, WPE_CORE_FONT_UNICODE);
  if (!wide)
   return;

@@ -332,23 +332,6 @@ void e_print_xrect(int x, int y, int n)
 
 #endif
 
-/**
- * e_x_cell_base - The character a screen cell is drawn on.
- * @sc: SCREENCELL.ch.
- *
- * What the user gets: the core-font and Xft-only paths, which draw one
- * character a cell, draw the letter of a letter with its accent and a blank
- * for an accent alone, and never a handle's number as a character.
- * Return: the base of the cell.
- */
-static int e_x_cell_base(int sc)
-{
- int scalars[WPE_CELL_SCALARS_MAX];
-
- wpe_cell_scalars(sc, scalars);
- return scalars[0];
-}
-
 /* What a border or scrollbar cell (an sp_chr[] index) is drawn as: the
    character of a core font that has it, the ASCII one of a font that does
    not. */
