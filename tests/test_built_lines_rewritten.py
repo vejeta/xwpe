@@ -164,12 +164,13 @@ def test_the_assistant_takes_the_line_of_the_stop_out(tmp_path):
 
 
 def _held_compiler(tmp_path):
-    """A gcc that starts when the file "go" is there; the PATH that finds it first."""
+    """A gcc whose first start waits for a word in the pipe "go"; the PATH that finds it first."""
+    os.mkfifo(tmp_path / "go")
     tools = tmp_path / "tools"
     tools.mkdir()
     stub = tools / "gcc"
-    stub.write_text("#!/bin/sh\n: > %s\nwhile [ ! -e %s ]; do sleep 0.1; done\nexec %s \"$@\"\n"
-                    % (tmp_path / "building", tmp_path / "go", shutil.which("gcc")))
+    stub.write_text("#!/bin/sh\n[ -e %s ] || { : > %s; read word < %s; }\nexec %s \"$@\"\n"
+                    % (tmp_path / "building", tmp_path / "building", tmp_path / "go", shutil.which("gcc")))
     stub.chmod(0o755)
     return "%s:%s" % (tools, os.environ["PATH"])
 
@@ -192,7 +193,7 @@ def test_an_edit_while_the_build_before_the_session_runs(tmp_path):
         w.key(' say("new\\n");', delay=0.5)
         w.key(CTRL_G, "b", delay=0.5)
         built._marks_are(w, None, ONE, ONE + 2, FOUR + 2)
-        (tmp_path / "go").write_text("")
+        (tmp_path / "go").write_text("go\n")
         built._stands(w, tmp_path, ONE + 2, "", dbg.START_TIMEOUT_S)
         built._is_hollow(w, ONE)
         built._says(w, "Line %d %s" % (ONE, built.NEW_LINE))

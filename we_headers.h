@@ -29,6 +29,7 @@ typedef struct {
  /* Where the next look finds what this one read, or NULL to keep nothing.
     The pointer there is NULL at first. */
  WpeHeadersKnown **known;
+ int answered;         /* 1: a response file's folder answered just now, and is not asked anew */
 } WpeHeadersAsk;
 
 /**

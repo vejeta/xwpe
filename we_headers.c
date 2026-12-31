@@ -98,6 +98,7 @@ typedef struct {
  int words;
  size_t bytes;
  HeadersEdges *edges;          /* receives the response files */
+ int answered;                 /* their folder answered just now */
 } HeadersSaying;
 
 /* Texts: macros that include lines name, or the words of the command. */
@@ -833,7 +834,8 @@ static int headers_response(WpeHeadersKnown *known, HeadersSaying *saying, const
 
  if ((edge.name = headers_name(known, path)) != HEADERS_NONE)
   headers_edge_add(known, saying->edges, edge);
- (void)wpe_read_path_silent_asked(path);      /* the looks behind it take this answer */
+ if (!saying->answered)
+  (void)wpe_read_path_silent_asked(path);     /* the looks behind it take this answer */
  if ((what = headers_look_at(known, path, &file)) == HEADERS_NOTHING)
   return 0;
  if (what == HEADERS_SOMETHING && depth < HEADERS_SAID_DEPTH)
@@ -1265,7 +1267,7 @@ static void headers_scan_file(WpeHeadersKnown *known, const WpeHeadersAsk *ask, 
  */
 static void headers_of_the_command(WpeHeadersKnown *known, const WpeHeadersAsk *ask, HeadersEdges *edges)
 {
- HeadersSaying saying = { HEADERS_SAID_MAX, HEADERS_SAID_BYTES, edges };
+ HeadersSaying saying = { HEADERS_SAID_MAX, HEADERS_SAID_BYTES, edges, ask->answered };
  const char *value;
  size_t k;
  int at;

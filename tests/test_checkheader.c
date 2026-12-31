@@ -65,6 +65,7 @@ static int look(const char *source, char *const *words, int n)
  ask.silent = NULL;           /* no mount here falls silent */
  ask.who = NULL;
  ask.known = NULL;
+ ask.answered = 0;
  met[0] = '\0';
  met_count = 0;
  look_states = WPE_HASH_START;

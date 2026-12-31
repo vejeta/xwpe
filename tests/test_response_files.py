@@ -21,6 +21,7 @@ F9 = "\033[20~"
 ALT_1, ALT_2, ALT_3 = "\0331", "\0332", "\0333"      # in the order the files are opened, the project's last
 RUN_IT = "r"
 BUILD_WAIT = 40
+PAST_JUST_SILENT_S = 4.5             # a folder silent a moment ago is given only a short time to answer
 DONE = "Success"
 CURRENT = "nothing to build"
 TRUSTED_S = 0.5                      # within the second in which a folder's last answer is taken for good
@@ -159,6 +160,7 @@ def test_the_users_own_options_on_a_folder_that_does_not_answer(tmp_path, monkey
         s.key(F9, delay=0.8)
         _refusal_read_and_closed(s)
         flag.unlink()
+        s._read_for(PAST_JUST_SILENT_S, 0)   # the product's own four seconds, not to be stretched
         s.key(F9, delay=0.8)
         assert wait_until(s, lambda: (tmp_path / "p.o").exists() and
                           (tmp_path / "p.o").stat().st_mtime_ns > made, BUILD_WAIT,
@@ -199,4 +201,5 @@ def test_the_options_on_a_folder_that_does_not_answer(tmp_path, monkeypatch, cas
         if not before:
             _typed_in_window_1(s, "-DJ=3 ")
         flag.unlink()
+        s._read_for(PAST_JUST_SILENT_S, 0)   # the product's own four seconds, not to be stretched
         _f9_gives(s, tmp_path, 32)

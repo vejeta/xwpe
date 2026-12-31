@@ -7888,6 +7888,7 @@ int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
  ask.silent = e_chk_silent;
  ask.who = cn;
  ask.known = e__project ? &g_prj_headers : NULL;
+ ask.answered = 0;
  g_chk_header_answers = 0;
  unread = wpe_headers_look(file, &ask, states);
  if (!g_chk_header_answers)
@@ -7895,6 +7896,7 @@ int e_check_header(const char *file, char *const *words, int n, ECNT *cn,
  wpe_headers_forget(&g_prj_headers);
  *states = before;
  ask.silent = e_chk_say_silent;      /* asked anew once */
+ ask.answered = 1;
  return(wpe_headers_look(file, &ask, states));
 }
 #endif
