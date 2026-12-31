@@ -287,33 +287,44 @@ static void wpe_glyph_letter_clipped(cairo_t *cr, PangoLayout *layout,
 }
 
 /**
- * wpe_glyph_on_own_surface - Draw text on a surface of the size of the clip,
+ * wpe_glyph_on_own_surface - Draw text on a surface of the size of its cells,
  * and that on the target.
  *
  * Text of more than one run (a letter and an accent from another font) is
  * drawn run by run, and the clip is left out for each run that it holds.
  * What does not lie on the surface cannot be drawn.  The surface starts as a
  * copy of the ground, so that smoothing by colour channel works on it.
+ *
+ * The surface has a context of its own.  A Cairo context that failed once
+ * draws nothing any more, so @cr is not touched before the text is ready: a
+ * machine short of memory loses no more than the cut.
+ * Return: 1 when the text is on the target, 0 when nothing was drawn.
  */
-static void wpe_glyph_on_own_surface(cairo_t *cr, PangoLayout *layout,
-                                     const cairo_matrix_t *place, int x, int y)
+static int wpe_glyph_on_own_surface(cairo_t *cr, PangoLayout *layout,
+                                    const cairo_matrix_t *place, int x, int y,
+                                    int cells_px, int cell_h)
 {
- cairo_surface_t *under = cairo_get_group_target(cr);
- cairo_pattern_t *colour = cairo_pattern_reference(cairo_get_source(cr));
+ cairo_surface_t *under = cairo_get_target(cr);
+ cairo_surface_t *own = cairo_surface_create_similar(under, CAIRO_CONTENT_COLOR,
+                                                     cells_px, cell_h);
+ cairo_t *on = cairo_create(own);
+ int drawn;
 
- cairo_push_group_with_content(cr, CAIRO_CONTENT_COLOR);
- cairo_save(cr);
- cairo_identity_matrix(cr);
- cairo_set_source_surface(cr, under, 0, 0);
- cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
- cairo_paint(cr);
- cairo_restore(cr);
- cairo_set_source(cr, colour);
- wpe_glyph_show_placed(cr, layout, place, x, y);
- cairo_pop_group_to_source(cr);
- cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
- cairo_paint(cr);
- cairo_pattern_destroy(colour);
+ cairo_set_source_surface(on, under, -x, -y);
+ cairo_pattern_set_filter(cairo_get_source(on), CAIRO_FILTER_NEAREST);
+ cairo_paint(on);
+ cairo_set_source(on, cairo_get_source(cr));
+ wpe_glyph_show_placed(on, layout, place, 0, 0);
+ drawn = cairo_status(on) == CAIRO_STATUS_SUCCESS;
+ cairo_destroy(on);
+ if (drawn)
+ {
+  cairo_set_source_surface(cr, own, x, y);
+  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+  cairo_paint(cr);
+ }
+ cairo_surface_destroy(own);
+ return drawn;
 }
 
 /**
@@ -338,8 +349,8 @@ static void wpe_glyph_show_cut(cairo_t *cr, PangoLayout *layout,
  cairo_clip(cr);
  if (u8len == 1)
   wpe_glyph_letter_clipped(cr, layout, place, x, y, utf8[0]);
- else
-  wpe_glyph_on_own_surface(cr, layout, place, x, y);
+ else if (!wpe_glyph_on_own_surface(cr, layout, place, x, y, cells_px, cell_h))
+  wpe_glyph_show_placed(cr, layout, place, x, y);
  cairo_restore(cr);
 }
 

@@ -12,12 +12,18 @@
  *    character leaves ink beside its cell (letters);
  *  - a character the font draws wider than its cell leaves no ink beside it
  *    (wide ink), in a cell of any width (every width) and from any font of
- *    the machine (every family), and the colours behind it stay (ground).
+ *    the machine (every family), and the colours behind it stay (ground);
+ *  - it is drawn also when no surface can be made to cut it on (no surface).
  *
  * A row whose premise the font does not meet (no ink beside the cell when
  * the text is drawn unclipped) says so and passes: it could not tell a clip
  * from none.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE                        /* RTLD_NEXT */
+#endif
+#include <dlfcn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include "linebuf.h"
 #include <locale.h>
@@ -379,6 +385,56 @@ static void row_ground(int scale)
   cairo_surface_destroy(seen);
 }
 
+typedef void *(*PixmanCreateBits)(int, int, int, uint32_t *, int);
+
+static int no_cell_surface;                /* 1: no picture of the size of the cell can be made */
+static int cell_surfaces_refused;
+
+void *pixman_image_create_bits(int format, int width, int height,
+                               uint32_t *bits, int stride);
+
+/* Cairo asks its pixel library for each picture here, and this row refuses
+ * those of the size of the cell, as a machine out of memory would. */
+void *pixman_image_create_bits(int format, int width, int height,
+                               uint32_t *bits, int stride)
+{
+  static PixmanCreateBits real;
+
+  if (!real)
+    real = (PixmanCreateBits)dlsym(RTLD_NEXT, "pixman_image_create_bits");
+  if (no_cell_surface && !bits && width == cell_w && height == cell_h)
+  {
+    cell_surfaces_refused++;
+    return NULL;
+  }
+  return real(format, width, height, bits, stride);
+}
+
+/* When no surface can be made for a character it is drawn all the same, and
+ * so is what comes after it: a failed Cairo context draws nothing any more. */
+static void row_no_surface(void)
+{
+  int width = cell_w * CELLS_ACROSS, height = cell_h + PAD_ROWS;
+  cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+  cairo_t *cr = cairo_create(s);
+
+  cairo_set_source_rgb(cr, 1, 1, 1);
+  cairo_paint(cr);
+  cairo_set_source_rgb(cr, 0, 0, 0);
+  no_cell_surface = 1;
+  wpe_glyph_show_text(cr, layout, cell_w * LEFT_CELLS, PAD_ROWS / 2, cell_w,
+                      cell_h, "\xE2\x91\xA0", 3);
+  no_cell_surface = 0;
+  cairo_surface_flush(s);
+  if (cell_surfaces_refused == 0)
+    printf("no surface: this system gave no way to refuse one, nothing shown\n");
+  chk("a character with no surface of its own is drawn",
+      ink_between(s, cell_w * LEFT_CELLS, cell_w * (LEFT_CELLS + 1)));
+  chk("  and the window can still be drawn on", cairo_status(cr) == CAIRO_STATUS_SUCCESS);
+  cairo_destroy(cr);
+  cairo_surface_destroy(s);
+}
+
 #define NARROWEST_CELL 5
 #define WIDEST_CELL 24
 
@@ -435,6 +491,7 @@ int main(void)
   row_own_width();
   row_ground(1);
   row_ground(HIDPI_SCALE);
+  row_no_surface();
   row_every_width("smoothed with grey levels", CAIRO_ANTIALIAS_GRAY);
   row_every_width("smoothed by colour channel", CAIRO_ANTIALIAS_SUBPIXEL);
   row_every_family("smoothed with grey levels", CAIRO_ANTIALIAS_GRAY);
