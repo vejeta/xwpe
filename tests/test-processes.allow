@@ -40,7 +40,6 @@ tests/test_host_tools.py HP 1 the plant of a fake /proc file for the signal fact
 tests/test_procinfo.py HP 3 the owner's own rows plant a fake /proc
 tests/test_procwitness.py HP 1 the witness program's /proc report
 tests/test_scala_dap.py HP 4 working folder of the Scala debug adapter
-tests/wpe_driver.py HP 1 a /proc read of the session's editor
 tests/x11/test_box_layout.py HP 1 reads a /proc entry of the editor
 tests/x11/test_child_exec.py HP 2 thread names of a child, a Linux-only question
 tests/x11/test_child_fds.py HP 2 descriptors of a child
