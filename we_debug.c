@@ -8238,7 +8238,7 @@ typedef struct
 static void e_d_brk_path_of(ECNT *cn, const char *file, char *out, size_t size);
 static int e_d_brk_same_file(ECNT *cn, const char *name, const char *abs);
 static void e_d_java_seen_forget(void);
-static const WpeJavaSource *e_d_java_source(const char *file);
+static WpeJavaSource *e_d_java_source(const char *file);
 static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size);
 static void e_d_jdb_outer_class(const char *file, int line, char *out, size_t size);
 static const char *e_d_brk_name(E_D_SYNTAX syntax, const char *file);
@@ -25090,7 +25090,7 @@ static WpeJavaSource *e_d_java_read(const char *file)
  * e_d_java_source - What the Java file @file says, as this session read it.
  * Return: it, or NULL when it cannot be read.
  */
-static const WpeJavaSource *e_d_java_source(const char *file)
+static WpeJavaSource *e_d_java_source(const char *file)
 {
  E_D_JAVA_SEEN *seen;
  int i;
@@ -25112,6 +25112,35 @@ static const WpeJavaSource *e_d_java_source(const char *file)
 }
 
 /**
+ * e_d_java_built_dir - The folder javac wrote the classes of @file to: below
+ * the "-d" of the options or the folder the packages lie in, else beside it.
+ * @file: the Java file; @stem: its class; @pkg: its package; @out, @size:
+ * receive the folder.
+ * Return: 1, or 0 when it does not fit or does not answer.
+ */
+static int e_d_java_built_dir(const char *file, const char *stem, const char *pkg,
+                              char *out, size_t size)
+{
+ char top[WPE_PATH_SIZE], *part;
+ WpeJavaPlace place;
+
+ if (e_java_debug_place(&place, file, stem) != 0)
+  return(0);
+ if (!place.folder[0])
+  return(wpe_path_folder(out, size, file) == 0);
+ if (place.folder[0] == DIRC || !e_d_jdb_vm.dir[0])
+  top[0] = '\0';
+ else if (WPE_FMT_WHOLE(top, "%s%c", e_d_jdb_vm.dir, DIRC) != WPE_FMT_OK)
+  return(0);
+ if (wpe_fmt_whole(out, size, "%s%s%c%s", top, place.folder, DIRC, pkg) != WPE_FMT_OK)
+  return(0);
+ for (part = out + strlen(out) - strlen(pkg); *part; part++)
+  if (*part == '.')
+   *part = DIRC;
+ return(e_d_file_answers(out));
+}
+
+/**
  * e_d_brk_jdb_class - The class jdb names a breakpoint by: the one javac
  * puts @line into, with the package the file says it is in, so a breakpoint
  * in any class of any file of the user's is hit.
@@ -25122,12 +25151,15 @@ static const WpeJavaSource *e_d_java_source(const char *file)
  */
 static void e_d_brk_jdb_class(const char *file, int line, char *out, size_t size)
 {
- const WpeJavaSource *src = e_d_java_source(file);
+ WpeJavaSource *src = e_d_java_source(file);
  const char *pkg = src ? wpe_javasrc_package(src) : "";
- const char *cls = src ? wpe_javasrc_class_at(src, line) : NULL;
- char stem[WPE_PATH_SIZE];
+ const char *cls;
+ char stem[WPE_PATH_SIZE], built[WPE_PATH_SIZE];
 
  wpe_progname_stem(stem, sizeof stem, file);
+ if (src && e_d_java_built_dir(file, stem, pkg, built, sizeof built))
+  wpe_javasrc_settle(src, line, built);
+ cls = src ? wpe_javasrc_class_at(src, line) : NULL;
  if (!cls)
   cls = stem;
  if (wpe_javasrc_qualified(pkg, cls, out, size) != 0)

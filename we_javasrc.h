@@ -35,6 +35,18 @@ const char *wpe_javasrc_package(const WpeJavaSource *s);
  */
 const char *wpe_javasrc_class_at(const WpeJavaSource *s, int line);
 
+/** wpe_javasrc_settle - Name the classes around line @line as the class files
+ * in the folder @built are named, before wpe_javasrc_class_at is asked.
+ *
+ * javac does not number the classes without a name in the order they stand
+ * in: one inside a lambda comes after those beside the lambda.  The lines
+ * each class file holds tell which is which, so a breakpoint in any of them
+ * stops.  A class file older than the source is not believed; a class none
+ * tells of keeps the number counted.  Each class is asked for once, so what
+ * was set by a name is cleared by it too.
+ */
+void wpe_javasrc_settle(WpeJavaSource *s, int line, const char *built);
+
 /** wpe_javasrc_declares - Does the file declare the class @name, written as
  * wpe_javasrc_class_at gives it?
  */

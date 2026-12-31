@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "we_fmt.h"
 #include "we_javasrc.h"
@@ -28,6 +29,10 @@
 #define JAVA_NO_CLASS   (-1)
 #define JAVA_PACKAGE_SEP '.'
 #define JAVA_DIR_SEP     '/'
+#define JAVA_BUILT_WHAT  "Java class"
+#define JAVA_KIND_TEXT   1          /* the kind of a class file's constant */
+#define JAVA_SIZE_TWICE  8          /* a constant of 8 bytes counts for two */
+#define JAVA_NO_NAME     (-1)
 
 /* One class of the file. */
 typedef struct {
@@ -35,7 +40,10 @@ typedef struct {
 	char *simple;               /* "Inner", "" for one without a name */
 	int in;                     /* the class it is written in, or JAVA_NO_CLASS */
 	int member;                 /* 1: declared right in it, not in a method */
-	int number;                 /* the 1 of "Main$1", 0 for a member */
+	int number;                 /* the 1 of "Main$1" as the file counts, 0 for
+	                               a member */
+	int built;                  /* the same as javac gave it */
+	int settled;                /* 1: the class files were asked for it */
 	int first, last;            /* its lines */
 } JavaClass;
 
@@ -54,6 +62,8 @@ struct WpeJavaSource {
 	int n, room;
 	int loose;                  /* 1: methods stand in the file with no class
 	                               around them */
+	char around[JAVA_NAME_MAX]; /* the class javac puts those in, or "" */
+	time_t written;             /* when the file was, 0 for a text */
 };
 
 typedef struct {
@@ -220,12 +230,25 @@ static int java_next_number(const WpeJavaSource *s, int in, const char *simple)
 static WPE_FMT_MUST_READ int java_class_name(const WpeJavaSource *s, const JavaClass *c,
                                              const char *simple, char *out, size_t n)
 {
-	const char *in = c->in == JAVA_NO_CLASS ? "" : s->cls[c->in].name;
-	const char *sep = c->in == JAVA_NO_CLASS ? "" : "$";
+	const char *in = c->in == JAVA_NO_CLASS ? s->around : s->cls[c->in].name;
+	const char *sep = in[0] ? "$" : "";
 
 	if (c->member)
 		return wpe_fmt_whole(out, n, "%s%s%s", in, sep, simple);
-	return wpe_fmt_whole(out, n, "%s%s%d%s", in, sep, c->number, simple);
+	return wpe_fmt_whole(out, n, "%s%s%d%s", in, sep, c->built, simple);
+}
+
+/** java_rename - Name the class @c anew, after what is known of it now. */
+static void java_rename(const WpeJavaSource *s, JavaClass *c)
+{
+	char name[JAVA_NAME_MAX];
+	char *now;
+
+	if (java_class_name(s, c, c->simple, name, sizeof name) != WPE_FMT_OK ||
+	    !(now = strdup(name)))
+		return;
+	free(c->name);
+	c->name = now;
 }
 
 /**
@@ -238,10 +261,10 @@ static int java_class_add(JavaScan *j, const char *simple, int first)
 	WpeJavaSource *s = j->s;
 	char name[JAVA_NAME_MAX];
 	int right_in, in = java_class_open(j, &right_in);
-	JavaClass c = { NULL, NULL, in, right_in && simple[0], 0, first, INT_MAX };
+	JavaClass c = { NULL, NULL, in, right_in && simple[0], 0, 0, 0, first, INT_MAX };
 
 	if (!c.member)
-		c.number = java_next_number(s, in, simple);
+		c.built = c.number = java_next_number(s, in, simple);
 	if (java_class_name(s, &c, simple, name, sizeof name) != WPE_FMT_OK ||
 	    !java_room((void **)&s->cls, s->n, &s->room, sizeof *s->cls))
 		return JAVA_NO_CLASS;
@@ -425,19 +448,12 @@ static void java_take_mark(JavaScan *j)
 static void java_name_loose(JavaScan *j, const char *file)
 {
 	WpeJavaSource *s = j->s;
-	char name[JAVA_NAME_MAX];
-	char *whole;
 	int i;
 
-	for (i = 0; i < s->n; i++) {
-		if (WPE_FMT_WHOLE(name, "%s$%s", file, s->cls[i].name) != WPE_FMT_OK)
-			continue;
-		whole = strdup(name);
-		if (!whole)
-			return;
-		free(s->cls[i].name);
-		s->cls[i].name = whole;
-	}
+	if (WPE_FMT_WHOLE(s->around, "%s", file) != WPE_FMT_OK)
+		return;
+	for (i = 0; i < s->n; i++)
+		java_rename(s, &s->cls[i]);
 }
 
 WpeJavaSource *wpe_javasrc_of_text(const char *text, size_t len, const char *file)
@@ -492,6 +508,8 @@ WpeJavaSource *wpe_javasrc_read(const char *path)
 		return NULL;
 	java_file_class(path, file, sizeof file);
 	s = wpe_javasrc_of_text(text, len, file);
+	if (s)
+		s->written = o.mtime;
 	free(text);
 	return s;
 }
@@ -526,6 +544,181 @@ const char *wpe_javasrc_class_at(const WpeJavaSource *s, int line)
 		if (s->cls[i].first <= line && line <= s->cls[i].last)
 			name = s->cls[i].name;
 	return name;
+}
+
+/* The bytes of a class file (JVMS 4) not read yet. */
+typedef struct {
+	const unsigned char *at, *end;
+} JavaBytes;
+
+/* Where the constants of a class file hold the names of the two attributes
+ * its lines are in, JAVA_NO_NAME for a name it does not hold. */
+typedef struct {
+	int code, lines;
+} JavaAttrs;
+
+/** java_pass - Go past @n bytes, or to the end. */
+static void java_pass(JavaBytes *b, size_t n)
+{
+	size_t left = (size_t)(b->end - b->at);
+
+	b->at += n < left ? n : left;
+}
+
+/** java_number - The next number of @n bytes; 0 when the file ends in it. */
+static unsigned java_number(JavaBytes *b, int n)
+{
+	unsigned v = 0;
+
+	if (b->end - b->at < n)
+		b->at = b->end;
+	for (; n > 0 && b->at < b->end; n--)
+		v = v << 8 | *b->at++;
+	return v;
+}
+
+/** java_text_is - Are the next @len bytes the text @name? */
+static int java_text_is(const JavaBytes *b, size_t len, const char *name)
+{
+	return len == strlen(name) && (size_t)(b->end - b->at) >= len &&
+	       !memcmp(b->at, name, len);
+}
+
+/** java_constants - Read the constants and note the names in @a. */
+static void java_constants(JavaBytes *b, JavaAttrs *a)
+{
+	/* the bytes of each kind; a text's are its length */
+	static const unsigned char size[] = { 0, 2, 0, 4, 4, 8, 8, 2, 2, 4, 4,
+	                                      4, 4, 0, 0, 3, 2, 4, 4, 2, 2 };
+	int i, count = (int)java_number(b, 2);
+	unsigned kind, len;
+
+	for (i = 1; i < count && b->at < b->end; i++) {
+		kind = java_number(b, 1);
+		if (kind >= sizeof size || !size[kind]) {
+			b->at = b->end; /* a kind of a later Java: nothing is known */
+			return;
+		}
+		len = size[kind];
+		if (kind == JAVA_KIND_TEXT) {
+			len = java_number(b, 2);
+			if (java_text_is(b, len, "Code"))
+				a->code = i;
+			if (java_text_is(b, len, "LineNumberTable"))
+				a->lines = i;
+		}
+		java_pass(b, len);
+		i += (size[kind] == JAVA_SIZE_TWICE);
+	}
+}
+
+/** java_attributes - Raise @last to the last line these attributes name. */
+static void java_attributes(JavaBytes *b, const JavaAttrs *a, int *last)
+{
+	const JavaAttrs in_code = { JAVA_NO_NAME, a->lines };
+	int name, line, count = (int)java_number(b, 2);
+	JavaBytes in;
+	size_t len;
+
+	for (; count > 0 && b->at < b->end; count--) {
+		name = (int)java_number(b, 2);
+		len = java_number(b, 4);
+		in = *b;
+		java_pass(b, len);
+		in.end = b->at;
+		if (name == a->code) {
+			java_pass(&in, 4);      /* the stack and the variables */
+			java_pass(&in, java_number(&in, 4));
+			java_pass(&in, 8 * (size_t)java_number(&in, 2));
+			java_attributes(&in, &in_code, last);
+		}
+		else if (name == a->lines)
+			for (java_pass(&in, 2); in.at < in.end; ) {
+				java_pass(&in, 2);      /* the place in the code */
+				line = (int)java_number(&in, 2);
+				if (line > *last)
+					*last = line;
+			}
+	}
+}
+
+/** java_members - The same of the fields, or of the methods, that come next. */
+static void java_members(JavaBytes *b, const JavaAttrs *a, int *last)
+{
+	int count = (int)java_number(b, 2);
+
+	for (; count > 0 && b->at < b->end; count--) {
+		java_pass(b, 6);                /* what it is, its name and type */
+		java_attributes(b, a, last);
+	}
+}
+
+/** java_class_last_line - The last line of code the class file @path holds.
+ * Return: it, or 0 when the file cannot be read, holds no lines or was made
+ * before @since, when its source was another. */
+static int java_class_last_line(const char *path, time_t since)
+{
+	WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED(JAVA_BUILT_WHAT, JAVA_SIZE_MAX);
+	JavaAttrs a = { JAVA_NO_NAME, JAVA_NO_NAME };
+	WpeReadOutcome o;
+	size_t len;
+	char *text = wpe_read_text(path, &ask, &len, &o);
+	JavaBytes b;
+	int last = 0;
+
+	if (text && o.mtime >= since) {
+		b.at = (const unsigned char *)text;
+		b.end = b.at + len;
+		java_pass(&b, 8);               /* the mark and the version */
+		java_constants(&b, &a);
+		java_pass(&b, 6);               /* what it is, extends */
+		java_pass(&b, 2 * (size_t)java_number(&b, 2));  /* implements */
+		java_members(&b, &a, &last);    /* the fields, */
+		java_members(&b, &a, &last);    /* the methods */
+	}
+	free(text);
+	return last;
+}
+
+/** java_built_number - The number javac gave the class @c: that of the class
+ * file in the folder @built whose code ends furthest inside the class.
+ * Return: it, or the number counted when no file tells. */
+static int java_built_number(const WpeJavaSource *s, const JavaClass *c, const char *built)
+{
+	int before = c->first - 1;      /* where a class without a name is made */
+	int upto = c->last > before ? c->last : before;
+	int line, best = 0, number = c->number;
+	int count = java_next_number(s, c->in, c->simple) - 1;
+	char name[JAVA_NAME_MAX], path[JAVA_NAME_MAX];
+	JavaClass as = *c;
+
+	for (as.built = 1; as.built <= count; as.built++) {
+		if (java_class_name(s, &as, c->simple, name, sizeof name) != WPE_FMT_OK ||
+		    WPE_FMT_WHOLE(path, "%s%c%s.class", built, JAVA_DIR_SEP, name) != WPE_FMT_OK)
+			continue;
+		line = java_class_last_line(path, s->written);
+		if (line < before || line > upto || line < best ||
+		    (line == best && as.built != c->number))
+			continue;
+		best = line;
+		number = as.built;
+	}
+	return number;
+}
+
+void wpe_javasrc_settle(WpeJavaSource *s, int line, const char *built)
+{
+	JavaClass *c;
+
+	/* a class stands before those written in it, which are named after it */
+	for (c = s->cls; c < s->cls + s->n; c++) {
+		if (c->settled || line < c->first || line > c->last)
+			continue;
+		c->settled = 1;
+		if (!c->member)
+			c->built = java_built_number(s, c, built);
+		java_rename(s, c);
+	}
 }
 
 int wpe_javasrc_declares(const WpeJavaSource *s, const char *name)
