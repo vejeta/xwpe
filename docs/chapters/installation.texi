@@ -95,7 +95,7 @@ sudo make install
 xwpe builds on macOS with Homebrew.  The terminal @command{wpe} needs no
 X server and no SDL.  The graphical @command{xwpe} has two builds: the
 recommended one links against @uref{https://github.com/sysprog21/libx11-compat,
-libx11-compat}, which draws a native window through SDL2 and needs no X
+libx11-compat}, which draws a native window through SDL and needs no X
 server, and the fallback links against @uref{https://www.xquartz.org/,
 XQuartz}.  Homebrew's @code{ncurses} is keg-only, so point
 @env{PKG_CONFIG_PATH} at it before @command{configure}.  The terminal
@@ -107,12 +107,25 @@ export PKG_CONFIG_PATH="$(brew --prefix ncurses)/lib/pkgconfig:$PKG_CONFIG_PATH"
 autoreconf -fi && ./configure --without-x --without-gpm && make && sudo make install
 @end example
 
-For the graphical @command{xwpe} with libx11-compat, install SDL2, build
-libx11-compat into a prefix @file{$LX11C} (see its README), and point
-@command{configure} at it:
+Both are also ready to install: @code{brew install xwpe} gives the terminal
+@command{wpe}, and a Homebrew tap gives the graphical @command{xwpe} with its
+native window.  Give the tap's full name, because the short one takes the
+terminal build:
 
 @example
-brew install sdl2 sdl2_ttf
+brew tap mendezr/xwpe https://codeberg.org/mendezr/homebrew-xwpe
+brew install mendezr/xwpe/xwpe
+@end example
+
+To build the graphical @command{xwpe} with libx11-compat yourself, install
+SDL, build libx11-compat into a folder of its own, which xwpe loads it from
+afterwards, and point @command{configure} at that folder:
+
+@example
+brew install sdl3 sdl3_ttf pixman pkgconf
+LX11C="$HOME/.local/libx11-compat"
+git clone https://github.com/sysprog21/libx11-compat
+make -C libx11-compat install PREFIX="$LX11C"
 ./configure --with-libx11-compat="$LX11C" --without-gpm
 @end example
 
