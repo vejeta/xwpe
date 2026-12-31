@@ -20,6 +20,9 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The File-Manager's folder tree opens on the folder you are in, also when it
+  lies deeper than the tree has rows. Before, the tree showed the rows next to
+  Root and your folder was out of view.
 * A paste over a slow line stays a paste when the line pauses right behind the
   first byte of its start mark. Before, "[200~" and the text were typed as
   keys, and a line break in the text was a command. A "[" typed within a
