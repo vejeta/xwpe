@@ -311,6 +311,8 @@ def test_a_file_that_gives_way_to_one_of_its_name_is_not_in_the_program(tmp_path
 # A compiler beside which another editor takes b.o out of the library, once.
 CC_WITH_ANOTHER_EDITOR = ("#!/bin/sh\ncase \"$*\" in *\"-c c.c\"*) [ -s other ] && : > other && "
                           "ar d libx.a b.o;; esac\nexec gcc \"$@\"\n")
+# What the linker says of a function that is nowhere: GNU ld, Apple's ld, lld.
+FUNCTION_IS_NOWHERE = re.compile(r"undefined reference|symbol\(s\) not found|undefined symbol")
 
 
 # @scenario SC-compile-47
@@ -326,7 +328,7 @@ def test_a_library_another_editor_wrote_meanwhile_is_made_anew(tmp_path):
     p.write("c.c", _one("two", 4))
     p.write("other", "waits for the compile of c.c\n")
     screen = p.f9()
-    assert (p.ws / "other").read_text() == "" and "undefined reference" in screen, screen
+    assert (p.ws / "other").read_text() == "" and FUNCTION_IS_NOWHERE.search(screen), screen
     assert p.returns() == 34
     _nothing_to_build(p)
 
