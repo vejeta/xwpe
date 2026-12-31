@@ -10,7 +10,8 @@
 > and still maturing, so expect the occasional rough edge there &mdash; please
 > report what breaks. **Testers welcome.**
 
-Xwpe is a programming editor and IDE for UNIX terminals and X11,
+Xwpe is a programming editor and IDE for UNIX terminals, X11 and Wayland,
+on Linux, macOS, FreeBSD, OpenBSD, NetBSD and AIX,
 inspired by the Borland C and Pascal family. It provides syntax
 highlighting, integrated compiler and debugger interface, project
 management, and a function-key driven menu system. It has two key styles:
@@ -43,6 +44,20 @@ fixes, and a 15-chapter Texinfo manual.
 </p>
 </details>
 
+## Where it runs
+
+| System | Terminal (`wpe`) | Graphical (`xwpe`) | Tried on |
+|--------|------------------|--------------------|----------|
+| **Linux** | yes | X11 and native Wayland | Debian, Ubuntu, Fedora, openSUSE, Arch |
+| **macOS** (Apple Silicon and Intel) | yes | native window (SDL2) or XQuartz | macOS 26 |
+| **FreeBSD** | yes | X11 | 15.1 |
+| **OpenBSD** | yes | X11 | 8.0 |
+| **NetBSD** | yes | X11 | 11.1 |
+| **AIX** | yes, also with AIX's own `dbx` | not tried | 7.3 |
+
+The sandbox for the AI assistant's commands exists on Linux only; elsewhere the
+assistant says `UNCONTAINED`.
+
 ## Install
 
 In a source checkout, `sh install.sh` finds your package manager, lists every command it will run
@@ -60,6 +75,7 @@ until a package reaches your distro, the from-source build works everywhere.
 | **Arch** | AUR: `yay -S xwpe` | [docs/install/arch.md](docs/install/arch.md) |
 | **macOS** | Homebrew tap &mdash; see guide | [docs/install/macos.md](docs/install/macos.md) |
 | **FreeBSD / OpenBSD / NetBSD** | build from source (ports update on the way) | [docs/install/bsd.md](docs/install/bsd.md) |
+| **AIX** | build from source (terminal only) | [docs/install/aix.md](docs/install/aix.md) |
 | **Any UNIX, from source** | `autoreconf -fi && ./configure && make && sudo make install` | [BUILDING.md](BUILDING.md) |
 
 **Fast path on Debian/Ubuntu** (a complete editor in four lines):

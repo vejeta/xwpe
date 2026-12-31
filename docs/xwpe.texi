@@ -40,7 +40,8 @@ Released under the GNU General Public License, version 2.
 @top xwpe
 
 This is the manual for xwpe (version @value{VERSION}), a programming
-environment and text editor for UNIX terminals and X11.
+environment and text editor for UNIX terminals, X11 and Wayland, on Linux,
+macOS, FreeBSD, OpenBSD, NetBSD and AIX.
 
 xwpe was written by Fred Kruse in 1993, maintained by Dennis Payne from
 2000 to 2006, and revived in 2026 by Juan Manuel M@'endez Rey.

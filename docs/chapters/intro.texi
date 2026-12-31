@@ -9,7 +9,33 @@
 xwpe is a programming environment and text editor for UNIX systems.
 It provides a Borland Turbo C-style interface with syntax highlighting,
 an integrated compiler and debugger, project management, and mouse
-support --- all in a terminal or X11 window.
+support --- all in a terminal or in a window of its own.
+
+@section Where xwpe runs
+
+@cindex systems, supported
+@cindex Linux
+@cindex macOS
+@cindex FreeBSD
+@cindex OpenBSD
+@cindex NetBSD
+@cindex AIX
+
+The terminal editor @command{wpe} runs on all of these; the graphical
+@command{xwpe} as the second column says:
+
+@multitable @columnfractions .20 .45 .35
+@headitem System @tab Graphical editor @tab Tried on
+@item Linux @tab X11 and native Wayland @tab Debian, Ubuntu, Fedora, openSUSE, Arch
+@item macOS @tab native window (SDL2) or XQuartz @tab macOS 26, Apple Silicon and Intel
+@item FreeBSD @tab X11 @tab 15.1
+@item OpenBSD @tab X11 @tab 8.0
+@item NetBSD @tab X11 @tab 11.1
+@item AIX @tab not tried @tab 7.3, with its own @command{dbx}
+@end multitable
+
+The sandbox for the assistant's commands exists on Linux only
+(@pxref{Installation}, for how to build on each system).
 
 @section The four binaries
 

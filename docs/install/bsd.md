@@ -1,7 +1,7 @@
 # Installing xwpe on the BSDs (FreeBSD / OpenBSD / NetBSD)
 
-Since 1.6.6 xwpe builds and links the **full X11 build** on **FreeBSD 14**,
-**OpenBSD 7.x** and **NetBSD 9** (verified in Vagrant VMs), and the console mouse
+Since 1.6.6 xwpe builds and links the **full X11 build** on **FreeBSD**,
+**OpenBSD** and **NetBSD** (tried on 15.1, 8.0 and 11.1), and the console mouse
 in `wpe` works over SSH on all three. The portability lives in `configure.ac`
 (it links `libexecinfo` for `backtrace()` when the system has it -- on
 OpenBSD `pkg_add libexecinfo` gives the crash file a backtrace, without it the

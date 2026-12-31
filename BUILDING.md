@@ -6,7 +6,8 @@ For the per-platform dependency commands, see the install guides:
 [openSUSE](docs/install/opensuse.md) &middot;
 [Arch](docs/install/arch.md) &middot;
 [macOS](docs/install/macos.md) &middot;
-[BSD](docs/install/bsd.md). This file covers the build itself.
+[BSD](docs/install/bsd.md) &middot;
+[AIX](docs/install/aix.md). This file covers the build itself.
 
 ## What xwpe needs
 
