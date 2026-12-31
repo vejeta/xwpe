@@ -266,7 +266,9 @@ static void keydec_late_mark_flush(WpeKeyDec *d)
  */
 static void keydec_late_mark_byte(WpeKeyDec *d, int c)
 {
- if (c != KEYDEC_PASTE_BEGIN_REST[d->mark_at])
+ int wanted = (unsigned char)KEYDEC_PASTE_BEGIN_REST[d->mark_at];
+
+ if (c != wanted)
  {
   keydec_late_mark_flush(d);
   keydec_byte(d, c);

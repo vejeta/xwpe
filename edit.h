@@ -559,6 +559,7 @@ typedef struct FLBFF {
  char prj_sel;       /* project-picker mode: FM_PRJ_* (0 when not a picker) */
  int xfa, xfd, xda, xdd;
  char one_list;      /* too narrow for two lists: only @side's is drawn */
+ char tree_unplaced; /* the tree waits for its first drawing to be rolled to the folder shown */
  char side;          /* FM_SIDE_*: which of the two the keys were last in */
  WpeFieldMemory name_mem;   /* the name entry and the folder entry remember an edit */
  WpeFieldMemory dir_mem;    /* a resize interrupted */
