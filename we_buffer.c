@@ -4881,6 +4881,25 @@ WpeRowWidth e_buffer_row_width(const BUFFER *b)
  return(w);
 }
 
+/* The lead byte of the letters U+00C0 to U+00FF: two bytes, one cell each. */
+#define BUFFER_ACCENTED_LEAD 0xC3
+
+/* The bytes of the letter at @at when one look tells that it takes one cell:
+   printable ASCII or an accented Latin letter, with no mark behind it (a mark
+   has another lead byte).  Return: 1 or 2, 0 when the unit must be read. */
+static int buffer_plain_letter_at(const unsigned char *row, int len, int at)
+{
+ int n = 1;
+
+ if (row[at] == BUFFER_ACCENTED_LEAD && at + 1 < len && (row[at + 1] & 0xC0) == 0x80)
+  n = 2;
+ else if (!buffer_bytes_are_plain(row + at, 1))
+  return(0);
+ if (at + n < len && row[at + n] >= WPE_SHOWN_DEL && row[at + n] != BUFFER_ACCENTED_LEAD)
+  return(0);
+ return(n);
+}
+
 /* The bytes of the whole units at the start of @row that are drawn within
    @cols cells and are no more than @most. */
 static int buffer_wrap_fit(const unsigned char *row, int len, int cols,
@@ -4891,7 +4910,10 @@ static int buffer_wrap_fit(const unsigned char *row, int len, int cols,
 
  while (at < len)
  {
-  wpe_bytes_unit_at(row, len, at, col, tabn, 0, &u);
+  u.cells = 1;
+  u.bytes = buffer_plain_letter_at(row, len, at);
+  if (u.bytes == 0)
+   wpe_bytes_unit_at(row, len, at, col, tabn, 0, &u);
   if (u.cells > cols - col || u.bytes > most - at)
    break;
   col += u.cells;
