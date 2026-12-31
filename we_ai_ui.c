@@ -13771,7 +13771,17 @@ static int g_ai_question_from = -1;       /* the number of the window he left to
 #define AI_ASKS_SHORT_FMT "The assistant asks: " AI_LEAVE_FIRST "%s"
 #define AI_REVIEW_WAITS_FMT "The review waits: %s to open it"      /* what a run changed: nothing is asked before it is seen */
 #define AI_REVIEW_SHORT_FMT "Review waits: " AI_LEAVE_FIRST "%s"
-static const char *g_ai_wait_fmt;           /* the line with the key, as it is in a text window */
+/* The line while letters are kept for his file until the open question or review is over. */
+#define AI_KEPT_FMT        "Letters kept for your file: %d.  The assistant asks: %s to answer"
+#define AI_KEPT_REVIEW_FMT "Letters kept for your file: %d.  The review waits: %s to open it"
+/* How a thing that waits for him is named: in the pane, on the bottom row, there where a box has to be left
+   first, and beside the count of his kept letters. */
+typedef struct { const char *what, *row, *row_away, *row_kept; } AiWaitWords;
+static const AiWaitWords ai_question_waits_words =
+ { "a question", AI_ASKS_FMT, AI_ASKS_SHORT_FMT, AI_KEPT_FMT };
+static const AiWaitWords ai_review_waits_words =
+ { "the review", AI_REVIEW_WAITS_FMT, AI_REVIEW_SHORT_FMT, AI_KEPT_REVIEW_FMT };
+static const char *g_ai_wait_fmt;          /* the line with the key, as it is in a text window */
 static const char *g_ai_wait_short_fmt;     /* the line when the full one does not fit away from a text window */
 static int g_ai_wait_count;                 /* the number the line says (files), 0 for none */
 static char g_ai_wait_label[AI_KEY_LABEL_MAX];
@@ -14414,15 +14424,23 @@ static void ai_review_changes(FENSTER *f)
  ai_task_box_due();
 }
 
+/** ai_open_question_words - How the open question is named: the one whose rows are in Messages is a review. */
+static const AiWaitWords *ai_open_question_words(void)
+{
+ return g_ai_net_place == WPE_PANE_MESSAGES ? &ai_review_waits_words : &ai_question_waits_words;
+}
+
 /**
- * ai_question_announce - Say on the status row that an open question waits for his key.
+ * ai_question_announce - Say on the status row that an open question or review waits for his key.
  * @label: the key that opens it to his answer.
  */
 static void ai_question_announce(const char *label)
 {
+ const AiWaitWords *w = ai_open_question_words();
+
  ai_wait_cover();
- WPE_FMT_SHOWN(g_ai_question_line, AI_ASKS_FMT, label);
- ai_wait_stand(AI_ASKS_FMT, AI_ASKS_SHORT_FMT, 0, label, "");
+ WPE_FMT_SHOWN(g_ai_question_line, w->row, label);
+ ai_wait_stand(w->row, w->row_away, 0, label, "");
 }
 
 /**
@@ -14979,8 +14997,7 @@ static void ai_question_keeps_text(int c)
  wpe_paint_question_window(NULL);
 }
 
-/* The line of a waiting question while letters are kept for his file, and its form for a narrow screen. */
-#define AI_KEPT_FMT        "Letters kept for your file: %d.  The assistant asks: %s to answer"
+/* The line of the kept letters (AiWaitWords) has this form on a narrow screen. */
 #define AI_KEPT_NARROW_FMT "%d kept for your file; %s answers"
 #define AI_KEPT_COLS       72
 
@@ -14997,7 +15014,8 @@ static void ai_question_say_kept(void)
  if (n == said || !label || !g_ai_question_line[0])
   return;
  said = n;
- ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? AI_KEPT_FMT : AI_KEPT_NARROW_FMT, AI_ASKS_SHORT_FMT, n, label, "");
+ ai_wait_stand(MAXSCOL >= AI_KEPT_COLS ? ai_open_question_words()->row_kept : AI_KEPT_NARROW_FMT,
+               ai_open_question_words()->row_away, n, label, "");
 }
 
 /** ai_question_writes_in - May @his take text now?  A box over it, or an answer that gives it another text, says no. */
@@ -15663,11 +15681,6 @@ static int ai_step_will_ask(ai_async_op *op)
 }
 
 static const char *ai_live_key_label(int action, char *buf, size_t n);
-
-/* How a thing that waits for him is named: in the pane, on the bottom row, and there where a box has to be left first. */
-typedef struct { const char *what, *row, *row_away; } AiWaitWords;
-static const AiWaitWords ai_question_waits_words = { "a question", AI_ASKS_FMT, AI_ASKS_SHORT_FMT };
-static const AiWaitWords ai_review_waits_words = { "the review", AI_REVIEW_WAITS_FMT, AI_REVIEW_SHORT_FMT };
 
 /**
  * ai_wait_say - Say that a question or a review waits for him, in the pane and on the status row.

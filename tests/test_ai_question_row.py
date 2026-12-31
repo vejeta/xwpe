@@ -1,6 +1,6 @@
-"""The row that says a question waits names the key where the key works.
+"""The row that says a review waits names the key where the key works.
 
-Alt-A O opens the question that waits.  In a text window the row says so.  With the File Manager, a
+Alt-A O opens the review that waits.  In a text window the row says so.  With the File Manager, a
 window list, a dialog or the command palette on top, Alt-A is the box's own key, so the row says to leave
 first ("Esc, then Alt-A O") and says the same words again, whole, when he is back in his file.  The words
 fit at 80 columns and at 40 (the short form).
@@ -12,12 +12,12 @@ from host_tools import needs
 from test_ai_changeset import _git_repo
 from test_ai_queue import _start_agent
 from test_ai_typed_through import AUTO, SEED, WRITE_THEN_DONE, environment, status_row
-from wpe_driver import OwnWaySession, wait_until
+from wpe_driver import REVIEW_AWAY_ROW, REVIEW_ROW, OwnWaySession, wait_until
 
 pytestmark = requires("enable-ai")
 
-HERE_ROW = "The assistant asks: Alt-A O to answer"
-AWAY_ROW = "The assistant asks: Esc, then Alt-A O"
+HERE_ROW = REVIEW_ROW + "Alt-A O to open it"
+AWAY_ROW = REVIEW_AWAY_ROW + "Esc, then Alt-A O"
 ESC = "\033"
 PLACES = {                      # the keys that put him there
     "File Manager": [ESC + "OR"],
