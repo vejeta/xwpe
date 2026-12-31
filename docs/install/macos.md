@@ -4,7 +4,7 @@ Both binaries build clean on macOS (Apple Silicon and Intel) against Homebrew:
 `wpe` runs natively in a terminal (no X server, no SDL). The graphical `xwpe`
 has two builds: the recommended one links against
 [libx11-compat](https://github.com/sysprog21/libx11-compat) (a native window
-through SDL2, no XQuartz), and the fallback links against XQuartz +
+through SDL, no XQuartz), and the fallback links against XQuartz +
 Homebrew's Cairo/Pango/Xft stack and is exercised by the X11 test suite (see
 [tests/README.md](../../tests/README.md)).
 
@@ -15,19 +15,23 @@ Homebrew's Cairo/Pango/Xft stack and is exercised by the X11 test suite (see
 
 ## Pre-built tap (shortest path)
 
-A Homebrew tap on Codeberg packages the XQuartz X11 build (`xwpe`, `xwe`, `wpe`, `we`)
-so a fresh install is three commands:
+For the terminal editor alone, Homebrew has it: `brew install xwpe` installs
+`wpe`.
+
+The graphical `xwpe` comes from a Homebrew tap on Codeberg. It opens a native
+window and needs no XQuartz:
 
 ```sh
-brew install --cask xquartz                                       # one-time
 brew tap mendezr/xwpe https://codeberg.org/mendezr/homebrew-xwpe
-brew install xwpe          # add --HEAD to track main instead of the tag
+brew install mendezr/xwpe/xwpe     # add --HEAD to track main instead
 ```
 
+Give the full name: a plain `brew install xwpe` takes Homebrew's own terminal
+build. For the XQuartz window with the User Screen inside the editor, install
+`mendezr/xwpe/xwpe-xquartz` instead, after `brew install --cask xquartz`.
+
 That covers the editor itself; for the `Alt-Q` IDE layer continue with
-[docs/ide-setup.md](../ide-setup.md). A terminal-only formula (no XQuartz, no GUI
-deps) for `homebrew-core` is in review -- once accepted, plain `brew install
-xwpe` will install `wpe`.
+[docs/ide-setup.md](../ide-setup.md).
 
 ## From source
 
@@ -56,7 +60,7 @@ wpe foo.c                                 # syntax_def + Help come from the inst
 
 The graphical `xwpe` runs **natively on macOS with no XQuartz**, through
 [libx11-compat](https://github.com/sysprog21/libx11-compat) -- a drop-in X11
-implementation that translates Xlib to SDL2. You get a real Cocoa window,
+implementation that translates Xlib to SDL. You get a real Cocoa window,
 pixel-exact Retina text, and native live-resize; the editor is the same X11
 build, just linked against the shim instead of XQuartz's libX11.
 
@@ -67,17 +71,18 @@ install prefix whose `include/` holds the X11 + Xft headers and `lib/` holds
 Cairo/Pango stack:
 
 ```sh
-brew install sdl2 sdl2_ttf                       # the shim's runtime backend
-# ...build libx11-compat, install to $LX11C (its include/ and lib/)...
+brew install sdl3 sdl3_ttf pixman pkgconf        # what the shim is built with
+LX11C="$HOME/.local/libx11-compat"               # where the shim goes; keep it, xwpe loads it from there
+git clone https://github.com/sysprog21/libx11-compat
+make -C libx11-compat install PREFIX="$LX11C"
 ./configure --with-libx11-compat="$LX11C" --without-gpm --prefix="$HOME/.local"
 make && make install
 xwpe foo.c                                       # native Cocoa window, no XQuartz
 ```
 
 xwpe already carries the optional shim hooks (live-resize reflow, HiDPI scale),
-so nothing else is needed in the editor. A Homebrew formula that wires this up
-as `brew install` (libx11-compat + SDL2 as dependencies) is in progress -- until
-then this is the from-source path.
+so nothing else is needed in the editor. The tap above does all of this for you;
+this is the from-source path.
 
 **What this build does not have.** Cairo, libvterm and the native Wayland
 backend are left out of it (`configure` skips them under the shim):
