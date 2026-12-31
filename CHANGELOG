@@ -3881,9 +3881,10 @@ Bugs fixed in 1.6.x:
 * The editor's temporary folder is now removed however the editor ends: a
   quit, a kill (SIGTERM), a logout or a closed terminal window (SIGHUP), a
   lost display.  It goes last, after the debugger, the language server and
-  the assistant's commands were ended.  A crash or a second signal removes
-  it only when it is empty; a kill -9 leaves it, and the next editor you
-  start on the same machine removes it, silently.  It does so only for a
+  the assistant's commands were ended.  A crash removes it only when it is
+  empty, and so does a second signal on a system whose C library has no
+  _Fork, as macOS; a kill -9 leaves it.  The next editor you start on the
+  same machine removes what was left, silently.  It does so only for a
   folder that a record in the state folder names, that the dead editor
   made, that is still yours and not a link, and that no running editor holds
   (also one in another container, or whose process number was reused).  A
