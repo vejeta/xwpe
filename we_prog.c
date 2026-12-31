@@ -30,7 +30,8 @@
 #include "we_endwork.h"
 #include "we_seen.h"     /* are two files of a project one */
 #include "we_headers.h"
-#include "we_far.h"      /* a source's folder is asked before the file is read */
+#include "we_places.h"   /* the state folder, named when the build's record cannot be kept */
+#include "we_far.h"     /* a source's folder is asked before the file is read */
 #include "we_javasrc.h"
 
 #ifdef PROG
@@ -751,6 +752,19 @@ static char g_prj_mark[E_MARK_ROOM];  /* the project's library and files, at thi
 static char **g_prj_objects;          /* the objects of those files                     */
 static int g_prj_nobjects;
 
+static int g_built_failed;      /* what failed for the record in this build, or 0 */
+
+/**
+ * e_build_record_failed - The record could not be read or written: tell the
+ * user now, and once more beside this build's count (e_build_say_record).
+ * @f: the window; @what: E_BUILT_NOT_READ or E_BUILT_NOT_SAVED.
+ */
+static void e_build_record_failed(FENSTER *f, int what)
+{
+ g_built_failed = what;
+ e_build_record_say(f, what);
+}
+
 /** e_prj_objects_forget - Start the list of objects anew, with room for @n. */
 static void e_prj_objects_forget(int n)
 {
@@ -783,7 +797,7 @@ static void e_build_record_begin(FENSTER *f)
  FREE(dir);
  g_built_ready = 1;
  if (g_built.state == WPE_STARTCMD_STORE_BAD)
-  e_build_record_say(f, E_BUILT_NOT_READ);
+  e_build_record_failed(f, E_BUILT_NOT_READ);
 }
 
 /**
@@ -1036,7 +1050,7 @@ static void e_build_step_note(FENSTER *f)
  }
  g_built_nbefore = 0;
  if (g_built_ready && g_built.dirty && wpe_startcmd_built_save(&g_built))
-  e_build_record_say(f, E_BUILT_NOT_SAVED);
+  e_build_record_failed(f, E_BUILT_NOT_SAVED);
 }
 
 /**
@@ -5673,6 +5687,7 @@ static int e_build_chain_begin(FENSTER *f, e_build_cont done, void *data)
  g_build_chain_list = 0;
  g_build_chain_exit = 0;
  g_build_chain_pattern_said = 0;
+ g_built_failed = 0;
  g_build_up_to_date[0] = '\0';
  g_build_final = done;
  g_build_final_data = data;
@@ -5784,6 +5799,26 @@ static void e_build_say_pattern(BUFFER *b)
 }
 
 /**
+ * e_build_say_record - Tell the user in Messages why the next F9 will build
+ * everything again, and which folder is the reason.
+ * @b: the Messages buffer.
+ *
+ * On the status row the build's count takes the place of the same words.
+ */
+static void e_build_say_record(BUFFER *b)
+{
+ char folder[WPE_PATH_SIZE], line[WPE_PATH_MSG_MAX];
+
+ if (!g_built_failed)
+  return;
+ if (wpe_state_dir(folder, sizeof folder))
+  WPE_FMT_SHOWN(line, "%s", e_build_record_text(g_built_failed));
+ else
+  WPE_FMT_SHOWN(line, "%s (%s)", e_build_record_text(g_built_failed), folder);
+ e_view_append(b, line);
+}
+
+/**
  * e_build_words_row - The row of Messages a tool's next line is put on.
  * @f: any window of the desk.
  *
@@ -5840,6 +5875,7 @@ static void e_build_tally(FENSTER *mf, int result)
  e_make_error_list_from(mf, g_build_first_row);
  e_build_mark_warnings(e_window_text(mf));
  e_build_say_pattern(e_window_text(mf));
+ e_build_say_record(e_window_text(mf));
  e_build_print_count(e_window_text(mf), result);
  e_view_cursor_to_output_end(e_window_text(mf));
  e_messages_scroll_to_bottom(mf);
@@ -13278,7 +13314,7 @@ static void e_built_note_whole(FENSTER *f, const char *library, const char *mark
   return;
  wpe_startcmd_note_made(&g_built, library, &st, mark);
  if (g_built.dirty && wpe_startcmd_built_save(&g_built))
-  e_build_record_say(f, E_BUILT_NOT_SAVED);
+  e_build_record_failed(f, E_BUILT_NOT_SAVED);
 }
 
 /**

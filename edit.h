@@ -1490,6 +1490,7 @@ void e_startplan_say_not_removed(FENSTER *f, struct WpeStartPlan *plan, const ch
 #define E_BUILT_NOT_READ  1
 #define E_BUILT_NOT_SAVED 2
 void e_build_record_say(FENSTER *f, int what);
+const char *e_build_record_text(int what);
 void e_firstl(FENSTER *f, int sw);
 int e_pr_filetype(FENSTER *f);
 int e_window_eol_toggle(FENSTER *f);

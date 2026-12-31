@@ -25,6 +25,13 @@ Bugs fixed in 1.6.x:
   now. A program with more than one thread names its exit code at the end again.
 * On systems where gdb holds the program at its exit so that its last text is read,
   a thread with "hit" as a word of its name made that hidden stop show.
+* Execute Make with nothing to do ended with "the build failed (exit status 0)",
+  in every language make speaks, and so did a build whose linker only warned
+  ("ld: warning: ..."). Both are a success now. A compiler that a signal ended
+  without a word was a "Success"; it is a failed build now.
+* When the folder for the editor's own records cannot be written, every F9 builds
+  everything. The word about it was gone when the build ended; Messages says it
+  now beside the count, with the folder.
 * When a debugging session was ended while the editor waited for the debugger,
   "waiting for gdb to answer" stayed on the bottom row. The keys are named again.
 * F9 in a project whose CMP line names no compiler says "No Compiler specified".

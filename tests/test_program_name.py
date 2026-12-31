@@ -18,6 +18,7 @@ binary) is the debugger pass's rows, not these.
 Run: WPE_BIN=$PWD/wpe pytest tests/test_program_name.py (and wpe-asan).
 """
 import os
+import re
 import shutil
 import time
 
@@ -1275,6 +1276,26 @@ def test_a_record_that_cannot_be_kept_builds_every_time_and_says_so_once(tmp_pat
     assert len(build.compiles()) >= 2 and len(build.links()) >= 2, build.lines()
     said = trace.read_text().count("build record not saved")
     assert said == 1, "said %d times:\n%s" % (said, trace.read_text())
+
+
+# Why every F9 builds everything stays to be read after the build.
+# @scenario SC-program-name-43e
+@needs_sh
+def test_messages_says_which_folder_kept_no_record(tmp_path):
+    """A file stands where the state folder should be: when each build has
+    ended, Messages says that the next F9 builds everything, and the folder."""
+    build = Build(tmp_path)
+    state = tmp_path / "s"
+    state.mkdir()
+    (state / "xwpe").write_text("in the way\n")
+    with build.session(env={"XDG_STATE_HOME": str(state)}) as s:
+        for links in (1, 2):
+            s.key(F9, delay=1.0)
+            assert _until(s, lambda: len(build.links()) >= links and
+                          "0 errors, 0 warnings" in _text(s)), _text(s)
+            s._drain(0.5)
+            assert re.search(r"build record not (read|saved): the next F9 builds everything "
+                             r"again \(" + re.escape(str(state)[:10]), _text(s)), _text(s)
 
 
 # In a project, a shipped object is not recorded by another file's compile.

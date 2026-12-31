@@ -3859,31 +3859,38 @@ void e_startplan_say_not_removed(FENSTER *f, struct WpeStartPlan *plan, const ch
  e_startcmd_say(f, line);
 }
 
+static const char not_read[] = "build record not read: the next F9 builds everything again";
+static const char not_saved[] = "build record not saved: the next F9 builds everything again";
+
+/**
+ * e_build_record_text - The sentence about a build record that failed.
+ * @what: E_BUILT_NOT_READ or E_BUILT_NOT_SAVED.
+ */
+const char *e_build_record_text(int what)
+{
+ return(what == E_BUILT_NOT_READ ? not_read : not_saved);
+}
+
 /**
  * e_build_record_say - Say once that the record of what was built could not
  * be read or written.
  * @f: the window; @what: E_BUILT_NOT_READ or E_BUILT_NOT_SAVED.
  *
  * Without the record nothing counts as built here, so every F9 builds; the
- * build itself works, and the status row says why it never says "nothing to
- * build".
+ * build itself works.  The count takes the status row when the build ends,
+ * so Messages says it too (e_build_say_record).
  */
 void e_build_record_say(FENSTER *f, int what)
 {
  /* Each failure is said once a session. */
- static const char not_read[] = "build record not read: the next F9 builds everything again";
- static const char not_saved[] = "build record not saved: the next F9 builds everything again";
  static const WpeRowKey build = { "F9", F9, 0 };
  static int said[E_BUILT_NOT_SAVED + 1];
 
  if (what < E_BUILT_NOT_READ || what > E_BUILT_NOT_SAVED || said[what])
   return;
  said[what] = 1;
- e_row_keys(what == E_BUILT_NOT_READ ? not_read : not_saved, &build, 1);
- if (what == E_BUILT_NOT_READ)
-  e_startcmd_say(f, not_read);
- else
-  e_startcmd_say(f, not_saved);
+ e_row_keys(e_build_record_text(what), &build, 1);
+ e_startcmd_say(f, e_build_record_text(what));
 }
 
 /** What the layout walk names when a window's view cannot be made again. */
