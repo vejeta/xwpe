@@ -35,6 +35,8 @@ from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, wait_until  # n
 DOWN = "\x1b[B"
 F5, F9 = "\x1b[15~", "\x1b[20~"        # Modern keys: run or continue, breakpoint
 NOT_ANSWERING = "not answering"
+#: The titles of a list that may still grow: the second one from the moment a folder has been silent for a while.
+STILL_READING = ("reading folders", "folder not answering yet")
 NO_FILES = "No files under this folder"
 UNREAD = "could not be read"
 
@@ -320,14 +322,15 @@ def test_enter_opens_the_row_seen_and_not_one_that_comes_after(tmp_path, monkeyp
         flag.write_text("hold")
         w.key(CTRL_P, delay=0.3)
         w.key("/a.txt", delay=0.5)
+        assert wait_screen(w, "x sub/a.txt", ONE_WAIT_S), _screen(w)
         shown = _screen(w)
-        assert "x sub/a.txt" in shown and "mt/a.txt" not in shown and "reading" in shown, shown
+        assert "mt/a.txt" not in shown and any(title in shown for title in STILL_READING), shown
         _enter_while_the_mount_answers(w, tmp_path)
         assert wait_screen(w, "text of a.txt", ONE_WAIT_S), _screen(w)
         w.key(CTRL_P, delay=0.8)
         w.key("/a.txt", delay=0.5)
-        shown = _screen(w)
-        assert 0 < shown.find("mt/a.txt") <shown.find("sub/a.txt"), "not the better one\n" + shown
+        assert wait_until(w, lambda: 0 < _screen(w).find("mt/a.txt") < _screen(w).find("sub/a.txt"), ONE_WAIT_S,
+                          what="the better one above the other"), _screen(w)
         _leave(w)
 
 
