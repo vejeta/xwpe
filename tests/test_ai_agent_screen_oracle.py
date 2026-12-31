@@ -76,8 +76,10 @@ def screen_invariant_violations(rows, label):
     # So does a command the editor waits for longer than a moment, for as long
     # as it waits ("Waiting for the sandbox probe (at most 8 s)").
     # And so does the assistant, which leaves the user in his window and says
-    # there that it asks or has ended ("The assistant has finished: ...").
-    if bar_rows == [] and rows[-1].startswith((" Permissions:", " Waiting for ", " The assistant ")):
+    # there that it asks or has ended ("The assistant has finished: ..."), or
+    # that what it changed waits to be looked at ("The review waits: ...").
+    if bar_rows == [] and rows[-1].startswith((" Permissions:", " Waiting for ", " The assistant ",
+                                               " The review waits: ")):
         return out
     if bar_rows != [len(rows) - 1]:
         out.append("%s: '%s' on rows %r (expected only %d)" % (label, BAR_WORD, bar_rows, len(rows) - 1))
