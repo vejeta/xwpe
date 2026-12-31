@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* AIX's own dbx works: its prompt, stops, watches, breakpoint numbers,
+  refusals, signals and exit code are read, the program reads what you type
+  instead of the editor's commands, and Finish function sends "return".
+  Tried in a whole session on AIX 7.3; sdb and xdb only against stand-ins.
+* xwpe builds on AIX again.
+* On a terminal of eight colours (TERM=xterm) the line the debugger stopped
+  on was black text on black.
 * On FreeBSD the last text of a program that printed and ended at once was
   mostly missing from Messages under gdb. The program is now held at its end
   until its text is read. gdb needs Python for it.

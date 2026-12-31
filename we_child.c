@@ -3451,16 +3451,6 @@ static int wpe_child_tty_name_is(const char *name, int fd)
         by_name.st_rdev == by_fd.st_rdev);
 }
 
-/**
- * wpe_child_openpty - openpty, or its refusal when a test asked for one.
- * Return: what openpty returns; -1 with errno ENOENT for the test's refusal.
- *
- * Asked in the parent only, never between fork and exec.  The seam lets a
- * test show what the user sees when the system has no terminal to give a
- * program (the output still reaches Messages and the exit code is still
- * reported), on every system and without replacing a library function.  It
- * refuses the first N calls, so a test also sees that the next start works.
- */
 #ifndef HAVE_OPENPTY
 /**
  * openpty - Both ends of a new pseudo terminal and the slave's name, from
@@ -3498,6 +3488,16 @@ static int openpty(int *master, int *slave, char *name,
 }
 #endif
 
+/**
+ * wpe_child_openpty - openpty, or its refusal when a test asked for one.
+ * Return: what openpty returns; -1 with errno ENOENT for the test's refusal.
+ *
+ * Asked in the parent only, never between fork and exec.  The seam lets a
+ * test show what the user sees when the system has no terminal to give a
+ * program (the output still reaches Messages and the exit code is still
+ * reported), on every system and without replacing a library function.  It
+ * refuses the first N calls, so a test also sees that the next start works.
+ */
 static int wpe_child_openpty(int *master, int *slave, char *path)
 {
  static int refused;
