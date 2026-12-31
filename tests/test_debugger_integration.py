@@ -680,15 +680,16 @@ def test_an_edit_made_while_the_debugger_starts_is_told_at_the_first_step(tmp_pa
     program was built from.  gdb is held by a gate the row opens after the
     edit."""
     _need("gcc", "gdb")
-    gdb = shutil.which(gdb_program())
     bindir = tmp_path / "bin"
     bindir.mkdir()
     gate = tmp_path / "go"
     os.mkfifo(str(gate))                       # a read on it blocks until the row writes
-    held = bindir / gdb_program()
-    held.write_text('#!/bin/sh\ncase "$*" in %s < "%s";; esac\n'
-                    'exec "%s" "$@"\n' % (held_calls, gate, gdb))
-    held.chmod(0o755)
+    # The debugger starts under gdb's name here, the folders are asked of plain gdb.
+    for name in dict.fromkeys((gdb_program(), "gdb")):
+        held = bindir / name
+        held.write_text('#!/bin/sh\ncase "$*" in %s < "%s";; esac\n'
+                        'exec "%s" "$@"\n' % (held_calls, gate, shutil.which(name)))
+        held.chmod(0o755)
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), C_PROG, filename="p.c", wait=1.5,
                     env_extra=env) as w:
@@ -1155,7 +1156,7 @@ def _start_silent_session(w):
     _move_down(w, C_BREAK_LINE - 1)
     w.key(CTRL_G, "b", delay=0.4)
     w.key(CTRL_G, "r", delay=1.0)
-    assert _wait_for(w, lambda: "starting gdb" in _screen(w), START_TIMEOUT_S), \
+    assert _wait_for(w, lambda: "starting %s" % gdb_program() in _screen(w), START_TIMEOUT_S), \
         "a waiting line should say the debugger is starting:\n%s" % _screen(w)
     # The script becomes `cat` only once its shell has run the exec.
     assert _wait_for(w, lambda: _children(w, "cat"), STEP_TIMEOUT_S), \
@@ -1181,7 +1182,7 @@ def test_esc_ends_a_debugger_that_never_answers(tmp_path):
     env = _silent_gdb_env(tmp_path, LONG_START_TIMEOUT_S)
     with _c_session(tmp_path, env_extra=env) as w:
         pid = _start_silent_session(w)
-        assert _wait_for(w, lambda: re.search(r"starting gdb \.\.\. [1-9]\d*s",
+        assert _wait_for(w, lambda: re.search(r"starting %s \.\.\. [1-9]\d*s" % gdb_program(),
                                               _screen(w)), STEP_TIMEOUT_S), \
             "the waiting line should count the seconds:\n%s" % _screen(w)
         before = _cpu_ticks(w.proc.pid)
