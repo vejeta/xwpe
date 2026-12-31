@@ -911,6 +911,21 @@ def test_end_pid_refuses_a_process_that_is_not_below_this_one(sent, monkeypatch)
     assert sent == []
 
 
+def test_an_orphan_is_vouched_for_by_the_session_it_was_started_in(sent, monkeypatch):
+    """A process whose parent ended is a child of the system's first process
+    (as on macOS): refused by its number alone and with another session, ended
+    with the session it is in."""
+    orphan, session = 4243, 4200
+    _fake_group(monkeypatch, 4242, orphan, 1)
+    monkeypatch.setattr(procinfo.os, "getsid", lambda pid: session)
+    for vouched in ((), procinfo.in_session(orphan, session + 1), procinfo.in_session(orphan, None)):
+        with pytest.raises(procinfo.RefusedEnd, match="the row"):
+            procinfo.end_pid(orphan, why="the row", vouched=vouched)
+    assert sent == []
+    assert procinfo.end_pid(orphan, why="the row", vouched=procinfo.in_session(orphan, session)) is True
+    assert sent == [("kill", orphan, signal.SIGKILL)]
+
+
 @pytest.mark.parametrize("procfs", [True, False], ids=["procfs", "ps"])
 def test_end_group_ends_a_real_group_below_this_process(monkeypatch, procfs):
     if not procfs:

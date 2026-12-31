@@ -207,6 +207,18 @@ def _stub_end_delay_s():
     return int(math.ceil(STUB_END_DELAY_S * gui_owner.wait_scale()))
 
 
+def _session_of_our_stub(w, pid):
+    """The session of the stand-in, read while it is in the editor's tree.
+
+    The process it leaves behind when it dies stays in that session, and is
+    known by it where an orphan leaves the tree (macOS)."""
+    assert pid in procinfo.descendants(w.proc.pid), \
+        "pid %d is not below the editor (pid %d)" % (pid, w.proc.pid)
+    session = os.getsid(pid)
+    assert session != os.getsid(0), "the stand-in is in the session of the tests"
+    return session
+
+
 def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
     """Run the stand-in so that its end comes while the question box is
     open.  Returns (screen under the box, trace under the box, Messages once
@@ -217,13 +229,14 @@ def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
     extra.update(stub_env)
     holder = tmp_path / HOLDER_PID_FILE
     extra["XWPE_STUB_HOLDER_PID"] = str(holder)
-    pid = None
+    pid = session = None
     try:
         with legacy._session(tmp_path, SDB, continue_delay_s=_stub_end_delay_s(),
                              continue_dies=continue_dies, extra=extra) as w:
             legacy._start_session(w, tmp_path, SDB)
             pid = _stub_pid(tmp_path)
             assert pid, "the stand-in wrote no PID"
+            session = _session_of_our_stub(w, pid)
             _stub_under_the_approval_box(w, tmp_path)
             assert legacy._wait_for(w, lambda: procinfo.run_state(pid) in
                                     (procinfo.GONE, procinfo.ZOMBIE),
@@ -236,8 +249,9 @@ def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
             return under, traced, legacy._messages(w), _screen(w)
     finally:
         if holder.exists() and holder.read_text().strip().isdigit():
-            procinfo.end_pid(int(holder.read_text().strip()),
-                             why="the screen owner's holder")
+            left = int(holder.read_text().strip())
+            procinfo.end_pid(left, why="the screen owner's holder",
+                             vouched=procinfo.in_session(left, session))
 
 
 def _said_once(messages, line):
