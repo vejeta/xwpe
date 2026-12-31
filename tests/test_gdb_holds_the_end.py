@@ -65,8 +65,6 @@ def _session(tmp_path, source, filename, interface):
 def test_the_system_is_asked_and_where_it_keeps_the_text_nothing_is_held(tmp_path, interface):
     """No test variable: the editor asks the system itself, as a user's editor does."""
     require("gdb", "gcc")
-    if not sys.platform.startswith("linux"):
-        pytest.skip("only Linux is known to keep the text")
     env = {"XWPE_GDB_INTERFACE": interface, "XWPE_UI_TRACE": str(tmp_path / "trace")}
     with WpeSession(str(tmp_path), PRINTS, filename="hold.c", wait=2.0, env_extra=env) as w:
         _start(w)
@@ -75,7 +73,8 @@ def test_the_system_is_asked_and_where_it_keeps_the_text_nothing_is_held(tmp_pat
         _ends(w)
     said = _trace(tmp_path)
     assert "child unplanned" not in said, said
-    assert LET_GO not in said, said
+    if sys.platform.startswith("linux"):        # Linux keeps the text: nothing is held
+        assert LET_GO not in said, said
 
 
 def _text(w):
@@ -290,7 +289,7 @@ def test_an_exit_of_a_library_loaded_later_is_not_taken_for_the_end(tmp_path, in
     require("gdb", "gcc")
     lib = tmp_path / "room.so"
     (tmp_path / "room.c").write_text(LIBRARY)
-    subprocess.run(["gcc", "-g", "-shared", "-fPIC", "-o", str(lib), str(tmp_path / "room.c")], check=True)
+    subprocess.run(["gcc", "-g", "-shared", "-fPIC", "-o", str(lib), str(tmp_path / "room.c")], check=True, timeout=START_S)
     with _session(tmp_path, LOADS_IT % lib, "loads.c", interface) as w:
         _start(w)
         for _ in range(F8_PRESSES):
