@@ -81,7 +81,6 @@ static void e_x_settle_output(void);
 
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
-#include <X11/XKBlib.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1902,7 +1901,7 @@ static int e_x_chord_codepoint(KeyCode keycode)
 
  for (group = 0; group < E_X_XKB_GROUPS_MAX; group++)
  {
-  sym = XkbKeycodeToKeysym(WpeXInfo.display, keycode, group, 0);
+  sym = e_x_key_sym(keycode, group);
   if (sym == NoSymbol)
    continue;
   if (first == NoSymbol)
@@ -2550,21 +2549,27 @@ static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
   e_x_take_live_size();
 }
 
-/* Register the reflow hook with libx11-compat if it is present.  Declared weak
-   so a build against a real libX11 (symbol absent) links and no-ops; the name
-   is in configure's xwpe_shim_hooks, which tells the Mach-O linker to leave it
-   unresolved. */
+/* The functions only libx11-compat has: one registers the reflow hook, the
+   other says which Option keys act as Meta (Mod1).  Declared weak so a build
+   against a real libX11 (symbols absent) links and no-ops; the names are in
+   configure's xwpe_shim_hooks, which tells the Mach-O linker to leave them
+   unresolved.  Where the linker takes no absent weak function at all the
+   names are null here, so nothing refers to them. */
+#ifdef NO_X11_SHIM_HOOKS
+#define libx11CompatRegisterLiveResizeReflow ((void (*)(void (*)(int, int)))NULL)
+#define libx11CompatSetOptionAsMeta          ((void (*)(int))NULL)
+#else
 extern void libx11CompatRegisterLiveResizeReflow(void (*)(int, int))
  __attribute__((weak));
+extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
+#endif
+
+/** e_x_register_live_resize - Give libx11-compat the reflow hook, if it is there. */
 void e_x_register_live_resize(void)
 {
  if (libx11CompatRegisterLiveResizeReflow)
   libx11CompatRegisterLiveResizeReflow(e_x_live_resize_reflow);
 }
-
-/* The shim's call that says which Option keys act as Meta (Mod1).  Weak for
-   the same reason, and it is also in configure's xwpe_shim_hooks. */
-extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
 
 /**
  * e_x_tell_shim_alt_sides - Ask the macOS window layer to give the Option

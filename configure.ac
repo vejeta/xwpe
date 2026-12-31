@@ -570,7 +570,8 @@ AS_IF([test "x$with_libx11_compat" != xno], [
 # one NULL at run time.  An ELF linker leaves an absent weak reference to the
 # loader by itself.  The Mach-O linker refuses it unless the symbol is named
 # with -U, which turns it into a lookup at run time that comes back NULL: the
-# XQuartz build on macOS did not link without it.
+# XQuartz build on macOS did not link without it.  The AIX linker refuses it
+# in any form: there the calls are left out of the build.
 xwpe_shim_hooks="libx11CompatRegisterLiveResizeReflow libx11CompatSetOptionAsMeta"
 xwpe_say_shim_hooks="not used (no X11)"
 m4_define([WPE_WEAK_ABSENT_PROGRAM],
@@ -598,8 +599,6 @@ AS_IF([test "x$with_x" != xno], [
   ], [
     # libX11 comes from the same pkg-config that finds Xft, Cairo and Pango
     # below, whose .pc files require x11: one X stack on the link line.
-    # libXext comes with it, as in the shim build: WeXterm.h uses the SYNC
-    # extension (X11/extensions/sync.h).
     # AC_PATH_XTRA looks elsewhere (on macOS /usr/X11, which is XQuartz's
     # own libraries), and its -L put first made -lcairo, -lfontconfig and
     # -lfreetype resolve there too while Pango brought Homebrew's, so the
@@ -608,10 +607,10 @@ AS_IF([test "x$with_x" != xno], [
     # names the X directories with --x-includes or --x-libraries.
     xwpe_x11_from_pc=no
     AS_IF([test "x$xwpe_x_dirs_named" = xNONENONE],
-      [PKG_CHECK_MODULES([X11PC], [x11 xext], [xwpe_x11_from_pc=yes], [:])])
+      [PKG_CHECK_MODULES([X11PC], [x11], [xwpe_x11_from_pc=yes], [:])])
     AS_IF([test "x$xwpe_x11_from_pc" = xyes], [
       have_x11=yes
-      x11_backend="system libX11 (pkg-config x11 xext)"
+      x11_backend="system libX11 (pkg-config x11)"
       X_CFLAGS=$X11PC_CFLAGS
       X_LIBS=$X11PC_LIBS
     ], [
@@ -637,7 +636,9 @@ AS_IF([test "x$with_x" != xno], [
                  X_LIBS="$X_LIBS -Wl,-U,_$xwpe_hook"
                done
                xwpe_say_shim_hooks="weak, absent here, looked up at run time with -Wl,-U (they do nothing)"],
-        [AC_MSG_ERROR([this linker refuses a weak reference to an absent function, so the libx11-compat hooks cannot stay out of a build against a real libX11])])
+        [AC_DEFINE([NO_X11_SHIM_HOOKS], [1],
+           [Define if the linker refuses a weak reference to an absent function: the libx11-compat calls are left out])
+         xwpe_say_shim_hooks="left out (this linker refuses an absent weak function)"])
     ])
   ])
 ])
@@ -653,6 +654,19 @@ AS_IF([test "x$have_x11" = xyes], [
   LIBS="$X_LIBS $LIBS"
   AC_CHECK_FUNCS([XSetIOErrorExitHandler])
   LIBS=$xwpe_save_LIBS
+])
+
+# Xlib's keyboard extension has its headers in a package of their own on some
+# systems (AIX: X11.adt.ext), and XKBlib.h does not compile without them.  The
+# editor then reads the core keyboard map.
+xwpe_say_xkb="not used (no X11)"
+AS_IF([test "x$have_x11" = xyes], [
+  xwpe_save_CPPFLAGS=$CPPFLAGS
+  CPPFLAGS="$X_CFLAGS $CPPFLAGS"
+  AC_CHECK_HEADERS([X11/XKBlib.h], [xwpe_say_xkb="XKB"],
+    [xwpe_say_xkb="core map (no usable X11/XKBlib.h): two layouts are read"],
+    [#include <X11/Xlib.h>])
+  CPPFLAGS=$xwpe_save_CPPFLAGS
 ])
 
 AS_IF([test "x$have_x11" != xyes], [
@@ -1314,6 +1328,7 @@ AC_MSG_RESULT([
     X11:       $have_x11
     X11 backend: $x11_backend
     shim hooks:  $xwpe_say_shim_hooks
+    X11 keys:  $xwpe_say_xkb
     Xft:       $have_xft$xwpe_note_xft
     Cairo:     $have_cairo$xwpe_note_cairo
     Pango:     $have_pango$xwpe_note_cairo
