@@ -2881,6 +2881,51 @@ static void test_without_namespaces_the_helper_alone_is_given_the_hosts_places(v
 	wpe_contain_view_free(&v);
 }
 
+/* @scenario SC-ai-contain-session-caches-words */
+static void test_a_cache_gets_the_sessions_upper_where_the_view_names_one(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/sh", "-c", "echo hi", NULL };
+	char **a;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_NS);
+	chk("a cache", wpe_contain_list_add(&v.caches, "/c/npm"), 0);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("no upper named: the layer of one command",
+	         a && count_of(a, "--tmp-overlay") == 1 && count_of(a, "--overlay") == 0);
+	wpe_contain_env_free(a);
+	chk("its upper", wpe_contain_list_add(&v.cache_uppers, "/m/u0"), 0);
+	chk("its work folder", wpe_contain_list_add(&v.cache_works, "/m/w0"), 0);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("named: the cache is the lower folder and the session's upper is over it",
+	         a && count_of(a, "--tmp-overlay") == 0 && count_of(a, "--overlay") == 1 &&
+	         at(a, "/m/u0", 0) == at(a, "--overlay", 0) + 1 && at(a, "/m/w0", 0) == at(a, "--overlay", 0) + 2 &&
+	         strcmp(a[at(a, "--overlay", 0) + 3], "/c/npm") == 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-session-caches-form */
+static void test_every_doubt_gives_the_layer_of_one_command(void)
+{
+	const WpeContainLayerFacts good = { 1, 0, 1, 1, 1, 0 };
+	WpeContainLayerFacts f = good;
+
+	chk("all well", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_SESSION);
+	f.unsure = 1;
+	chk("an end not seen to be clean asks first", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ASK);
+	f = good, f.made = 0, f.same_rights = 0;
+	chk("a new layer asks first", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ASK);
+	f = good, f.held = 1;
+	chk("a second command at once", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
+	f = good, f.asked = 0;
+	chk("a view no command of this editor starts from", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
+	f = good, f.has_room = 0;
+	chk("little room in memory", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
+	f = good, f.same_rights = 0;
+	chk("other folders to write or read", wpe_contain_layer_form(&f), WPE_CONTAIN_LAYER_ONE_COMMAND);
+}
+
 /* @scenario SC-ai-contain-words-argv */
 static void test_the_last_stage_is_told_what_the_commands_errors_become(void)
 {
@@ -13482,6 +13527,8 @@ int main(int argc, char **argv)
 	test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it();
 	test_a_hook_the_settings_name_is_switched_off();
 	test_the_users_hooks_and_the_questions_keep_the_named_hooks();
+	test_a_cache_gets_the_sessions_upper_where_the_view_names_one();
+	test_every_doubt_gives_the_layer_of_one_command();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();  /* last: the limit cannot be raised again */
 
 	drop_root();
