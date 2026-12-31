@@ -43,7 +43,7 @@ def test_a_letter_that_begins_no_name_is_said_until_the_next_key(tmp_path, size)
 
 
 ALT_T = "\033t"                       # to the folder tree
-LEFT = "\033[D"
+UP = "\033[A"
 ENTER = "\r"
 
 
@@ -56,7 +56,7 @@ def test_the_tree_finds_a_name_above_the_selection_before_it_says_none_begins_so
         assert wait_screen(s, "Directory:", tmo=10), _screen(s)
         s.key(ALT_T, delay=0.5)
         s.key("g", delay=0.5)               # the selection stands on gamma
-        s.key(LEFT, delay=0.5)
+        s.key(UP, delay=0.5)                # an arrow ends the search for "g"
         s.key("a", delay=0.5)               # alpha is above it
         assert SAYS not in _screen(s), "alpha is there, and the row says none begins with a:\n" + _screen(s)
         s.key(ENTER, delay=0.8)
