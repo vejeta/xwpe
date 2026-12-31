@@ -3034,16 +3034,28 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         return any(row[x].bg == bg for x in range(self.screen.columns))
 
     def source_rows(self, drain=0.0):
-        """Screen rows of the topmost source window's text area: between its
-        top border (row 1) and the first bottom border below it, so Messages
-        and Watches are left out."""
+        """Screen rows of the text area of the source window in front: between
+        its top border and its bottom border below it, so Messages and Watches
+        are left out.  The row of source line N as drawn is the Nth of them.
+
+        The first window starts on row 1, column 0.  A window cascaded over it
+        starts one row down and one column in, its title row drawn right after
+        the side of the one behind; the last such border drawn is the window
+        in front."""
         disp = self.display(drain=drain)
+        top, left = 1, 0
+        while top + 1 < len(disp):
+            row = disp[top + 1][left:]
+            if not (row.startswith(FRAME_SIDE + FRAME_TOP_LEFT)
+                    and _without_kind_mark(row[2:]).lstrip().startswith(FRAME_FILL * 2)):
+                break
+            top, left = top + 1, left + 1
         last = len(disp) - 1
-        for y in range(2, len(disp)):
-            if disp[y].startswith(FRAME_BOTTOM_LEFT):
+        for y in range(top + 1, len(disp)):
+            if disp[y][left:].startswith(FRAME_BOTTOM_LEFT):
                 last = y
                 break
-        return range(2, last)
+        return range(top + 1, last)
 
     def rows_with_bg(self, bg, drain=0.0):
         """Screen rows of the source window carrying background colour `bg`.
@@ -3079,7 +3091,7 @@ class WpeSession(HisPace, procinfo.ChildAsker):
             row = self.screen.buffer[y]
             if not any(row[x].bg == BREAKPOINT_BG
                        for x in range(1, self.screen.columns - 1)):
-                lines.append(y - 1)
+                lines.append(self.source_line_of(y))
         return lines
 
     def mark_line(self, drain=0.0):
@@ -3091,11 +3103,17 @@ class WpeSession(HisPace, procinfo.ChildAsker):
         rows = self.rows_with_bg(CURRENT_LINE_BG, drain=drain)
         if not rows:
             return None
-        return rows[0] - 1
+        return self.source_line_of(rows[0])
 
     def breakpoint_lines(self, drain=0.0):
         """The source lines the margin marks as breakpoints."""
-        return [y - 1 for y in self.rows_with_bg(BREAKPOINT_BG, drain=drain)]
+        return [self.source_line_of(y)
+                for y in self.rows_with_bg(BREAKPOINT_BG, drain=drain)]
+
+    def source_line_of(self, y):
+        """The source line drawn on screen row @y of the source window in
+        front, counted from the first line the window shows."""
+        return y - self.source_rows().start + 1
 
     def hang_up(self):
         """Close the terminal's master side, as a closed terminal window does.
