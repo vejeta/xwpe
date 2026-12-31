@@ -26,15 +26,16 @@ pytestmark = pytest.mark.wpe_row_budget(240)
 
 STAYS = "changeset review stays"
 LIMIT_S = 4                        # AIToolTimeout: a git that hangs is ended after it
+ESC_LIMIT_S = 120                  # and where he ends the wait himself: never before his key
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"
 PGDN = "\x1b[6~"
 SECOND = "his second\n"
 TWO_RUNS = WRITES + "@@TURN@@TOOL write_file second.txt\nthe second run's\n@@END@@TURN@@DONE ok@@TURN@@DONE ok"
 
 
-def _workspace(tmp_path, copy, reply=WRITES):
+def _workspace(tmp_path, copy, reply=WRITES, limit=LIMIT_S):
     held = KthGit(tmp_path)
-    more = gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S)
+    more = gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", limit)
     if copy == "no-private-copy":
         more["XWPE_AI_CONTAIN_FORCE"] = "no-bwrap"
     return Ws(tmp_path, builtin=reply, standin=held, **more), held
@@ -62,7 +63,7 @@ def test_a_review_git_gave_no_answer_for_stays_his(tmp_path, copy, how, k):
     """He stops the reading, or git hangs, at the first question or a later one: the bottom row offers the
     review again and the pane says why.  In the session Alt-A O and r put his file back; after a kill the
     next start offers it and r does the same."""
-    ws, held = _workspace(tmp_path, copy)
+    ws, held = _workspace(tmp_path, copy, limit=LIMIT_S if how == "hangs" else ESC_LIMIT_S)
     with ws.start() as s:
         _owed_in_his_file(ws, s)
         if how == "esc-in-the-second-reading":
