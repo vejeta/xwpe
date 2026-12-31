@@ -2643,7 +2643,7 @@ static WpeCkText text_unreadable(void)
 
 static const char *old_name(WpeCkOld old)
 {
- static const char *names[] = { "NOTHING", "HELD", "OWN", "EDITED", "MADE", "NO_COPY", "NOT_CHECKED", "ASK_TOOL" };
+ static const char *names[] = { "NOTHING", "HELD", "OWN", "EDITED", "MADE", "NO_COPY", "NOT_CHECKED", "ASK_TOOL", "UNSURE" };
  return names[old];
 }
 
@@ -2717,6 +2717,17 @@ static void row_old_other_text_is_not_own(void)
  wpe_ckrec_wrote(r, p, &a);
  put_file(w, "u.c", "USER TEXT\n");        /* the same size as the run's text, in the same tick */
  expect_old("not own: a same-size text, a held file", r, w, "u.c", &b, WPE_CK_OLD_EDITED);
+ /* The write was noted with the file not as sent: those bytes are nobody's to claim. */
+ wpe_ckrec_may_have_written(r, p, &b);
+ expect_old("unlike: the bytes found then, a held file", r, w, "u.c", &b, WPE_CK_OLD_UNSURE);
+ expect_old("unlike: the text sent is still the run's own", r, w, "u.c", &a, WPE_CK_OLD_OWN);
+ expect_old("unlike: the checkpoint's text is still held", r, w, "u.c", &t, WPE_CK_OLD_HELD);
+ {
+  WpeCkText c = text_of('c');
+  expect_old("unlike: a third text is somebody's change", r, w, "u.c", &c, WPE_CK_OLD_EDITED);
+ }
+ wpe_ckrec_wrote(r, p, &a);
+ expect_old("unlike: the next note forgets it", r, w, "u.c", &b, WPE_CK_OLD_EDITED);
  put_file(w, "n.c", "MADE BY THE RUN\n");
  path_of(q, sizeof q, w, "n.c");
  wpe_ckrec_wrote(r, q, &a);
@@ -3002,6 +3013,9 @@ static void row_kept_sentences(void)
  (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_NOT_CHECKED, WPE_CK_FROM_TOOL, "/w/u.c", "/w/u.c.bak", "git did not answer");
  expect_has("not checked", line, "could not be compared with the checkpoint (git did not answer)");
  expect_has("not checked", line, "is in /w/u.c.bak");
+ (void)wpe_ckrec_kept_sentence(line, sizeof line, WPE_CK_OLD_UNSURE, WPE_CK_FROM_IMAGE, "/w/u.c", "/w/u.c.bak", NULL);
+ expect_has("unsure", line, "may hold the assistant's own text or a change of yours, it cannot be told");
+ expect_has("unsure", line, "is in /w/u.c.bak");
  (void)wpe_ckrec_unkept_sentence(line, sizeof line, "/w/u.c", "/w/u.c.bak", "No space left on device", ENOSPC);
  expect_has("refusal", line, "Cannot write /w/u.c");
  expect_has("refusal", line, "Nothing was written");
@@ -3083,7 +3097,7 @@ static void row_kept_copy_of_a_file(void)
   say_fail("row note of", "the copy itself has a note: %s", line);
  (void)wpe_ckrec_kept_target_sentence(line, sizeof line, "/w/u.c.bak", "/w/u.c");
  expect_has("kept target", line, "Cannot write /w/u.c.bak");
- expect_has("kept target", line, "holds your text of /w/u.c and is not overwritten");
+ expect_has("kept target", line, "holds an earlier text of /w/u.c, kept during this run, and is not overwritten");
  expect_has("kept target", line, "Nothing was written");
  /* @scenario SC-bak-owner-U14: the row names every copy kept of the file, each by its own name. */
  (void)wpe_ckrec_kept_row_note_of(r, file, line, sizeof line);

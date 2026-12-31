@@ -1348,7 +1348,11 @@ stays open for the hosted engine: between its yes and the moment the editor read
 the engine's result (for an edit that gave no tool id, until the turn ends) a
 change of yours is told from the engine's own text when the engine wrote with
 its Write tool, or with an Edit or MultiEdit the editor was asked about (the
-text its box computed stands for the engine's); after an edit the engine made
+text its box computed stands for the engine's). When the file the editor then
+reads is not the text the engine sent (the engine changed it as it wrote, or you
+did), a copy kept of it later is not called your change: the line says it cannot
+be told whose it is. The same holds for a second edit that arrives before the
+first one's result. After an edit the engine made
 without asking, the file as it then is stands for the engine's text, and a
 change of yours in that window is not kept at the next write. The file
 keeps its inode, its other names and its setuid, setgid and sticky bits, and a

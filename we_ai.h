@@ -1199,6 +1199,10 @@ typedef struct {
 WpeAiCover wpe_ai_checkpoint_before_write(struct FNST *f, const char *real, WpeAiWriter who, WpeAiDoor *d);
 /* A write the editor learns of after it happened: the review lists it as changed, no copy. */
 void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who, const char *sha);
+/* A writer the editor does not write for was just let write the text with digest @sha at @path.
+   Until that write is noted (wpe_ai_checkpoint_wrote), a copy kept of those bytes is not said
+   to be somebody else's change. */
+void  wpe_ai_checkpoint_may_write(const char *path, const char *sha);
 /* The same listing for a file whose new bytes are not known to be the writer's: nothing is noted
  * as the writer's own text, so a later write keeps the text it replaces in a .bak. */
 int   wpe_ai_checkpoint_changed(struct FNST *f, const char *path, WpeAiWriter who);

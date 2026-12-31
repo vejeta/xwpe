@@ -201,7 +201,8 @@ typedef enum {
  WPE_CK_OLD_MADE,        /* not there at the checkpoint, and not the run's write */
  WPE_CK_OLD_NO_COPY,     /* the checkpoint has no copy of the file (too large, unreadable, refused) */
  WPE_CK_OLD_NOT_CHECKED, /* the tool that holds the copy did not answer */
- WPE_CK_OLD_ASK_TOOL     /* a tool's list covers the folder: its text must be asked first */
+ WPE_CK_OLD_ASK_TOOL,    /* a tool's list covers the folder: its text must be asked first */
+ WPE_CK_OLD_UNSURE       /* in no copy, and whose it is cannot be told: see wpe_ckrec_may_have_written */
 } WpeCkOld;
 
 /** Who holds the text the checkpoint can put back: an image the editor kept, or a tool (git). */
@@ -221,6 +222,11 @@ const char *wpe_ckrec_old_reason(WpeCkRecord *r, const char *path);
 /* The run's own write left this text at the path (the bytes the editor wrote, or for the hosted
    engine the file as it was when the engine's result came back).  @after not known: forget it. */
 void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after);
+/* The writer may have left @text at the path, and that is not known: the file held it when the
+   writer's write was noted, though it is not the text sent, or the writer was let write it and the
+   write is not noted yet.  A later write over @text keeps it as UNSURE.  Forgotten by the next
+   wpe_ckrec_wrote of the path. */
+void wpe_ckrec_may_have_written(WpeCkRecord *r, const char *path, const WpeCkText *text);
 /* Is this digest that of the text the run's own last write left at the path?  Then the text is in the run's record. */
 int  wpe_ckrec_is_wrote(WpeCkRecord *r, const char *path, const char *hex);
 /* THE question: where is the text that a write to @path is about to replace?  @look is the look of

@@ -77,6 +77,7 @@ typedef struct {
  CkToolSaid  tool;
  WpeCkText   then;       /* tool == CK_TOOL_HAS_TEXT: the text the tool holds */
  WpeCkText   wrote;      /* the text the run's own last write left */
+ WpeCkText   maybe;      /* a text the writer may have left, see wpe_ckrec_may_have_written */
  char        reason[WPE_PATH_MSG_MAX]; /* CK_TOOL_NO_ANSWER: why the tool did not answer */
 } CkTexts;
 
@@ -1507,7 +1508,24 @@ void wpe_ckrec_wrote(WpeCkRecord *r, const char *path, const WpeCkText *after)
  x = ck_texts_put(r, p);
  if (!x) return;
  memset(&x->wrote, 0, sizeof x->wrote);
+ memset(&x->maybe, 0, sizeof x->maybe);
  if (after && after->known) x->wrote = *after;
+}
+
+/**
+ * wpe_ckrec_may_have_written - A text the writer may have left at a path, which is not known.
+ * @r: the record; @path: the file; @text: the digest of that text.
+ *
+ * What the user gets: a copy kept of those bytes is not said to be a change somebody else made,
+ * since the writer may have left them itself.
+ */
+void wpe_ckrec_may_have_written(WpeCkRecord *r, const char *path, const WpeCkText *text)
+{
+ char p[WPE_PATH_SIZE];
+ CkTexts *x;
+ if (ckrec_spell(path, p, sizeof p) != 0) return;
+ x = ck_texts_put(r, p);
+ if (x && text) x->maybe = *text;
 }
 
 int wpe_ckrec_is_wrote(WpeCkRecord *r, const char *path, const char *hex)
@@ -1603,6 +1621,13 @@ static int ck_old_not_held(CkOld *q)
  return ck_old_say(q, WPE_CK_OLD_MADE, WPE_CK_FROM_IMAGE);
 }
 
+/** ck_old_whose - Last step: a text said to be somebody else's may be the writer's own. */
+static void ck_old_whose(CkOld *q)
+{
+ if (q->old != WPE_CK_OLD_EDITED && q->old != WPE_CK_OLD_MADE) return;
+ if (q->texts && ck_same_text(&q->texts->maybe, q->now)) q->old = WPE_CK_OLD_UNSURE;
+}
+
 /**
  * wpe_ckrec_old_text - Where is the text that a write to a path is about to replace?
  * @r: the record; @path: the file; @look: its look as it is now (not known: no file is there; NULL:
@@ -1610,8 +1635,9 @@ static int ck_old_not_held(CkOld *q)
  * holds the checkpoint's text, or NULL.
  * Return: NOTHING (no file), HELD (the checkpoint holds this very text), OWN (the run's own last
  * write left it), EDITED (the checkpoint holds an older text), MADE (not there at the checkpoint),
- * NO_COPY (the checkpoint has no copy), NOT_CHECKED (the tool did not answer) or ASK_TOOL (a tool
- * holds the checkpoint's text and must be asked first).
+ * NO_COPY (the checkpoint has no copy), NOT_CHECKED (the tool did not answer), ASK_TOOL (a tool
+ * holds the checkpoint's text and must be asked first) or UNSURE (EDITED or MADE, but the bytes are
+ * ones the writer may have left, see wpe_ckrec_may_have_written).
  *
  * What the user gets: an assistant write leaves no .bak beside a file whose old text `r` can put
  * back, and keeps one beside a file whose text nothing else holds.  The answer is by the bytes,
@@ -1639,6 +1665,7 @@ WpeCkOld wpe_ckrec_old_text(WpeCkRecord *r, const char *path, const WpeSeen *loo
  if (!ck_old_unreadable(&q) && !ck_old_is_own(&q) && !ck_old_in_image(&q) &&
      !ck_old_in_tool_text(&q) && !ck_old_tool_said_none(&q))
   (void)ck_old_not_held(&q);
+ ck_old_whose(&q);
  if (from) *from = q.from;
  return q.old;
 }
@@ -2099,7 +2126,7 @@ static int ck_take_entry(WpeCkRecord *r, WpeLine *l)
 /** ck_take_kept - A kept copy's line. */
 static int ck_take_kept(WpeCkRecord *r, WpeLine *l)
 {
- WpeCkOld why = (WpeCkOld)ck_in_number(l, WPE_CK_OLD_NOTHING, WPE_CK_OLD_ASK_TOOL);
+ WpeCkOld why = (WpeCkOld)ck_in_number(l, WPE_CK_OLD_NOTHING, WPE_CK_OLD_UNSURE);
  WpeCkSource from = (WpeCkSource)ck_in_number(l, WPE_CK_FROM_IMAGE, WPE_CK_FROM_TOOL);
  const char *reason = wpe_line_word(l), *bak = wpe_line_path(l), *of = wpe_line_path(l);
 
@@ -4109,6 +4136,9 @@ int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from,
   return 0;
  case WPE_CK_OLD_EDITED:
   return ck_sentence_edited(out, n, from, path, bak);
+ case WPE_CK_OLD_UNSURE:
+  return ck_say(out, n, "%s may hold the assistant's own text or a change of yours, it cannot be "
+                "told: the text it had before this write is in %s.", path, bak);
  case WPE_CK_OLD_MADE:
   return ck_say(out, n, "%s was not there under this name when the run began: the text it had "
                 "before this write is in %s.", path, bak);
@@ -4126,13 +4156,13 @@ int wpe_ckrec_kept_sentence(char *out, size_t n, WpeCkOld why, WpeCkSource from,
  * wpe_ckrec_kept_target_sentence - The refusal of a write that names a copy the run kept.
  * @path: the name the write named (the copy); @of: the file the copy is the old text of.
  *
- * What the user gets: the assistant cannot write over the one file that holds your text, and the
- * line says which file's text it holds.
+ * What the user gets: the assistant cannot write over a copy the run kept, and the line says which
+ * file's text it holds, without saying who wrote that text.
  */
 int wpe_ckrec_kept_target_sentence(char *out, size_t n, const char *path, const char *of)
 {
- return ck_say(out, n, "Cannot write %s: it holds your text of %s and is not overwritten.  "
-               "Nothing was written.", path, of ? of : "a file");
+ return ck_say(out, n, "Cannot write %s: it holds an earlier text of %s, kept during this run, and "
+               "is not overwritten.  Nothing was written.", path, of ? of : "a file");
 }
 
 /**

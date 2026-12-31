@@ -122,7 +122,7 @@ STUB = textwrap.dedent('''\
         if e.get("elsewhere"):                 # it wrote a place the stub cannot reach
             return
         with open(e["path"], "w") as fh:
-            fh.write(e["text"])
+            fh.write(e.get("lands", e["text"]))   # "lands": the engine changes the bytes it sends
     def result(n, e, ok):
         emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result",
               "tool_use_id": uid(n, e), "is_error": not ok,
@@ -875,12 +875,47 @@ def test_hosted_the_engine_never_writes_onto_a_copy_the_run_kept(tmp_path, works
     edits = [dict(_edit("u.c"), before=USER_EDIT), _edit("u.c.ai-bak", text="ENGINE TEXT OVER THE COPY\n")]
     seed = _hosted_seed(tmp_path, workspace, {"u.c": ORIG})
     with _hosted_run(tmp_path, workspace, "auto", edits, prepare=seed, said=True) as (s, trace):
-        pane = _pane(s, ["holds your text of"])
+        pane = _pane(s, ["holds an earlier text of"])
         kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
     told = " ".join(_engine_was_told(tmp_path))
     assert kept == USER_EDIT, "the engine wrote over the copy that holds the user's edit: %r" % kept
-    assert "holds your text of" in told and "Denied by the user" not in told, "the engine was told: %r" % told
+    assert "holds an earlier text of" in told and "Denied by the user" not in told, "the engine was told: %r" % told
     assert "is not overwritten" in pane.replace("\n", ""), pane
+
+
+def _unwrapped(pane):
+    """The pane's words with the wrap taken out, so a sentence is found whatever the folder's length."""
+    return re.sub(r"\s+", "", pane)
+
+
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_a_spare_copy_of_the_engines_own_changed_bytes_is_not_called_the_users(tmp_path, workspace):
+    """The engine's Write leaves other bytes than it sent (a line ending, say).  Its second Write keeps a copy,
+    because whose those bytes are cannot be told, and the pane says exactly that: not that somebody else
+    changed the file.
+
+    Red on 06397bf86: "was changed during the run, not by the assistant's own write"."""
+    landed = FIRST_TEXT + "// the engine's own extra line\n"
+    edits = [dict(_edit("u.c", text=FIRST_TEXT), lands=landed), _edit("u.c", text=SECOND_TEXT)]
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=_hosted_seed(tmp_path, workspace, {"u.c": ORIG})) as (s, trace):
+        left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
+        pane = _pane(s, ["u.c.ai-bak"])
+    assert left == {"u.c.ai-bak": landed}, left
+    assert _unwrapped("it cannot be told") in _unwrapped(pane), pane
+    assert _unwrapped("not by the assistant") not in _unwrapped(pane), pane
+
+
+@pytest.mark.parametrize("workspace", WORKSPACES_HOSTED)
+def test_hosted_two_writes_without_an_id_do_not_call_the_first_ones_text_the_users(tmp_path, workspace):
+    """Two Writes of one file in a turn from an engine that gives no tool id: the editor cannot match their
+    results, so the second write keeps a copy of the first one's text and does not say somebody else wrote it."""
+    edits = [dict(_edit("u.c", text=FIRST_TEXT), noid=True), dict(_edit("u.c", text=SECOND_TEXT), noid=True)]
+    with _hosted_run(tmp_path, workspace, "auto", edits, prepare=_hosted_seed(tmp_path, workspace, {"u.c": ORIG})) as (s, trace):
+        left = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
+        pane = _pane(s, ["u.c.ai-bak"])
+    assert left == {"u.c.ai-bak": FIRST_TEXT}, left
+    assert _unwrapped("it cannot be told") in _unwrapped(pane), pane
+    assert _unwrapped("not by the assistant") not in _unwrapped(pane), pane
 
 
 def _engine_said(path):

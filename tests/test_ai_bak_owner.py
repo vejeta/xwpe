@@ -159,10 +159,10 @@ def test_the_run_never_writes_onto_a_copy_it_kept(tmp_path, workspace):
     reply = _turns(HOLD, _write("u.c"), _write("u.c.ai-bak", "MODEL TEXT OVER THE COPY\n"))
     with _auto_run(tmp_path, workspace, reply, prepare=_seed(tmp_path, workspace, {"u.c": ORIG}),
                    during=_edit_during([(u, USER_EDIT)])) as (s, t, trace):
-        pane = _pane(s, ["holds your text of"])
+        pane = _pane(s, ["holds an earlier text of"])
         kept = (tmp_path / "u.c.ai-bak").read_text() if (tmp_path / "u.c.ai-bak").exists() else None
     assert kept == USER_EDIT, "the run wrote over the copy that holds the user's edit: %r" % kept
-    assert "holds your text of" in pane.replace("\n", "") and "is not overwritten" in pane.replace("\n", ""), pane
+    assert "holds an earlier text of" in pane.replace("\n", "") and "is not overwritten" in pane.replace("\n", ""), pane
 
 
 # @scenario SC-bak-owner-T06

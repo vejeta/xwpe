@@ -33490,6 +33490,9 @@ static void host_write_note_allowed(FENSTER *f, const char *name, const char *ta
  free(line);
 }
 
+/* The digest of the text the last allowed Edit or MultiEdit will leave. */
+static char g_host_edit_sha[WPE_RUNHASH_HEX];
+
 /**
  * host_note_edit_landing - Tell the session the whole text an allowed Edit or MultiEdit will leave.
  * @act: the request; @new_text: the file with every replacement made, as host_act_texts gave it.
@@ -33503,6 +33506,23 @@ static void host_note_edit_landing(const wpe_host_act *act, const char *new_text
 {
  if (act->kind != WPE_HOST_ACT_EDIT) return;
  wpe_host_edit_landing(g_host, act->path, new_text);
+ wpe_runhash_sha256_hex(new_text, strlen(new_text), g_host_edit_sha);
+}
+
+/**
+ * host_note_may_write - Tell the checkpoint the text a write just let through will leave.
+ * @act: the allowed request; @place: the file, as the door was given it.
+ *
+ * Comes after the door, so the write's own copy is decided without it.
+ */
+static void host_note_may_write(const wpe_host_act *act, const char *place)
+{
+ char sha[WPE_RUNHASH_HEX] = "";
+ if (act->kind == WPE_HOST_ACT_WRITE && act->content)
+  wpe_runhash_sha256_hex(act->content, strlen(act->content), sha);
+ else if (act->kind == WPE_HOST_ACT_EDIT)
+  WPE_FMT_SHOWN(sha, "%s", g_host_edit_sha);
+ wpe_ai_checkpoint_may_write(place, sha);
 }
 
 /**
@@ -33805,11 +33825,13 @@ static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const 
  int i, n = 0;
  if (ok && host_tool_judged_as_write(cls, path)) n = host_cover_paths(act, path, paths);
  for (i = 0; ok && i < n; i++) {
-  if (host_write_place(f, name, paths[i], place, sizeof place) &&
-      !wpe_ai_hosted_write_allowed(f, place, why, whysz)) {
+  if (!host_write_place(f, name, paths[i], place, sizeof place)) continue;
+  if (!wpe_ai_hosted_write_allowed(f, place, why, whysz)) {
    wpe_ai_pane_error(f, why);
    ok = 0;
+   continue;
   }
+  host_note_may_write(act, place);
  }
  wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
  return ok;

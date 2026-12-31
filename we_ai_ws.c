@@ -3681,20 +3681,42 @@ WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWri
  * change of yours made between its write and the moment its result is read is not taken for the
  * engine's text, and is kept at the next write; with none, the file as it is now stands for it.  A
  * file that cannot be read now forgets the old note, so a stale text is never taken for the file's.
+ * A file that does not hold the text sent is noted as such (wpe_ckrec_may_have_written): a copy kept
+ * of it later is not said to be somebody else's change.
  */
 static void ws_note_file_as_written(const char *path, const char *sha)
 {
- WpeCkText t;
+ WpeCkText sent, disk;
  size_t size;
- if (sha && sha[0]) {
-  memset(&t, 0, sizeof t);
-  WPE_FMT_SHOWN(t.hex, "%s", sha);
-  t.known = 1;
- } else {
-  ws_door_text(path, &t, &size);
+ int known_sent = sha && sha[0];
+ ws_door_text(path, &disk, &size);
+ sent = disk;
+ if (known_sent) {
+  memset(&sent, 0, sizeof sent);
+  WPE_FMT_SHOWN(sent.hex, "%s", sha);
+  sent.known = 1;
  }
- wpe_ckrec_wrote(ck_rec, path, &t);
- ws_open_say_text(WPE_OPENRUN_WROTE, path, t.hex);
+ wpe_ckrec_wrote(ck_rec, path, &sent);
+ if (disk.known && strcmp(disk.hex, sent.hex)) wpe_ckrec_may_have_written(ck_rec, path, &disk);
+ ws_open_say_text(WPE_OPENRUN_WROTE, path, sent.hex);
+}
+
+/**
+ * wpe_ai_checkpoint_may_write - A hosted engine was let write a text the editor has seen.
+ * @path: the file; @sha: the digest of that text.
+ *
+ * What the user gets: an engine that writes the file again before its first write is noted (two
+ * edits without an id in one turn) has a copy kept of its own text, and the pane does not say
+ * somebody else wrote it.  Changes no decision about copies, only their words.
+ */
+void wpe_ai_checkpoint_may_write(const char *path, const char *sha)
+{
+ WpeCkText t;
+ if (!ck_mode || !ck_rec || !sha || !sha[0]) return;
+ memset(&t, 0, sizeof t);
+ WPE_FMT_SHOWN(t.hex, "%s", sha);
+ t.known = 1;
+ wpe_ckrec_may_have_written(ck_rec, path, &t);
 }
 
 /**
@@ -4044,6 +4066,7 @@ static int ws_write_keeps_copy(WpeCkOld old)
  case WPE_CK_OLD_NO_COPY:
  case WPE_CK_OLD_NOT_CHECKED:
  case WPE_CK_OLD_ASK_TOOL:
+ case WPE_CK_OLD_UNSURE:
   return 1;
  }
  return 1;
