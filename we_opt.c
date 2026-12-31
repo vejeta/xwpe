@@ -2099,23 +2099,29 @@ int WpeWriteColor(ECNT *cn, char *section, FILE *opt_file)
 }
 
 #ifdef WPE_AI
-/* Parse an AIProvider config value "name|endpoint|model|cafile" (model/cafile
- * optional) and register the profile.  Splits a private copy on '|'. */
+/** How many values a provider profile joins on its line, and with the one that says it is an Ollama. */
+#define E_OPT_PROVIDER_FIELDS 4
+#define E_OPT_PROVIDER_FIELDS_MAX (E_OPT_PROVIDER_FIELDS + 1)
+
+/* Parse an AIProvider config value "name|endpoint|model|cafile|protocol" (all but
+ * the first two optional) and register the profile.  Splits a private copy on '|'. */
 static void e_ai_read_provider(const char *value)
 {
- char *buf = WpeStrdup(value ? value : ""), *f[4], *p;
+ char *buf = WpeStrdup(value ? value : ""), *f[E_OPT_PROVIDER_FIELDS_MAX], *p;
  int nf = 0;
 
  if (buf == NULL)
   return;
- for (p = buf; nf < 4; ) {
+ for (p = buf; nf < E_OPT_PROVIDER_FIELDS_MAX; ) {
   f[nf++] = p;
   p = strchr(p, '|');
   if (!p) break;
   *p++ = '\0';
  }
  if (nf >= 2 && f[0][0])
-  wpe_ai_provider_set(f[0], f[1], nf >= 3 ? f[2] : "", nf >= 4 ? f[3] : "");
+  wpe_ai_provider_set(f[0], f[1], nf >= 3 ? f[2] : "", nf >= 4 ? f[3] : "",
+                      nf > E_OPT_PROVIDER_FIELDS && strcmp(f[4], wpe_ai_backend_name(WPE_AI_OLLAMA)) == 0
+                      ? WPE_AI_OLLAMA : WPE_AI_OPENAI);
  free(buf);
 }
 
@@ -2153,14 +2159,31 @@ static void e_opt_write_contain(FILE *opt_file)
 
 /** The key a saved provider profile is written under. */
 #define E_OPT_KEY_PROVIDER "AIProvider"
-/** How many values a provider profile joins on its line. */
-#define E_OPT_PROVIDER_FIELDS 4
+
+/**
+ * e_opt_provider_values - The values the line of the profile @p joins.
+ * @p: the profile; @values: receives them, E_OPT_PROVIDER_FIELDS_MAX room.  Return: how many.
+ *
+ * What the user gets: an Ollama saved as a provider comes back as one.  Only such a line has the fifth value,
+ * which an older editor leaves unread; every other line stays as it was.
+ */
+static int e_opt_provider_values(const struct wpe_ai_provider *p, const char **values)
+{
+ values[0] = p->name;
+ values[1] = p->endpoint;
+ values[2] = p->model;
+ values[3] = p->cafile;
+ values[4] = wpe_ai_backend_name(p->backend);
+ if (p->backend == WPE_AI_OLLAMA)
+  return E_OPT_PROVIDER_FIELDS_MAX;
+ return E_OPT_PROVIDER_FIELDS;
+}
 
 /**
  * e_opt_write_providers - Write every saved provider profile.
  * @opt_file: the file being written.
  *
- * A profile is one line of four values joined by "|".  A profile whose name,
+ * A profile is one line of values joined by "|".  A profile whose name,
  * address, model or certificate file holds a "|" or a control byte would be
  * read back as other values (or as another setting), so it is left as the
  * file had it and the save says so; the other profiles are saved.
@@ -2171,10 +2194,10 @@ static int e_opt_write_providers(FILE *opt_file)
 
  for (i = 0; i < np; i++) {
   const struct wpe_ai_provider *p = wpe_ai_provider_get(i);
-  const char *fields[E_OPT_PROVIDER_FIELDS] = {p->name, p->endpoint, p->model, p->cafile};
+  const char *fields[E_OPT_PROVIDER_FIELDS_MAX];
+  int nf = e_opt_provider_values(p, fields);
 
-  if (wpe_optline_put_joined(&e_opt_w, opt_file, E_OPT_KEY_PROVIDER, fields,
-                             E_OPT_PROVIDER_FIELDS) != 0 &&
+  if (wpe_optline_put_joined(&e_opt_w, opt_file, E_OPT_KEY_PROVIDER, fields, nf) != 0 &&
       e_ai_provider && strcmp(p->name, e_ai_provider) == 0)
    active_left_out = 1;
  }
@@ -2185,15 +2208,13 @@ static int e_opt_write_providers(FILE *opt_file)
 int e_opt_provider_fits(const char *name)
 {
  const struct wpe_ai_provider *p = wpe_ai_provider_find(name);
- const char *fields[E_OPT_PROVIDER_FIELDS];
+ const char *fields[E_OPT_PROVIDER_FIELDS_MAX];
+ int nf;
 
  if (!p)
   return 0;
- fields[0] = p->name;
- fields[1] = p->endpoint;
- fields[2] = p->model;
- fields[3] = p->cafile;
- return wpe_optline_joined_ok(fields, E_OPT_PROVIDER_FIELDS);
+ nf = e_opt_provider_values(p, fields);
+ return wpe_optline_joined_ok(fields, nf);
 }
 
 /**

@@ -4013,10 +4013,11 @@ value that is not a positive number means the default.  Also settable with
 @item AIProvider
 A saved OpenAI-compatible provider profile, as
 @code{name|endpoint|model|cafile} (model and cafile optional); repeat the key for
-several.  Pick one, or save the current settings as a new one, with the
-@samp{Provider} button (@key{Alt-V}) in @samp{Options}, @samp{AI}: it switches the
-backend to OpenAI-compatible and applies the profile's endpoint, model and CA
-file.  Each profile's API key lives in
+several.  A fifth value, @code{ollama}, marks a server that speaks Ollama's
+protocol; without it the profile speaks OpenAI's.  An older xwpe leaves that
+value unread.  Pick one, or save the current settings as a new one, with the
+@samp{Provider} button (@key{Alt-V}) in @samp{Options}, @samp{AI}: it applies the
+profile's protocol, endpoint, model and CA file.  Each profile's API key lives in
 @file{~/.config/xwpe/openai-api-key-@var{name}}, so Groq, a Proton Lumo bridge
 and so on can each carry their own key.  A named provider never uses the
 generic @file{openai-api-key} or @env{OPENAI_API_KEY}: those serve the settings

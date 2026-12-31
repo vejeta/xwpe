@@ -462,7 +462,7 @@ extern char *e_ai_search_url; /* web_search URL template, "%s" = query; NULL=def
  * file; its API key lives in ~/.config/xwpe/openai-api-key-<name> (falling back
  * to the generic key).  e_ai_provider is the active profile name, or NULL for an
  * ad-hoc endpoint typed straight into the dialog. */
-struct wpe_ai_provider { char *name, *endpoint, *model, *cafile; };
+struct wpe_ai_provider { char *name, *endpoint, *model, *cafile; int backend; };  /* WPE_AI_OLLAMA or _OPENAI */
 extern char *e_ai_provider;
 /* The longest provider name the configuration carries.  Also the width of the
  * name labels in the provider picker. */
@@ -505,7 +505,7 @@ int         wpe_ai_provider_count(void);
 const struct wpe_ai_provider *wpe_ai_provider_get(int i);
 const struct wpe_ai_provider *wpe_ai_provider_find(const char *name);
 void        wpe_ai_provider_set(const char *name, const char *endpoint,
-                                const char *model, const char *cafile);
+                                const char *model, const char *cafile, int backend);
 
 int         wpe_ai_backend_from_name(const char *name);
 const char *wpe_ai_backend_name(int backend);
@@ -519,6 +519,14 @@ int wpe_ai_address_local(const char *url);
  * /v1 or is a usual port of such a server here, WPE_AI_OLLAMA for Ollama's port on another machine, else
  * @otherwise.  The list of models then tells for sure (wpe_ai_list_models_start). */
 int wpe_ai_protocol_guess(const char *url, int otherwise);
+/* The server at the Endpoint answered in e_ai_backend: the protocol of that address is known in this session. */
+void wpe_ai_protocol_learnt(void);
+/* The user confirmed the Endpoint and e_ai_backend: unless that protocol is known or the address says it, the
+ * first request asks for the list of models before it goes out, so that a guess never sends it the wrong way. */
+void wpe_ai_protocol_guessed(void);
+/* 1 while the protocol of the Endpoint is such a guess; _settled: it has been asked for, whatever came of it. */
+int  wpe_ai_protocol_is_guess(void);
+void wpe_ai_protocol_guess_settled(void);
 /* The address Ollama is asked at in place of @url (free it): without a path that is exactly /v1, or the local
  * server for another provider's address with a path (@left_over); NULL to keep @url.  @why: what was done. */
 char *wpe_ai_ollama_address(const char *url, int left_over, const char **why);

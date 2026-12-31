@@ -27,6 +27,7 @@ class Server(threading.Thread):
                  status=200, null=False, tags="ollama", key=None):
         super().__init__(daemon=True)
         self.asked = []
+        self.posted = []                       # the paths of the conversations, each refused with a 500
         self.authorization = []
         self.release = threading.Event()
         outer = self
@@ -38,6 +39,11 @@ class Server(threading.Thread):
 
             def log_message(self, *a):
                 pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                outer.posted.append(self.path)
+                self.send_error(500)
 
             def do_GET(self):
                 outer.asked.append(self.path)

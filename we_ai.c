@@ -120,9 +120,10 @@ const struct wpe_ai_provider *wpe_ai_provider_find(const char *name)
 }
 
 /* Add a named provider, or replace the fields of one that already has that name.
- * Copies every value; a NULL model/cafile is stored as "". */
+ * Copies every value; a NULL model/cafile is stored as "", and any @backend but
+ * Ollama's is the OpenAI shape, which a profile had before it said which. */
 void wpe_ai_provider_set(const char *name, const char *endpoint,
-                         const char *model, const char *cafile)
+                         const char *model, const char *cafile, int backend)
 {
  int i;
  struct wpe_ai_provider *p = NULL;
@@ -138,6 +139,7 @@ void wpe_ai_provider_set(const char *name, const char *endpoint,
   memset(p, 0, sizeof *p);
   p->name = ai_strdup(name);
  }
+ p->backend = backend == WPE_AI_OLLAMA ? WPE_AI_OLLAMA : WPE_AI_OPENAI;
  free(p->endpoint); p->endpoint = ai_strdup(endpoint);
  free(p->model);    p->model    = ai_strdup(model  ? model  : "");
  free(p->cafile);   p->cafile   = ai_strdup(cafile ? cafile : "");
@@ -2370,10 +2372,55 @@ static int ai_port_is_compatible(int port)
 
 const int wpe_ai_local_ports[WPE_AI_LOCAL_PORTS] = { 8080, 1234, 8000, AI_OLLAMA_PORT, 20128 };
 
+/* The address whose protocol a list of models told this session, and that protocol. */
+static char *g_ai_learnt_at;
+static int   g_ai_learnt;
+/* The address confirmed with a guessed protocol, until its first request has asked; NULL for none. */
+static char *g_ai_guessed_at;
+
+/** ai_address_is - Is @kept the address the settings name now? */
+static int ai_address_is(const char *kept)
+{
+ return kept && e_ai_endpoint && strcmp(kept, e_ai_endpoint) == 0;
+}
+
+void wpe_ai_protocol_learnt(void)
+{
+ free(g_ai_learnt_at);
+ g_ai_learnt_at = e_ai_endpoint ? strdup(e_ai_endpoint) : NULL;
+ g_ai_learnt = e_ai_backend;
+ if (ai_address_is(g_ai_guessed_at)) wpe_ai_protocol_guess_settled();
+}
+
+void wpe_ai_protocol_guessed(void)
+{
+ char *path;
+ int certain;
+ wpe_ai_protocol_guess_settled();
+ if ((e_ai_backend != WPE_AI_OLLAMA && e_ai_backend != WPE_AI_OPENAI) || !e_ai_endpoint || !*e_ai_endpoint) return;
+ if (ai_address_is(g_ai_learnt_at) && g_ai_learnt == e_ai_backend) return;
+ path = wpe_http_path_dup(e_ai_endpoint);
+ certain = !path || (e_ai_backend == WPE_AI_OPENAI && ai_path_is_compatible(path));
+ free(path);
+ if (!certain) g_ai_guessed_at = strdup(e_ai_endpoint);
+}
+
+int wpe_ai_protocol_is_guess(void)
+{
+ return (e_ai_backend == WPE_AI_OLLAMA || e_ai_backend == WPE_AI_OPENAI) && ai_address_is(g_ai_guessed_at);
+}
+
+void wpe_ai_protocol_guess_settled(void)
+{
+ free(g_ai_guessed_at);
+ g_ai_guessed_at = NULL;
+}
+
 int wpe_ai_protocol_guess(const char *url, int otherwise)
 {
  char host[256], *path;
  int port = 0, https = 0, guess = otherwise;
+ if (url && g_ai_learnt_at && strcmp(url, g_ai_learnt_at) == 0) return g_ai_learnt;
  if (!url || wpe_http_parse_url(url, host, sizeof host, &port, &https, NULL, 0) != 0) return otherwise;
  path = wpe_http_path_dup(url);
  if (!path) return otherwise;
@@ -2632,6 +2679,7 @@ static int ai_add_workspace_header(char *hdrs[], int n, int max)
 #define AI_HTTP_STATUS_FORBIDDEN    403
 #define AI_HTTP_STATUS_NOT_FOUND    404
 #define AI_HTTP_STATUS_NO_METHOD    405
+#define AI_HTTP_STATUS_SERVER_ERROR_MIN 500
 #define AI_WHERE_TO_TYPE "the API key field of Options > AI, then Ok"
 /* Room for the sentence that says no key was sent. */
 #define AI_NO_KEY_ROOM 512
@@ -4173,6 +4221,27 @@ static int ai_listing_names(int backend, const char *body, char ***names,
 }
 
 /**
+ * ai_listing_key_words - After a refusal for want of a key: what the user does about it.
+ * @l: the listing; @status: the answer; @out, @n: receive the words, "" for any other answer.
+ *
+ * What the user gets: a server that wants a key is told apart from one that did not take the key it got, and
+ * a key of his that stayed behind is named.
+ */
+static void ai_listing_key_words(const struct wpe_ai_listing *l, int status, char *out, size_t n)
+{
+ int sent = l->backend == WPE_AI_OPENAI && l->nh > 1;      /* the kind of content is the other header */
+ (void) wpe_fmt_shown(out, n, "%s", "");
+ if (status != AI_HTTP_STATUS_UNAUTHORIZED && status != AI_HTTP_STATUS_FORBIDDEN) return;
+ if (wpe_ai_same_server(l->asked, e_ai_endpoint)) ai_no_key_words(l->backend, status, out, n);
+ if (out[0] || l->probe) return;
+ if (sent)
+  (void) wpe_fmt_shown(out, n, ".  The key was refused: check it in API key (Alt-K) of Options > AI");
+ else
+  (void) wpe_fmt_shown(out, n, ".  It wants a key: type it in API key (Alt-K) of Options > AI, then press Alt-M "
+                       "there");
+}
+
+/**
  * ai_listing_answer - Turn the listing's GET into names, or the reason none came.
  * @l: the listing; @got: how the GET ended; @names: receives the names (see
  * ai_listing_names); @why, @whysz: the reason when there are none.
@@ -4188,12 +4257,10 @@ static int ai_listing_answer(const struct wpe_ai_listing *l, const wpe_http_got 
   return -1;
  }
  if (got->status >= AI_HTTP_STATUS_ERROR_MIN) {
+  char key_words[AI_NO_KEY_ROOM];
   ai_listing_http_error(got->status, got->body, got->phrase, l->asked, why, whysz);
-  if (wpe_ai_same_server(l->asked, e_ai_endpoint)) {
-   char no_key[AI_NO_KEY_ROOM];
-   ai_no_key_words(l->backend, got->status, no_key, sizeof no_key);
-   ai_append_shown(why, whysz, no_key);
-  }
+  ai_listing_key_words(l, got->status, key_words, sizeof key_words);
+  ai_append_shown(why, whysz, key_words);
   return -1;
  }
  return ai_listing_names(l->backend, got->body, names, why, whysz);
@@ -4243,6 +4310,7 @@ static int ai_listing_other_protocol(const struct wpe_ai_listing *l, const wpe_h
  char *prefix;
  int compatible;
  if (l->probe || l->first != AI_LISTING_NO_FIRST || got->how != WPE_HTTP_GOT_DONE) return -1;
+ if (got->status >= AI_HTTP_STATUS_SERVER_ERROR_MIN) return -1;   /* it is in trouble, whatever it speaks */
  if (l->backend == WPE_AI_OLLAMA)
   return got->status < AI_HTTP_STATUS_ERROR_MIN && ai_body_is_ollamas_list(got->body) ? -1 : WPE_AI_OPENAI;
  if (l->backend != WPE_AI_OPENAI ||
@@ -4280,21 +4348,26 @@ static int ai_listing_try_other(struct wpe_ai_listing *l, const wpe_http_got *go
 }
 
 /**
- * ai_listing_settle - After the second question: keep the protocol the server answered in, or the first reason.
- * @l: the listing; @n: what the second question came to; @why, @whysz: its reason, replaced by the first one's
+ * ai_listing_settle - The last answer is in: keep the protocol the server speaks, or the first reason.
+ * @l: the listing; @n: what the last question came to; @why, @whysz: its reason, replaced by the first one's
  * unless the server asks for a key, which is the one thing the user can give it.
+ *
+ * A server that asks for a key speaks the OpenAI shape: Ollama's protocol carries none, so with it the key the
+ * user confirms next would never go out.
  */
 static void ai_listing_settle(const struct wpe_ai_listing *l, int n, char *why, size_t whysz)
 {
- if (l->first == AI_LISTING_NO_FIRST) return;
- if (n < 0) {
-  if (!wpe_ai_listing_wants_key(why) && l->first_why && *l->first_why)
-   (void) wpe_fmt_shown(why, whysz, "%s", l->first_why);
-  return;
- }
- if (e_ai_backend != l->first || !e_ai_endpoint || strcmp(l->asked, e_ai_endpoint) != 0) return;
+ int second = l->first != AI_LISTING_NO_FIRST;
+ int tried = second ? l->first : l->backend;
+ int wants_key = n < 0 && wpe_ai_listing_wants_key(why);
+ if (l->probe) return;
+ if (second && n < 0 && !wants_key && l->first_why && *l->first_why)
+  (void) wpe_fmt_shown(why, whysz, "%s", l->first_why);
+ if (n < 0 && !(wants_key && l->backend == WPE_AI_OPENAI)) return;
+ if (e_ai_backend != tried || !e_ai_endpoint || strcmp(l->asked, e_ai_endpoint) != 0) return;
  e_ai_backend = l->backend;
- wpe_ai_trace("protocol of %s: %s", l->asked, wpe_ai_backend_name(l->backend));
+ wpe_ai_protocol_learnt();
+ if (second) wpe_ai_trace("protocol of %s: %s", l->asked, wpe_ai_backend_name(l->backend));
 }
 
 /**

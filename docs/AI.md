@@ -732,7 +732,10 @@ was opened from (and its marked block) as context, never its own transcript.
 
 You choose where the server is, not which protocol it speaks. When the models are
 listed (Alt-M), the editor sees whether the server speaks Ollama's protocol or
-OpenAI's and uses that one from then on. Settings saved by an earlier version
+OpenAI's and uses that one from then on. If you type a new address and press Ok
+without listing, your first request asks for the list once, before it goes out.
+An Ollama at the default address that has no model does not end the search: the
+other servers of this computer are listed, and it has a row of its own. Settings saved by an earlier version
 keep their meaning, and the dialog marks the row by the address: `localhost`,
 `127.x` and `::1` are the local server, every other address is another server.
 
@@ -1105,7 +1108,8 @@ chat keeps its fixed 64 KiB of history and nothing is folded.
   reason. Only a certificate that could not be verified adds the advice to set
   the server's CA file (Options > AI, Alt-C).
 - `HTTP 401 from host:port: <reason>`: a refused model list, with the reason
-  from the JSON body or the status line. With Options > AI open it shows in a
+  from the JSON body or the status line, and what to do: type the key in API key
+  (Alt-K), or check the one that was refused. With Options > AI open it shows in a
   message box over the dialog; Esc closes it and the dialog stays as it was.
 - An error sent after part of a reply keeps the text and adds
   `AI: error: <reason>` in the error colour; the session keeps the partial

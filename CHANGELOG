@@ -25,8 +25,9 @@ Bugs fixed in 1.6.x:
   (URL).  The editor sees by itself, when it lists the models, which protocol
   the server speaks.  With the settings as they come and no Ollama running,
   Alt-M looks for the other servers of this computer, OmniRoute's port 20128
-  included, and a server that wants a key has a row that says so.  Saved
-  settings keep their meaning.
+  included, and a server that wants a key has a row that says so.  An Ollama
+  without models no longer ends that look.  A provider saved from an Ollama
+  comes back as one.  Saved settings keep their meaning.
 * With a subfolder of a repository open, the assistant is no longer told that
   the rest of the repository is hidden from its commands when you have allowed
   it already, or when the sandbox is off: it was told so whenever git ran in a

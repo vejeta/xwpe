@@ -16472,8 +16472,11 @@ void wpe_ai_cancel(void)
 /* Where the check before a task stands, as it ends. */
 enum { AI_READY_STEP_READY = 0, AI_READY_STEP_WAITS, AI_READY_STEP_FAILED };
 
+#define AI_READY_NO_GUESS (-1)
+
 typedef struct {
- wpe_ai_reach         *reach;      /* the reachability connect still out, or NULL */
+ int                   guessed;    /* the protocol being checked by the listing, or AI_READY_NO_GUESS */
+ wpe_ai_reach         *reach;     /* the reachability connect still out, or NULL */
  wpe_ai_listing       *listing;    /* the model listing still out, or NULL        */
  wpe_ai_profile_get   *profile;    /* the model's window being read, or NULL      */
  int                   profile_inline;  /* the profile callback runs inside its start */
@@ -16741,6 +16744,25 @@ static int ai_ready_profile_step(ai_async_op *op)
  return AI_READY_STEP_WAITS;
 }
 
+static int ai_opt_dialog_open(void);
+
+/**
+ * ai_ready_protocol_settled - The list of a server confirmed with a guessed protocol was asked for.
+ * @op: the check's task.
+ *
+ * What the user gains: the protocol his server answered in is kept in the settings he has just confirmed, so
+ * the next start speaks it too.  It is asked for once, also when nothing came of it.  While the AI settings are
+ * open again nothing is written: their Ok keeps it.
+ */
+static void ai_ready_protocol_settled(ai_async_op *op)
+{
+ ai_ready_wait *w = op->ud;
+ wpe_ai_protocol_guess_settled();
+ if (e_ai_backend != w->guessed && !ai_opt_dialog_open())
+  (void) e_save_opt(op->f);
+ w->guessed = AI_READY_NO_GUESS;
+}
+
 /**
  * ai_ready_listed - The model listing answered (or failed).
  * @n, @names: the models; @why: the reason when n < 0; @ud: the check's task.
@@ -16752,7 +16774,12 @@ static void ai_ready_listed(int n, char **names, const char *why, const char *ma
  (void)maker;
  w->listing = NULL;
  snprintf(w->why, sizeof w->why, "%s", why ? why : "");
- w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
+ if (w->guessed != AI_READY_NO_GUESS)
+  ai_ready_protocol_settled(op);
+ if (wpe_ai_model_missing())
+  w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
+ else
+  w->ready = 1;                     /* the user named the model; only the protocol was asked for */
  wpe_ai_trace("model chosen=%d %s", w->ready, w->ready ? e_ai_model : w->why);
  if (w->ready && ai_ready_profile_step(op) == AI_READY_STEP_WAITS)
   return;                           /* the model's window is being read */
@@ -16762,6 +16789,9 @@ static void ai_ready_listed(int n, char **names, const char *why, const char *ma
 /**
  * ai_ready_model_step - The server is there: has the session a model?
  * @op: the check's task (registered or not yet).
+ *
+ * A new address whose protocol was only guessed has its models listed once,
+ * also with a model named: the answer tells which protocol the task goes out in.
  *
  * Return: AI_READY_STEP_READY when the task may start, _WAITS while the
  * server's models are listed (ai_ready_listed goes on), _FAILED with the
@@ -16773,17 +16803,18 @@ static int ai_ready_model_step(ai_async_op *op)
  int rc;
  w->why[0] = '\0';
  rc = wpe_ai_ensure_model_now(w->why, sizeof w->why);
- if (rc == 0) {
+ w->guessed = wpe_ai_protocol_is_guess() ? e_ai_backend : AI_READY_NO_GUESS;
+ if (rc == 0 && w->guessed == AI_READY_NO_GUESS) {
   w->ready = 1;
   return ai_ready_profile_step(op);
  }
- if (rc != WPE_AI_LIST_ONLINE)
+ if (rc != 0 && rc != WPE_AI_LIST_ONLINE)
   return AI_READY_STEP_FAILED;
  w->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_ready_listed, op,
                                        w->why, sizeof w->why);
  if (!w->listing)
   return AI_READY_STEP_FAILED;
- ai_ready_label(w, "choosing a model from");
+ ai_ready_label(w, rc == 0 ? "asking for the models of" : "choosing a model from");
  return AI_READY_STEP_WAITS;
 }
 
@@ -19415,6 +19446,12 @@ static void ai_launch_complete(FENSTER *f, const char *goal)
    anchor at the field of the dialog it floats over. */
 static W_OPTSTR *g_ai_opt_dlg;
 
+/** ai_opt_dialog_open - Are the AI settings open, with choices that wait for their Ok? */
+static int ai_opt_dialog_open(void)
+{
+ return g_ai_opt_dlg != NULL;
+}
+
 /**
  * ai_picker_field_cell - The screen cell of the dialog field a picker opens from.
  * @key: the key that opens the picker from that field's button.
@@ -19898,7 +19935,9 @@ typedef struct ai_model_picker {
  ai_mp_reason    reason;                  /* why, broken into the box's rows   */
  WpeBox          box;                     /* the box the layout owner places   */
  struct ai_find *find;                    /* the look for servers on this machine, when that is what is listed */
- int            *pick;                    /* with it: the server each row stands for */
+ int            *pick;                    /* with it: the server each row stands for, or AI_FIND_PICK_EMPTY */
+ char            empty[AI_LISTING_LINE_MAX]; /* the words about the server at the default address that has no
+                                             model, "" when there is none */
 } ai_model_picker;
 
 #define AI_MP_HINT       " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
@@ -20300,6 +20339,21 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
 static int ai_find_start(ai_model_picker *p);
 
 /**
+ * ai_mp_look_past_empty - The server at the Endpoint lists no model: look around, when it is the default one.
+ * @p: the picker.  Return: 1 when the look has taken the listing's place in it.
+ *
+ * What the user gets: an Ollama he once installed and never used does not hide the server he does use.  Its own
+ * words are kept: they stand when nothing else is found, and its row says them beside what is.
+ */
+static int ai_mp_look_past_empty(ai_model_picker *p)
+{
+ if (p->look != AI_LOOK_IF_SILENT) return 0;
+ ai_mp_keep_reason(p, NULL);
+ WPE_FMT_SHOWN(p->empty, "%s", p->why);
+ return ai_find_start(p) == 0;
+}
+
+/**
  * ai_mp_look_instead - Nothing answered at the Endpoint: look around, when it is the default one.
  * @p: the picker.  Return: 1 when the look has taken the listing's place in it.
  */
@@ -20334,6 +20388,10 @@ static void ai_mp_listed(int n, char **names, const char *why, const char *maker
  char silent[AI_LISTING_LINE_MAX];
  (void)maker;
  p->listing = NULL;
+ if (n == 0 && ai_mp_look_past_empty(p)) {
+  ai_mp_paint(p);
+  return;
+ }
  if (n == WPE_AI_LIST_SILENT) {
   if (ai_mp_look_instead(p)) {
    ai_mp_paint(p);
@@ -20471,6 +20529,7 @@ static int ai_mp_open(ai_model_picker *p)
  * is set before a row is chosen; the user's key is not sent with these questions. */
 #define AI_FIND_PORTS_MAX WPE_AI_LOCAL_PORTS
 #define AI_FIND_ADDRS     2
+#define AI_FIND_PICK_EMPTY (-1)        /* the row of the server at the default address that has no model */
 #define AI_FIND_SLOTS_MAX (AI_FIND_PORTS_MAX * AI_FIND_ADDRS)
 #define AI_FIND_URL_MAX   64
 #define AI_FIND_ROW_MAX   (AI_FIND_URL_MAX + 160)
@@ -20565,13 +20624,36 @@ static int ai_find_port_answer(const ai_find *f, int port)
  return -1;
 }
 
-/** ai_find_any_model - Did a server of the look @f list a model?  Without one the picker says why in words. */
-static int ai_find_any_model(const ai_find *f)
+/**
+ * ai_find_has_rows - Is there a server to choose in the look @f?  Without one the picker says why in words.
+ *
+ * One that lists a model, or, beside an empty server at the default address, one that wants a key: words have
+ * room for one server only, and he has two.
+ */
+static int ai_find_has_rows(const ai_find *f)
 {
  int i;
  for (i = 0; i < AI_FIND_SLOTS_MAX; i++)
-  if (f->slot[i].model) return 1;
+  if (f->slot[i].model || (f->p->empty[0] && f->slot[i].reply == AI_FIND_WANTS_KEY)) return 1;
  return 0;
+}
+
+/**
+ * ai_find_empty_row - The last row: the server at the default address, which has no model yet.
+ * @p: the picker; @rows: the rows it has.  Return: the rows it has now.
+ */
+static int ai_find_empty_row(ai_model_picker *p, int rows)
+{
+ char row[AI_FIND_ROW_MAX];
+ if (!p->empty[0] || !rows) return rows;
+ if (e_ai_backend == WPE_AI_OLLAMA)
+  (void) WPE_FMT_SHOWN(row, "Ollama at %s (no models: ollama pull <name>)", e_ai_endpoint);
+ else
+  (void) WPE_FMT_SHOWN(row, "server at %s (no model loaded)", e_ai_endpoint);
+ p->names[rows] = strdup(row);
+ if (!p->names[rows]) return rows;
+ p->pick[rows] = AI_FIND_PICK_EMPTY;
+ return rows + 1;
 }
 
 /**
@@ -20640,9 +20722,9 @@ static void ai_find_finish(ai_find *f)
 {
  ai_model_picker *p = f->p;
  int i, rows = 0;
- p->names = calloc(AI_FIND_PORTS_MAX, sizeof *p->names);
- p->pick = calloc(AI_FIND_PORTS_MAX, sizeof *p->pick);
- for (i = 0; p->names && p->pick && ai_find_any_model(f) && i < f->ports; i++) {
+ p->names = calloc(AI_FIND_PORTS_MAX + 1, sizeof *p->names);      /* the servers found, and the empty one */
+ p->pick = calloc(AI_FIND_PORTS_MAX + 1, sizeof *p->pick);
+ for (i = 0; p->names && p->pick && ai_find_has_rows(f) && i < f->ports; i++) {
   char row[AI_FIND_ROW_MAX];
   int answer = ai_find_port_answer(f, i);
   if (answer < 0) continue;
@@ -20651,6 +20733,7 @@ static void ai_find_finish(ai_find *f)
   if (!p->names[rows]) continue;
   p->pick[rows++] = answer;
  }
+ rows = ai_find_empty_row(p, rows);
  p->n = rows;
  if (rows > 0) {
   p->sel = 0;
@@ -20660,7 +20743,8 @@ static void ai_find_finish(ai_find *f)
   (void) WPE_FMT_SHOWN(p->title, "Servers on this machine (%d)", rows);
   p->state = AI_MP_LISTED;
  } else {
-  ai_find_nothing(f, p->why, sizeof p->why);
+  if (!p->empty[0])                    /* else the empty server's words stand in it already */
+   ai_find_nothing(f, p->why, sizeof p->why);
   p->state = AI_MP_FAILED;
  }
  ai_mp_paint(p);                       /* nothing is drawn when the box is not open yet */
@@ -20838,6 +20922,7 @@ static void ai_find_apply(FENSTER *f, ai_model_picker *p, int announce)
  free(e_ai_endpoint);
  e_ai_endpoint = strdup(s->url);
  e_ai_backend = WPE_AI_OPENAI;                 /* the shape it answered in */
+ wpe_ai_protocol_learnt();
  wpe_ai_trace("server found %s model %s", s->url, s->model ? s->model : "-");
  if (s->model) {
   ai_mp_apply(f, s->model, announce);
@@ -20871,7 +20956,9 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce, AiLook look)
   return 0;
  }
  how = ai_mp_run(&p);
- if (how == AI_MP_CHOSEN && p.find) {
+ if (how == AI_MP_CHOSEN && p.find && p.pick[p.sel] == AI_FIND_PICK_EMPTY) {
+  ai_listing_report(f, p.empty);
+ } else if (how == AI_MP_CHOSEN && p.find) {
   ai_find_apply(f, &p, announce);
   chose_server = 1;
  } else if (how == AI_MP_CHOSEN) {
@@ -20983,9 +21070,12 @@ static void ai_opt_mlabel(void)
                     (e_ai_model && *e_ai_model) ? e_ai_model : "(backend default)");
 }
 
+/* The protocol "Save current as..." keeps with the profile: the one the dialog stands for as it is pressed. */
+static int g_ai_opt_save_backend = WPE_AI_OPENAI;
+
 /* A profile as it was before a save that may fail; name is NULL when none was noted. */
 typedef struct ai_opt_profile_was {
- int existed;
+ int existed, backend;
  char *name, *endpoint, *model, *cafile;
 } ai_opt_profile_was;
 
@@ -21616,7 +21706,7 @@ static void ai_opt_key_place(FENSTER *f, WpeWriteAside *a, int saved)
  * with the picked profile's own key, so switching never drops a key entered and
  * Ok writes it to its file; Cancel writes nothing.  The session's typed key is
  * then the picked profile's own, or none: the other one's is never sent to its
- * server.  The backend becomes OpenAI-compatible and the profile's endpoint,
+ * server.  The profile's protocol, endpoint,
  * model, CA file and name are applied, so its model list and its key file are
  * the ones used.
  */
@@ -21631,9 +21721,9 @@ static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_type
  e_ai_key = held ? strdup(held->key) : NULL;
  e_ai_key_for = held && held->at ? strdup(held->at) : NULL;
  e_ai_key_claude = 0;
- e_ai_backend = WPE_AI_OPENAI;
+ e_ai_backend = p->backend;
  free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
- ai_opt_leave_address(p->endpoint);
+ ai_opt_leave_address(p->backend == WPE_AI_OLLAMA ? NULL : p->endpoint);
  free(e_ai_model);    e_ai_model    = strdup((p->model && *p->model) ? p->model : "");
  free(e_ai_cafile);   e_ai_cafile   = (p->cafile && *p->cafile) ? strdup(p->cafile) : NULL;
  free(e_ai_provider); e_ai_provider = strdup(p->name);
@@ -21676,6 +21766,7 @@ static void ai_opt_profile_keep(ai_opt_profile_was *was, const char *name)
  was->name = strdup(name);
  if (!p) return;
  was->existed  = 1;
+ was->backend  = p->backend;
  was->endpoint = strdup(p->endpoint);
  was->model    = strdup(p->model ? p->model : "");
  was->cafile   = strdup(p->cafile ? p->cafile : "");
@@ -21687,7 +21778,7 @@ static void ai_opt_profile_put_back(const ai_opt_profile_was *was)
  if (!was->existed)
   wpe_ai_provider_forget(was->name);
  else
-  wpe_ai_provider_set(was->name, was->endpoint, was->model, was->cafile);
+  wpe_ai_provider_set(was->name, was->endpoint, was->model, was->cafile, was->backend);
 }
 
 /** ai_opt_profile_release - Free what ai_opt_profile_keep noted. */
@@ -21764,7 +21855,7 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  if (key && !(aside = ai_opt_key_make(f, 0, name, key, e_ai_endpoint)))
   return 0;
  ai_opt_profile_keep(&was, name);
- wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile);
+ wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile, g_ai_opt_save_backend);
  e_ai_provider = strdup(name);
  active = ai_opt_active_to_become(name, key);
  ai_opt_active_exchange(active);
@@ -21866,6 +21957,7 @@ static int e_ai_opt_pick_provider(FENSTER *f)
   fk_cursor(0);
   return -1;
  }
+ g_ai_opt_save_backend = ai_opt_backend_marked(g_ai_opt_dlg);   /* before the field's address is the session's */
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
  if (key_typed && ai_opt_drop_nobodys_key())
   key_typed = 0;
@@ -21874,7 +21966,8 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  else if (!ai_opt_save_provider_as(f)) {        /* not saved: the fields keep what was typed, the key too */
   fk_cursor(0);
   return -1;
- }
+ } else if (ai_backend_is_server(e_ai_backend) && ai_backend_is_server(g_ai_opt_save_backend))
+  e_ai_backend = g_ai_opt_save_backend;         /* the settings are the profile's from here */
  ai_opt_sync_widgets();
  fk_cursor(0);
  return -1;
@@ -22204,7 +22297,7 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
  memset(was, 0, sizeof *was);
  if (!p || !k->at || wpe_ai_same_server(p->endpoint, k->at)) return;
  ai_opt_profile_keep(was, k->provider);
- wpe_ai_provider_set(k->provider, k->at, was->model, was->cafile);
+ wpe_ai_provider_set(k->provider, k->at, was->model, was->cafile, was->backend);
 }
 
 /**
@@ -22845,8 +22938,6 @@ static int ai_opt_apply_fields(FENSTER *f, W_OPTSTR *o, const struct ai_opt_open
  ai_opt_hold_typed_key(o);
 #ifdef WPE_AI_AGENT_HOST
  follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, opened);
-#else
- (void)opened;
 #endif
  if (new_be != e_ai_backend) {
   /* Model names are backend-specific, so a backend switch drops the old model;
@@ -22855,6 +22946,9 @@ static int ai_opt_apply_fields(FENSTER *f, W_OPTSTR *o, const struct ai_opt_open
   free(e_ai_model); e_ai_model = NULL;
  }
  (void)ai_opt_ollama_address();
+ if (e_ai_backend != opened->backend || !e_ai_endpoint || !opened->endpoint ||
+     strcmp(e_ai_endpoint, opened->endpoint) != 0)
+  wpe_ai_protocol_guessed();
  return follows;
 }
 
