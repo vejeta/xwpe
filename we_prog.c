@@ -12470,10 +12470,13 @@ static int e_prj_setup(FENSTER *f)
     slot 0 on their first iteration, so this only matters on the early exits. */
  if (e_arg) e_arg[0] = NULL;
  if (arg) arg[0] = NULL;
+ /* The compiler's word is slot 0 of both lists and the options go behind it,
+    so a line "CMP=" with no word is as good as none. */
  df = e_prj_var(E_PRJ_VAR_CMP);
- if (!df)
+ if (!df || df->anz == 0)
  {
-  e_error(e_p_msg[ERR_NOTHING], 0, f->fb);
+  if (df) freedf(df);
+  e_error(e_p_msg[ERR_NO_COMPILER], 0, f->fb);
   e_free_arg(arg, argc);  e_free_arg(e_arg, e_argc);
   return(-1);
  }
@@ -12536,7 +12539,7 @@ static int e_prj_setup(FENSTER *f)
  df = e_p_get_var("CMPSWTCH");
  if (df)
  {
-  if (!strcmp(df->name[0], "other"))
+  if (df->anz > 0 && !strcmp(df->name[0], "other"))
    e_s_prog.comp_sw = 1;
   freedf(df);
  }

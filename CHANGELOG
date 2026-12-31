@@ -22,6 +22,9 @@ Cannot reproduce:
 Bugs fixed in 1.6.x:
 * When a debugging session was ended while the editor waited for the debugger,
   "waiting for gdb to answer" stayed on the bottom row. The keys are named again.
+* F9 in a project whose CMP line names no compiler says "No Compiler specified".
+  Before, the first word of CMPFLAGS was started in the compiler's place, or the
+  editor could crash. An empty CMPSWTCH line could crash it too.
 * Change All in a short file left it scrolled to its last rows. The text now moves
   only when the last change is out of sight.
 * On a Wayland desktop without Xwayland, File > Shell and the run of a script did
