@@ -33,7 +33,7 @@ WORD = "11111111-1111-4111-8111-111111111111"
 # @ACTS@: for a first start and for a later one, what the command of each turn does (None ends the engine).
 ENGINE = textwrap.dedent('''\
     #!/usr/bin/env python3
-    import sys, json, os, time
+    import sys, json, os
     ACTS = @ACTS@
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
@@ -50,10 +50,12 @@ ENGINE = textwrap.dedent('''\
         if "@ONLY_READS@" in said:    # it writes nothing and ends
             emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
             sys.exit(0)
-        call = "t%d-%d" % (later, n)
+        call, put = "t%d-%d" % (later, n), {"command": "change the files"}
         emit({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": "change the files"}}]}})
-        time.sleep(0.5)               # the editor reads of the call before the command writes
+            {"type": "tool_use", "id": call, "name": "Bash", "input": put}]}})
+        emit({"type": "control_request", "request_id": call, "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": put, "tool_use_id": call}})
+        sys.stdin.readline()          # the editor has read of the call before the command writes
         exec(act)
         emit({"type": "user", "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": call, "is_error": False, "content": "done"}]}})
@@ -81,7 +83,7 @@ class Taken(Ws):
         for name in NAMES:
             (self.dir / name).write_text(_his(name))
         if git:
-            self.commit("bin/claude", *NAMES)
+            self.commit(str(claude.relative_to(self.dir)), *NAMES)
         self.env.update(PATH=str(folder) + ":" + os.environ.get("PATH", ""), XWPE_AI_AGENT_ENGINE="claude-code",
                         XWPE_AI_CONTAIN_PATH_ALLOW=str(folder), XWPE_AI_WEB="0")
 
