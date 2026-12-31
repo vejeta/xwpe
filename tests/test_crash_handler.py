@@ -19,12 +19,14 @@ import pytest
 
 pytest.importorskip("pyte")
 
+import gui_owner  # noqa: E402
 import terminfo  # noqa: E402
 from crash_rows import CRASHES, CRASH_KEY, CRASH_LINES, END_S, SEED, TYPED, assert_crash_left  # noqa: E402
 from host_tools import needs, skip_where_the_crash_cannot_be_made  # noqa: E402
 from test_terminal_owner import release_string  # noqa: E402
 from wpe_driver import WPE_BIN, WpeSession  # noqa: E402
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 # @scenario SC-platform-crash-end-01
 KIND_STOPPED = "thread"      # a plain fault, the one the stopped terminal's row uses
@@ -103,6 +105,55 @@ def test_an_end_on_a_stopped_terminal_keeps_the_text_and_ends(tmp_path, sig):
     assert code == -sig, code
     assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
     assert (tmp_path / "t.c.ESV").read_text().startswith(TYPED)
+
+
+BUILD_S = 60
+
+
+@pytest.fixture(scope="module")
+def held_output(tmp_path_factory):
+    """A library that gives the editor the stopped terminal of macOS."""
+    lib = str(tmp_path_factory.mktemp("shim") / "held_output_shim.so")
+    gui_owner.run_tool(["cc", "-D_GNU_SOURCE", "-shared", "-fPIC", "-I", HERE, "-o", lib,
+                        os.path.join(HERE, "held_output_shim.c"), "-ldl"], BUILD_S, check=True)
+    return lib
+
+
+# @scenario SC-platform-crash-end-09
+@needs("cc", "fact:ld-preload")
+@pytest.mark.skipif(gui_owner.is_sanitizer_build(WPE_BIN), reason="a sanitizer wants to be the first library")
+@pytest.mark.parametrize("sig", [CRASHES[KIND_STOPPED][0], signal.SIGTERM, signal.SIGHUP],
+                         ids=["crash", "term", "hangup"])
+def test_output_a_stopped_terminal_keeps_does_not_hold_the_end(tmp_path, held_output, sig):
+    """macOS takes the bytes written to a stopped terminal into a queue, and the end of the editor
+    that leads the session waits for it: the editor lets go of them after its bound."""
+    state = str(tmp_path / "state")
+    crashes = sig == CRASHES[KIND_STOPPED][0]
+    env = {"XDG_STATE_HOME": state, "LD_PRELOAD": held_output}
+    if crashes:
+        env["XWPE_TEST_CRASH"] = KIND_STOPPED
+    with WpeSession(str(tmp_path), SEED, env_extra=env, filename="t.c",
+                    expect_crash=sig) as w:
+        pid = w.proc.pid
+        w.key(TYPED, delay=0.5)
+        line = os.dup(w.slave_fd)
+        try:
+            termios.tcflow(line, termios.TCOOFF)
+            if crashes:
+                w.key(CRASH_KEY, delay=0)
+            else:
+                os.kill(pid, sig)
+            code = w.ended_within(END_S)
+            after = termios.tcgetattr(line)[3]
+        finally:
+            termios.tcflow(line, termios.TCOON)
+            os.close(line)
+    assert code == -sig, code
+    assert after & LINE_SETTINGS == LINE_SETTINGS, "the line settings stayed raw"
+    if crashes:
+        assert_crash_left(tmp_path, state, pid, KIND_STOPPED, str(tmp_path / "t.c"))
+    else:
+        assert (tmp_path / "t.c.ESV").read_text().startswith(TYPED)
 
 
 # Long enough for the C library to have met the damaged heap and to be writing

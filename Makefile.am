@@ -2977,6 +2977,7 @@ EXTRA_DIST = \
   tests/test_ai_revert_killed.py \
   tests/test_ai_revert_links.py \
   tests/byte_wchar_shim.c \
+  tests/held_output_shim.c \
   tests/kill_step_shim.c \
   tests/test_ai_between_turns.py \
   tests/test_ai_review_list.py \

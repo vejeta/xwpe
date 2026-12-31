@@ -1171,6 +1171,79 @@ static void wpe_crash_tell(void)
   (void)wpe_crash_say(STDERR_FILENO, "\n");
 }
 
+/** Seconds a terminal gets to take the last of the output at a signal's end. */
+#define WPE_LAST_OUTPUT_S 3
+/** The terminal of the session, while its last output is waited for. */
+static volatile sig_atomic_t wpe_last_output_fd;
+
+/**
+ * WpeLastOutputDrop - SIGALRM handler: the terminal did not take the last
+ * output in its time.  Without it the wait for the terminal is over.
+ */
+static void WpeLastOutputDrop(int sig)
+{
+ (void)sig;
+ tcflush(wpe_last_output_fd, TCOFLUSH);
+}
+
+/**
+ * wpe_last_output_settle - Wait for the terminal to take the last output, a
+ * few seconds at most, and drop what it did not take.  Async-signal-safe.
+ *
+ * What the user gets: a window or a connection whose output is stopped does
+ * not keep an editor that has ended.  A kernel with the BSD terminal code, as
+ * macOS has, keeps the bytes written to a stopped terminal, and the end of the
+ * process that leads the terminal's session (the editor started in place of a
+ * shell) waits for them without a limit, where no signal reaches it.  Any
+ * other process ends at once, and nothing is done for it.  Every signal but
+ * the clock is held from here on: the caller ends the editor next.
+ */
+static void wpe_last_output_settle(void)
+{
+ struct sigaction act;
+ sigset_t held;
+ int fd;
+
+ if (getsid(0) != getpid())
+  return;
+ fd = open("/dev/tty", O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+ if (fd < 0)
+  return;
+ wpe_last_output_fd = fd;
+ sigfillset(&held);
+ sigdelset(&held, SIGALRM);
+ memset(&act, 0, sizeof act);
+ act.sa_handler = WpeLastOutputDrop;
+ sigfillset(&act.sa_mask);
+ act.sa_flags = SA_ONSTACK;
+ sigaction(SIGALRM, &act, NULL);
+ pthread_sigmask(SIG_SETMASK, &held, NULL);
+ alarm(WPE_LAST_OUTPUT_S);
+ tcdrain(fd);
+ alarm(0);
+}
+
+/**
+ * wpe_end_by_signal - End the editor by @sig, as if it had no handler.  The one
+ * way out of a crash and of a SIGTERM or SIGHUP.  Async-signal-safe.
+ *
+ * What the user gets: the shell or the session manager sees which signal ended
+ * the editor, and the end does not wait for a terminal that takes nothing.
+ * @sig is let through at the last: the code this one interrupted may hold it.
+ */
+static void wpe_end_by_signal(int sig)
+{
+ sigset_t one;
+
+ wpe_last_output_settle();
+ signal(sig, SIG_DFL);
+ sigemptyset(&one);
+ sigaddset(&one, sig);
+ pthread_sigmask(SIG_UNBLOCK, &one, NULL);
+ raise(sig);
+ _exit(EXIT_FAILURE);
+}
+
 /* A crash that is being handled: its signal (0 for none), the thread that met
    it, whether the display has been given back, the crash file written and the
    user told. */
@@ -1179,22 +1252,6 @@ static volatile sig_atomic_t wpe_crash_released;
 static volatile sig_atomic_t wpe_crash_filed;
 static volatile sig_atomic_t wpe_crash_told;
 static pthread_t wpe_crash_thread;
-
-/**
- * wpe_crash_die - End by the signal of the crash, as if there were no handler.
- */
-static void wpe_crash_die(void)
-{
- int sig = wpe_crash_signal;
- sigset_t one;
-
- signal(sig, SIG_DFL);
- sigemptyset(&one);
- sigaddset(&one, sig);
- pthread_sigmask(SIG_UNBLOCK, &one, NULL);
- raise(sig);
- _exit(EXIT_FAILURE);
-}
 
 static void WpeCrashDeadline(int sig);
 
@@ -1247,7 +1304,7 @@ static void wpe_crash_finish(void)
   wpe_crash_deadline_arm();
   wpe_crash_tell();
  }
- wpe_crash_die();
+ wpe_end_by_signal(wpe_crash_signal);
 }
 
 /**
@@ -1430,7 +1487,6 @@ static void wpe_end_release_done(void)
 static void wpe_end_now(int sig)
 {
  const int stuck = wpe_end_releasing;   /* the terminal already did not take its release */
- sigset_t one;
 
  wpe_end_children_from_handler();
  wpe_end_release_bound(sig);           /* the handler may write to a terminal that takes nothing */
@@ -1438,11 +1494,7 @@ static void wpe_end_now(int sig)
  if (stuck == 0)
   e_err_save_report_from_handler();    /* the copies already written are still named */
  wpe_run_folder_end_cut_short();
- signal(sig, SIG_DFL);
- sigemptyset(&one);
- sigaddset(&one, sig);
- pthread_sigmask(SIG_UNBLOCK, &one, NULL);   /* the code the alarm interrupted may hold it */
- raise(sig);
+ wpe_end_by_signal(sig);
 }
 
 /* A SIGTERM or SIGHUP asks the editor to end.  The handler only records
@@ -1590,6 +1642,7 @@ static void WpeEndDeadline(int sig)
   wpe_end_children_from_handler();
   (*WpeDisplayReleaseFromHandler)();
   wpe_run_folder_end_cut_short();
+  wpe_last_output_settle();
   _exit(1);
  }
  wpe_end_now(asked);
@@ -2858,15 +2911,8 @@ void e_exit(int n)
  */
 static void wpe_end_by_default(int sig)
 {
- sigset_t one;
-
  fflush(NULL);
- signal(sig, SIG_DFL);
- sigemptyset(&one);
- sigaddset(&one, sig);
- pthread_sigmask(SIG_UNBLOCK, &one, NULL);
- raise(sig);
- _exit(1);
+ wpe_end_by_signal(sig);
 }
 
 /**

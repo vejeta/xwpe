@@ -845,6 +845,10 @@ Bugs fixed in 1.6.x:
 * A crash while the terminal's output was stopped (Ctrl-s, a stalled
   connection) left the shell without echo and line editing.  The line settings
   are now restored first.
+* On macOS an editor started in place of a shell (a terminal window's own
+  command) could stay for ever when it crashed or was asked to end while the
+  terminal's output was stopped.  It now drops what the terminal does not take
+  within a few seconds, and ends.
 * After a crash one line on the terminal names the crash file, or says that
   it could not be written (a full disk, a folder others can write).
 * Search > Replace with Change All of a plain text in a very long line (a

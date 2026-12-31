@@ -31,7 +31,8 @@
 #     entry e_paint_settle_and_drop (we_edit.c); the three display functions
 #     (e_t_, e_x_ and e_w_type_ahead_drop) are never called, only assigned to
 #     the table; tcflush( and flushinp( appear nowhere: they go around the
-#     terminal's one reader (a paste's end marker and a resize are lost).
+#     terminal's one reader (a paste's end marker and a resize are lost).  A
+#     tcflush whose own second word is TCOFLUSH takes no key: it drops output.
 #  d. A question is made, and measured, by its owner.  A WpeAsk is declared
 #     with WPE_ASK( or WPE_ASK_SERIES( (a pointer is no declaration; a series
 #     is a row of boxes the user answers on purpose and keeps its type-ahead,
@@ -234,8 +235,10 @@ scan_file() {
 
     # rule_c_line - the drop has one caller; tcflush and flushinp go around
     # the terminal reader.
-    function rule_c_line(line) {
-      if (line ~ /(^|[^A-Za-z0-9_])(tcflush|flushinp)[ \t]*\(/)
+    function rule_c_line(line,    typed) {
+      typed = line
+      gsub(/(^|[^A-Za-z0-9_])tcflush[ \t]*\([A-Za-z0-9_]+,[ \t]*TCOFLUSH\)/, " ", typed)
+      if (typed ~ /(^|[^A-Za-z0-9_])(tcflush|flushinp)[ \t]*\(/)
         print "C: tcflush or flushinp goes around the terminal reader: " file ":" NR
       if (line ~ /e_u_type_ahead_drop/ && line !~ /^[ \t]*(extern[ \t]+)?int[ \t]*\(\*e_u_type_ahead_drop\)/ &&
           line !~ /e_u_type_ahead_drop[ \t]*=[^=]/ && line ~ /e_u_type_ahead_drop\)?[ \t]*\(/ &&
@@ -509,6 +512,7 @@ else
   canary B we_ai_ui.c 'static int planted_yes_no(WpeAsk *ask)\n{\n int c = ask ? e_prefix_read_letter(0) : wpe_paint_take_key(0);\n return c;\n}'
   canary B we_ai_ui.c 'static int planted_take(void)\n{\n WpeAsk ask = WPE_ASK("planted");\n (void)ask;\n return wpe_paint_take_key(0);\n}'
   canary C we_ai_ui.c 'static void planted_flush(void)\n{\n tcflush(0, TCIFLUSH);\n}'
+  canary C we_ai_ui.c 'static void planted_flush_both(void)\n{\n tcflush(0, TCOFLUSH); tcflush(0, TCIOFLUSH);\n}'
   canary C we_ai_ui.c 'static void planted_flushinp(void)\n{\n flushinp();\n}'
   canary C we_ai_ui.c 'static void planted_drop(void)\n{\n int p;\n (*e_u_type_ahead_drop)(&p);\n}'
   canary C we_term.c 'static void planted_call(void)\n{\n int p;\n e_t_type_ahead_drop(&p);\n}'
