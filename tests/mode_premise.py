@@ -19,6 +19,8 @@ import stat
 
 import pytest
 
+import premise
+
 UNPRIVILEGED_ENV = "WPE_TEST_UNPRIVILEGED"
 PROBE_NAME = "probe_bits"
 
@@ -162,8 +164,8 @@ def names_may_be_any_bytes(path, name):
     """Skip by name when the file system of @path refuses the bytes @name as a
     file's name: no user there has such a file, and the row cannot make it.
     Call it before the row makes the file or folder."""
-    if not name_is_taken(path, name):
-        pytest.skip("the file system of %s refuses the name %r: not UTF-8" % (path, name))
+    premise.skip_unless(name_is_taken(path, name),
+                        "the file system of %s refuses the name %r: not UTF-8" % (path, name))
 
 
 def _folder_refuses(path, mode, create):
