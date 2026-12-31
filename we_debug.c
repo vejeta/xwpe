@@ -12358,7 +12358,7 @@ static void e_d_jdb_vm_terminal_let_go(void)
 }
 
 /**
- * e_d_jdb_vm_note_end -Keep how the VM ended, for the end line, and
+ * e_d_jdb_vm_note_end - Keep how the VM ended, for the end line, and
  * forget its PID.
  * @status: its wait status.
  */

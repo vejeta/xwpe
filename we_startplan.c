@@ -2482,7 +2482,7 @@ int wpe_startplan_terminal_outlives(void)
 }
 
 /**
- * startplan_argv -The command line a short command's plan runs.
+ * startplan_argv - The command line a short command's plan runs.
  * @p: the plan, answered.
  * Return: a malloc'd NULL-ended list of the plan's own words, in order, or
  * NULL when the plan may not run or out of memory.

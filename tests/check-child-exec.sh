@@ -60,6 +60,15 @@
 #     other condition.  Anything else would run in the child outside the part
 #     that is read.  No product source calls pthread_atfork: its child
 #     handler would run in the child outside both halves.
+#  5. The led start, where a process of the editor's leads the program's
+#     terminal, has three forks more, in wpe_child_fork_led,
+#     wpe_child_led_lead and wpe_child_led_fork_program.  Each must read
+#     `x = fork(); if (x == 0) return(next(names));`, once and in its own
+#     function, and wpe_child_start goes from there to the plain fork and to
+#     wpe_child_exec with nothing between.  What the four processes call is
+#     followed from wpe_child_led_lead as in 2 and 3, against the same table
+#     and the few lines of tests/child-led-safe.allow, which the plain start
+#     may not use.
 #
 # How it can go blind, and what it does about each:
 #  - Code in the child that the object half does not see: a statement between
@@ -113,6 +122,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$ALLOW" ] || ALLOW=$SRCDIR/tests/child-exec-safe.allow
+LEDALLOW=$SRCDIR/tests/child-led-safe.allow
 
 # The object reader: the table of section kinds and the spelling table that
 # the closure below judges every relocation by.
@@ -470,6 +480,16 @@ check_object() {
   return 0
 }
 
+# led_problems OBJECT ALLOW LEDALLOW - the problems of the led start (ENTRY is
+# its leader): each call must be a line of ALLOW, the table of the plain
+# start, or of LEDALLOW, the few the led start makes besides.  A line of
+# LEDALLOW nothing reaches is stale; the plain start never gains by one.
+led_problems() {
+  cat "$2" "$3" > "$WORK/led-both.allow"
+  check_object "$1" "$WORK/led-both.allow" 0
+  check_object "$1" "$3" 1 | grep '^stale allow line: '
+}
+
 # --- the source rule -----------------------------------------------------
 
 # child_branch_problems FILE [ATFORK] - what is wrong with the fork in FILE:
@@ -478,6 +498,31 @@ check_object() {
 # strings are blanked.  With ATFORK set it only looks for pthread_atfork.
 child_branch_problems() {
   awk -v file="$1" -v atfork="${2:-0}" -v entry="$ENTRY" "$BLANK_C"'
+    # led_fork - take the fork of the function `name` out of `all`, when it
+    # reads `var = fork(); if (var == 0) return(next(names));` and no brace
+    # stands between the start of the function and it.  The rest of the
+    # function stays, to be counted.
+    function led_fork(name, var, next_one,   head, shape, m, at, len) {
+      shape = var "[ \t]*=[ \t]*fork[ \t]*\\([ \t]*\\)[ \t]*;[ \t]*if[ \t]*\\([ \t]*" var "[ \t]*==[ \t]*0[ \t]*\\)[ \t]*return[ \t]*\\([ \t]*" next_one "[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*\\)[ \t]*;"
+      head = "pid_t[ \t]+" name "[ \t]*\\([^{};]*\\)[ \t]*\\{[^{}]*[^A-Za-z0-9_{}]"
+      if (!match(all, head shape)) {
+        print file ": the fork of " name " must be `" var " = fork();` followed at once by `if (" var " == 0) return(" next_one "(names));`: nothing between, no call in the arguments, no other condition"
+        return
+      }
+      at = RSTART; len = RLENGTH
+      m = substr(all, at, len)
+      sub(shape, " ", m)
+      all = substr(all, 1, at - 1) m substr(all, at + len)
+    }
+    # led_named - a function of the led start stands in the file as itself
+    # and in its one fork: another call would run in a child nobody reads.
+    # led_fork has taken the call away for all but the first.
+    function led_named(name,   s, n) {
+      s = all; n = 0
+      while (match(s, "(^|[^A-Za-z0-9_])" name "([^A-Za-z0-9_]|$)")) { n++; s = substr(s, RSTART + RLENGTH) }
+      if (n != (name == "wpe_child_fork_led" ? 2 : 1))
+        print file ": " name " is named " n " times beside its fork, there must be only itself" (name == "wpe_child_fork_led" ? " and the start" : "")
+    }
     FNR == 1 { blank_incom = 0 }
     { all = all " " blank_c($0, 0) }
     END {
@@ -492,6 +537,26 @@ child_branch_problems() {
       arg = "&?[A-Za-z_][A-Za-z0-9_]*"
       keeper = "started[ \t]*=[ \t]*vfork[ \t]*\\([ \t]*\\)[ \t]*;[ \t]*if[ \t]*\\([ \t]*started[ \t]*==[ \t]*0[ \t]*\\)[ \t]*wpe_child_keeper_exec[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*;"
       sub(keeper, " ", all)
+      # The led start (a process of the editor leads the terminal of the
+      # program): three forks, each in its own function and each followed at
+      # once by the return of the next one, so the program comes back to
+      # wpe_child_start with nothing run on the way that is not read from
+      # wpe_child_led_lead.  Each is taken once; anything added to one, or
+      # one more, counts as a fork of its own.
+      if (all ~ /wpe_child_fork_led/) {
+        led_fork("wpe_child_fork_led", "leader", "wpe_child_led_lead")
+        led_fork("wpe_child_led_lead", "forker", "wpe_child_led_fork_program")
+        led_fork("wpe_child_led_fork_program", "program", "wpe_child_led_await")
+        led_named("wpe_child_fork_led")
+        led_named("wpe_child_led_lead")
+        led_named("wpe_child_led_fork_program")
+        led_named("wpe_child_led_await")
+        led = "pid[ \t]*=[ \t]*wpe_child_fork_led[ \t]*\\([ \t]*" arg "([ \t]*,[ \t]*" arg ")*[ \t]*\\)[ \t]*;[ \t]*"
+        led = led "if[ \t]*\\([ \t]*pid[ \t]*==[ \t]*WPE_CHILD_NOT_LED[ \t]*\\)[ \t]*pid[ \t]*=[ \t]*fork[ \t]*\\([ \t]*\\)[ \t]*;[ \t]*"
+        led = led "if[ \t]*\\([ \t]*pid[ \t]*==[ \t]*0[ \t]*\\)[ \t]*" entry "[ \t]*\\("
+        if (all !~ led)
+          print file ": the led start must be `pid = wpe_child_fork_led(names);`, the plain fork when it says WPE_CHILD_NOT_LED, and at once the branch of " entry ": nothing between"
+      }
       forks = 0
       nprim = split("fork vfork forkpty _Fork clone clone3 __clone rfork", prim, " ")
       for (k = 1; k <= nprim; k++) {
@@ -764,6 +829,7 @@ run_canaries() {
     echo "note: this compiler does not take -flto, the LTO canary was not run"
   fi
 
+  run_led_object_canaries
   run_reader_canaries
   run_source_canaries
 }
@@ -944,7 +1010,130 @@ run_source_canaries() {
   source_canary second-fork-rfork named \
     'void f(void) {' ' pid = fork();' ' if (pid == 0) wpe_child_exec(a);' \
     ' q = rfork(RFPROC);' '}'
+  run_led_source_canaries
   atfork_canary
+}
+
+LED_FORK=' leader = fork(); if (leader == 0) return(wpe_child_led_lead(s, p));'
+LED_LEAD=' forker = fork(); if (forker == 0) return(wpe_child_led_fork_program(t, p));'
+LED_PROGRAM=' program = fork(); if (program == 0) return(wpe_child_led_await(t, p));'
+LED_START=' pid = wpe_child_fork_led(s, &c); if (pid == WPE_CHILD_NOT_LED) pid = fork(); if (pid == 0) wpe_child_exec(a, b);'
+
+# led_canary LABEL EXPECT FORK LEAD PROGRAM START [MORE] - a led start whose
+# three forks and whose way to wpe_child_exec read so, and MORE after it.
+led_canary() {
+  source_canary "led-$1" "$2" \
+    'static pid_t wpe_child_led_await(T *t, int (*p)[2]) { return(0); }' \
+    'static pid_t wpe_child_led_fork_program(T *t, int (*p)[2]) {' ' drop(p);' "$5" ' _exit(0); }' \
+    'static NOINLINE pid_t wpe_child_led_lead(const S *s, int (*p)[2]) {' ' if (!take(s)) _exit(0);' "$4" ' stay(p); }' \
+    'static pid_t wpe_child_fork_led(const S *s, C *c) {' ' int p[4][2];' "$3" ' return(told(p)); }' \
+    'int wpe_child_start(void) {' "$6" ' g(); }' "${7:-}"
+}
+
+# run_led_source_canaries - each way to run something in a child of the led
+# start that is not read from wpe_child_led_lead, or to fork once more.
+run_led_source_canaries() {
+  led_canary as-it-is silent "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  # a fifth fork: elsewhere, and in each of the functions, before and after
+  led_canary fifth-fork named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START" \
+    'void h(void) { q = fork(); }'
+  led_canary fifth-of-the-same-shape named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START" \
+    "pid_t h(void) { $LED_LEAD }"
+  led_canary fork-before-the-leader named " q = fork();$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary fork-after-the-leader named "$LED_FORK q = vfork();" "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary fork-in-the-leader named "$LED_FORK" "$LED_LEAD q = fork();" "$LED_PROGRAM" "$LED_START"
+  led_canary fork-in-the-forker named "$LED_FORK" "$LED_LEAD" " q = (fork)();$LED_PROGRAM" "$LED_START"
+  led_canary leader-twice named "$LED_FORK$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  # a statement between a fork and its branch
+  led_canary between-leader named \
+    ' leader = fork(); fflush(stderr); if (leader == 0) return(wpe_child_led_lead(s, p));' \
+    "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary between-forker named "$LED_FORK" \
+    ' forker = fork(); fflush(stderr); if (forker == 0) return(wpe_child_led_fork_program(t, p));' \
+    "$LED_PROGRAM" "$LED_START"
+  led_canary between-program named "$LED_FORK" "$LED_LEAD" \
+    ' program = fork(); fflush(stderr); if (program == 0) return(wpe_child_led_await(t, p));' "$LED_START"
+  # more in a branch, a call in the arguments, another condition, another child
+  led_canary leader-with-more named \
+    ' leader = fork(); if (leader == 0) { r = wpe_child_led_lead(s, p); fflush(stderr); return(r); }' \
+    "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary leader-call-in-argument named \
+    ' leader = fork(); if (leader == 0) return(wpe_child_led_lead(s, (fflush(stderr), p)));' \
+    "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary leader-extra-condition named \
+    ' leader = fork(); if (leader == 0 && fflush(stderr) == 0) return(wpe_child_led_lead(s, p));' \
+    "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary leader-other-child named ' leader = fork(); if (leader == 0) return(other(s, p));' \
+    "$LED_LEAD" "$LED_PROGRAM" "$LED_START"
+  led_canary forks-in-each-others-place named "$LED_FORK" "$LED_PROGRAM" "$LED_LEAD" "$LED_START"
+  # the way back to wpe_child_exec, which the program runs too
+  led_canary between-start-and-plain named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" \
+    ' pid = wpe_child_fork_led(s, &c); fflush(stderr); if (pid == WPE_CHILD_NOT_LED) pid = fork(); if (pid == 0) wpe_child_exec(a, b);'
+  led_canary start-call-in-argument named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" \
+    ' pid = wpe_child_fork_led(s, room(c)); if (pid == WPE_CHILD_NOT_LED) pid = fork(); if (pid == 0) wpe_child_exec(a, b);'
+  led_canary start-elsewhere-too named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START" \
+    'void h(void) { if (wpe_child_fork_led(s, c) == 0) printf("x"); }'
+  led_canary leader-called-elsewhere named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" "$LED_START" \
+    'void h(void) { wpe_child_led_lead(s, p); }'
+  led_canary no-plain-fork named "$LED_FORK" "$LED_LEAD" "$LED_PROGRAM" \
+    ' pid = wpe_child_fork_led(s, &c); if (pid == 0) wpe_child_exec(a, b);'
+}
+
+# plant_led NAME LEADER FORKER PROGRAM HANDLER - a led start whose four
+# pieces hold these statements.
+plant_led() {
+  plant "$1" 'extern int fork(void); extern void (*signal(int, void (*)(int)))(int);' \
+    "static void handler(int n) { $5 _exit(n); }" \
+    "static NOINLINE int wpe_child_led_await(int n) { $4 return n; }" \
+    'static NOINLINE int wpe_child_led_fork_program(int n) { int program = fork();' \
+    "  if (program == 0) return wpe_child_led_await(n); $3 _exit(0); }" \
+    'NOINLINE int wpe_child_led_lead(struct _IO_FILE *f, int n) { int forker = fork();' \
+    "  if (forker == 0) return wpe_child_led_fork_program(n); $2 signal(1, handler); _exit(0); }"
+}
+
+# led_object_canary LABEL EXPECT TEXT LEDALLOW - led_problems on the planted
+# source LABEL, at -O2 and at -O0.
+led_object_canary() {
+  for lo_level in -O2 -O0; do
+    if ! compile "$WORK/$1.c" "$WORK/$1.o" "$lo_level" -w -fno-stack-protector > "$WORK/cc.out" 2>&1; then
+      echo "canary $1: the planted source did not compile:"
+      sed 's/^/  /' "$WORK/cc.out"
+      BLINDNESS=1
+      return
+    fi
+    lo_got=$(led_problems "$WORK/$1.o" "$WORK/min-exit" "$WORK/$4")
+    case $2:$lo_got in
+      silent:) : ;;
+      silent:*) echo "canary $1$lo_level: a led start that is fine was named: $lo_got"
+        BLINDNESS=1 ;;
+      named:*"$3"*) : ;;
+      *) echo "canary $1$lo_level: $3 was not named; got: ${lo_got:-nothing}"
+        BLINDNESS=1 ;;
+    esac
+  done
+}
+
+# run_led_object_canaries - an unsafe call in each process of the led start.
+run_led_object_canaries() {
+  ENTRY=wpe_child_led_lead
+  led_call='wpe_other_owner(1);'
+  allow_lines led-extra 'fork|SAFE|canary' 'signal|SAFE|canary'
+  allow_lines led-stale 'fork|SAFE|canary' 'signal|SAFE|canary' 'nosuch|SAFE|canary'
+  plant_led led-safe 'write(1, "x", 1);' '' '' ''
+  plant_led led-unsafe-leader "$led_call" '' '' ''
+  plant_led led-unsafe-forker '' "$led_call" '' ''
+  plant_led led-unsafe-program '' '' "$led_call" ''
+  plant_led led-unsafe-handler '' '' '' "$led_call"
+  led_object_canary led-safe silent "" led-extra
+  led_object_canary led-safe named nosuch led-stale
+  for led_who in leader forker program handler; do
+    led_object_canary "led-unsafe-$led_who" named wpe_other_owner led-extra
+  done
+  ENTRY=wpe_child_exec
+  # What only the led start may call is still named in the plain one.
+  plant exec-forks 'extern int fork(void);' \
+    'NOINLINE void wpe_child_exec(int n) { if (fork() == 0) write(2, "x", n); _exit(1); }'
+  canary_both exec-forks "$WORK/exec-forks.c" "$WORK/min" 0 named fork
 }
 
 # atfork_canary - a pthread_atfork in a product source is named, a mention in
@@ -977,6 +1166,10 @@ if [ ! -f "$SRCDIR/we_child.c" ]; then
 fi
 if [ ! -f "$ALLOW" ]; then
   echo "check-child-exec: no allow file at $ALLOW" >&2
+  exit $BAD
+fi
+if [ ! -f "$LEDALLOW" ]; then
+  echo "check-child-exec: no allow file at $LEDALLOW" >&2
   exit $BAD
 fi
 
@@ -1062,6 +1255,16 @@ if ! compile "$SRCDIR/we_walk.c" "$WALKOBJ" > "$WORK/cc.out" 2>&1; then
   exit $BAD
 fi
 judge_path we_walk.c wpe_walk_child "$WALKOBJ" "$SRCDIR/tests/walk-child-safe.allow"
+
+# The led start of we_child.c: what its leader, its forker and the program
+# before wpe_child_exec call.  Its forks were judged with wpe_child_exec's.
+ENTRY=wpe_child_led_lead
+problems=$(led_problems "$REALOBJ" "$ALLOW" "$LEDALLOW")
+if [ -n "$problems" ]; then
+  echo "check-child-exec: the led start of we_child.c is not what it must be:"
+  printf '%s\n' "$problems" | sed 's/^/  /'
+  status=1
+fi
 
 hooks=$(atfork_problems "$SRCDIR")
 if [ -n "$hooks" ]; then

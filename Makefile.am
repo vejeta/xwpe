@@ -2162,7 +2162,8 @@ TESTS += tests/check-child-fds.sh
 # lock a fork can freeze).  tests/check-child-exec.sh compiles we_child.c with
 # the build's flags (MAINT_CC, MAINT_FLAGS), follows every symbol reachable
 # from wpe_child_exec and fails on any that is not in
-# tests/child-exec-safe.allow, with its reason.
+# tests/child-exec-safe.allow, with its reason; from wpe_child_led_lead (a
+# terminal that outlives its program) tests/child-led-safe.allow adds a few.
 TESTS += tests/check-child-exec.sh
 
 # A function nobody calls is said: a merge that loses the only call of one
@@ -3254,6 +3255,7 @@ EXTRA_DIST = \
   tests/check-child-exec.sh \
   tests/check-unused-functions.sh \
   tests/child-exec-safe.allow \
+  tests/child-led-safe.allow \
   tests/far-child-safe.allow \
   tests/gitlock-child-safe.allow \
   tests/walk-child-safe.allow \

@@ -9,6 +9,7 @@ of the program's own, and nothing left running.
 """
 import os
 import signal
+import subprocess
 import sys
 
 import pytest
@@ -28,6 +29,7 @@ GONE_S = 10
 RETURN_LINE = "Return-Code: %d"
 
 HEAD = r"""#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,6 +139,84 @@ def test_nothing_is_left_when_the_editor_ends(tmp_path):
         pid, _parent, _group, session, _front = _facts(tmp_path)
     for left, who in ((pid, "the program"), (session, "the leader")):
         gui_owner.wait_for(lambda: not gui_owner.process_running(left), "the end of " + who, GONE_S)
+
+
+# A library in front of the editor that breaks a led start at one place.  It
+# counts the forks a process stands behind from the moment the editor adopts:
+# the leader is at 1, the process that forks the program at 2, the program at 3.
+BREAKS = r"""#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static int adopting, depth;
+static int breaks(const char *how) { const char *w = getenv("BREAKS"); return adopting && w && !strcmp(w, how); }
+int prctl(int op, ...)
+{
+ unsigned long a[4];
+ va_list more;
+ int i;
+ va_start(more, op);
+ for (i = 0; i < 4; i++) a[i] = va_arg(more, unsigned long);
+ va_end(more);
+ if (op == PR_SET_CHILD_SUBREAPER) { adopting = (int)a[0]; depth = 0; }
+ return (int)syscall(SYS_prctl, op, a[0], a[1], a[2], a[3]);
+}
+pid_t waitpid(pid_t pid, int *status, int flags)
+{
+ if (depth == 1 && breaks("leader-killed")) raise(SIGKILL);
+ return (pid_t)syscall(SYS_wait4, pid, status, flags, 0);
+}
+pid_t fork(void)
+{
+ static pid_t (*system_fork)(void);
+ pid_t pid;
+ if (!system_fork) system_fork = (pid_t (*)(void))dlsym(RTLD_NEXT, "fork");
+ if ((depth == 0 && breaks("no-leader")) || (depth == 1 && breaks("no-forker")) || (depth == 2 && breaks("no-program")))
+ { errno = EAGAIN; return -1; }
+ pid = system_fork();
+ if (pid == 0 && adopting) depth++;
+ if (pid == 0 && depth == 2 && breaks("forker-killed")) raise(SIGKILL);
+ return pid;
+}
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the library stands in for calls of Linux")
+@pytest.mark.parametrize("how", ["no-leader", "no-forker", "no-program", "forker-killed", "leader-killed"])
+def test_a_led_start_that_breaks_becomes_a_plain_one(tmp_path, how):
+    """A system out of processes, or one of the start's killed: the program is started once, in the plain way,
+    and the editor never waits for a word that cannot come."""
+    require("cc", "fact:ld-preload")
+    (tmp_path / "breaks.c").write_text(BREAKS)
+    library = str(tmp_path / "breaks.so")
+    subprocess.run(["cc", "-w", "-shared", "-fPIC", "-o", library, str(tmp_path / "breaks.c")], check=True)
+    body = " FILE *f = fopen(\"starts\", \"a\");\n fputc('x', f);\n fclose(f);\n facts();"
+    with _run(tmp_path, body, env=dict(LED, LD_PRELOAD=library, BREAKS=how)) as w:
+        w.key(CTRL_F9, delay=0.5)
+        assert _shown(w, RETURN_LINE % 5), _screen(w)
+        assert "last words" in _screen(w), _screen(w)
+        assert "without a controlling terminal" not in _screen(w), _screen(w)
+        assert (tmp_path / "starts").read_text() == "x"
+        _pid, _parent, group, session, front = _facts(tmp_path)
+        assert session == group == front
+
+
+def test_the_program_may_not_make_a_session_and_holds_nothing_of_the_editors(tmp_path):
+    """As under a plain start: setsid is refused to the leader of a group, and only 0, 1 and 2 are open."""
+    body = " int fd, open_ones = 0;\n for (fd = 3; fd < 256; fd++) open_ones += fcntl(fd, F_GETFD) >= 0;\n" \
+           " if (getpgrp() == getpid()) printf(\"setsid %d\\n\", (int)setsid());\n else printf(\"setsid -1\\n\");\n" \
+           " printf(\"open %d\\n\", open_ones);"
+    with _run(tmp_path, body) as w:
+        w.key(CTRL_F9, delay=0.5)
+        assert _shown(w, RETURN_LINE % 5), _screen(w)
+        assert "setsid -1" in _screen(w) and "open 0" in _screen(w), _screen(w)
 
 
 JAVA = """public class P {
