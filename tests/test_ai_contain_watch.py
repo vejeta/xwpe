@@ -508,6 +508,45 @@ def test_a_home_kept_as_a_repository_is_not_offered(tmp_path):
     assert "next-ran" in results[1], results[1]
 
 
+# @scenario SC-ai-contain-offer-once-shown
+@pytest.mark.parametrize("shown", ["listed", "yes-for-this-folder", "sandbox-off"])
+def test_a_top_commands_can_read_is_not_offered(tmp_path, shown):
+    """Commands see the whole repository already: a git that ran in some other folder brings no offer to show it."""
+    outer, ws = _subfolder(tmp_path)
+    env = {"listed": {"XWPE_AI_CONTAIN_READ": str(outer)}, "sandbox-off": {"XWPE_AI_CONTAIN": "off"}}.get(shown, {})
+    asks = ["TOOL list_dir %s" % outer] if shown == "yes-for-this-folder" else []
+    results, _ = _run_turns_answering(
+        tmp_path, ws, asks + ["TOOL run_command cat ../top.txt; cd / && git status; echo x"], answer="f", env_extra=env)
+    assert "outside the workspace" in results[-1] and "not a git repository" in results[-1], results
+    assert OFFER not in results[-1], results[-1]
+
+
+# @scenario SC-ai-contain-top-taken-back
+def test_a_top_taken_back_is_shut_for_the_next_commands(tmp_path):
+    """Yes for the top, then Read folders takes it back: in the next task git work is refused with its reason
+    and a command no longer reads the files beside the folder."""
+    outer, ws = _subfolder(tmp_path)
+    trace = tmp_path / "ai.trace"
+
+    def take_back_and_go_on(s):
+        s.key(ALT.AI, delay=0.6); s.key("r", delay=0.8); s.key("\r", delay=0.8)
+        assert wait_until(s, lambda: "agent read folder withdrawn %s" % outer in read_text(trace), RUN_TIMEOUT_S,
+                          what="the folder taken back"), read_text(trace)[-800:]
+        s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
+        s.key("again", delay=0.1); s.key("\r", delay=0.4)
+        assert wait_until(s, lambda: read_text(trace).count("agent done") == 2, RUN_TIMEOUT_S,
+                          what="the second task to be done"), read_text(trace)[-800:]
+
+    results, boxes = _run_turns_answering(
+        tmp_path, ws, ["TOOL list_dir %s" % outer, GIT_TURN + "git status -s; cat ../top.txt", "DONE first",
+                       GIT_TURN + "git status; echo ran", "TOOL run_command cat ../top.txt; echo end"],
+        answer="f", then=take_back_and_go_on)
+    assert boxes == 1 and len(results) == 4, (boxes, results)
+    assert "outside the workspace" in results[1], results[1]
+    assert "Yes for this folder" in results[2] and "ran" not in results[2], results[2]
+    assert "outside the workspace" not in results[3] and "end" in results[3], results[3]
+
+
 # What git work of a run leaves in git, said by the review.
 STAYS = "made by the assistant stay"
 ALL_BACK = "ALL changes reverted to the checkpoint"

@@ -27599,14 +27599,15 @@ static int ai_text_has_any(const char *text, const char *const *words)
  * ai_git_outer_line - The offer to show the repository above the workspace.
  * @op: the run; @line: receives the offer, AI_GIT_HINT_MAX bytes.
  * Return: @line, or NULL when there is nothing to offer: no repository above, its top cannot be opened for
- * reading (the home, or a folder above it, among them), the user said no to it, or this run was told before.
+ * reading (the home, or a folder above it, among them), commands see it already (git ran in some other folder
+ * then), the user said no to it, or this run was told before.
  */
 static const char *ai_git_outer_line(ai_async_op *op, char *line)
 {
  char top[WPE_PATH_SIZE];
  const char *runs;
 
- if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top))
+ if (!op || op->outer_repo_offered || !wpe_contain_outer_repo_top(top, sizeof top) || wpe_contain_outer_top_shown())
   return NULL;
  runs = wpe_contain_outer_git_may_run() ? AI_GIT_OUTER_WORKS : AI_GIT_OUTER_READS;
  if (!wpe_ai_scope_can_grant(top) || strcmp(top, ai_outer_repo_refused) == 0 ||

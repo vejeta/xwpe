@@ -14439,6 +14439,20 @@ int wpe_contain_outer_git_may_run(void)
  return state == CONTAIN_OUTER_UNREAD || state == CONTAIN_OUTER_SHOWN;
 }
 
+/** wpe_contain_outer_top_shown - See we_contain.h. */
+int wpe_contain_outer_top_shown(void)
+{
+ char top[WPE_PATH_SIZE];
+ WpeContainReport r;
+
+ if (!wpe_contain_outer_repo_top(top, sizeof top))
+  return 0;
+ if (contain_top_granted(top) || contain_top_listed(top))
+  return 1;
+ wpe_contain_report(&wpe_contain_tool, &r);
+ return strcmp(r.fs, "none") == 0;
+}
+
 static const char *contain_outer_refusal(const char *workspace);
 
 /** wpe_contain_git_work_refusal - See we_contain.h. */

@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With a subfolder of a repository open, the assistant is no longer told that
+  the rest of the repository is hidden from its commands when you have allowed
+  it already, or when the sandbox is off: it was told so whenever git ran in a
+  folder that is no repository.
 * When c in the assistant's review makes no commit because git ran past the
   Command limit (a signing program that waits, for instance), the pane says
   "git did not finish within 600 s" and where the limit is set, and no longer
