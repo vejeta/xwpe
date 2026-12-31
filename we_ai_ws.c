@@ -36,6 +36,7 @@
 #include "we_ai_taint.h"
 #include "we_ai_budget.h"
 #include "we_ai_ownnames.h"
+#include "we_platform.h"   /* flock, where the C library has none */
 #include "we_contain.h"
 #include "we_homehold.h"
 #include "we_startcmd.h"

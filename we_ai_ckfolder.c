@@ -16,6 +16,7 @@
 #include "we_journal.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_platform.h"   /* flock, where the C library has none */
 #include "we_procid.h"
 #include "we_read.h"
 #include "we_treedrop.h"

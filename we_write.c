@@ -36,6 +36,7 @@
 #include "we_lineend.h"
 #include "we_path.h"
 #include "we_places.h"
+#include "we_platform.h"   /* flock, where the C library has none */
 #include "we_read.h"
 #include "we_runhash.h"
 #include "we_testseam.h"

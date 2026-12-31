@@ -320,6 +320,8 @@ AC_CHECK_HEADERS([sys/sysctl.h sys/user.h], [], [],
   [[#include <sys/types.h>
 #include <sys/param.h>]])
 AC_CHECK_FUNCS([sysctl sysctlbyname])
+# AIX's C library has no flock: we_platform.h stands in with a record lock.
+AC_CHECK_FUNCS([flock])
 AC_CHECK_MEMBERS([struct kinfo_proc.ki_start, struct kinfo_proc.p_ustart_sec, struct kinfo_proc2.p_ustart_sec, struct kinfo_proc.kp_proc.p_starttime], [], [],
   [[#include <sys/types.h>
 #include <sys/param.h>

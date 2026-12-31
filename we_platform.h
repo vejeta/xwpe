@@ -147,7 +147,14 @@
  * outputs store then cannot tell a build from an edit made in the same
  * second.
  */
-#if defined(HAVE_STRUCT_STAT_ST_MTIM) && defined(HAVE_STRUCT_STAT_ST_CTIM)
+#if defined(_AIX)
+/* AIX's struct stat keeps the times in a type of its own, st_timespec_t,
+   which a struct timespec cannot take: the two fields are copied into one. */
+# define WPE_STAT_TIMESPEC(t) \
+ ((struct timespec){ .tv_sec = (t).tv_sec, .tv_nsec = (t).tv_nsec })
+# define WPE_STAT_MTIM(st) WPE_STAT_TIMESPEC((st)->st_mtim)
+# define WPE_STAT_CTIM(st) WPE_STAT_TIMESPEC((st)->st_ctim)
+#elif defined(HAVE_STRUCT_STAT_ST_MTIM) && defined(HAVE_STRUCT_STAT_ST_CTIM)
 # define WPE_STAT_MTIM(st) ((st)->st_mtim)
 # define WPE_STAT_CTIM(st) ((st)->st_ctim)
 #elif defined(HAVE_STRUCT_STAT_ST_MTIMESPEC) && defined(HAVE_STRUCT_STAT_ST_CTIMESPEC)
@@ -165,6 +172,31 @@ static inline struct timespec wpe_platform_whole_seconds(time_t seconds)
 }
 # define WPE_STAT_MTIM(st) wpe_platform_whole_seconds((st)->st_mtime)
 # define WPE_STAT_CTIM(st) wpe_platform_whole_seconds((st)->st_ctime)
+#endif
+
+/**
+ * flock - The whole-file lock, where the C library has none (AIX).
+ *
+ * A record lock over the whole file stands in.  It needs a descriptor open for
+ * writing, so a folder cannot be locked: the call fails, and every caller
+ * treats that as a lock somebody else holds (it keeps what it might have
+ * removed, and goes on without the order).  The lock belongs to the process,
+ * not to the descriptor.  AIX's libbsd has the same limits and would replace
+ * signal() and sigaction() besides.
+ */
+#ifndef HAVE_FLOCK
+# include <fcntl.h>
+# include <unistd.h>
+# include <sys/file.h>      /* LOCK_*, and the system's declaration before the name is taken */
+static inline int wpe_platform_record_lock(int fd, int how)
+{
+ struct flock lock = { 0 };
+
+ lock.l_type = (how & LOCK_UN) ? F_UNLCK : (how & LOCK_SH) ? F_RDLCK : F_WRLCK;
+ lock.l_whence = SEEK_SET;
+ return fcntl(fd, (how & LOCK_NB) ? F_SETLK : F_SETLKW, &lock);
+}
+# define flock(fd, how) wpe_platform_record_lock((fd), (how))
 #endif
 
 /**
