@@ -99,7 +99,7 @@ def test_quick_open_opens_a_file_by_scattered_letters(xwpe):
 
 READ_BY_ALL = """n=0
 while [ ! -e "$1.stop" ]; do
- xclip -selection clipboard -o | grep -q 'int main' && n=$((n + 1)) && echo $n > "$1"
+ xclip -selection clipboard -o | grep -q 'int main' && n=$((n + 1)) && echo $n > "$1.new" && mv "$1.new" "$1"
 done
 """
 
