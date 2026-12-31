@@ -676,7 +676,8 @@ def test_a_wait_for_a_program_takes_what_it_did_before_it_failed(owner, tmp_path
 
 # @scenario SC-harness-owner-117
 def test_a_wait_for_a_program_that_never_does_it_tells_how_the_program_stands(owner, tmp_path, request):
-    program = _start_program(owner, tmp_path, request, "echo waiting; mkfifo never; read word < never")
+    os.mkfifo(tmp_path / "never")                 # nobody writes to it
+    program = _start_program(owner, tmp_path, request, "echo waiting; read word < never")
     with pytest.raises(gui_owner.OwnerTimeout) as said:
         gui_owner.Client.wait_for([program], lambda: False, "what never comes", PROGRAM_SHORT_WAIT_S)
     assert "is still running" in str(said.value) and "waiting" in str(said.value), str(said.value)
