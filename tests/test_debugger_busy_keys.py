@@ -720,9 +720,10 @@ def test_c_the_waiting_line_ends_with_the_kept_keys_and_loses_them_when_run(
 # @scenario SC-debug-49
 def test_c_a_kept_go_to_cursor_follows_a_line_put_above_it(tmp_path):
     """Go to cursor on the call line (12) typed while gdb answers, then a
-    line put in front of the file: gdb is asked for the call, now on 13, not
-    for the line number the key was typed on.  (The binary is the old one, so
-    the row reads the line gdb heard, not where the program stops.)"""
+    line put in front of the file: the program stops at the call and the mark
+    is on 13, where the call is now.  gdb hears 12, the call's line in the
+    text the program was built from; a key that kept its number would be the
+    text's line 12, built as 11."""
     dbg._need("gcc", "gdb")
     env = dbg._gdb_stub_env("where", nth=2)
     with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
@@ -739,9 +740,14 @@ def test_c_a_kept_go_to_cursor_follows_a_line_put_above_it(tmp_path):
             w, lambda: _cursor_lines_asked(tmp_path),
             dbg.STEP_TIMEOUT_S), "\n".join(_stub_commands(tmp_path))
         asked = _cursor_lines_asked(tmp_path)
-        assert set(asked) == {CALL_LINE + INSERTED_ABOVE}, \
-            "the kept Go to cursor should name the call, now on line " \
-            "%d; gdb heard %s" % (CALL_LINE + INSERTED_ABOVE, asked)
+        assert set(asked) == {CALL_LINE}, \
+            "the kept Go to cursor should name the call, built as line " \
+            "%d; gdb heard %s" % (CALL_LINE, asked)
+        assert dbg._wait_for(
+            w, lambda: dbg._mark_line(w) == CALL_LINE + INSERTED_ABOVE,
+            dbg.STEP_TIMEOUT_S), \
+            "the stop should be marked on the call, now line %d:\n%s" \
+            % (CALL_LINE + INSERTED_ABOVE, dbg._screen(w))
 
 
 # @scenario SC-debug-49
