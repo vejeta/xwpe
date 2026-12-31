@@ -126,7 +126,9 @@ FreeBSD's reports first as a stop; `gdb-safe-path`: gdb is 7.5 or later, which
 OpenBSD's own 6.3 is not; `gdb-python`: gdb runs Python scripts, which NetBSD's
 own does not; `gdb-gets-the-interrupt`: Pause sends the interrupt to gdb, where on
 NetBSD the program is sent it; `qsort-nests`: two finishes or more lead out of a
-large sort's comparator, where NetBSD's library needs one).  The
+large sort's comparator, where NetBSD's library needs one; `python-xlib`: the
+system's own Python, /usr/bin/python3, loads python-xlib (`python3-xlib` on Debian),
+which the stand-in programs of tests/x11/test_clipboard_incr.py need).  The
 skip reads `fact:namespaces: this host gives no namespaces: <why>`, a job
 switches a fact off with `XWPE_TEST_TOOLS_OFF=fact:namespaces`, and
 `python3 tests/host_tools.py --facts` prints every fact of the machine.  A row

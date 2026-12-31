@@ -482,6 +482,16 @@ LANDLOCK_WORD = re.compile(r"landlock=\d+")
 WAYLAND_LAYER_TOOLS = ("Xvfb", "xdotool", "weston")
 UNKNOWN_FORMAT = "unknown (%s)"
 
+#: The Python of the system, not the suite's own: the X11 stand-in programs run by it (fact:python-xlib).
+SYSTEM_PYTHON = "/usr/bin/python3"
+PYTHON_XLIB_QUESTION = """try:
+    from Xlib import X, display
+    from Xlib.protocol import event
+    print("yes")
+except ImportError as why:
+    print("no: %s" % why)
+"""
+PYTHON_XLIB_ANSWER = re.compile(r"yes|no: .*")
 Fact = collections.namedtuple("Fact", "ask tells")
 _fact_answers = {}
 
@@ -1567,6 +1577,12 @@ def _ask_bubblewrap():
     return _first_line_of([bwrap, "--version"], BWRAP_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
 
 
+def _ask_python_xlib():
+    """`yes` when SYSTEM_PYTHON loads the modules the X11 stand-in programs are written with."""
+    return _first_line_of([SYSTEM_PYTHON, "-c", PYTHON_XLIB_QUESTION], PYTHON_XLIB_ANSWER) \
+        or "no: %s does not run" % SYSTEM_PYTHON
+
+
 def _ask_glibc():
     """`yes` when the C library is glibc, whose heap checker a row can preload."""
     found = os.confstr("CS_GNU_LIBC_VERSION") or ""
@@ -1599,6 +1615,7 @@ FACTS = collections.OrderedDict([
     ("gdb-python", Fact(_ask_gdb_python, "gdb runs Python scripts")),
     ("gdb-gets-the-interrupt", Fact(_ask_gdb_gets_the_interrupt, "Pause sends the interrupt to gdb itself")),
     ("qsort-nests", Fact(_ask_qsort_nests, "two finishes or more lead out of a large sort's comparator")),
+    ("python-xlib", Fact(_ask_python_xlib, "the system's own Python loads python-xlib")),
     ("file-holders", Fact(_ask_file_holders, "the host can say which processes hold a file open (procfs or lsof)")),
     ("read-count", Fact(_ask_read_count, "the host counts the read calls a process makes")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
@@ -1635,6 +1652,7 @@ DECLARABLE = {
     "gdb-python": "this system's gdb was built without Python: %s",
     "gdb-gets-the-interrupt": "gdb is not sent the interrupt of a Pause here: %s",
     "qsort-nests": "no stop lies between two finishes out of this C library's sort: %s",
+    "python-xlib": "the system's own Python has no python-xlib, which the row's stand-in program needs: %s",
     "file-holders": "this host cannot say which processes hold a file open: %s",
     "read-count": "this host keeps no count of the read calls of a process: %s",
 }

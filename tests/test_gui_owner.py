@@ -646,6 +646,43 @@ def _fake_x_display(owner, tmp_path):
     return owner.register_x_display(FAKE_X_DISPLAY, server)
 
 
+PROGRAM_DEADLINE_S = 40.0       # far over what a shell needs to end
+PROGRAM_SHORT_WAIT_S = 1.0      # for what never comes
+
+
+def _start_program(owner, tmp_path, request, lines):
+    """A helper program of the shell lines @lines, on the fake display."""
+    display = _fake_x_display(owner, tmp_path)
+    return gui_owner.Client.start(owner, ["/bin/sh", "-c", lines], display, str(tmp_path), str(tmp_path),
+                                  label="the helper", request=request)
+
+
+# @scenario SC-harness-owner-117
+def test_a_wait_for_a_program_that_failed_ends_at_once_with_its_words(owner, tmp_path, request):
+    program = _start_program(owner, tmp_path, request, "echo \"No module named 'Xlib'\" >&2; exit 1")
+    with pytest.raises(gui_owner.UnexpectedExit) as said:     # at the deadline it would be an OwnerTimeout
+        gui_owner.Client.wait_for([program], lambda: False, "the helper to begin", PROGRAM_DEADLINE_S)
+    for words in ("the helper to begin", "exited with code 1", "No module named 'Xlib'"):
+        assert words in str(said.value), str(said.value)
+
+
+# @scenario SC-harness-owner-117
+def test_a_wait_for_a_program_takes_what_it_did_before_it_failed(owner, tmp_path, request):
+    done = tmp_path / "done"
+    program = _start_program(owner, tmp_path, request, ": > done; exit 1")
+    program.proc.wait(timeout=gui_owner.scaled(READY_S))
+    assert gui_owner.Client.wait_for([program], done.exists, "the helper's file", READY_S)
+
+
+# @scenario SC-harness-owner-117
+def test_a_wait_for_a_program_that_never_does_it_tells_how_the_program_stands(owner, tmp_path, request):
+    os.mkfifo(tmp_path / "never")                 # nobody writes to it
+    program = _start_program(owner, tmp_path, request, "echo waiting; read word < never")
+    with pytest.raises(gui_owner.OwnerTimeout) as said:
+        gui_owner.Client.wait_for([program], lambda: False, "what never comes", PROGRAM_SHORT_WAIT_S)
+    assert "is still running" in str(said.value) and "waiting" in str(said.value), str(said.value)
+
+
 def _start_standin(owner, tmp_path, request, mode, daemons=None, detached=False,
                    expect_crash=None):
     """Start a stand-in editor through the launcher on the fake display."""

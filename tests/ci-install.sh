@@ -29,7 +29,7 @@ sudo apt-get install -y --no-install-recommends \
   xvfb x11-utils x11-xserver-utils xauth xdotool x11-apps netpbm xterm xclip \
   matchbox-window-manager imagemagick weston wl-clipboard xfwm4 dbus-daemon \
   gdb lldb-20 scala ga68 algol68g locales bubblewrap passt \
-  python3 python3-pip python3-venv python3-pil
+  python3 python3-pip python3-venv python3-pil python3-xlib
 sudo locale-gen de_DE.UTF-8
 
 # lldb's DAP adapter.  On Ubuntu 26.04 only lldb-20 ships it, and only under

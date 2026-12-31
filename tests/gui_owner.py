@@ -5364,6 +5364,35 @@ class Client:
         owned.env = env
         return owned
 
+    @staticmethod
+    def wait_for(clients, event_fn, what, timeout):
+        """wait_for() for an event the started programs @clients bring about.
+
+        What the row gains: a program that ended with a failure (a missing
+        module, a refused display) fails the row at once with its own words,
+        instead of a wait to the deadline that blames the editor.  At the
+        deadline the state of every program and its last words are shown."""
+        def event_or_failure():
+            value = event_fn()
+            if not value:
+                Client._refuse_failed(clients, what)
+            return value
+
+        return wait_for(event_or_failure, what, timeout,
+                        state_fn=lambda: "\n".join(map(Client._state, clients)))
+
+    @staticmethod
+    def _refuse_failed(clients, what):
+        """Raise UnexpectedExit for the first of @clients that ended with a failure."""
+        for client in clients:
+            if client.proc.poll():
+                raise UnexpectedExit("waiting for %s: the program %s" % (what, Client._state(client)))
+
+    @staticmethod
+    def _state(client):
+        """How @client stands, with the last lines it wrote."""
+        return "%s %s (log %s)\n%s" % (client.label, client.death_phrase(), client.log, client.log_tail())
+
 
 def _backend_env(owner, backend, display, home):
     """The base environment pinned to one of the owner's displays."""

@@ -1015,6 +1015,9 @@
    "test": "tests/test_gui_owner.py::test_a_launched_process_can_give_the_row_a_pipe_of_its_own_for_its_error",
    "status": "new"
   },
+  {"id": "SC-harness-owner-117", "requirement": "A row that waits for a helper program takes what it did, ends at once with its own words when it failed, and tells at the deadline how it stands", "layer": "ncurses", "test": "tests/test_gui_owner.py::test_a_wait_for_a_program_that_failed_ends_at_once_with_its_words", "status": "new"},
+  {"id": "SC-harness-owner-117", "requirement": "A row that waits for a helper program takes what it did, ends at once with its own words when it failed, and tells at the deadline how it stands", "layer": "ncurses", "test": "tests/test_gui_owner.py::test_a_wait_for_a_program_takes_what_it_did_before_it_failed", "status": "new"},
+  {"id": "SC-harness-owner-117", "requirement": "A row that waits for a helper program takes what it did, ends at once with its own words when it failed, and tells at the deadline how it stands", "layer": "ncurses", "test": "tests/test_gui_owner.py::test_a_wait_for_a_program_that_never_does_it_tells_how_the_program_stands", "status": "new"},
   {
    "id": "SC-harness-owner-115",
    "requirement": "A row that gives git no environment gets the owner's and no copy of the machine's",

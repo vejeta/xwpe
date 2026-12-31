@@ -203,6 +203,9 @@ def _web_off(s):
 
 #: What he does away with while the question waits on the bottom row.
 GONE = {"window": close_window_and_its_work, "web": _web_off}
+#: What the trace says once the ended session's files were looked at: nothing to show, or a review that waits.
+NOTHING_CHANGED = "changeset looked n=0"
+REVIEW_WAITS = "review question waits for the user"
 
 
 @pytest.mark.parametrize("what", GONE)
@@ -221,9 +224,13 @@ def test_a_question_whose_session_he_ends_writes_nothing(tmp_path, home, what):
         assert wait_until(s, lambda: "git question waits" in run.trace(), WAIT_S, what="the wait line"), _screen(s)
         GONE[what](s)
         assert wait_until(s, lambda: "host end" in run.trace(), WAIT_S, what="the session's end"), _screen(s)
-        s._drain(1.0)
-        screen = _screen(s)
-        assert BOX_TITLE not in screen and "Alt-A O" not in screen.splitlines()[-1], screen
+        # The refused command may still write its own output before it is ended: then the review of that waits.
+        assert wait_until(s, lambda: NOTHING_CHANGED in run.trace() or REVIEW_WAITS in run.trace(), WAIT_S,
+                          what="the look at what the session changed"), _screen(s) + run.trace()[-900:]
+        reviewed = REVIEW_WAITS in run.trace()
+        assert wait_until(s, lambda: ("Alt-A O" in _screen(s).splitlines()[-1]) == reviewed, WAIT_S,
+                          what="git's question to leave the bottom row"), _screen(s)
+        assert BOX_TITLE not in _screen(s) and run.trace().count("git question waits") == 1, _screen(s)
         assert s.alive()
     assert config.read_text() == before and not _boxes(run)
     _works(run.ws)
