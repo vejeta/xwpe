@@ -334,6 +334,23 @@ def test_a_key_that_comes_in_two_pieces_behind_a_paste_is_one_key(tmp_path):
     assert undone_after_esc == "one\n", undone_after_esc
 
 
+def test_a_paste_whose_start_mark_a_slow_line_cuts_behind_its_esc_is_text(tmp_path):
+    """The rest of the mark comes 100 ms behind its Esc, when the Esc has been
+    taken for the key: the pasted text still goes in as text, its line breaks
+    too, and one undo takes it out again."""
+    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+        s.key("one" + "\x1b", delay=0)
+        s.pause_at_his_pace(0.1)
+        s.key("[200~two\nthree" + PASTE_END, delay=1.0)
+        s.save()
+        pasted = s.text()
+        s.key(CTRL_U, delay=0.8)
+        s.save()
+        undone = s.text()
+    assert pasted == "onetwo\nthree\n", pasted
+    assert undone == "one\n", undone
+
+
 def test_an_end_mark_cut_in_two_still_ends_the_paste(tmp_path):
     """The end mark arrives in two reads a few milliseconds apart: the paste
     ends there, the Esc that begins it is not text, and the next letter typed

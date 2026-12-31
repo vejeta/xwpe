@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A paste over a slow line stays a paste when the line pauses right behind the
+  first byte of its start mark. Before, "[200~" and the text were typed as
+  keys, and a line break in the text was a command. A "[" typed within a
+  quarter of a second after Esc shows up to a quarter of a second late.
 * On macOS and the BSDs a letter typed in a terminal whose locale is not UTF-8
   (KOI8-R, ISO-8859-5, ISO-8859-15) reached the file as the Latin-1 letter of
   the same byte: a Cyrillic letter as an accented one, the euro sign as U+00A4.
