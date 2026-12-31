@@ -179,6 +179,25 @@ jobs:
           test_brkmatch test_rowread
           tests/check-fmt-writes.sh tests/check-brk-bounds.sh"
 
+      - name: The release tarball unpacks, builds and starts
+        if: ${{ !cancelled() }}
+        # What a packager does with a release: a header or a source that is in
+        # the tree and not in the tarball ends the build here.  The tarball's
+        # whole suite (make distcheck) takes over a quarter of an hour, and the
+        # shards below run the same rows, so it is not repeated.  The tarball
+        # and its folder are not left in the tree that is packed for them.
+        timeout-minutes: 10
+        run: |
+          make dist
+          mkdir /tmp/from-tarball
+          tar -xzf xwpe-*.tar.gz -C /tmp/from-tarball --strip-components=1
+          rm xwpe-*.tar.gz
+          cd /tmp/from-tarball
+          ./configure --with-wayland --enable-ai --enable-ai-agent-host
+          make -j"$(nproc)"
+          ./we --version
+          make check check_PROGRAMS="test_checkheader test_fmt" TESTS="test_checkheader test_fmt"
+
       - name: C units under the sanitizers (AddressSanitizer + UBSan)
         if: ${{ !cancelled() }}
         # The owner of a formatted text and its callers (the request header
