@@ -1907,13 +1907,20 @@ Debugging leaks memory.  The exact source is unknown (present since
 the Payne era).
 
 @item
-The sdb, dbx and xdb backends cannot be driven against the real debuggers:
-all three are proprietary, none is packaged for Linux and none has a free
-implementation.  They are tested against a stub of each protocol
+dbx has been used in a whole session on AIX 7.3 with AIX's own dbx.  sdb and
+xdb cannot be driven against the real debuggers: they are proprietary, neither
+is packaged for Linux and neither has a free implementation.  All three are
+tested against a stub of each protocol
 (@file{tests/test_legacy_debuggers.py}), which shows that xwpe sends the
-commands the debugger documents and reads the answers it expects.  It says
-nothing about how the real debugger behaves.  xdb is built only with
-@option{--with-xdb}.
+commands the debugger documents and reads the answers it expects.  For sdb and
+xdb that says nothing about how the real debugger behaves.  xdb is built only
+with @option{--with-xdb}.
+
+@item
+@cindex conditional breakpoints
+A breakpoint has no condition: it stops each time the program reaches its
+line.  To stop only when something holds, put an @code{if} with a statement of
+its own in the source for a while, and the breakpoint on that statement.
 
 @item
 Use @command{wpe} (not @command{we}) for debugging.  The editor-only

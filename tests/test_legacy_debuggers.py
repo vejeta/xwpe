@@ -886,6 +886,7 @@ def test_a_breakpoint_removed_while_running_is_gone_at_the_next_stop(
 
 ESC = "\033"
 CTRL_C = "\x03"           # the terminal's interrupt character
+F7 = "\033[18~"           # Trace (step into)
 F8 = "\033[19~"           # Step (step over)
 NOTHING_MORE_S = 3        # a kept key would have acted by then
 ANSWER_TIMEOUT_S = 2      # the deadline row's XWPE_DEBUG_ANSWER_TIMEOUT
@@ -1337,6 +1338,30 @@ def test_sdb_step_reported_by_its_source_row_is_marked(tmp_path):
             % (C_LATER_LINE, _mark_line(w), _sent(tmp_path, "sdb"),
                _screen(w))
         assert w.alive(), "the editor should survive sdb's step report"
+
+
+# Trace: the command that enters a call, and the one that passes over it.
+STEP_INTO = {"sdb": ("s", "S"), "dbx": ("step", "next"), "xdb": ("s", "S")}
+
+
+# @scenario SC-debug-03
+@pytest.mark.parametrize("backend", sorted(STEP_INTO))
+def test_f7_asks_the_debugger_to_enter_a_call(tmp_path, backend):
+    """F7 sends the debugger's own step into, not the step over F8 sends, and
+    the mark goes to the line it stops on.
+
+    Limit: the stub proves xwpe's half of the protocol, not a real debugger."""
+    into, over = STEP_INTO[backend]
+    with _session(tmp_path, backend) as w:
+        _start_session(w, tmp_path, backend)
+        w.key(F7, delay=0.5)
+        assert _wait_for(w, lambda: _mark_line(w) == C_LATER_LINE,
+                         STEP_TIMEOUT_S), \
+            "F7 should mark line %d (mark on %s); %s was sent %r:\n%s" \
+            % (C_LATER_LINE, _mark_line(w), backend, _sent(tmp_path, backend),
+               _screen(w))
+        sent = [each.strip() for each in _sent(tmp_path, backend)]
+        assert into in sent and over not in sent, sent
 
 
 # ---- a command the debugger cannot be given ----

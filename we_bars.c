@@ -187,9 +187,9 @@ static const WpeBarSpec dblst_src_spec[] = {
 };
 
 /* The bar a source window shows while the program runs under the debugger:
-   only keys that work then.  F7, F8, F4 and the breakpoint and watch keys are
-   refused until the program stops, so they are not named (they come back
-   here when breakpoints and watches can change during a run); a click on
+   the two that change the run.  F7, F8 and F4 are refused until the program
+   stops, so they are not named; the breakpoint and watch keys work, and have
+   no room here; a click on
    "^Brk Pause" sends Ctrl-Break, so a terminal that never sends that key can
    still pause the program. */
 static const WpeBarSpec dblst_run_spec[] = {
