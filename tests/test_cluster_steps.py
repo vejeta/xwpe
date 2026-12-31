@@ -190,9 +190,9 @@ MAXCOL_KEYS = ["\033o", "e", "\033m", "\x7f\x7f\x7f", "8", "\r"]   # Max. Column
 # @scenario SC-cluster-steps-10
 @pytest.mark.parametrize("style", STYLES)
 def test_no_row_starts_with_an_accent_at_the_wrap_of_max_columns(tmp_path, style):
-    """A line cut at Max. Columns bytes where a letter ends exactly on the
-    margin and its accent would be the next byte: the accent goes to the row
-    below with its letter, never alone, and the file keeps its bytes."""
+    """A line cut at Max. Columns where a letter fills the last cell and its
+    accent is the next byte: the accent stays on the row with its letter,
+    never alone on the row below, and the file keeps its bytes."""
     config = tmp_path / ".config" / "xwpe"
     config.mkdir(parents=True)
     (config / "xwperc").write_text("[General]\nMaxColumn : 8\n")
@@ -207,8 +207,8 @@ def test_no_row_starts_with_an_accent_at_the_wrap_of_max_columns(tmp_path, style
     shown = [r[1:-1].rstrip() for r in rows]
     assert not any(r.startswith((" " + ACUTE, ACUTE)) for r in shown), \
         "a row begins with an accent that lost its letter:\n" + "\n".join(rows)
-    assert any("\u00e9xy" in r for r in shown), \
-        "the letter and its accent were parted:\n" + "\n".join(rows)
+    assert "abcdefg\u00e9" in shown and "xy" in shown, \
+        "the letter and its accent were parted, or the row is not eight cells:\n" + "\n".join(rows)
     assert data == nfd(seed), data
 
 
@@ -379,13 +379,13 @@ def test_a_broken_sequence_is_the_pieces_it_is(tmp_path, style):
 # @scenario SC-cluster-steps-16
 @pytest.mark.parametrize("style", STYLES)
 def test_a_cut_at_max_columns_never_falls_inside_a_flag(tmp_path, style):
-    """"abc" and a flag are eleven bytes: the cut at Max. Columns 8 falls
-    inside the second letter of the flag.  The row ends before the flag and
+    """"abcdefg" and a flag are nine cells: the cut at Max. Columns 8 falls
+    between the two letters of the flag.  The row ends before the flag and
     the flag is whole on the row below."""
     config = tmp_path / ".config" / "xwpe"
     config.mkdir(parents=True)
     (config / "xwperc").write_text("[General]\nMaxColumn : 8\n")
-    seed = "abc" + RI_E + RI_S + "xy\n"
+    seed = "abcdefg" + RI_E + RI_S + "xy\n"
     with WpeSession(str(tmp_path), seed,
                     env_extra={"XWPE_KEYS": style, "HOME": str(tmp_path)}) as w:
         rows = w.display()
@@ -464,7 +464,7 @@ def test_left_and_right_cut_a_chain_of_more_than_32_joined_emoji_alike(tmp_path,
     # 32 clusters, the first place: a joiner is a mark of the emoji before it
     first = MAN + (ZWJ + LAPTOP) * 31 + ZWJ
     rest = chain[len(first):]
-    # A row holds Max. Columns bytes (120 by default) and the chain is 277.
+    # The chain is wider than the 120 cells a row holds by default.
     config = tmp_path / ".config" / "xwpe"
     config.mkdir(parents=True)
     (config / "xwperc").write_text("[General]\nMaxColumn : 400\n")
