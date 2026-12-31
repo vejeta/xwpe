@@ -126,7 +126,7 @@ int wpe_path_join(char *out, size_t n, const char *dir, const char *name)
 }
 
 /**
- * wpe_path_cat- Add a suffix to the path in a buffer, or empty the buffer.
+ * wpe_path_cat - Add a suffix to the path in a buffer, or empty the buffer.
  * @out/@n: the buffer holding a path, and its size; @tail: ".o", "/xwperc".
  * Return: 0, or -1 with @out empty when the result does not fit.
  */
