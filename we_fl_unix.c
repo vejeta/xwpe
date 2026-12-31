@@ -130,6 +130,47 @@ static int fm_is_low(const FENSTER *f)
 /** fm_label_row - The row of "Files:" and "DirTree:", or of the word for the other list. */
 static int fm_label_row(const FENSTER *f);
 
+#define FM_TREE_NAME_CELLS 14   /* the cells a name of the tree has at least when the window opens on it */
+
+/** fm_tree_drawing_cells - How many cells of lines stand before the name in row @row of the tree. */
+static int fm_tree_drawing_cells(const FLWND *tree, int row)
+{
+  const char *text = tree->df->name[row];
+  int cells = 0;
+
+  while(text[cells] != '\0' && (text[cells] <= ' ' || text[cells] >= 127))
+    cells++;
+  return(cells);
+}
+
+/**
+ * fm_tree_to_current - Put the tree's bar on the folder the window shows.
+ * @b: the file manager, its tree read and its lists placed.
+ *
+ * What the user gets: the tree shows the folder he is in and the folders in it
+ * however deep it lies.  A tree that fits starts at Root as before; one that
+ * is longer is rolled until his folder stands in its middle, or lower when
+ * nothing more is below, and to the left until the names there have room.
+ * Return: the row of the folder in the tree.
+ */
+static int fm_tree_to_current(FLBFFR *b)
+{
+  FLWND *tree = b->dw;
+  int rows = tree->ye - tree->ya;
+  int last_top = tree->df->anz - rows;
+
+  tree->nf = b->cd->anz - 1;
+  tree->ja = fm_tree_drawing_cells(tree, tree->nf) + FM_TREE_NAME_CELLS - (tree->xe - tree->xa);
+  if(tree->ja < 0)
+    tree->ja = 0;
+  tree->ia = tree->nf - rows / 2;
+  if(tree->ia > last_top)
+    tree->ia = last_top;
+  if(tree->ia < 0)
+    tree->ia = 0;
+  return(tree->nf);
+}
+
 /** fm_has_labels - Is there a row for "Files:" and "DirTree:"? */
 static int fm_has_labels(const FENSTER *f)
 {
@@ -517,7 +558,7 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   b->fw->ya = f->a.y + 6;
   b->fw->ye = f->a.y + 17;
   b->fw->f = f;
-  b->fw->ia = b->fw->nf = b->fw->nxfo = b->fw->nyfo = 0;
+  b->fw->ia = b->fw->nf = b->fw->nxfo = b->fw->nyfo = b->dw->nxfo = 0;
   b->fw->srcha = b->fw->ja = 12;
 
   /* directory box - geometry and vertical slider settings */
@@ -530,9 +571,9 @@ int WpeCreateFileManager(int sw, ECNT *cn, char *dirct)
   b->dw->ya = f->a.y + 6;
   b->dw->ye = f->a.y + 17;
   b->dw->f = f;
-  b->dw->ia = b->dw->ja = b->dw->nxfo = 0;
   b->dw->srcha = -1;
-  b->dw->nf = b->dw->nyfo = b->cd->anz - 1;
+  b->dw->nyfo = fm_tree_to_current(b);
+  b->tree_unplaced = 1;
 
   if(cn->mxedt > 1)
     e_ed_rahmen(cn->f[cn->mxedt - 1], 0);
@@ -952,10 +993,10 @@ static void fm_draw_field(FENSTER *f, int x, int cells, char *title, char *text)
 
 /**
  * fm_place_list - Give a list its rectangle, and draw it with its scroll bars when its side is shown.
- * @f: the File Manager; @lw: the list; @x, @cells: its column and width, under 0 when it is away;
- * @bottom: its last row.
+ * @f: the File Manager; @b: its lists; @lw: the one of them; @x, @cells: its column and width, under 0
+ * when it is away; @bottom: its last row.
  */
-static void fm_place_list(FENSTER *f, FLWND *lw, int x, int cells, int bottom)
+static void fm_place_list(FENSTER *f, FLBFFR *b, FLWND *lw, int x, int cells, int bottom)
 {
   lw->mxa = f->a.x;
   lw->mxe = f->e.x;
@@ -967,6 +1008,11 @@ static void fm_place_list(FENSTER *f, FLWND *lw, int x, int cells, int bottom)
   lw->ye = fm_is_low(f) ? f->e.y : bottom;       /* a low window's lists run down to the frame */
   if(cells < 0)
     return;
+  if(b->tree_unplaced && lw == b->dw)            /* the first time its size is known */
+  {
+    b->tree_unplaced = 0;
+    fm_tree_to_current(b);
+  }
   e_mouse_bar(lw->xe, lw->ya, lw->ye - lw->ya, 0, lw->f->fb->em.fb);
   e_mouse_bar(lw->xa, lw->ye, lw->xe - lw->xa, 1, lw->f->fb->em.fb);
   e_pr_file_window(lw, 0, 1, f->fb->ft.fb, f->fb->fz.fb, f->fb->frft.fb);
@@ -1050,8 +1096,8 @@ int WpeDrawFileManager(FENSTER * f)
     fm_draw_field(f, b->xda, b->xdd, "Directory:", f->dirct);
   WpeDrawFileManagerLabels(f, b);
   fm_swap_draw(f, b);
-  fm_place_list(f, b->fw, b->xfa, b->xfd, f->e.y - 2 - by);
-  fm_place_list(f, b->dw, b->xda, b->xdd, f->e.y - 2 - by);
+  fm_place_list(f, b, b->fw, b->xfa, b->xfd, f->e.y - 2 - by);
+  fm_place_list(f, b, b->dw, b->xda, b->xdd, f->e.y - 2 - by);
   return(0);
 }
 
@@ -2208,8 +2254,7 @@ int WpeHandleFileManager(ECNT * cn)
         /* setup the drawing in the dir tree window */
         b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
 
-        nco = b->dw->nf = b->cd->anz - 1;
-        b->dw->ia = b->dw->ja = 0;
+        nco = fm_tree_to_current(b);
 
         /* finds all files matching the pattern and sets up the drawing */
         WpeFileListFill(&b->df, b->fw, b->rdfile, fmode, wpe_fm_flopt(f) >> 9, cn);
@@ -2321,8 +2366,7 @@ int WpeHandleFileManager(ECNT * cn)
             b->dd = WpeFolderTreeRead(f, b, SUDIR);
             /* setup drawing */
             b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
-            nco = b->dw->nf = b->cd->anz - 1;
-            b->dw->ia = b->dw->ja = 0;
+            nco = fm_tree_to_current(b);
           }
           FREE(ftmp);
         }
@@ -2372,8 +2416,7 @@ int WpeHandleFileManager(ECNT * cn)
             b->dd = WpeFolderTreeRead(f, b, SUDIR);
             /* setup drawing */
             b->dw->df = WpeGraphicalDirTree(b->cd, b->dd, cn);
-            nco = b->dw->nf = b->cd->anz - 1;
-            b->dw->ia = b->dw->ja = 0;
+            nco = fm_tree_to_current(b);
           }
           c = cold;
           cold = AltN; /* go back to name entry */

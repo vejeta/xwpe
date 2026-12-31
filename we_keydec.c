@@ -17,13 +17,17 @@
 
 /* Where the machine is: ground (waiting for a key), inside a UTF-8 character,
    after Esc, after Esc Esc, after Esc [ or Esc O (the sequence has no byte
-   yet), inside a control sequence or an SS3 one, and inside an SGR mouse
-   report. */
+   yet), inside a control sequence or an SS3 one, inside an SGR mouse
+   report, and inside the start mark of a paste whose Esc was given up. */
 enum {
  KEYDEC_GROUND, KEYDEC_UTF8, KEYDEC_ESC, KEYDEC_ESC_ESC,
  KEYDEC_CSI_ENTRY, KEYDEC_SS3_ENTRY, KEYDEC_CSI, KEYDEC_SS3,
- KEYDEC_MOUSE_SGR
+ KEYDEC_MOUSE_SGR, KEYDEC_LATE_MARK
 };
+
+/** What opens a bracketed paste, behind the Esc that begins it. */
+#define KEYDEC_PASTE_BEGIN_REST     "[200~"
+#define KEYDEC_PASTE_BEGIN_REST_LEN 5
 
 #define NO_DEADLINE         (-1L)
 #define BYTE_MAX            0xFF
@@ -235,6 +239,54 @@ static void keydec_begin_character(WpeKeyDec *d, int lead)
 static void keydec_byte(WpeKeyDec *d, int c);
 
 /**
+ * keydec_late_mark_flush - The bytes held as a paste's late start mark were typed.
+ * @d: the machine, in the late mark state.
+ *
+ * What the user gets: a "[" he typed right after Esc is in his text.
+ */
+static void keydec_late_mark_flush(WpeKeyDec *d)
+{
+ int i;
+
+ for (i = 0; i < d->mark_at; i++)
+  keydec_push(d, WPE_KEYDEC_KEY, KEYDEC_PASTE_BEGIN_REST[i], 0);
+ d->mark_at = 0;
+ keydec_ground(d);
+}
+
+/**
+ * keydec_late_mark_byte - A byte behind an Esc that was given up a moment ago.
+ * @d: the machine; @c: the byte.
+ *
+ * What the user gets: a paste over a slow line stays a paste when the line
+ * cuts its start mark behind the Esc.  The Esc has acted as a key by then, but
+ * the pasted text goes in as text; without this its bytes were typed one by
+ * one, and a line break or a control byte in it was a command.  Only the whole
+ * mark counts, which nobody types: anything else is the keys it is.
+ */
+static void keydec_late_mark_byte(WpeKeyDec *d, int c)
+{
+ int wanted = (unsigned char)KEYDEC_PASTE_BEGIN_REST[d->mark_at];
+
+ if (c != wanted)
+ {
+  keydec_late_mark_flush(d);
+  keydec_byte(d, c);
+  return;
+ }
+ d->mark_at++;
+ if (d->mark_at == KEYDEC_PASTE_BEGIN_REST_LEN)
+ {
+  d->mark_at = 0;
+  keydec_ground(d);
+  keydec_push(d, WPE_KEYDEC_PASTE_BEGIN, 0, 0);
+  return;
+ }
+ d->state = KEYDEC_LATE_MARK;
+ d->deadline = d->now + WPE_KEYDEC_SEQUENCE_MS;
+}
+
+/**
  * keydec_ground_byte - What a byte is when nothing is half arrived.
  * @d: the machine; @c: a byte.
  *
@@ -244,7 +296,15 @@ static void keydec_byte(WpeKeyDec *d, int c);
  */
 static void keydec_ground_byte(WpeKeyDec *d, int c)
 {
- if (c == 0)
+ int esc_just_gone = d->late_until != NO_DEADLINE && d->now < d->late_until;
+
+ d->late_until = NO_DEADLINE;
+ if (esc_just_gone && c == INTRO_CSI)
+ {
+  d->mark_at = 0;
+  keydec_late_mark_byte(d, c);
+ }
+ else if (c == 0)
   keydec_push(d, WPE_KEYDEC_KEY, WPE_CTRL_SPACE, 0);
  else if (c == ESC_BYTE)
   keydec_wait_for_more(d, KEYDEC_ESC);
@@ -480,6 +540,11 @@ static void keydec_expire_state(WpeKeyDec *d)
  if (state == KEYDEC_CSI_ENTRY || state == KEYDEC_SS3_ENTRY)
  {
   keydec_end_entry(d);
+  return;
+ }
+ if (state == KEYDEC_LATE_MARK)
+ {
+  keydec_late_mark_flush(d);
   return;
  }
  keydec_ground(d);
@@ -768,6 +833,7 @@ static void keydec_byte(WpeKeyDec *d, int c)
   case KEYDEC_CSI:
   case KEYDEC_SS3:       keydec_sequence_byte(d, c); break;
   case KEYDEC_MOUSE_SGR: keydec_mouse_byte(d, c); break;
+  case KEYDEC_LATE_MARK: keydec_late_mark_byte(d, c); break;
   default:               keydec_ground_byte(d, c); break;
  }
 }
@@ -793,6 +859,7 @@ static void keydec_curses_token(WpeKeyDec *d, int token)
   case KEYDEC_ESC_ESC:
   case KEYDEC_CSI_ENTRY:
   case KEYDEC_SS3_ENTRY:
+  case KEYDEC_LATE_MARK:
    keydec_expire_state(d);
    keydec_push_curses(d, token, WPE_MOD_NONE);
    return;
@@ -808,6 +875,7 @@ void wpe_keydec_reset(WpeKeyDec *d, int assemble_utf8)
  d->assemble = assemble_utf8;
  d->state = KEYDEC_GROUND;
  d->deadline = NO_DEADLINE;
+ d->late_until = NO_DEADLINE;
 }
 
 void wpe_keydec_set_letters(WpeKeyDec *d, const int *letters)
@@ -1021,9 +1089,13 @@ long wpe_keydec_deadline(const WpeKeyDec *d)
 
 void wpe_keydec_expire(WpeKeyDec *d, long now_ms)
 {
+ int lone_esc = d->state == KEYDEC_ESC;
+
  if (d->deadline == NO_DEADLINE || now_ms < d->deadline)
   return;
  keydec_expire_state(d);
+ if (lone_esc)
+  d->late_until = now_ms + WPE_KEYDEC_SEQUENCE_MS;
 }
 
 void wpe_keydec_expire_now(WpeKeyDec *d)

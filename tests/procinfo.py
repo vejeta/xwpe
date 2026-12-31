@@ -150,10 +150,18 @@ def _proc_comm(pid):
 
 
 def _ps_run(argv):
-    """Run one ps(1) command line and return the finished process: the one
-    place this file starts ps."""
-    return subprocess.run(argv, capture_output=True, text=True,
-                          timeout=TOOL_TIMEOUT_S)
+    """Run one ps(1) command line and return the finished process, with the pid
+    it had: the one place this file starts ps."""
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as asked:
+        try:
+            out, err = asked.communicate(timeout=TOOL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            asked.kill()
+            raise
+    result = subprocess.CompletedProcess(argv, asked.returncode, out, err)
+    result.pid = asked.pid
+    return result
 
 
 def _ps_field(pid, field, *options):
@@ -621,17 +629,20 @@ def _children_by_parent(table):
 
 def _ps_table_rows():
     """Every row of the process table as ps(1) prints it: a list of
-    (pid, ppid, state, comm) with the pids as integers; [] when ps fails."""
+    (pid, ppid, state, comm) with the pids as integers; [] when ps fails.
+
+    The ps that is asked is a child of this process and lists itself; it has
+    ended when its answer is read, so it is left out.  With it in the table a
+    caller that waits until it has no descendant left waits for ever."""
     # One -o a column: FreeBSD's ps takes everything after "pid=" up to the end of
     # the word as that column's heading, so a comma list gives it one column only.
-    result = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "state=",
-                             "-o", "comm="],
-                            capture_output=True, text=True,
-                            timeout=TOOL_TIMEOUT_S)
+    asked = _ps_run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "state=",
+                     "-o", "comm="])
     rows = []
-    for line in result.stdout.splitlines():
+    for line in asked.stdout.splitlines():
         parts = line.split(None, 3)
-        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit():
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit() \
+                and int(parts[0]) != asked.pid:
             rows.append((int(parts[0]), int(parts[1]), parts[2], parts[3]))
     return rows
 
@@ -1345,6 +1356,24 @@ def _is_below(pid, root, table):
     return False
 
 
+def group_members_in_session(pgid, session):
+    """The pids of the processes in group @pgid that belong to @session,
+    zombies included; [] once the group has none.
+
+    A tool that made the group finds a member there whose parent ended, where
+    the system gives such an orphan to its first process and the walk from the
+    tool no longer meets it.  The session tells the tool's own group from one
+    another program made later under the same number."""
+    found = []
+    for pid in _group_pids(pgid):
+        try:
+            if os.getsid(pid) == session:
+                found.append(pid)
+        except OSError:
+            continue                 # it ended, or the system does not say
+    return found
+
+
 def _refuse(why, what):
     """Raise RefusedEnd naming the row (@why) and the target (@what)."""
     raise RefusedEnd("%s: refused to end %s" % (why, what))
@@ -1379,6 +1408,11 @@ def end_group(pgid, *, why, below=None, vouched=(), sig=signal.SIGKILL):
     try:
         os.killpg(pgid, sig)
     except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS answers so for a group that holds only zombies.
+        if any(state != ZOMBIE for state in group_member_states(pgid)):
+            raise
         return False
     return True
 

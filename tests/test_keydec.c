@@ -915,6 +915,49 @@ static void a_slow_line_makes_one_arrow_key(void)
 	expect_one("a lone Esc after it", &seen, WPE_KEYDEC_KEY, ESC);
 }
 
+/* Give an Esc up by the clock, then feed @bytes @gap later; the Esc is not in
+ * what is seen. */
+static void after_a_given_up_esc(WpeKeyDec *d, const char *bytes, long gap, Seen *seen)
+{
+	wpe_keydec_reset(d, 1);
+	memset(seen, 0, sizeof *seen);
+	feed_at(d, "\x1b", 0, seen);
+	wpe_keydec_expire(d, WPE_KEYDEC_ESC_MS);
+	drain(d, seen);
+	expect_one("the Esc was given up", seen, WPE_KEYDEC_KEY, ESC);
+	memset(seen, 0, sizeof *seen);
+	feed_at(d, bytes, WPE_KEYDEC_ESC_MS + gap, seen);
+}
+
+/* A slow line cuts a paste's start mark behind its Esc: the Esc is a key by
+ * then, and the rest still opens the paste.  Anything that is not the whole
+ * mark is the keys it is, in order, and nothing of it is lost. */
+static void a_start_mark_cut_behind_its_esc_opens_the_paste(void)
+{
+	static const char *const typed[] = { "[", "[x", "[2x", "[200x", "[201~", "[D", "[[" };
+	WpeKeyDec d;
+	Seen seen;
+	size_t i, k;
+
+	after_a_given_up_esc(&d, "[200~", 1, &seen);
+	chk("the late mark is one event", seen.n, 1);
+	chk("... the start of a paste", seen.kind[0], WPE_KEYDEC_PASTE_BEGIN);
+	after_a_given_up_esc(&d, "[200~", WPE_KEYDEC_SEQUENCE_MS, &seen);
+	chk("after its time it is five typed keys", seen.n, 5);
+	for (i = 0; i < sizeof typed / sizeof typed[0]; i++) {
+		after_a_given_up_esc(&d, typed[i], 1, &seen);
+		wpe_keydec_expire(&d, WPE_KEYDEC_ESC_MS + 1 + WPE_KEYDEC_SEQUENCE_MS);
+		drain(&d, &seen);
+		chk("typed behind an Esc: every key came", seen.n, (long)strlen(typed[i]));
+		for (k = 0; k < strlen(typed[i]); k++)
+			chk("typed behind an Esc: the key", seen.key[k], typed[i][k]);
+		chk("typed behind an Esc: nothing is held", wpe_keydec_is_partial(&d), 0);
+	}
+	after_a_given_up_esc(&d, "x[200~", 1, &seen);
+	chk("a key between them ends the wait", seen.n, 6);
+	chk("the ring never overflowed", wpe_keydec_failed(&d), 0);
+}
+
 /* The bytes of a paste, whatever they are, come out of text mode one for one:
  * ten thousand random texts of the bytes that make escape sequences, fed one
  * byte at a time (cut at every byte), give back exactly the bytes put in, the
@@ -979,6 +1022,7 @@ int main(void)
 {
 	random_pasted_bytes_come_out_one_for_one();
 	a_slow_line_makes_one_arrow_key();
+	a_start_mark_cut_behind_its_esc_opens_the_paste();
 	a_cut_end_mark_followed_by_any_byte_comes_out_whole();
 	a_byte_that_was_waiting_joins_the_half_key();
 	text_mode_makes_a_key_of_every_byte_and_ends_at_the_mark();

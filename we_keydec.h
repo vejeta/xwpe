@@ -19,7 +19,9 @@
  *  user typed, so they are given WPE_KEYDEC_ESC_MS to be followed by more.  A
  *  UTF-8 lead byte, a control sequence with a parameter byte, an SGR mouse
  *  report and a paste marker are no key by themselves, so they wait for
- *  bytes and for nothing else.
+ *  bytes and for nothing else.  The one exception: the start mark of a paste
+ *  that comes within WPE_KEYDEC_SEQUENCE_MS behind an Esc that was given up
+ *  still opens the paste; a "[" there is held that long.
  *
  *  Links we_keymap.c only; no curses and no descriptor.
  */
@@ -100,6 +102,9 @@ typedef struct {
  long held_minimum;      /* the smallest code point its length may spell */
  long now;               /* the caller's clock at the last feed */
  long deadline;          /* when the half arrived key is given up, -1 for never */
+ long late_until;        /* a lone Esc was given up: until when the rest of a
+                            paste's start mark still counts, -1 for never */
+ int mark_at;            /* how many bytes of that rest have come */
  int intro;              /* '[' or 'O': what began the sequence */
  int rxvt;               /* the sequence came after Esc Esc: it adds Alt */
  char tail[WPE_KEYDEC_TAIL_MAX]; /* the sequence's bytes after the introducer */

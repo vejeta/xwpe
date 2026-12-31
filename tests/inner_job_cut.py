@@ -21,6 +21,9 @@ write their marks in on the command line.
                                            is being killed)
   inner_job_cut.py kill-bound SECONDS     (the tool's kill on a process no
                                            signal reaches)
+  inner_job_cut.py bare-tool WORDS        (the tool itself, on a system with
+                                           no death signal, no subreaper and
+                                           no /proc, as macOS is)
 
 The file is in tests/ and its name does not begin with test_, so a plain run
 of tests/ never collects it.
@@ -142,13 +145,15 @@ def mode_burst(pids):
     its own.  The burst is still going when the kill is made, so some of its
     children are born after the kill has listed what to end."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1, signal.SIGUSR2])
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1, signal.SIGALRM])
     note(pids, os.getpid())
     note(pids + FAMILY_UP_SUFFIX, "up")
     signal.sigwait([signal.SIGUSR1])
+    signal.setitimer(signal.ITIMER_REAL, BURST_STEP_S, BURST_STEP_S)
     for _ in range(BURST_SIZE):
         fork_a_burst_child(pids)
-        signal.sigtimedwait([signal.SIGUSR2], BURST_STEP_S)
+        signal.sigwait([signal.SIGALRM])          # the pace; macOS has no sigtimedwait
+    signal.setitimer(signal.ITIMER_REAL, 0)
     wait_forever()
 
 
@@ -196,6 +201,18 @@ def mode_kill_bound(seconds):
     stubborn.kill()
     stubborn.wait()
     return 0
+
+
+def mode_bare_tool(words):
+    """Be the tool on a system that gives it no help: the kernel sends no
+    death signal, orphans go to another parent than the tool, and processes
+    are read from ps.  So what macOS and the BSDs do is run on every system."""
+    sys.path.insert(0, HARNESS)
+    import job_cut
+    job_cut.has_death_signal = job_cut.set_death_signal = lambda: False
+    job_cut.become_subreaper = lambda: False
+    job_cut.procinfo.has_procfs = lambda: False
+    return job_cut.main(words)
 
 
 def mode_worker(got):
@@ -253,6 +270,8 @@ def run(argv):
         return mode_burst(*words)
     if mode == "kill-bound":
         return mode_kill_bound(*words)
+    if mode == "bare-tool":
+        return mode_bare_tool(words)
     if mode == "worker":
         return mode_worker(*words)
     if mode == "controller":

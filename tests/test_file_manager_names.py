@@ -429,3 +429,17 @@ def test_the_directory_tree_draws_its_branches_not_their_codes(tmp_path):
     assert any("caf\u00e9dir" in unicodedata.normalize("NFC", row)
                for row in tree), \
         "the folder's name is not whole:\n" + "\n".join(text)
+
+
+def test_the_tree_shows_the_folder_he_is_in_however_deep_it_lies(tmp_path):
+    """Fourteen folders down, more than the tree has rows: it opens on his
+    folder and the folder in it, not on the rows next to Root."""
+    deep = tmp_path.joinpath(*("d%d" % n for n in range(14)))
+    (deep / "inmine").mkdir(parents=True)
+    with WpeSession(str(deep), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.5)
+        assert wait_until(w, lambda: any("inmine" in row[13:60] for row in w.display()), DROP_WAIT_S,
+                          what="the tree to show the folder in his folder"), "\n".join(w.display())
+        tree = [row[13:60] for row in w.display()]
+        w.key(ESC, delay=0.5)
+    assert any("d13" in row for row in tree), "\n".join(tree)
