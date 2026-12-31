@@ -38,6 +38,8 @@ typedef struct wpeXStruct {
  Window window;
  GC gc;
  XFontStruct *font;
+ int font_reach;       /* the highest code point the core font is asked for:
+                          what its character set shares with Unicode */
  Atom delete_atom, protocol_atom, selection_atom, text_atom, property_atom,
       clipboard_atom, utf8_atom, targets_atom, incr_atom;
  int font_height, font_width;
@@ -117,6 +119,14 @@ int e_X_sw_color(void);
    monitor move. Returns nonzero when the font changed so the caller recomputes
    the grid. No-op (returns 0) on a real X server or without Xft. */
 int e_x_refit_font_for_dpi(void);
+
+/* Does the core font have a glyph for this code?  Asked of its metrics, so a
+   letter it lacks can be shown as a stand-in (we_xterm.c). */
+int e_x_font_holds(const XFontStruct *font, int code);
+
+/* The code the core font draws for a screen cell, given the font and the
+   highest code point its character set shares with Unicode (we_xterm.c). */
+int e_x_core_code(const XFontStruct *font, int reach, int sc);
 
 /* Re-advertise WM_NORMAL_HINTS resize increments from the current font metrics.
    Called after a DPI refit so the shim's cached PResizeInc snap grid tracks the
