@@ -141,6 +141,7 @@ int  wpe_cell_of_cluster(const EUtf8Cluster *c);
 int  wpe_cell_scalars(int ch, int out[WPE_CELL_SCALARS_MAX]);
 int  wpe_cell_utf8(int ch, unsigned char out[WPE_CELL_UTF8_MAX]);
 int  wpe_cell_store_refused(void);
+int  wpe_cell_store_take_refusal(void);
 void wpe_cluster_of_scalar(EUtf8Cluster *c, int cp, int cols);
 
 /**

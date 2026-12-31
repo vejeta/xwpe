@@ -155,8 +155,23 @@ static int e_screen_can_say(void)
 }
 
 /**
+ * e_screen_say_marks_lost - Tell the user once that the screen shows letters
+ * without their accents, because it has shown too many different ones.
+ */
+static void e_screen_say_marks_lost(void)
+{
+ static const char text[] =
+  "New accented letters show without accents now; your file keeps them.";
+
+ if (!wpe_cell_store_take_refusal())
+  return;
+ wpe_ui_trace("grid notice %s", text);
+ e_error((char *)text, 0, WpeEditor->f[WpeEditor->mxedt]->fb);
+}
+
+/**
  * e_screen_say_pending - Tell the user once about a screen size that was cut
- * down or refused.
+ * down or refused, or about accents the screen can no longer show.
  *
  * Called by the three key readers: at the top of a read, and again right
  * after the size a display just handed over was taken, so a size the grid
@@ -176,6 +191,7 @@ void e_screen_say_pending(void)
  if (!e_screen_can_say())
   return;
  wpe_layout_say_pending();
+ e_screen_say_marks_lost();
  if (wpe_grid_take_notice(&notice) == WPE_GRID_NOTICE_NONE)
   return;
  if (notice.kind == WPE_GRID_NOTICE_REFUSED)
