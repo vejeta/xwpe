@@ -342,6 +342,7 @@ typedef struct BFF {
  int typed_inside;     /* the letter the last key put in stands inside a place, and ends at this column of the
                           cursor's row; 0: it does not */
  int key_inside;       /* the same, of the key before the one being handled */
+ unsigned typed_serial; /* text_serial as that letter went in */
  int key_first, key_last;        /* the rows the key's changes left, for e_buffer_key_settle; -1: none */
  POINT key_blk[WPE_BLOCK_ENDS];  /* the block and the markers as the key began */
  int key_blk_kind;

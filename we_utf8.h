@@ -773,6 +773,16 @@ static inline int e_utf8_ends_in_joiner(const unsigned char *s, int start, int e
         s[end - 1] == 0x8D);
 }
 
+/** e_utf8_ends_in_half_sequence - Does the text @s of @n bytes end in what an
+    emoji sequence goes on from: a joiner, or a letter of a flag? */
+static inline int e_utf8_ends_in_half_sequence(const unsigned char *s, int n)
+{
+ if (n <= 0)
+  return(0);
+ return(e_utf8_ends_in_joiner(s, 0, n) ||
+        e_utf8_is_regional(e_utf8_unit_base(s, n, e_utf8_cluster_before(s, n, n))));
+}
+
 /**
  * e_utf8_place_end - Where the place that starts at @pos ends.
  * @s: the text; @pos: a place boundary; @len: the bytes that may be read.
