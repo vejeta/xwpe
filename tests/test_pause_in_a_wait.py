@@ -17,7 +17,7 @@ import pytest
 
 import gui_owner
 import program_gate
-from host_tools import STUBS_DIR, gdb_program, require, stand_in_head
+from host_tools import STUBS_DIR, gdb_program, gdb_stub_path, require, stand_in_head
 from wpe_driver import WpeSession, active_window_title, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
@@ -1966,9 +1966,12 @@ SYMBOLS = (AS_IT_IS, NO_SYMBOLS)
 
 def _under_symbols(symbols, env):
     """@env, with the gdb that finds no symbols of a library in front when @symbols says so."""
-    if symbols == NO_SYMBOLS:
-        return dict(env, PATH=NO_SYMBOLS_STUB_DIR + ":" + os.environ.get("PATH", ""))
-    return env
+    if symbols != NO_SYMBOLS:
+        return env
+    under = dict(env, PATH=gdb_stub_path(NO_SYMBOLS_STUB_DIR) + ":" + os.environ.get("PATH", ""))
+    if "XWPE_DAP_ADAPTER" not in env:
+        under["XWPE_STUB_REAL_GDB"] = shutil.which(gdb_program()) or ""
+    return under
 
 
 # @scenario SC-debug-172

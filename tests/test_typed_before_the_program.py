@@ -13,7 +13,7 @@ import shutil
 
 import pytest
 
-from host_tools import require
+from host_tools import gdb_program, require
 from wpe_driver import WpeSession, wait_until
 
 CTRL_G = "\x07"
@@ -64,7 +64,8 @@ class Held:
         gate = tmp_path / "gate"
         os.mkfifo(str(gate))
         self.gate = os.open(str(gate), os.O_RDWR)     # held open, so a call that comes late still finds its line
-        real, stub = shutil.which(tool), stubs / tool
+        program = gdb_program() if tool == "gdb" and "XWPE_DAP_ADAPTER" not in env else tool
+        real, stub = shutil.which(program), stubs / program
         passes = NOT_HELD if question else NOT_HELD + QUESTION
         stub.write_text(WAITS % (passes, real, self.arrived, self.open, gate, real))
         stub.chmod(0o755)

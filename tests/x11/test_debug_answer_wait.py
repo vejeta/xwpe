@@ -18,7 +18,7 @@ import sys
 
 import pytest
 import gui_owner
-from host_tools import needs
+from host_tools import gdb_program, gdb_stub_path, needs
 
 from conftest import changed_pixels, wait_for
 
@@ -59,8 +59,8 @@ PROG_WITH_TYPED = PROG.replace("  printf", TYPED + "  printf", 1)
 # XWPE_GDB_INTERFACE the run was given.
 STUB_ENV = {
     "XWPE_GDB_INTERFACE": "cli",
-    "PATH": os.path.abspath(STUBS_DIR) + ":" + os.environ.get("PATH", ""),
-    "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
+    "PATH": gdb_stub_path(os.path.abspath(STUBS_DIR)) + ":" + os.environ.get("PATH", ""),
+    "XWPE_STUB_REAL_GDB": shutil.which(gdb_program()) or "",
     "XWPE_STUB_STALL": "where",
     "XWPE_STUB_STALL_NTH": "1",
     "XWPE_TEST_SOURCE": PROG,
