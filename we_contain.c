@@ -18810,6 +18810,8 @@ static int contain_room_replay(const char *path, char *text, size_t len, WpeJour
   return WPE_JOURNAL_DONE;
  rc = contain_room_remove_path(room, (dev_t)dev, (ino_t)ino, lost, sizeof lost, &removed);
  if (rc < 0) {
+  if (kind == WPE_ROOM_LAYER)
+   contain_system_probed();     /* the sweep is the helper's work; asked here, so opening the assistant waits for no probe */
   if (kind != WPE_ROOM_LAYER || !contain_room_sweep(room, (dev_t)dev, (ino_t)ino, removed))
    contain_room_say_lost(lost, kind == WPE_ROOM_LAYER);
   return WPE_JOURNAL_KEEP;
@@ -18863,7 +18865,6 @@ static void contain_journal_replay_all(void)
  wpe_journal_kind("watch", contain_replay_watch);
  wpe_journal_kind(CONTAIN_ROOM_KIND, contain_room_replay);
  contain_told_take();
- contain_system_probed();                /* a room with too many entries for one drop is left to the helper */
  contain_look_begin(WPE_CONTAIN_LOOK_REPLAY);      /* every record of an ended editor is one family: one Esc, one limit */
  wpe_journal_replay_all(dir, contain_journal_say, NULL);
  if (contain_look_end() != WPE_CONTAIN_LOOK_WHOLE && !contain_ending)
