@@ -19,6 +19,7 @@ command_run keeps the name a child runs under for reports only.
 import ctypes
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -1337,6 +1338,38 @@ def _all_pids():
     if has_procfs():
         return [int(e) for e in os.listdir(PROC_ROOT) if e.isdigit()]
     return [pid for pid, _parent, _state, _comm in _ps_table_rows()]
+
+
+def flock_holders(path):
+    """The processes /proc/locks names for a flock on the file at @path (Linux)."""
+    at = os.stat(path)
+    want = "%02x:%02x:%d" % (os.major(at.st_dev), os.minor(at.st_dev), at.st_ino)
+    with open(os.path.join(PROC_ROOT, "locks")) as table:
+        rows = [line.split() for line in table]
+    return [int(f[4]) for f in rows if f[1] == "FLOCK" and f[5] == want]
+
+
+def wait_for_the_end(words):
+    """Wait, by pidfd, for the end of every process whose command line holds all of @words (Linux).
+
+    It returns when they have ended; the row's own limit bounds a process that does not.  Nothing is
+    printed of any other process.
+    """
+    wanted = {os.fsencode(str(w)) for w in words}
+    for pid in _all_pids():
+        try:
+            fd = os.pidfd_open(pid)
+        except OSError:
+            continue
+        try:
+            with open(os.path.join(PROC_ROOT, str(pid), "cmdline"), "rb") as line:
+                held = wanted <= set(line.read().split(b"\0"))
+            if held:
+                select.select([fd], [], [])
+        except OSError:
+            pass                        # it ended while it was looked at
+        finally:
+            os.close(fd)
 
 
 # ---------------------------------------------------------------- path limit

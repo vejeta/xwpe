@@ -26,8 +26,12 @@ pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 LAYER = "contain session cache layer "
 NOT_USED = "contain session cache layer not used: "
 TRY = "contain session cache try "
+SWEPT = "contain room left to the sweep "
 GONE_NOTE = "downloads kept for the commands of an editor that ended were removed"
 NPM, MAVEN = ".npm/_cacache", ".m2/repository"
+MANY = 210000           # more entries than one drop removes (WPE_TREE_DROP_MAX, 200000)
+FILES_S = 120           # the longest a command may take to make that many files
+QUIT_S = 15             # Quit does not wait for it
 
 
 class Asked:
@@ -334,6 +338,100 @@ def test_downloads_past_their_bound_go_and_the_pane_says_it(tmp_path):
         assert a.run("again.txt") == "a.jar\n"
         assert _pane_told(a.s), "the user is not told"
         rooms = a.rooms()
+    _gone(rooms)
+
+
+def _wait_for_sweeps(room):
+    """Wait for the end of whatever removes @room."""
+    procinfo.wait_for_the_end(["--sweep", room])
+
+
+def _quit(a, within):
+    """Quit the editor: it has ended @within seconds, or the row fails."""
+    if "AI changeset" in "\n".join(a.s.display()):
+        for key in (ALT.AI, "o", "a"):          # keep what the command wrote in the workspace
+            a.s.key(key, delay=0.6)
+    a.s.key("\x1b", delay=0.6)
+    a.s.key("\x1bx", delay=0.0)
+    assert a.s.ended_within(within) == 0, "\n".join(a.s.display())
+
+
+def _clear(rooms):
+    """Take away what a failed row would leave in memory: each by its own path, the deepest names first."""
+    for room in rooms:
+        if room.exists():
+            for folder, names, _ in os.walk(room):
+                for name in names:
+                    os.chmod(os.path.join(folder, name), 0o700, follow_symlinks=False)
+            _take_away(room)
+
+
+# @scenario SC-ai-contain-session-caches-deep
+def test_a_tree_of_400_folders_goes(tmp_path):
+    deep = "cd ~/%s && i=0 && while [ $i -lt 400 ]; do mkdir d && cd d || exit; i=$((i+1)); done; echo made" % NPM
+    with Asked(tmp_path, ["(%s) > got.txt" % deep]) as a:
+        assert a.run("got.txt") == "made\n"
+        rooms = a.rooms()
+        assert rooms and rooms[0].is_dir(), a.traced()
+        try:
+            _quit(a, RUN_POLL_S)
+            _wait_for_sweeps(rooms[0])
+            _gone(rooms)
+        finally:
+            _clear(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-many
+def test_more_entries_than_one_drop_removes_still_go(tmp_path):
+    many = ("cd ~/%s && mkdir many && cd many && seq 1 %d | xargs touch && echo made" % (NPM, MANY))
+    with Asked(tmp_path, ["(%s) > got.txt" % many]) as a:
+        assert a.run("got.txt") == "made\n"
+        rooms = a.rooms()
+        assert rooms, a.traced()
+        try:
+            _quit(a, QUIT_S)          # Quit does not wait for the removal
+            _wait_for_sweeps(rooms[0])
+            _gone(rooms)
+        finally:
+            _clear(rooms)
+
+
+# @scenario SC-ai-contain-session-caches-many-killed
+def test_a_killed_editor_s_many_files_go_at_the_next_first_command(tmp_path):
+    many = ("cd ~/%s && mkdir many && cd many && seq 1 %d | xargs touch && echo made" % (NPM, MANY))
+    with Asked(tmp_path, ["(%s) > got.txt; tail -f /dev/null" % many]) as a:
+        a.ask()                     # the command is still running when the editor is killed
+        assert wait_until(a.s, lambda: a.read("got.txt") == "made\n", FILES_S, what="the files"), a.traced()
+        first = a.rooms()
+        assert first and first[0].is_dir(), a.traced()
+        a.s.kill_editor()
+        a.s.ended_within(RUN_POLL_S)
+    try:
+        with Asked(tmp_path, ["true"]) as b:
+            b.ask()                     # the first request takes up what the killed editor left
+            assert wait_until(b.s, lambda: SWEPT + str(first[0]) in b.traced(), RUN_POLL_S,
+                              what="the start of the removal"), b.traced()
+            _wait_for_sweeps(first[0])
+            _gone(first)
+    finally:
+        _clear(first)
+
+
+# @scenario SC-ai-contain-session-caches-unreadable
+def test_a_folder_nobody_can_look_into_makes_the_downloads_go(tmp_path):
+    closed = ("cd ~/%s && mkdir closed && dd if=/dev/zero of=closed/big bs=1000 count=2000 2>/dev/null"
+              " && chmod 0 closed && echo made" % NPM)
+    with Asked(tmp_path, ["(%s) > got.txt" % closed, "ls ~/%s > again.txt" % NPM],
+               env_more={"XWPE_TEST_FAULT": "contain-layer-small-bound:1"}) as a:
+        assert a.run("got.txt") == "made\n"
+        rooms = a.rooms()
+        try:
+            assert rooms and not rooms[0].exists(), "downloads nobody could measure are still in memory"
+            assert a.run("again.txt") == "a.jar\n"
+            assert _pane_told(a.s), "the user is not told"
+            rooms = a.rooms()
+        finally:
+            _clear(rooms)
     _gone(rooms)
 
 

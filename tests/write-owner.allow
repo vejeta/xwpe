@@ -30,6 +30,7 @@ we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held f
 we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
 we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link
 we_contain.c|r2:contain_git_names_make|1|keep|makes, exclusively and never through a link, the empty files git reads as nothing, so they can be bound read-only: no text of the user's
+we_contain.c|r2:contain_layer_lock_take|1|keep|opens the lock file of the session's own folder in memory, never through a link, to lock it: nothing is written through the descriptor
 we_contain.c|r8:contain_git_names_make|1|keep|makes the empty folders of git's names, so they can be bound read-only: no text of the user's
 we_contain.c|r2:contain_layer_lock_take|1|keep|makes, never through a link, the empty lock file of the session's folder in memory, whose lock says that a sandbox mounts it: no text of the user's
 we_contain.c|r8:contain_told_take|1|keep|removes the editor's own file of the words a quit left unsaid, once it has read them
@@ -69,6 +70,7 @@ we_contain.c|r8:contain_layer_new|1|keep|takes away the empty folder it made a m
 we_contain.c|r24a:contain_layer_stands|2|keep|compares the folder at the layer's name with the identity kept in its record for the room's whole life, before the folder is handed to a command: a folder a logout took away is made again
 we_treedrop.c|r8:tree_unlink_name|1|keep|removes the folder's own name, below its parent's descriptor, after the walk emptied it: no text of the user's is touched
 we_treedrop.c|r8:tree_entry|1|keep|removes one entry of the folder below the descriptor of the folder that holds it, never through a link
+we_treedrop.c|r8:tree_move_up|1|keep|moves a folder that lies too deep up to the top of the tree being removed, by names below two open folders of that tree
 we_treedrop.c|r8:tree_pop|1|keep|removes the empty folder just walked, below its parent's descriptor
 we_contain.c|r8:contain_tree_step|2|keep|makes one folder of a held room's staged tree below the descriptor of the folder that holds it, with a checkout's mode: no text of the user's is written
 we_contain.c|r8:wpe_contain_room_in_copy|1|keep|takes away the half file of a staged copy that failed, below its folder's descriptor
@@ -165,6 +167,7 @@ we_xterm.c|r8:e_x_system_script|1|keep|the external terminal's own script
 # a folder of ours the owner names itself, 0700 and checked before use.
 we_fileop.c|r11:wpe_fileop_heap_close|1|keep|removes the folder it made in the wastebasket when nothing is in it: the system keeps one that holds anything
 we_fileop.c|r11:fileop_parent_open|1|keep|the folder of a path the user typed, opened once
+we_fileop.c|r11:fileop_name_is_link|1|keep|looks, with no link followed, whether the typed name is a link, only to word what was changed
 we_fileop.c|r11:fileop_job_open_src_path|1|keep|a single file's typed source, through its one opener
 we_fileop.c|r11:fileop_job_open_dst_path|1|keep|a single file's typed destination, through its one opener
 we_fileop.c|r11:fileop_root_source_open|1|keep|the typed source folder, through its one opener

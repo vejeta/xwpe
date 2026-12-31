@@ -4,8 +4,8 @@
  * Covers what the sandbox's rooms and the run folder rely on: a folder a
  * command left with no permission at all (the kernel's overlay work folder,
  * mode 000) is entered and removed; a link is removed as a link and never
- * followed out of the tree; a read-only file and folder go; a deep tree goes
- * and one deeper than the walk's limit stays and is named; a name that no
+ * followed out of the tree; a read-only file and folder go; a tree of any
+ * depth goes, and one whose folder cannot be moved up is named; a name that no
  * longer leads to the folder that was made is left alone; the entry bound
  * stops the walk and names what stayed.
  *
@@ -89,6 +89,24 @@ int open(const char *path, int flags, ...)
 }
 
 WPE_HOOK_TWIN_OPEN
+
+typedef int (*renameat_fn)(int, const char *, int, const char *);
+
+static int move_refused;                  /* every renameat fails, as on a system that will not move the folder */
+
+int renameat(int from, const char *a, int to, const char *b)
+{
+	static renameat_fn real;
+	WPE_HOOK_GUARD(renameat);
+
+	if (real == NULL)
+		real = WPE_REAL(renameat);
+	if (move_refused) {
+		errno = EPERM;
+		return -1;
+	}
+	return real(from, a, to, b);
+}
 
 static void chk(const char *what, long got, long want)
 {
@@ -299,44 +317,99 @@ static int make_deep(const char *tree, int depth)
 	return 0;
 }
 
-/* Remove what make_deep made, bottom up through descriptors (the path would be too long), and the tree. */
-static void remove_deep(const char *tree, int depth)
+/* Remove what make_deep made and a failed drop left, one level at a time: the second folder is moved
+   up beside the first, which is then empty of folders (the path would be too long for one name). */
+static void remove_deep(const char *tree)
 {
-	int fds[BEYOND_DEPTH + 1], i, opened = 0;
+	int top = open(tree, O_RDONLY | O_DIRECTORY | O_CLOEXEC), d;
 
-	fds[0] = open(tree, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (fds[0] < 0)
+	if (top < 0)
 		return;
-	for (i = 1; i <= depth; i++) {
-		fds[i] = openat(fds[i - 1], "d", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-		if (fds[i] < 0)
+	while ((d = openat(top, "d", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) >= 0) {
+		int more = renameat(d, "d", top, "e") == 0;
+
+		unlinkat(d, "f", 0);
+		unlinkat(d, "out", 0);
+		close(d);
+		if (unlinkat(top, "d", AT_REMOVEDIR) != 0 || (more && renameat(top, "e", top, "d") != 0))
 			break;
-		opened = i;
 	}
-	unlinkat(fds[opened], "f", 0);
-	for (i = opened; i > 0; i--)
-		unlinkat(fds[i - 1], "d", AT_REMOVEDIR);
-	for (i = 0; i <= opened; i++)
-		close(fds[i]);
+	close(top);
 	rmdir(tree);
 }
 
-/* A tree of 100 folders goes; one beyond the walk's limit stays and the stop is named. */
-static void test_a_deep_tree_goes_and_one_beyond_the_limit_stays(void)
+/* A link "out" to @target in the deepest folder of what make_deep made below @tree. */
+static int link_at_the_bottom(const char *tree, const char *target)
+{
+	int fd = open(tree, O_RDONLY | O_DIRECTORY | O_CLOEXEC), next, rc;
+
+	while (fd >= 0 && (next = openat(fd, "d", O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) {
+		close(fd);
+		fd = next;
+	}
+	if (fd < 0)
+		return -1;
+	rc = symlinkat(target, fd, "out");
+	close(fd);
+	return rc;
+}
+
+/* No tree is too deep: a folder at the walk's limit is moved up to the tree's top and removed from there. */
+static void test_a_tree_of_any_depth_goes(void)
+{
+	static const int depths[] = { WITHIN_DEPTH, WPE_TREE_DROP_DEPTH + 20, 1000, 5000 };
+	char tree[WPE_PATH_SIZE], lost[WPE_PATH_SIZE], what[96];
+	struct stat st;
+	size_t i;
+
+	for (i = 0; i < sizeof depths / sizeof depths[0]; i++) {
+		if (make_tree("deep", tree, sizeof tree, &st) != 0 || make_deep(tree, depths[i]) != 0)
+			return;
+		snprintf(what, sizeof what, "%d folders deep: dropped", depths[i]);
+		chk(what, drop(tree, &st, 0, lost, sizeof lost), WPE_TREE_DROPPED);
+		snprintf(what, sizeof what, "%d folders deep: nothing is left", depths[i]);
+		chk_true(what, !exists(tree));
+		remove_deep(tree);
+	}
+}
+
+/* A link to a folder outside, 1000 folders down: the link goes, what it names stays. */
+static void test_a_link_below_the_limit_is_not_followed(void)
+{
+	char tree[WPE_PATH_SIZE], victim[WPE_PATH_SIZE], keep[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
+	struct stat st;
+
+	join(victim, sizeof victim, root, "victim-deep");
+	join(keep, sizeof keep, victim, "keep");
+	if (test_mkdir_mode(root, "victim-deep", TREE_MODE) != 0 || test_put_mode(victim, "keep", "x\n", TREE_MODE) != 0 ||
+	    make_tree("deeplink", tree, sizeof tree, &st) != 0 || make_deep(tree, 1000) != 0 ||
+	    link_at_the_bottom(tree, victim) != 0)
+		return;
+	chk("a link deep down: the tree is dropped", drop(tree, &st, 0, lost, sizeof lost), WPE_TREE_DROPPED);
+	chk_true("a link deep down: nothing of the tree is left", !exists(tree));
+	chk_true("a link deep down: what it names stays", exists(keep));
+	remove_deep(tree);
+	unlink(keep);
+	rmdir(victim);
+}
+
+/* A folder whose move the system refuses stays, and the stop is named. */
+static void test_a_refused_move_is_named(void)
 {
 	char tree[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
 	struct stat st;
+	long asked;
 
-	if (make_tree("deep", tree, sizeof tree, &st) != 0 || make_deep(tree, WITHIN_DEPTH) != 0)
+	if (make_tree("unmoved",tree, sizeof tree, &st) != 0 || make_deep(tree, BEYOND_DEPTH) != 0)
 		return;
-	chk("a deep tree: dropped", drop(tree, &st, 0, lost, sizeof lost), WPE_TREE_DROPPED);
-	chk_true("a deep tree: nothing is left", !exists(tree));
-	if (make_tree("deeper", tree, sizeof tree, &st) != 0 || make_deep(tree, BEYOND_DEPTH) != 0)
-		return;
-	chk("a tree beyond the limit: something stayed", drop(tree, &st, 0, lost, sizeof lost), -1);
-	chk_true("a tree beyond the limit: the stop is named", lost[0] != '\0');
-	chk_true("a tree beyond the limit: the folder is still there", exists(tree));
-	remove_deep(tree, BEYOND_DEPTH);
+	asked = wpe_interpose_entries("renameat");
+	move_refused = 1;
+	chk("a refused move: something stayed", drop(tree, &st, 0, lost, sizeof lost), -1);
+	chk_true("a refused move: the walk asked for it", wpe_interpose_entries("renameat") > asked);
+	move_refused = 0;
+	chk_true("a refused move: the stop is named", strcmp(lost, "d") == 0);
+	chk_true("a refused move: the folder is still there", exists(tree));
+	remove_deep(tree);
 }
 
 /* Another folder at the name, or the right one with another mode, is not ours to remove. */
@@ -643,7 +716,9 @@ int main(void)
 	test_a_link_at_the_name_is_left_alone();
 	test_a_link_at_the_name_is_left_alone_whatever_the_system_says();
 	test_a_file_the_user_cannot_write_goes();
-	test_a_deep_tree_goes_and_one_beyond_the_limit_stays();
+	test_a_tree_of_any_depth_goes();
+	test_a_link_below_the_limit_is_not_followed();
+	test_a_refused_move_is_named();
 	test_another_folder_at_the_name_is_left_alone();
 	test_a_name_that_leads_to_nothing_is_not_there();
 	test_the_bound_stops_the_walk_and_names_what_stayed();

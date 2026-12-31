@@ -1033,6 +1033,8 @@ int main(int argc, char **argv)
 #ifdef WPE_CONTAIN_FACE
  int hook;
 
+ if (argc >= 2 && strcmp(argv[1], WPE_CONTAIN_HELPER_SWEEP) == 0)
+  return wpe_sweep_main(argc, argv);
  if (argc >= 1 && wpe_gitfront_wanted(argv[0]))
   return helper_become_git(argc, argv);
  if (argc >= 1 && (hook = wpe_gitcopy_hook(argv)) != 0)

@@ -144,6 +144,10 @@
 /* Where the editor binds that lock file inside the sandbox. */
 #define CONTAIN_LAYER_LOCK_INSIDE    "/dev/.xwpe-layer-lock"
 
+/* --sweep DEV INO PATH   outside any sandbox: remove the folder at PATH, the one with that device and
+              inode, however many entries it holds.  The program answers at once and goes on by itself. */
+#define WPE_CONTAIN_HELPER_SWEEP     "--sweep"
+
 /* A hosted engine's start.  The engine keeps its own standard input, output and signals, so the
    helper has no channel to it and does not stand between it and its parent:
 
@@ -527,5 +531,8 @@ static inline const char *wpe_contain_ipc_word(int abi)
  * process is not in the group it names.
  */
 int wpe_keep_main(int argc, char **argv);
+
+/** wpe_sweep_main - `--sweep`: start the removal of a folder of the editor's and answer at once (xwpe-sweep.c). */
+int wpe_sweep_main(int argc, char **argv);
 
 #endif /* WE_CONTAIN_PROTO_H */

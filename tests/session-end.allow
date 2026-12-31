@@ -31,4 +31,5 @@ C9|we_walk.c|3|the child forked to read folders ends here: it never owns the run
 C9|we_gitlock.c|2|the process forked to hold git's lock ends here: it never owns the run folder (only the maker removes it)|none
 C9|we_contain_lock.c|4|forked helpers of the lock that never own the run folder: the measuring child's two ends and the witness process's two (it waits for its pipe to close, then ends)|none
 C9|xwpe-contain.c|1|the sandbox helper is a separate program, not the editor|none
+C9|xwpe-sweep.c|4|the helper program's removal of a folder, in processes of their own, not the editor|none
 C9|we_gitcopy.c|1|a part of the sandbox helper only, never linked into the editor: the forked child that could not become git|none
