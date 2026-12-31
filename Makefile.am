@@ -2357,6 +2357,10 @@ TESTS += tests/check-test-core-exits.sh
 # and is not in tests/test-threads.allow.
 TESTS += tests/check-test-threads.sh
 
+# A test file defines or imports every name it reads: a line that only one
+# system reaches would stop there with NameError and pass everywhere else.
+TESTS += tests/check-test-names.sh
+
 # One owner of what a row can run: the tool farm (tests/engine_guard.py), the
 # PATH every process of a row gets, made by tests/gui_owner.py.  A program
 # that is not in its baseline is not found, so a row never reaches an AI
@@ -3293,6 +3297,8 @@ EXTRA_DIST = \
   tests/check-test-core-exits.sh \
   tests/check_test_core_exits.py \
   tests/test-core-exits.allow \
+  tests/check-test-names.sh \
+  tests/check_test_names.py \
   tests/check-test-threads.sh \
   tests/check_test_threads.py \
   tests/test-threads.allow \

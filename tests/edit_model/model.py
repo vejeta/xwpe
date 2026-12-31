@@ -845,8 +845,6 @@ def take_the_wrap(was, st, name, known):
         return
     step, side = touched
     setattr(step, side, Snapshot(st))
-    if side == "after" and name == "enter" and step.undo_marks is None:
-        _step_keeps_its_places(st, was, step)
     if side == "after":
         step.pt_after = [None if p is None else st.pt[n] for n, p in enumerate(step.pt_after)]
         if step.redo_cursor is not None:

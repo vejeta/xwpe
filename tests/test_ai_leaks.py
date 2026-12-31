@@ -335,7 +335,7 @@ NOISE_BYTES_A_TURN = 8
 # conversation, which is sent to the model and saved, and what he typed, which
 # later writes are checked against.
 KEPT_ON_PURPOSE = ("e_buffer_set_line_ended", "buffer_splice_take",
-                   "wpe_rec_join", "conv_take_mine", "wpe_ai_taint_typed_add")
+                   "wpe_rec_join", "conv_take_mine", "wpe_ai_taint_typed_take")
 
 
 def _live_by_place(report):

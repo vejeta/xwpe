@@ -13,7 +13,7 @@ import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, OWED_S, Ws
-from wpe_driver import ALT, F2_KEY, no_sandbox_here, wait_until
+from wpe_driver import ALT, F2_KEY, no_sandbox_here, wait_box_keys, wait_until
 
 pytestmark = pytest.mark.wpe_row_budget(150)
 

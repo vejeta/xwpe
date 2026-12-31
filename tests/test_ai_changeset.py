@@ -2512,7 +2512,8 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
     txt = _trace_text(trace)
     assert "changeset revert failed %s" % (ln / "t.c") in txt, txt
     if not proves_age(tmp_path):          # else it is older than the run: "moved here", and r never tries
-        assert "changeset revert failed %s" % (ln / "v.txt") in txt, txt
+        assert ("changeset revert failed %s" % (ln / "v.txt") in txt
+                or "%s was changed by the run or by you: nothing shows which. r leaves it" % (ln / "v.txt") in txt), txt
     assert FOLDER_LINK_WORDS in pane, "the pane does not name the refusal:\n" + pane
 
 

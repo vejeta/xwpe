@@ -932,10 +932,17 @@ typedef struct
 
 static TwoFolders two;
 
-/** two_folders_make - j/t.c holds @old; other/t.c holds a text of its own. */
+/** two_folders_make - j/t.c holds @old; other/t.c holds a text of its own.
+    A judged place has no link on its way, and /tmp is one on macOS. */
 static void two_folders_make(const char *old)
 {
+ char whole[PATH_MAX];
+
  make_dir();
+ if (realpath(dir, whole) != NULL && strlen(whole) < sizeof dir)
+  memcpy(dir, whole, strlen(whole) + 1);
+ else
+  perror("two folders: the real name");
  path_of(two.judged, sizeof two.judged, "j");
  path_of(two.aside, sizeof two.aside, "j.away");
  path_of(two.other, sizeof two.other, "other");
