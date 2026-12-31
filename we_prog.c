@@ -5615,7 +5615,7 @@ static void e_build_step_begin(ECNT *cn, FENSTER *mf, PIC *pic,
  g_build.pid = e_save_pid;
  g_build.efd = g_build.wfd = E_BUILD_NO_FD;
  g_build.hb_timer = g_build.let_go_timer = WPE_TIMER_NONE;
-g_build.cn = cn;
+ g_build.cn = cn;
  g_build.pic = pic;
  g_build.cont = cont;
  g_build.data = data;
