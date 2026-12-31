@@ -8,13 +8,16 @@
  * that is gone, a half typed accent spoils the letter after a chord, or the
  * editor writes past its buffer when a compose string is longer than it.
  *
- * The log letters: M XSetLocaleModifiers, I XOpenIM, C XCreateIC,
+ * The log letters: M XSetLocaleModifiers, I XOpenIM,
+ * Q XGetIMValues, C XCreateIC,
  * F XSetICFocus, T XFilterEvent, L XmbLookupString, K XLookupString,
  * R XmbResetIC, X XFree, D XDestroyIC, E XCloseIM.
  *
  * The cases:
  *   open         the modifiers, the method and the context, in that order,
  *                and nothing else; a second open makes no call
+ *   styles       the context is asked for with the best style the method
+ *                offers, and not at all when it offers none of the editor's
  *   modifiers    a modifier string the server refuses falls back to none
  *   first key    the context is focused before the first key is filtered,
  *                and only once
@@ -52,6 +55,7 @@
  *                back; Meta_L and Meta_R count as their sides, other
  *                modifiers as nothing; a FocusOut forgets the keys held
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include "linebuf.h"
 #include <string.h>
@@ -142,10 +146,40 @@ XIM XOpenIM(Display *d, struct _XrmHashBucketRec *db, char *name, char *cls)
 	return no_method ? NULL : (XIM)0x10;
 }
 
+/* What the method offers: the pair every X.Org library has, unless a case
+   says otherwise. */
+static XIMStyle offered_pairs[] = { XIMPreeditNone | XIMStatusNone,
+                                    XIMPreeditNothing | XIMStatusNothing };
+static XIMStyles offered = { 2, offered_pairs };
+static XIMStyle asked_style;           /* the style XCreateIC was given */
+
+char *XGetIMValues(XIM im, ...)
+{
+	va_list ap;
+	char *name;
+
+	(void)im;
+	rec('Q');
+	va_start(ap, im);
+	name = va_arg(ap, char *);
+	if (strcmp(name, XNQueryInputStyle) == 0) {
+		*va_arg(ap, XIMStyles **) = &offered;
+		name = NULL;
+	}
+	va_end(ap);
+	return name;
+}
+
 XIC XCreateIC(XIM im, ...)
 {
+	va_list ap;
+
 	(void)im;
 	rec('C');
+	va_start(ap, im);
+	if (strcmp(va_arg(ap, char *), XNInputStyle) == 0)
+		asked_style = va_arg(ap, XIMStyle);
+	va_end(ap);
 	return (XIC)0x20;
 }
 
@@ -285,10 +319,34 @@ static void case_open(void)
 {
 	begin();
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
-	chk_str("open: calls", xlog, "MIC");
+	chk_str("open: calls", xlog, "MIQXC");
+	chk("open: the best style", (long)asked_style,
+	    (long)(XIMPreeditNothing | XIMStatusNothing));
 	log_clear();
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
 	chk_str("open twice: no second call", xlog, "");
+}
+
+/* The styles AIX's library offers, and a method with none the editor can
+   work with. */
+static void case_styles(void)
+{
+	XIMStyle kept[2] = { offered_pairs[0], offered_pairs[1] };
+
+	begin();
+	offered_pairs[0] = XIMPreeditNone | XIMStatusNone;
+	offered_pairs[1] = XIMPreeditNothing | XIMStatusNone;
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	chk_str("styles: no status window, a context", xlog, "MIQXC");
+	chk("styles: the pair both have", (long)asked_style,
+	    (long)(XIMPreeditNothing | XIMStatusNone));
+	begin();
+	offered_pairs[0] = XIMPreeditArea | XIMStatusArea;
+	offered_pairs[1] = XIMPreeditCallbacks | XIMStatusCallbacks;
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	chk_str("styles: none in common, no context", xlog, "MIQX");
+	offered_pairs[0] = kept[0];
+	offered_pairs[1] = kept[1];
 }
 
 static void case_modifiers(void)
@@ -296,7 +354,7 @@ static void case_modifiers(void)
 	begin();
 	refuse_empty_modifiers = 1;
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
-	chk_str("modifiers: refused, then none", xlog, "MMIC");
+	chk_str("modifiers: refused, then none", xlog, "MMIQXC");
 	chk_str("modifiers: the fallback", last_modifier, "@im=none");
 }
 
@@ -396,7 +454,7 @@ static void case_close(void)
 	e_x_im_close();
 	chk_str("close twice: no second call", xlog, "");
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
-	chk_str("open after close", xlog, "MIC");
+	chk_str("open after close", xlog, "MIQXC");
 }
 
 static void case_reset(void)
@@ -680,6 +738,7 @@ static void case_own_table_modifier_does_not_cancel(void)
 int main(void)
 {
 	case_open();
+	case_styles();
 	case_modifiers();
 	case_first_key();
 	case_filtered();
