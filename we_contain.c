@@ -19459,6 +19459,22 @@ static void contain_look_say_refusal(int reason)
 }
 
 /**
+ * contain_dies_with_editor - Is nothing of @p's command left once the editor has ended, however it ended?
+ *
+ * Yes in namespaces alone (CONTAIN_BW_DIE, and a process space that ends whole).  A system that has them can still
+ * start this one without: an engine whose network cannot be made runs as it did, and so can outlive the editor.
+ *
+ * What the user gets: a .git that such a program made after a kill is set aside, never taken for the user's own.
+ */
+static int contain_dies_with_editor(const WpeContainProfile *p)
+{
+ WpeContainSystem sys;
+
+ contain_system_for(p, &sys);
+ return contain_in_namespaces(p, &sys);
+}
+
+/**
  * contain_run_look_before - Record what is there before a command starts: the watch's first look.
  * @run: the run, its place not taken yet; @p: the profile; @start: the workspace; @home/@held: as the watch asks.
  * Return: CONTAIN_REFUSED_NONE, or the reason the command must not start.
@@ -19474,8 +19490,8 @@ static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, 
  contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
  run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
  run->hosted = contain_is_hosted_session(p);
- if (run->watch && contain_sys.namespaces)
-  wpe_gitwatch_dies_with_editor(run->watch);       /* CONTAIN_BW_DIE, and a process space that ends whole */
+ if (run->watch && contain_dies_with_editor(p))
+  wpe_gitwatch_dies_with_editor(run->watch);
  if (run->watch && run->hosted && contain_watch_host(run->watch) != 0) {
   wpe_gitwatch_free(run->watch);
   run->watch = NULL;
