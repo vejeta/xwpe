@@ -12646,7 +12646,7 @@ static int ws_outside_top(const char *prefix, char *top)
  return wpe_fmt_whole(top, WPE_PATH_SIZE, "%.*s", (int)(len - n - 1), here) == WPE_FMT_OK ? 0 : -1;
 }
 
-/** ws_outside_stands -Is there still something at @name, @n bytes long, below the top @top? */
+/** ws_outside_stands - Is there still something at @name, @n bytes long, below the top @top? */
 static int ws_outside_stands(const char *top, const char *name, size_t n)
 {
  char path[WPE_PATH_SIZE];

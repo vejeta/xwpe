@@ -18558,7 +18558,7 @@ static void contain_layer_leave(WpeContainView *v)
 }
 
 /**
- * contain_layer_starts -Does a sandbox start with the session's folders as @v names them?  A sandbox that
+ * contain_layer_starts - Does a sandbox start with the session's folders as @v names them?  A sandbox that
  * is not quite gone still holds them, and a kernel may take no upper there; either would fail the command.
  */
 static int contain_layer_starts(WpeContainView *v)

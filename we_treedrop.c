@@ -27,8 +27,9 @@ static int tree_lost(char *lost, size_t n, const char *what)
  return -1;
 }
 
-/** One folder of the walk: its open stream, and the name it has in its parent. */
-typedef struct { DIR *d; char name[WPE_NAME_SIZE]; } TreeDropFrame;
+/** One folder of the walk: its open stream, the name it has in its parent, and in the walk's root the number the
+    next folder moved up is named with: no name is tried twice, however many folders are moved. */
+typedef struct { DIR *d; char name[WPE_NAME_SIZE]; long moved; } TreeDropFrame;
 
 /**
  * tree_open_child - Open the folder @name of an open folder, never through a link, never across a device.
@@ -105,6 +106,7 @@ static int tree_frame_push(TreeDropFrame *frames, int *depth, int fd, const char
 {
  TreeDropFrame *f = &frames[*depth];
 
+ f->moved = 0;
  f->d = fdopendir(fd);
  if (!f->d) {
   close(fd);
@@ -137,7 +139,7 @@ static int tree_move_up(TreeDropFrame *frames, int depth, dev_t dev, const char 
  if (wpe_test_fault_count(WPE_TEST_FAULT_TREE_MOVE_REFUSED) != 0)
   return -1;
  for (n = 0; n < TREE_MOVE_TRIES; n++) {
-  if (WPE_FMT_WHOLE(to, TREE_MOVE_NAME, n) != WPE_FMT_OK)
+  if (WPE_FMT_WHOLE(to, TREE_MOVE_NAME, frames[0].moved++) != WPE_FMT_OK)
    return -1;
   if (renameat(parentfd, name, dirfd(frames[0].d), to) == 0)
    return 0;

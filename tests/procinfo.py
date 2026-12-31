@@ -1390,15 +1390,6 @@ def _all_pids():
     return [pid for pid, _parent, _state, _comm in _ps_table_rows()]
 
 
-def flock_holders(path):
-    """The processes /proc/locks names for a flock on the file at @path (Linux)."""
-    at = os.stat(path)
-    want = "%02x:%02x:%d" % (os.major(at.st_dev), os.minor(at.st_dev), at.st_ino)
-    with open(os.path.join(PROC_ROOT, "locks")) as table:
-        rows = [line.split() for line in table]
-    return [int(f[4]) for f in rows if f[1] == "FLOCK" and f[5] == want]
-
-
 def wait_for_the_end(words):
     """Wait, by pidfd, for the end of every process whose command line holds all of @words (Linux).
 

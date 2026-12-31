@@ -1406,6 +1406,7 @@ static int ai_capture_again(struct wpe_ai_capture *c)
  c->timer = WPE_TIMER_NONE;
  c->len = c->all_len = c->ring_len = c->total = c->dropped = 0;
  c->cut = c->most_reads = 0;
+ c->deadline_owed = 0;                /* the limit of the start that failed is not this one's */
  if (c->out) c->out[0] = '\0';
  if (ai_capture_spawn(c, c->cmd, c->profile) != 0) return 0;
  if (ai_capture_watch(c)) return 1;

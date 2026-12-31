@@ -27788,6 +27788,8 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_with_home_hint(op, result, home_state, home_note);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
+ if (op && e_window_is_open(op->cn, op->f))
+  ai_contain_layer_said(op->f);         /* its start failed with the downloads kept until now: it fetched them again */
  if (timed_out && report && op && e_window_is_open(op->cn, op->f))
   ai_agent_report_timeout(op->f, tool, result);
  else if (report && status != AI_TOOL_STATUS_OK && op && e_window_is_open(op->cn, op->f))

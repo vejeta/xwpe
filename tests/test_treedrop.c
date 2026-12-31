@@ -44,6 +44,7 @@
 #define BOUND_ALLOWED   3
 #define BEYOND_DEPTH    (WPE_TREE_DROP_DEPTH + 20)
 #define WITHIN_DEPTH    100
+#define WIDE_FOLDERS    300
 
 static int fails;
 static char root[TEST_DIR_PATH_SIZE];     /* the test folder every other one is made in */
@@ -371,6 +372,34 @@ static void test_a_tree_of_any_depth_goes(void)
 		chk_true(what, !exists(tree));
 		remove_deep(tree);
 	}
+}
+
+/* Many folders at the walk's limit: each is moved up with one rename, not after trying every name taken so far. */
+static void test_many_folders_at_the_limit_cost_one_move_each(void)
+{
+	char tree[WPE_PATH_SIZE], lost[WPE_PATH_SIZE], name[32];
+	struct stat st;
+	long asked;
+	int fd, next, i;
+
+	if (make_tree("wide", tree, sizeof tree, &st) != 0 || make_deep(tree, WPE_TREE_DROP_DEPTH - 1) != 0)
+		return;
+	fd = open(tree, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	while (fd >= 0 && (next = openat(fd, "d", O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) {
+		close(fd);
+		fd = next;
+	}
+	for (i = 0; i < WIDE_FOLDERS; i++) {
+		snprintf(name, sizeof name, "w%d", i);
+		mkdirat(fd, name, TREE_MODE);
+		snprintf(name, sizeof name, "w%d/x", i);
+		mkdirat(fd, name, TREE_MODE);
+	}
+	close(fd);
+	asked = wpe_interpose_entries("renameat");
+	chk("many folders at the limit: dropped", drop(tree, &st, 0, lost, sizeof lost), WPE_TREE_DROPPED);
+	chk("many folders at the limit: one move each", wpe_interpose_entries("renameat") - asked, WIDE_FOLDERS);
+	chk_true("many folders at the limit: nothing is left", !exists(tree));
 }
 
 /* A link to a folder outside, 1000 folders down: the link goes, what it names stays. */
@@ -717,6 +746,7 @@ int main(void)
 	test_a_link_at_the_name_is_left_alone_whatever_the_system_says();
 	test_a_file_the_user_cannot_write_goes();
 	test_a_tree_of_any_depth_goes();
+	test_many_folders_at_the_limit_cost_one_move_each();
 	test_a_link_below_the_limit_is_not_followed();
 	test_a_refused_move_is_named();
 	test_another_folder_at_the_name_is_left_alone();
