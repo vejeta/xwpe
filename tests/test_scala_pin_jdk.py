@@ -13,11 +13,13 @@ that end at once).
 import glob
 import os
 import stat
+import types
 
 import pytest
 
 import gui_owner
-from wpe_driver import WpeSession, wait_until, SERVER_TRACE_NAME, SERVER_JDK_KEY
+from wpe_driver import (WpeSession, wait_until, SERVER_JDK_KEY, SERVER_START_ASKED, SERVER_START_HEADING,
+                        SERVER_START_READS, SERVER_START_RUN_IT, SERVER_TRACE_NAME)
 
 PROG = (
     "object Hello:\n"
@@ -112,6 +114,35 @@ def test_a_trace_the_row_names_is_the_trace_a_scala_session_gets(tmp_path,
     os.makedirs(work)
     with WpeSession(work, PROG, filename="Hello.scala", wait=1.0) as w:
         assert w.ui_trace == mine, w.ui_trace
+
+
+def test_the_start_box_is_answered_once_it_reads_keys(tmp_path):
+    """The heading of the box is on the screen before the box has dropped
+    what was typed ahead of it: an answer sent then is lost.  A terminal that
+    hands the box over in pieces shows it that way."""
+    trace = tmp_path / "trace"
+    keys, sent = os.pipe()
+    os.set_blocking(keys, False)
+    session = WpeSession.__new__(WpeSession)
+    session.answer_server_start = True
+    session.ui_trace = str(trace)
+    session.input_fd = sent
+    session.screen = types.SimpleNamespace(display=["  " + SERVER_START_HEADING])
+    try:
+        # A start box he answered before this one.
+        trace.write_text("%smetals\n%s0 pasted=0\n%smetals\n"
+                         % (SERVER_START_ASKED, SERVER_START_READS, SERVER_START_ASKED))
+        session._answer_server_box()
+        with pytest.raises(BlockingIOError):
+            os.read(keys, 16)
+        with open(trace, "a") as fh:
+            fh.write("%s0 pasted=0\n" % SERVER_START_READS)
+        session._answer_server_box()
+        session._answer_server_box()
+        assert os.read(keys, 16) == SERVER_START_RUN_IT.encode()
+    finally:
+        os.close(keys)
+        os.close(sent)
 
 
 def test_java_home_names_the_java_the_trace_names(tmp_path):
