@@ -41,21 +41,30 @@ What a run gets:
   on the FIFO named by XWPE_JOB_CUT_NOW, with the time left as its timeout.
   A byte written to that FIFO is the deadline arriving now (the rows' event;
   a job never writes it).  COMMAND does not inherit the variable.
-- J8  A failure of this tool kills the run before it exits 125, and COMMAND
-  has PR_SET_PDEATHSIG(SIGKILL) on Linux, so a tool that is itself killed
-  does not leave a run with no deadline.  The limit: that covers COMMAND
-  only.  When this tool is killed with SIGKILL, COMMAND dies, but a process
-  COMMAND started in its own group, and one that left it with setsid, are not
-  ended; they are reparented to the user's subreaper or to init and run on.
-  The tool is killed only by the runner's own cancel, which sends SIGTERM
-  first (J6), so the limit is a SIGKILL of the tool itself.
+- J8  A failure of this tool kills the run before it exits 125, and a tool that
+  is itself killed does not leave a run with no deadline.  On Linux COMMAND
+  has PR_SET_PDEATHSIG(SIGKILL).  Elsewhere a guard, a second process of this
+  tool in a session of its own, waits on a pipe only the tool holds open: when
+  the pipe ends without the tool's word that the run is over, the guard ends
+  the run.  The limit on Linux: the death signal covers COMMAND only.  When
+  this tool is killed with SIGKILL, COMMAND dies, but a process COMMAND
+  started in its own group, and one that left it with setsid, are not ended;
+  they are reparented to the user's subreaper or to init and run on.  The tool
+  is killed only by the runner's own cancel, which sends SIGTERM first (J6),
+  so the limit is a SIGKILL of the tool itself.
 
 Descendants: on Linux this tool is a child subreaper, so a descendant that
 left COMMAND's process group (the editors and display servers of a test are
-each in a group of their own) and was orphaned comes back to it; the kill
-walks the process table for every descendant and repeats until none is left.
-Without a subreaper (macOS, the BSDs) the walk alone is made, from the table
-as it was before the first kill.
+each in a group of their own) and was orphaned comes back to it.  Elsewhere
+(macOS, the BSDs) an orphan goes to the system's first process and the walk
+from this tool no longer meets it.  So the kill first stops the run, parents
+and children, until a walk finds nothing that is not stopped: a stopped
+process neither forks nor ends, so no child loses its parent before it is
+known.  Then all of it is killed, the children before their parents, and the
+kill is repeated until none is left.  What the report named, and what is still
+in COMMAND's own group, counts as the run also when its parent has ended.  The
+limit without a subreaper: a process that left the group and whose parent
+ended before the cut is not found.
 
 The report (--report, written on every end) is JSON: cut, killed, cut_by,
 deadline_s, elapsed_s, exit, command_exit, command, and, when the run was
@@ -76,6 +85,7 @@ import signal
 import subprocess
 import sys
 import time
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -117,6 +127,8 @@ CUT_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 DEFAULT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP,
                    signal.SIGQUIT, signal.SIGCHLD, signal.SIGPIPE)
 SIGNAL_SETS = ("SigBlk", "SigIgn", "SigCgt")
+# What the tool writes to its guard once nothing of the run is left (J8).
+RUN_IS_OVER = b"over\n"
 PROC_STATUS = "/proc/%d/status"
 SETS_UNREADABLE = "signal sets: not readable here"
 
@@ -135,6 +147,12 @@ class Job:
         self.cut_by = None
         self.stuck = None
         self.unkilled = []
+        # The processes known to be of the run, whoever their parent is now;
+        # a pid leaves the set at the first walk that finds it ended.
+        self.known = set()
+        self.session = os.getsid(0)
+        self.guard = None
+        self.guard_pipe = -1
 
 
 def parse_duration(text, allow_zero=False):
@@ -154,12 +172,18 @@ def parse_duration(text, allow_zero=False):
     return seconds
 
 
+def has_death_signal():
+    """Whether COMMAND can ask to be killed when this tool ends (Linux);
+    where it cannot, a guard ends it (J8)."""
+    return sys.platform.startswith("linux")
+
+
 def set_death_signal():
     """Ask the kernel to kill this process when its parent ends (Linux).
 
     Used by COMMAND, so a tool that was itself killed leaves no run with no
     deadline.  False where the call does not exist."""
-    if not sys.platform.startswith("linux"):
+    if not has_death_signal():
         return False
     libc = ctypes.CDLL(None, use_errno=True)
     return libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) == 0
@@ -174,15 +198,91 @@ def become_subreaper():
     return libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
 
 
-def prepare_the_run(tool_pid):
+def start_the_guard(job):
+    """Start the process that ends the run when this tool is killed, where the
+    kernel does not do it (J8).
+
+    It is forked before COMMAND, which tells it its own pid before it becomes
+    the command: there is no moment at which a run is there and unguarded."""
+    if has_death_signal():
+        return
+    told, job.guard_pipe = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        guard_the_run(told, job.guard_pipe, job.session)
+    os.close(told)
+    job.guard = pid
+
+
+def guard_the_run(told, tools_end, session):
+    """The guard's whole life: wait until the tool ends, and end the run it
+    left behind.  Never returns.
+
+    The end of the pipe is the event, so nothing is polled; the signals that
+    cut the tool, and the interrupt of the terminal, do not reach the guard."""
+    try:
+        os.close(tools_end)
+        os.setsid()
+        for number in CUT_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
+        words = read_to_the_end(told).split()
+        if words and RUN_IS_OVER.strip() not in words:
+            end_the_run_left_behind(int(words[0]), session)
+    except BaseException as err:
+        sys.stderr.write("job_cut: the guard failed: %r\n" % (err,))
+        sys.stderr.flush()
+    finally:
+        os._exit(0)
+
+
+def read_to_the_end(fd):
+    """Everything written to a pipe until its last writer has gone."""
+    data = b""
+    while True:
+        chunk = os.read(fd, READ_CHUNK)
+        if not chunk:
+            return data
+        data += chunk
+
+
+def end_the_run_left_behind(command, session):
+    """The guard's kill of the run whose tool is gone: COMMAND is no child of
+    the guard, so it is named as known, with the session its group is in."""
+    job = Job([], signal.SIGKILL)
+    job.proc = types.SimpleNamespace(pid=command)
+    job.session = session
+    job.known = {command}
+    job.wake_read, _never_written = os.pipe()
+    kill_the_group(job)
+
+
+def release_the_guard(job):
+    """Tell the guard that nothing of the run is left, and collect it."""
+    if job.guard is None:
+        return
+    try:
+        os.write(job.guard_pipe, RUN_IS_OVER)
+    except BrokenPipeError:
+        pass                         # the guard was ended by somebody else
+    os.close(job.guard_pipe)
+    try:
+        os.waitpid(job.guard, 0)
+    except ChildProcessError:
+        pass
+    job.guard = None
+
+
+def prepare_the_run(tool_pid, guard_pipe):
     """The step COMMAND takes between fork and exec: the default signals, an
-    empty mask (J1) and the death signal (J8).  Returns the function Popen
-    runs there."""
+    empty mask (J1), and the death signal or its pid to the guard (J8).
+    Returns the function Popen runs there."""
     def setup():
         for number in DEFAULT_SIGNALS:
             signal.signal(number, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_SETMASK, [])
         set_death_signal()
+        if guard_pipe >= 0:
+            os.write(guard_pipe, b"%d\n" % os.getpid())
         if os.getppid() != tool_pid:
             os._exit(KILL_EXIT)
     return setup
@@ -217,12 +317,13 @@ def start_run(job):
     """Start COMMAND in a process group of its own (J1, J8).
 
     Returns an exit status when it cannot be started (126 or 127), else None."""
+    start_the_guard(job)
     watch_signals(job)
     become_subreaper()
     try:
         job.proc = subprocess.Popen(
             job.argv, env=environment_of_the_run(), process_group=0,
-            preexec_fn=prepare_the_run(os.getpid()))
+            preexec_fn=prepare_the_run(os.getpid(), job.guard_pipe))
     except FileNotFoundError as err:
         sys.stderr.write("job_cut: %s: %s\n" % (job.argv[0], err.strerror))
         return NOT_FOUND_EXIT
@@ -321,12 +422,21 @@ def read_signal_sets(pid):
 
 
 def run_pids(job):
-    """COMMAND's pid, while it has not ended, and every descendant of this
-    tool that has not ended."""
-    found = procinfo.descendants(os.getpid())
-    if job.proc.pid not in found and procinfo.run_state(job.proc.pid) not in (
-            procinfo.GONE, procinfo.ZOMBIE):
-        found.insert(0, job.proc.pid)
+    """Every process of the run that has not ended, a parent before its
+    children: the descendants of this tool less its guard, then what is known
+    to be of the run or is still in COMMAND's group although its parent has
+    ended, with the descendants of each."""
+    found = [pid for pid in procinfo.descendants(os.getpid()) if pid != job.guard]
+    known = job.known | {job.proc.pid} | set(
+        procinfo.group_members_in_session(job.proc.pid, job.session))
+    for pid in sorted(known.difference(found)):
+        if pid in found:
+            continue
+        if procinfo.run_state(pid) in (procinfo.GONE, procinfo.ZOMBIE):
+            job.known.discard(pid)
+            continue
+        found.append(pid)
+        found += [below for below in procinfo.descendants(pid) if below not in found]
     return found
 
 
@@ -344,6 +454,9 @@ def report_the_stuck_run(job):
         entry.update(sets if sets else {"note": SETS_UNREADABLE})
         entries.append(entry)
         sys.stderr.write("job_cut: still running: %s\n" % json.dumps(entry))
+    # A process with no answer to the signal ends on it and leaves its children
+    # with another parent: they stay known.
+    job.known.update(entry["pid"] for entry in entries)
     for entry in entries:
         try:
             os.kill(entry["pid"], signal.SIGUSR1)
@@ -374,24 +487,57 @@ def report_refused_end(job, refusal, left):
                      % (refusal, left))
 
 
+def signal_of_the_run(job, pids, number):
+    """Send @number to each of @pids, processes of the run, through the owner.
+
+    One that belongs to another user (a command run by sudo) takes no signal
+    of ours: it stays among what is left and the report names it."""
+    for pid in pids:
+        try:
+            procinfo.end_pid(pid, why="a process of the cut job",
+                             vouched=job.known, sig=number)
+        except PermissionError:
+            continue
+
+
+def stop_the_run(job, end):
+    """Stop every process of the run, again until a walk finds none that was
+    not stopped, or until @end; returns them, a parent before its children.
+
+    Without this a process that is killed leaves the children it had just
+    started with another parent, and where there is no subreaper nothing
+    leads to them any more: they would outlive the job."""
+    stopped = []
+    while True:
+        new = [pid for pid in run_pids(job) if pid not in stopped]
+        if not new:
+            return stopped
+        job.known.update(new)
+        signal_of_the_run(job, new, signal.SIGSTOP)
+        stopped += new
+        if seconds_until(end) <= 0:
+            return stopped
+
+
 def kill_the_group(job):
-    """End the whole run: its process group, then every descendant of this
-    tool found in the process table, again and again until none is left, and
-    reap them (SP4).
+    """End the whole run: stop all of it, kill every process of it, the
+    children before their parents, and its group, again and again until none
+    is left, and reap them (SP4).
 
     A group kill alone does not reach what an owner started in a group of its
-    own, and a grandchild of those has no death signal.  A run that forks
-    while it is killed (a descendant that was reparented after the listing)
-    is found by the next round; the whole kill ends after KILL_BOUND_S at
-    most, so the tool never waits for a process that cannot be ended, and the
-    pids that were still there are kept for the report (job.unkilled)."""
+    own, and a grandchild of those has no death signal.  The whole kill ends
+    after KILL_BOUND_S at most, so the tool never waits for a process that
+    cannot be ended, and the pids that were still there are kept for the
+    report (job.unkilled)."""
     end = deadline_in(KILL_BOUND_S)
+    left = []
     while True:
-        left = procinfo.descendants(os.getpid())
         try:
-            procinfo.end_group(job.proc.pid, why="the cut job's group")
-            for pid in left:
-                procinfo.end_pid(pid, why="a descendant of the cut job")
+            left = stop_the_run(job, end)
+            signal_of_the_run(job, reversed(left), signal.SIGKILL)
+            procinfo.end_group(
+                job.proc.pid, why="the cut job's group",
+                vouched=procinfo.group_members_in_session(job.proc.pid, job.session))
         except procinfo.RefusedEnd as refusal:
             report_refused_end(job, refusal, left)
             return
@@ -469,6 +615,7 @@ def run_the_job(options, argv):
     finally:
         if job.proc is not None:
             kill_the_group(job)
+        release_the_guard(job)
     try:
         write_report(options.report, job, options.after, status)
     except OSError as err:

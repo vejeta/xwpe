@@ -72,11 +72,18 @@ needs_the_job_plugins = pytest.mark.skipif(
            "(the Linux job pins both)")
 
 
+# The tool as this system runs it, and as a system runs it that has no death
+# signal, no subreaper and no /proc (macOS).
+SYSTEMS_TOOL, BARE_TOOL = (JOB_CUT,), (INNER, "bare-tool")
+both_tools = pytest.mark.parametrize("tool", [SYSTEMS_TOOL, BARE_TOOL],
+                                     ids=["as_here", "with_no_help_of_the_system"])
+
+
 def tool_command(words, after=NET_AFTER, grace=GRACE_S, report=None,
-                 signal_name=None, parent=()):
-    """The tool's command line on the command of inner_job_cut.py named by
+                 signal_name=None, parent=(), tool=SYSTEMS_TOOL):
+    """The command line of @tool on the command of inner_job_cut.py named by
     @words, under @parent (a wrapper that starts it)."""
-    argv = list(parent) + [sys.executable, JOB_CUT, "--after", after,
+    argv = list(parent) + [sys.executable, *tool, "--after", after,
                            "--grace", grace]
     if report:
         argv += ["--report", str(report)]
@@ -98,36 +105,36 @@ def pids_in(path):
 
 
 def run_to_the_end(tmp_path, words, after=NET_AFTER, grace=GRACE_S,
-                   parent=(), extra_env=None):
+                   parent=(), extra_env=None, tool=SYSTEMS_TOOL):
     """Run the tool until it ends by itself; returns (status, what it printed,
     the report)."""
     report = tmp_path / "report.json"
     done = gui_owner.run_nested(
-        tool_command(words, after, grace, report, parent=parent),
+        tool_command(words, after, grace, report, parent=parent, tool=tool),
         TOOL_TIMEOUT_S, cwd=str(tmp_path), extra_env=extra_env)
     text = done.stdout.decode("utf-8", "replace")
     return done.returncode, text, read_report(report) if report.exists() else None
 
 
 def run_cut_at_mark(tmp_path, words, mark, grace=GRACE_S, parent=(),
-                    signal_name=None):
+                    signal_name=None, tool=SYSTEMS_TOOL):
     """Run the tool and make its deadline arrive once the command has left
     @mark (the event the rows use, never a clock); returns (status, what it
     printed, the report)."""
     report = tmp_path / "report.json"
     done = gui_owner.run_nested_cut_on_mark(
-        tool_command(words, NET_AFTER, grace, report, signal_name, parent),
+        tool_command(words, NET_AFTER, grace, report, signal_name, parent, tool),
         TOOL_TIMEOUT_S, str(mark), MARK_WAIT_S, cwd=str(tmp_path))
     text = done.stdout.decode("utf-8", "replace")
     return done.returncode, text, read_report(report) if report.exists() else None
 
 
-def start_tool(tmp_path, words, mark):
+def start_tool(tmp_path, words, mark, tool=SYSTEMS_TOOL):
     """Start the tool on @words and wait for @mark; returns the owned process,
     still running.  For the rows that signal the tool themselves."""
     owner = gui_owner.current()
     env = gui_owner.tool_env(inherit=gui_owner.HARNESS_VARS)
-    owned = owner.launch(tool_command(words, report=tmp_path / "report.json"), env,
+    owned = owner.launch(tool_command(words, report=tmp_path / "report.json", tool=tool), env,
                          str(tmp_path), owner.tool_home(), "tool", "job_cut",
                          stdio=gui_owner.LOG)
     gui_owner.wait_for(lambda: os.path.exists(mark), "the command's mark (%s)" % mark,
@@ -150,6 +157,16 @@ def test_a_run_that_ends_in_time_keeps_its_own_status(tmp_path, code):
     assert status == code, text
     assert report["cut"] is False and report["killed"] is False, report
     assert report["exit"] == code and report["command_exit"] == code, report
+
+
+@both_tools
+def test_a_run_that_ends_in_time_is_not_held_and_leaves_nothing_unkilled(tmp_path, tool):
+    """The tool's own look at the process table is no process of the run: it
+    must not wait out its kill's bound for it, nor name it."""
+    status, text, report = run_to_the_end(tmp_path, ["exit", 0], tool=tool)
+    assert status == 0, text
+    assert "unkilled" not in report, report
+    assert "still there" not in text and "guard failed" not in text, text
 
 
 # @scenario SC-platform-job-cut-02
@@ -229,11 +246,13 @@ def test_a_run_that_ignores_the_cut_is_killed_at_the_grace_and_the_report_names_
 
 
 # @scenario SC-platform-job-cut-07
-def test_nothing_of_a_killed_run_is_left_whatever_group_it_is_in(tmp_path):
+@both_tools
+def test_nothing_of_a_killed_run_is_left_whatever_group_it_is_in(tmp_path, tool):
     pids = tmp_path / "pids"
-    status, text, _report = run_cut_at_mark(
-        tmp_path, ["family", pids], str(pids) + ".up")
+    status, text, report = run_cut_at_mark(
+        tmp_path, ["family", pids], str(pids) + ".up", tool=tool)
     assert status == STATUS_KILLED, text
+    assert "unkilled" not in report, report
     family = pids_in(pids)
     assert len(family) == 3, family
     left = [pid for pid in family if gui_owner.process_running(pid)]
@@ -241,10 +260,11 @@ def test_nothing_of_a_killed_run_is_left_whatever_group_it_is_in(tmp_path):
 
 
 # @scenario SC-platform-job-cut-14
-def test_a_run_that_keeps_forking_while_it_is_killed_is_ended_within_a_bound(tmp_path):
+@both_tools
+def test_a_run_that_keeps_forking_while_it_is_killed_is_ended_within_a_bound(tmp_path, tool):
     pids = tmp_path / "pids"
     status, text, report = run_cut_at_mark(
-        tmp_path, ["burst", pids], str(pids) + ".up")
+        tmp_path, ["burst", pids], str(pids) + ".up", tool=tool)
     assert status == STATUS_KILLED, text
     assert report["elapsed_s"] < MARK_WAIT_S + int(GRACE_S) + KILL_BOUND_MARGIN_S, report
     assert "unkilled" not in report, report
@@ -311,9 +331,10 @@ def test_a_terminated_tool_cuts_its_run_with_the_full_grace_and_the_junit_is_kep
 
 
 # @scenario SC-platform-job-cut-10
-def test_a_run_does_not_outlive_a_tool_that_was_killed(tmp_path):
+@both_tools
+def test_a_run_does_not_outlive_a_tool_that_was_killed(tmp_path, tool):
     ready = tmp_path / "ready"
-    owned = start_tool(tmp_path, ["ignore-interrupt", ready], ready)
+    owned = start_tool(tmp_path, ["ignore-interrupt", ready], ready, tool=tool)
     command = pids_in(ready)[0]
     watch = gui_owner.watch_process(owned.pid)
     try:
