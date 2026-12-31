@@ -112,7 +112,7 @@ def test_dbx_is_run_after_a_breakpoint_too_long_to_send(dbx_chosen, xwpe):
         xwpe.key("Down", delay=0.1)
     xwpe.key("ctrl+g", "b", delay=0.4)
     xwpe.key("ctrl+g", "r", delay=0.6)
-    assert _wait(lambda: "run" in [c.split(" > ")[0] for c in _commands()],
+    assert _wait(lambda: "run" in [c.split(" < ")[0] for c in _commands()],
                  RUN_WAIT_S), \
         "dbx was never told to run; it was sent %r" % (_commands(),)
     _sleep(SETTLE_S)
