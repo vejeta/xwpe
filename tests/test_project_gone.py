@@ -10,7 +10,7 @@ import stat
 
 import pytest
 
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, box_says
 
 PRJ = ("#\n# xwpe - project-file: p.prj\n# created by xwpe version 1.5.30a\n#\n"
        "CMP=\tgcc\nCMPFLAGS=\t-g -O2\nLDFLAGS=\t-lm\nEXENAME=\tprog\nCMPSWTCH=\tother\n\n"
@@ -68,8 +68,9 @@ def test_with_no_window_the_act_says_the_file_is_not_found(tmp_path, act):
         s.key(ALT.PROJECT, delay=0.6)
         s.key(LETTER[act], delay=1.0)
         shown = screen(s)
+        rows = s.display()
         alive = s.alive()
     assert alive
-    assert "not found" in shown and "p.prj" in shown, shown
+    assert box_says(rows, "Message", "not found") and box_says(rows, "Message", "p.prj"), shown
     assert "No project open" not in shown, shown
     assert not (work / "p.prj").exists()

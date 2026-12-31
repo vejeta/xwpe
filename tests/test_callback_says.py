@@ -21,7 +21,7 @@ import signal
 import pytest
 
 from desk_work_rig import Desk
-from wpe_driver import (ALT, WpeSession, typed_bytes, wait_screen, wait_trace,
+from wpe_driver import (ALT, WpeSession, pane_says, typed_bytes, wait_screen, wait_trace,
                         wait_until)
 from test_desk_work import put_in_front, shown, TAB
 
@@ -437,7 +437,8 @@ def test_a_file_name_with_control_bytes_is_told_without_them_when_a_signal_ends_
         s.ended_within(SIGTERM_END_S)
         assert s.screen.title != TITLE_SEIZED, "the file's name set the terminal's title"
         out = printed_after_exit(s)
-        assert "saved!" in out and "^[" in out, out
+        # the folder's length says where the terminal cuts the line, also inside a word
+        assert pane_says(out, "saved!") and pane_says(out, "^["), out
 
 
 def test_sigterm_under_a_serious_error_prints_its_reason(tmp_path):
