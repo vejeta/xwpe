@@ -3,13 +3,17 @@ until the editor has read its terminal.  The user sees nothing of that stop.  Li
 ask for the hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_gdb_holds_the_end.py
 """
+import os
+import shutil
+import subprocess
 import sys
 
 import pytest
-from host_tools import require
+from host_tools import gdb_program, require, stand_in_head
 from wpe_driver import WpeSession, wait_until
 
 CTRL_G = "\x07"
+CTRL_F2 = "\033[1;5Q"           # Debug > Quit from the keyboard
 F8 = "\033[19~"
 START_S = 60
 F8_PRESSES = 8                  # more lines than any program here has left
@@ -81,7 +85,7 @@ def _text(w):
 def _marked(w):
     """The row on the screen that carries the current-line mark, or nothing."""
     row = w.mark_line()
-    return "" if row is None else w.display()[row]
+    return "" if row is None else w.display()[row + 1]       # line 1 is on screen row 2
 
 
 def _trace(tmp_path):
@@ -129,6 +133,202 @@ def test_stepping_over_the_end_of_main_reaches_the_end(tmp_path, interface):
         _start(w)
         _step_to_the_end(w)
         _whole_and_unseen(w, tmp_path)
+
+
+LIBRARY = """#include <stdio.h>
+static void _exit(int n)
+{
+ printf("in the library %d\\n", n);
+}
+void leave_the_room(void)
+{
+ _exit(1);
+}
+"""
+LOADS_IT = """#include <stdio.h>
+#include <dlfcn.h>
+int main(void)
+{
+ void *lib = dlopen("%s", RTLD_NOW);
+ void (*leave)(void) = (void (*)(void))dlsym(lib, "leave_the_room");
+ leave();
+ printf("last words\\n");
+ return 3;
+}
+"""
+FORKS = """#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+int main(void)
+{
+ if (fork() == 0)
+ {
+  printf("the child\\n");
+  return 0;
+ }
+ wait(NULL);
+ printf("last words\\n");
+ return 3;
+}
+"""
+CRASHES = """#include <stdio.h>
+#include <stdlib.h>
+int main(void)
+{
+ printf("last words\\n");
+ abort();
+}
+"""
+# gdb's own words go through; the stand-in does one thing to what the editor says.
+GDB_IN_THE_MIDDLE = """
+import os, select, signal, subprocess
+gdb = subprocess.Popen([%(gdb)r] + sys.argv[1:], stdin=subprocess.PIPE, bufsize=0)
+signal.signal(signal.SIGINT, lambda *_: gdb.send_signal(signal.SIGINT))
+kept = b""
+while gdb.poll() is None:
+    if kept and os.path.exists(%(gate)r):
+        gdb.stdin.write(kept)
+        kept = b""
+    if not select.select([0], [], [], 0.05)[0]:
+        continue
+    said = os.read(0, 65536)
+    if not said:
+        break
+    if %(no_python)r:
+        said = said.replace(b"python gdb", b"no-python gdb").replace(b"python print('xwpe-hold'", b"no-python")
+        said = said.replace(b"python type(", b"no-python type(")
+    if %(hold_the_list)r and b"info breakpoints" in said and not os.path.exists(%(gate)r):
+        kept += said
+        open(%(asked)r, "w").close()
+        continue
+    gdb.stdin.write(said)
+gdb.stdin.close()
+sys.exit(gdb.wait())
+"""
+
+
+def _gdb_in_the_middle(tmp_path, no_python=False, hold_the_list=False):
+    """PATH with a gdb that stands between the editor and the real one."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stand_in = bindir / gdb_program()
+    stand_in.write_text(stand_in_head() + GDB_IN_THE_MIDDLE % {
+        "gdb": shutil.which(gdb_program()), "gate": str(tmp_path / "gate"), "asked": str(tmp_path / "asked"),
+        "no_python": no_python, "hold_the_list": hold_the_list})
+    stand_in.chmod(0o755)
+    return "%s:%s" % (bindir, os.environ["PATH"])
+
+
+def _run_on_to_the_end(w, tmp_path):
+    w.key(CTRL_G, "r", delay=0.5)
+    _ends(w)
+    assert "last words" in _text(w), _text(w)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_second_run_is_held_as_the_first(tmp_path, interface):
+    require("gdb", "gcc")
+    with _session(tmp_path, PRINTS, "hold.c", interface) as w:
+        for _ in range(2):
+            _start(w)
+            _run_on_to_the_end(w, tmp_path)
+            assert wait_until(w, lambda: w.mark_line() is None, START_S, what="the session over"), _text(w)
+    assert _trace(tmp_path).count(LET_GO) == 2, _trace(tmp_path)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_forked_child_runs_to_its_end_and_the_program_is_held_once(tmp_path, interface):
+    require("gdb", "gcc")
+    with _session(tmp_path, FORKS, "fork.c", interface) as w:
+        _start(w)
+        _run_on_to_the_end(w, tmp_path)
+        assert "the child" in _text(w) and "Breakpoint -" not in _text(w), _text(w)
+    assert _trace(tmp_path).count(LET_GO) == 1, _trace(tmp_path)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_program_that_crashes_stops_there_and_its_text_is_shown(tmp_path, interface):
+    require("gdb", "gcc")
+    with _session(tmp_path, CRASHES, "crash.c", interface) as w:
+        _start(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: "SIGABRT" in _text(w), START_S, what="the signal"), _text(w)
+        assert "last words" in _text(w) and "Breakpoint -" not in _text(w), _text(w)
+    assert LET_GO not in _trace(tmp_path), _trace(tmp_path)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_quit_behind_a_line_just_printed_keeps_the_line(tmp_path, interface):
+    require("gdb", "gcc")
+    with _session(tmp_path, PRINTS, "hold.c", interface) as w:
+        _start(w)
+        w.key(F8, delay=0.1)
+        w.key(CTRL_F2, delay=1.0)
+        assert "Quit Debugger ?" in _text(w), _text(w)
+        w.key("y", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() is None, START_S, what="the session over"), _text(w)
+        assert "last words" in [row.strip("│x ") for row in w.display()], _text(w)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_his_breakpoint_on_exit_stops_as_his_own(tmp_path, interface):
+    """The stop is in the C library, which the editor leaves by itself as it does without the hold."""
+    require("gdb", "gcc")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gdbinit").write_text("set breakpoint pending on\nbreak _exit\n")
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-holds-the-end:1",
+           "XWPE_UI_TRACE": str(tmp_path / "trace"), "HOME": str(home)}
+    with WpeSession(str(tmp_path), PRINTS, filename="hold.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        _run_on_to_the_end(w, tmp_path)
+    assert LET_GO not in _trace(tmp_path), _trace(tmp_path)     # taken for his stop, not the editor's
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_an_exit_of_a_library_loaded_later_is_not_taken_for_the_end(tmp_path, interface):
+    require("gdb", "gcc")
+    lib = tmp_path / "room.so"
+    (tmp_path / "room.c").write_text(LIBRARY)
+    subprocess.run(["gcc", "-g", "-shared", "-fPIC", "-o", str(lib), str(tmp_path / "room.c")], check=True)
+    with _session(tmp_path, LOADS_IT % lib, "loads.c", interface) as w:
+        _start(w)
+        for _ in range(F8_PRESSES):
+            if "leave();" in _marked(w):
+                break
+            w.key(F8, delay=1.0)
+        assert "leave();" in _marked(w), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: "printf(\"last words" in _marked(w), START_S, what="the next line"), _text(w)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_pause_that_meets_the_hold_is_over_with_the_program(tmp_path, interface):
+    require("gdb", "gcc")
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-holds-the-end:1",
+           "XWPE_UI_TRACE": str(tmp_path / "trace"), "PATH": _gdb_in_the_middle(tmp_path, hold_the_list=True)}
+    with WpeSession(str(tmp_path), PRINTS, filename="hold.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: (tmp_path / "asked").exists(), START_S, what="the hold"), _text(w)
+        w.key(CTRL_G, "i", delay=0.5)
+        (tmp_path / "gate").touch()
+        _ends(w)
+        assert "last words" in _text(w) and "Breakpoint -" not in _text(w), _text(w)
+        _start(w)                                   # no old interrupt is left for the next run
+        _run_on_to_the_end(w, tmp_path)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_a_gdb_without_python_runs_the_program_as_before(tmp_path, interface):
+    require("gdb", "gcc")
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-holds-the-end:1",
+           "XWPE_UI_TRACE": str(tmp_path / "trace"), "PATH": _gdb_in_the_middle(tmp_path, no_python=True)}
+    with WpeSession(str(tmp_path), PRINTS, filename="hold.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        _run_on_to_the_end(w, tmp_path)
+        assert "no-python" not in _text(w) and "Undefined command" not in _text(w), _text(w)
+    assert LET_GO not in _trace(tmp_path), _trace(tmp_path)
 
 
 @pytest.mark.parametrize("interface", INTERFACES)

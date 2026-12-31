@@ -32194,9 +32194,17 @@ static int e_d_gdb_sync_on_loop(ECNT *cn)
 /* Internal, so it takes none of the user's numbers and is not listed;
    -qualified, so a method of his named _exit is not taken too.  None where
    the program has an _exit of its own that gdb can see. */
+/* The look by name misses a library the program loads later, so the frame of
+   each stop is judged too: in a shared object that is neither the C library
+   nor the loader the function is the user's, and gdb does not stop at all.
+   No shared object: the program's own file, a static C library's place. */
+#define E_D_HOLD_LIBS     "('libc.', 'libsys.', 'libsystem_', 'ld-', 'ld.')"
 #define E_D_HOLD_SET      "python print('xwpe-hold', 0 if gdb.lookup_global_symbol('_exit') or " \
                           "gdb.lookup_static_symbol('_exit') else " \
-                          "gdb.Breakpoint('-qualified _exit', internal=True).number)"
+                          "type('XwpeHold', (gdb.Breakpoint,), {'stop': lambda s: " \
+                          "(gdb.solib_name(gdb.newest_frame().pc()) or '/libc.')" \
+                          ".rsplit('/', 1)[-1].startswith(" E_D_HOLD_LIBS ")})" \
+                          "('-qualified _exit', internal=True).number)"
 #define E_D_HOLD_LIST     "info breakpoints"
 #define E_D_HOLD_HIT_WORDS "already hit "
 
