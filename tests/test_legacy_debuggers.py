@@ -102,7 +102,7 @@ START_COMMANDS = {
 # in it, so xwpe shows the line xdb printed.
 END_LINE = {
     "sdb": "Program exited.",
-    "dbx": "Program exited.",
+    "dbx": "Program exited with code 0",   # dbx names the code
     "xdb": "Child process terminated normally",
 }
 
@@ -194,8 +194,8 @@ def _commands(tmp_path, backend):
 
 
 def _plain(command):
-    """A command without the "> <pty>" redirect, whose name varies."""
-    return command.split(" > ")[0].strip()
+    """A command without its redirects to the pty, whose name varies."""
+    return command.split(" < ")[0].split(" > ")[0].strip()
 
 
 def _sent(tmp_path, backend):

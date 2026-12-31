@@ -2195,6 +2195,14 @@ static long e_d_pdb_exit_status_of(const char *word);
 /* What pdb prints when the script runs off its end: a normal end, code 0,
    as gdb's "exited normally" is. */
 #define E_D_PDB_FINISHED    "The program finished and will be restarted"
+/* What dbx prints when the program ended, as AIX 7.3's does: "execution
+   completed (exit code 3)", without the parentheses for 0, and "program
+   exited with code 3" for a "cont" after a stop. */
+#define E_D_DBX_EXIT_DONE   "execution completed"
+#define E_D_DBX_EXIT_GONE   "program exited"
+#define E_D_DBX_EXIT_CODE   "exit code "
+#define E_D_DBX_EXIT_WITH   "exited with code "
+static int e_d_dbx_exit_code_of(const char *line, long *code);
 /* What pdb prints when it stops at the end of a function ("return"). */
 #define E_D_PDB_RETURN      "--Return--"
 /* What pdb prints when SIGINT interrupts the running script. */
@@ -2253,6 +2261,24 @@ static long e_d_pdb_exit_status_of(const char *word);
  * comes with the `exited` event.  jdb and a68g name none.
  * Return: 1 when a code is known, else 0.
  */
+/**
+ * e_d_dbx_exit_code_of - The exit code in dbx's line that says the program
+ * ended, so Messages names it.
+ * @line: the line; @code: receives it, 0 for an end that names none.
+ * Return: 1.
+ */
+static int e_d_dbx_exit_code_of(const char *line, long *code)
+{
+ const char *p;
+
+ *code = 0;
+ if ((p = strstr(line, E_D_DBX_EXIT_CODE)) != NULL)
+  *code = strtol(p + sizeof E_D_DBX_EXIT_CODE - 1, NULL, 10);
+ else if ((p = strstr(line, E_D_DBX_EXIT_WITH)) != NULL)
+  *code = strtol(p + sizeof E_D_DBX_EXIT_WITH - 1, NULL, 10);
+ return(1);
+}
+
 static int e_d_exit_code_of(const char *line, long *code)
 {
  const char *p;
@@ -2262,6 +2288,8 @@ static int e_d_exit_code_of(const char *line, long *code)
   return(e_d_dap_exit_code(code));
  if (!line)
   return(0);
+ if (e_deb_type == DEB_DBX)
+  return(e_d_dbx_exit_code_of(line, code));
  if ((p = strstr(line, E_D_PDB_EXIT_STATUS)) != NULL)
  {
   *code = e_d_pdb_exit_status_of(p + strlen(E_D_PDB_EXIT_STATUS));
@@ -2369,6 +2397,10 @@ static void e_d_end_in_box(const char *line, FENSTER *f)
  */
 static int e_d_line_says_program_exited(const char *line)
 {
+ /* dbx's source row may hold either word: its own lines start the row. */
+ if (e_deb_type == DEB_DBX)
+  return(!strncmp(line, E_D_DBX_EXIT_DONE, sizeof E_D_DBX_EXIT_DONE - 1) ||
+         !strncmp(line, E_D_DBX_EXIT_GONE, sizeof E_D_DBX_EXIT_GONE - 1));
  if (strstr(line, "exited"))
   return(1);
  return(strstr(line, E_D_JDB_EXIT) != NULL);
@@ -2592,17 +2624,37 @@ static int e_d_runs_prompt(void)
 }
 
 /**
+ * e_d_dbx_unnumbered - dbx says which breakpoint stopped the program before
+ * it says where ("[1] stopped in main at line 21 in file ...").
+ * @line: a line of the run's answer.
+ * Return: the line behind that number, or @line.
+ */
+static const char *e_d_dbx_unnumbered(const char *line)
+{
+ size_t k;
+
+ if (line[0] != '[')
+  return(line);
+ k = 1 + strspn(line + 1, "0123456789");
+ if (k < 2 || line[k] != ']' || line[k + 1] != ' ')
+  return(line);
+ return(line + k + 2);
+}
+
+/**
  * e_d_runs_line - What a line of gdb's line interface says of the run, the
  * prompts glued before it taken first.
- * @line: the line.  sdb, dbx and xdb, read by the same reader, are never asked.
- * Return: the line behind those prompts, or NULL when it is no part of the
- * stop.
+ * @line: the line.  sdb and xdb, read by the same reader, are never asked.
+ * Return: the line behind those prompts, or dbx's breakpoint number, or NULL
+ * when it is no part of the stop.
  */
 static const char *e_d_runs_line(const char *line)
 {
  const char *prompt;
  size_t len;
 
+ if (e_deb_type == DEB_DBX)
+  return(e_d_dbx_unnumbered(line));
  if (e_deb_type != DEB_GDB)
   return(line);                  /* sdb and xdb have no prompt text to measure */
  prompt = e_d_prompt_text();
@@ -11052,11 +11104,16 @@ static void e_d_exec_fail(void)
  * output, as "2>&1" makes it in a terminal: it is read all the time, and no
  * write of the program fails, or waits for ever, for want of room.  Both say
  * their own refusals on their output.
- * Return: 1 for pdb and a68g.
+ *
+ * AIX's dbx writes its prompt and its refusals on the error stream, so for
+ * dbx too the two are one, read in the order dbx wrote them; its program is
+ * given the terminal for its errors (e_d_dbx_run_command).
+ * Return: 1 for pdb, a68g and dbx.
  */
 static int e_d_program_shares_errors(void)
 {
- return(e_deb_type == DEB_PDB || e_deb_type == DEB_A68G);
+ return(e_deb_type == DEB_PDB || e_deb_type == DEB_A68G ||
+        e_deb_type == DEB_DBX);
 }
 
 /**
@@ -19983,6 +20040,70 @@ static int e_d_run_arguments(FENSTER *f, const char **args)
 #define E_D_RUN_TOO_LONG_LINE "Run not started: the Arguments are too long"
 
 /**
+ * e_d_args_redirect - Do the program's Arguments redirect a stream with
+ * @mark themselves ('<', '>', or '2' for "2>")?  A quoted or escaped one is
+ * a word of an argument.
+ */
+static int e_d_args_redirect(const char *args, int mark)
+{
+ const char *p;
+ char quote = '\0';
+
+ for (p = args ? args : ""; *p; p++)
+ {
+  if (*p == '\\' && p[1])
+   p++;
+  else if (quote)
+   quote = *p == quote ? '\0' : quote;
+  else if (*p == '"' || *p == '\'')
+   quote = *p;
+  else if (mark == '2' && *p == '2' && p[1] == '>')
+   return(1);
+  else if (*p == mark && !(mark == '>' && p > args && p[-1] == '2'))
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_d_dbx_redirect - The redirect of one of the program's streams to the
+ * terminal it was given: " <mark> tty", or "" when its Arguments have one.
+ */
+static const char *e_d_dbx_redirect(char *out, size_t n, const char *args,
+                                    int mark, const char *word)
+{
+ /* @out holds any terminal's name: e_d_tty's size and the mark. */
+ if (e_d_args_redirect(args, mark) ||
+     wpe_fmt_whole(out, n, " %s %s", word, e_d_tty) != WPE_FMT_OK)
+  out[0] = '\0';
+ return(out);
+}
+
+/**
+ * e_d_dbx_run_command - dbx's "run": all three of the program's streams on
+ * its own terminal.
+ *
+ * A program left on dbx's input reads the editor's next command as what the
+ * user typed, and its errors would be taken for dbx's words.  Without a
+ * terminal of its own only the output is sent: input from the editor's
+ * terminal would take the user's keys.
+ */
+static WPE_FMT_MUST_READ int e_d_dbx_run_command(char *out, size_t n, const char *args)
+{
+ char in[sizeof e_d_tty + 8] = "", to[sizeof e_d_tty + 8];
+ char err[sizeof e_d_tty + 8] = "";
+
+ if (e_d_pty_master >= 0)
+ {
+  e_d_dbx_redirect(in, sizeof in, args, '<', "<");
+  e_d_dbx_redirect(err, sizeof err, args, '2', "2>");
+ }
+ e_d_dbx_redirect(to, sizeof to, args, '>', ">");
+ return(wpe_fmt_whole(out, n, "run%s%s%s%s%s\n", args ? " " : "",
+                      args ? args : "", in, to, err));
+}
+
+/**
  * e_d_run_command - Write the command that starts the program, or lets it
  * go on, in the words of the debugger in use.
  * @out, @n: the command's storage; @args: the program's Arguments or NULL;
@@ -20002,10 +20123,8 @@ static WPE_FMT_MUST_READ int e_d_run_command(char *out, size_t n, const char *ar
   *continues = 1;
   return(wpe_fmt_whole(out, n, "cont\n"));
  }
- if (e_deb_type == DEB_DBX && args)
-  return(wpe_fmt_whole(out, n, "run %s > %s\n", args, e_d_tty));
  if (e_deb_type == DEB_DBX)
-  return(wpe_fmt_whole(out, n, "run > %s\n", e_d_tty));
+  return(e_d_dbx_run_command(out, n, args));
  if (e_d_swtch >= 3)
  {
   *continues = 1;
@@ -37924,7 +38043,10 @@ static const E_D_STEP e_d_a68g_go_steps[] =
 #define E_D_XDB_DELETE_FMT    "db %d"
 #define E_D_XDB_DELETE_ALL    "db *"
 #define E_D_XDB_SET_UP        "sm"          /* xdb's own setting at the start */
-#define E_D_DBX_RUNNING       "Running:"    /* dbx's answer to a first run */
+#define E_D_DBX_RUNNING       "Running:"    /* some dbx's answer to a first run */
+/* What AIX's dbx says of a program it cannot start. */
+#define E_D_DBX_CANNOT_RUN    "warning: cannot execute "
+#define E_D_DBX_NOT_ACTIVE    "program is not active"
 #define E_D_CLI_EXIT_LEAD     14   /* characters of the end words compared */
 #define E_D_CLI_TERM_LEAD     18
 #define E_D_CLI_SIGNAL_LEAD   6
@@ -37937,6 +38059,7 @@ static const E_D_STEP e_d_a68g_go_steps[] =
 #define E_D_CLI_LINE_WORD     " line "   /* dbx's "stopped in f at line N" */
 #define E_D_CLI_IN_WORD       "in "      /* sdb's "f() in file" */
 #define E_D_CLI_IN_LEN        3
+#define E_D_DBX_AT_ADDRESS    " at 0x"   /* dbx's signal in a library */
 
 /* What a line of a stop's report said (e_d_gc_report_line). */
 #define E_D_GC_NOT_YET  0   /* nothing yet: read the next line */
@@ -37945,7 +38068,8 @@ static const E_D_STEP e_d_a68g_go_steps[] =
 
 /* What a debugger answers a first run with, before the program runs. */
 #define E_D_CLI_RUN_SAYS_NOTHING  0   /* sdb: Messages shows the command */
-#define E_D_CLI_RUN_SAYS_RUNNING  1   /* dbx: "Running: ...", or it never ran */
+#define E_D_CLI_RUN_SAYS_RUNNING  1   /* dbx: "Running: ..." or nothing, or a
+                                         refusal when it never ran */
 #define E_D_CLI_RUN_SAYS_A_LINE   2   /* xdb: its first line */
 
 /* The words in which sdb, dbx and xdb differ beyond their engine tables. */
@@ -37964,7 +38088,8 @@ typedef struct
 /* What a first run still owes the run's reader (e_d_cli_run_line_own). */
 static struct
 {
- int running;                /* dbx's "Running:" line */
+ int running;                /* dbx's first run: its "Running:" or refusal */
+ int refused;                /* dbx said that the program did not start */
  int a_line;                 /* xdb's first line */
 } e_d_cli_awaits;
 
@@ -37975,6 +38100,7 @@ static struct
 static void e_d_cli_awaits_forget(void)
 {
  e_d_cli_awaits.running = 0;
+ e_d_cli_awaits.refused = 0;
  e_d_cli_awaits.a_line = 0;
 }
 
@@ -38026,9 +38152,8 @@ static void e_d_gc_run_went(const E_D_GA_GO *go)
  * says a first run began, or one before it?
  *
  * The user reads dbx's "Running: ..." or xdb's first line in Messages as
- * soon as the debugger says it, as before; dbx's lines before "Running:"
- * are dropped, as its reader always dropped them, and none of these is
- * taken for part of the stop.
+ * soon as the debugger says it.  AIX's dbx says no such line: only its
+ * refusal is noted, and every other line is the stop's.
  * Return: 1 when the line was taken here.
  */
 static int e_d_cli_run_line_own(const char *line)
@@ -38041,17 +38166,22 @@ static int e_d_cli_run_line_own(const char *line)
  }
  if (!e_d_cli_awaits.running)
   return(0);
- if (!strncmp(line, E_D_DBX_RUNNING, sizeof E_D_DBX_RUNNING - 1))
+ if (!strncmp(line, E_D_DBX_CANNOT_RUN, sizeof E_D_DBX_CANNOT_RUN - 1) ||
+     !strcmp(line, E_D_DBX_NOT_ACTIVE))
  {
-  e_d_cli_awaits.running = 0;
-  e_d_p_message((char *)line, e_d_cli_window(), 0);
+  e_d_cli_awaits.refused = 1;
+  return(1);
  }
+ if (strncmp(line, E_D_DBX_RUNNING, sizeof E_D_DBX_RUNNING - 1))
+  return(0);
+ e_d_cli_awaits.running = 0;
+ e_d_p_message((char *)line, e_d_cli_window(), 0);
  return(1);
 }
 
 /**
  * e_d_cli_run_never_started - dbx came back to its prompt after "run"
- * without saying "Running:": the program could not be started.
+ * having refused it: the program could not be started.
  * @f: the window on top.
  *
  * The user is told so and the session ends, instead of being shown a stop
@@ -38060,7 +38190,7 @@ static int e_d_cli_run_line_own(const char *line)
  */
 static int e_d_cli_run_never_started(FENSTER *f)
 {
- int never = e_d_cli_awaits.running;
+ int never = e_d_cli_awaits.refused;
 
  e_d_cli_awaits_forget();
  if (!never)
@@ -38360,13 +38490,16 @@ static void e_d_gc_brk_verdict(int i, int id, const E_D_ANSWER *ans)
   e_d_gc_number_line(ans->text, str, sizeof str);
   e_d_gb_take_verdict(i, id, 0, str);
  }
- else if (ans->error)
- {
-  e_d_gb_first_words(ans->text, str, sizeof str);
-  e_d_gb_take_verdict(i, 0, E_D_READ_ERROR, str);
- }
  else
-  e_d_gb_take_verdict(i, 0, E_D_READ_PROMPT, "");
+ {
+  /* dbx's error stream is one with its answer: words and no number there
+     are its refusal. */
+  e_d_gb_first_words(ans->text, str, sizeof str);
+  if (ans->error || (e_deb_type == DEB_DBX && str[0]))
+   e_d_gb_take_verdict(i, 0, E_D_READ_ERROR, str);
+  else
+   e_d_gb_take_verdict(i, 0, E_D_READ_PROMPT, "");
+ }
 }
 
 /**
@@ -38781,6 +38914,23 @@ static int e_d_gc_said_exit(int i)
 }
 
 /**
+ * e_d_dbx_says_signal - Is @line AIX dbx's report of a signal?
+ *
+ * It names the signal in words of its own, so any of them is read by the
+ * line's shape: "Segmentation fault in deeper at line 7 in file ...",
+ * "IOT/Abort trap in raise.raise at 0x...".  A stop without a signal starts
+ * in lower case, a source row with its number.
+ * Return: 1 when it is.
+ */
+static int e_d_dbx_says_signal(const char *line)
+{
+ if (!isupper((unsigned char)line[0]) || !strstr(line, E_D_CLI_IN_WORD))
+  return(0);
+ return(strstr(line, E_D_DBX_AT_ADDRESS) != NULL ||
+        strstr(line, E_D_CLI_LINE_WORD) != NULL);
+}
+
+/**
  * e_d_gc_signal_words - Does report line @i say a signal stopped the
  * program, sdb's, dbx's or xdb's way?
  * Return: the words to show (empty for Pause's own interrupt), or NULL.
@@ -38794,7 +38944,8 @@ static char *e_d_gc_signal_words(int i)
               strlen(e_d_msg[ERR_SOFTTERM])))
   return(e_d_sp[i]);
  if (e_deb_type == DEB_DBX &&
-     (!strncmp(e_d_sp[i], e_d_msg[ERR_SIGNAL], E_D_CLI_SIGNAL_LEAD) ||
+     (e_d_dbx_says_signal(e_d_sp[i]) ||
+      !strncmp(e_d_sp[i], e_d_msg[ERR_SIGNAL], E_D_CLI_SIGNAL_LEAD) ||
       !strncmp(e_d_sp[i], e_d_msg[ERR_INTERRUPT], E_D_CLI_INTR_LEAD)))
   return(e_d_pause_signal_line(e_d_sp[i]));
  if (e_deb_type == DEB_SDB && strstr(e_d_sp[i], e_d_msg[ERR_SIGNAL]))

@@ -119,7 +119,10 @@ def on_sigint_running(signum, frame):
 
 
 def on_sigint_at_prompt(signum, frame):
-    """An interrupt that meets the prompt is dropped without a word."""
+    """An interrupt that meets the prompt: AIX's dbx writes a new one, the
+    others are taken to drop it without a word."""
+    if BACKEND == "dbx":
+        prompt()
 
 
 armed = []          # breakpoint lines, in the order they were armed
@@ -148,7 +151,17 @@ def line(text):
 
 
 def prompt():
+    if BACKEND == "dbx":        # AIX's writes it on the error stream
+        sys.stderr.write(PROMPT)
+        sys.stderr.flush()
+        return
     say(PROMPT)
+
+
+def refusal(text):
+    """dbx says why not on its error stream."""
+    sys.stderr.write(text + "\n")
+    sys.stderr.flush()
 
 
 def arm(at):
@@ -202,8 +215,10 @@ def stop_at():
         line("BREAKPOINT at %d in main" % n)
         line("%s:%d" % (SOURCE, n))
     elif BACKEND == "dbx":
-        line('stopped in main at line %d in file "%s"' % (n, SOURCE))
-        line("%d       int x = 3;" % n)
+        # A stop on a breakpoint names it first; a step's does not.
+        num = "[%d] " % numbers[armed.index(n)] if n in armed else ""
+        line('%sstopped in main at line %d in file "%s"' % (num, n, SOURCE))
+        line("%5d     int x = 3;" % n)
     else:
         line("%s:main:%d" % (SOURCE, n))
 
@@ -228,7 +243,7 @@ def interrupt_report():
     if BACKEND == "sdb":
         line("stopped (sig 2) in main")
     elif BACKEND == "dbx":
-        line('interrupt in main at line %d in file "%s"' % (n, SOURCE))
+        line('Interrupt in main at line %d in file "%s"' % (n, SOURCE))
     else:
         line("Interrupt (SIGINT) in main")
 
@@ -297,7 +312,7 @@ def run(first):
     if not first and CONTINUE_DIES:
         say(HALF_LINE)
         os._exit(0)
-    if first and BACKEND in ("dbx", "xdb"):
+    if first and BACKEND == "xdb":
         line("Running: p.e")
     stop = next_stop()
     if stop is not None:
@@ -307,7 +322,7 @@ def run(first):
     if BACKEND == "sdb":
         line("Program exited")
     elif BACKEND == "dbx":
-        line("program exited")
+        line("execution completed")
     else:
         line("Child process terminated normally")
 
@@ -380,7 +395,7 @@ def quit_slowly():
 def answer_dbx(cmd):
     if cmd.startswith("stop at ") or cmd.startswith("stop in "):
         num = arm(int(cmd.rsplit(":", 1)[1]))
-        line("(%d) %s" % (num, cmd))    # dbx answers with the number first
+        line("[%d] %s" % (num, cmd))    # dbx answers with the number first
         note_armed()
         return
     if cmd.startswith("clear "):        # every breakpoint on a line
@@ -411,11 +426,10 @@ def answer_dbx(cmd):
         line(quoted(cmd) or "")
         return
     if cmd.startswith("print ") and cmd.split(None, 1)[1] == UNDEFINED_NAME:
-        line('"%s" is not defined' % UNDEFINED_NAME)
+        refusal('"%s" is not defined' % UNDEFINED_NAME)
         return
     if cmd.startswith("print "):
-        expr = cmd.split(None, 1)[1]
-        line("%s = %d" % (expr, watch_value(expr)))
+        line("%d " % watch_value(cmd.split(None, 1)[1]))  # the value alone
         return
     if cmd == "quit":
         quit_slowly()
