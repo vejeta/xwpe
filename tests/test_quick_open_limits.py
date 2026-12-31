@@ -24,7 +24,7 @@ import gui_owner  # noqa: E402
 import test_debugger_integration as dbg  # noqa: E402
 import wpe_driver  # noqa: E402
 from build_config import requires, skip_on_a_sanitizer_build  # noqa: E402
-from host_tools import needs  # noqa: E402
+from host_tools import limit_running, needs  # noqa: E402
 from mode_premise import folder_mode_is_obeyed  # noqa: E402
 from procinfo import PROC_ROOT, command_line, open_descriptors  # noqa: E402
 from test_dead_mount import (CTRL_P, END_DEADLINE_S, ESC, ONE_WAIT_S, WALK_WAIT_S, _screen,  # noqa: E402
@@ -72,13 +72,12 @@ def test_no_process_to_be_had_is_not_a_silent_folder(tmp_path):
     folder holds no file or does not answer."""
     with _editor_alone(tmp_path) as w:
         _ready(w)
-        old = resource.prlimit(w.proc.pid, resource.RLIMIT_NPROC)
-        resource.prlimit(w.proc.pid, resource.RLIMIT_NPROC, (1, old[1]))
+        old = limit_running(w.proc.pid, resource.RLIMIT_NPROC, 1)
         w.key(CTRL_P, delay=0.5)
         shown = _screen(w)
         assert UNREAD in shown and NO_FILES not in shown and NOT_ANSWERING not in shown, shown
         w.key(ESC, delay=0.3)
-        resource.prlimit(w.proc.pid, resource.RLIMIT_NPROC, old)
+        limit_running(w.proc.pid, resource.RLIMIT_NPROC, old)
         w.key(CTRL_P, delay=0.5)
         shown = _screen(w)
         assert "local.txt" in shown and UNREAD not in shown, shown
@@ -89,12 +88,11 @@ def test_no_descriptor_left_is_not_a_silent_folder(tmp_path):
     """So does an editor that has as many files open as it may."""
     with _editor_alone(tmp_path) as w:
         _ready(w)
-        old = resource.prlimit(w.proc.pid, resource.RLIMIT_NOFILE)
-        resource.prlimit(w.proc.pid, resource.RLIMIT_NOFILE, (3, old[1]))
+        old = limit_running(w.proc.pid, resource.RLIMIT_NOFILE, 3)
         w.key(CTRL_P, delay=0.5)
         shown = _screen(w)
         assert UNREAD in shown and NO_FILES not in shown and NOT_ANSWERING not in shown, shown
-        resource.prlimit(w.proc.pid, resource.RLIMIT_NOFILE, old)
+        limit_running(w.proc.pid, resource.RLIMIT_NOFILE, old)
         _leave(w)
 
 

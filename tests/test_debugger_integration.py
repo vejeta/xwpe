@@ -3928,7 +3928,7 @@ def test_output_with_messages_closed_leaves_the_editor_idle_under_an_adapter(
         w.key(F6, delay=0.3)             # Messages on top, when it is open
         if " Messages " in _screen(w):
             w.key(CTRL_W, delay=0.3)
-        assert " Messages " not in _screen(w), \
+        assert _wait_for(w, lambda: " Messages " not in _screen(w), START_TIMEOUT_S), \
             "Messages should be closed:\n%s" % _screen(w)
         _assert_idle(w, CPU_SAMPLE_S, "while the program prints")
         assert " Messages " not in _screen(w), \

@@ -220,6 +220,20 @@ def skip_where_the_crash_cannot_be_made(kind, program):
         pytest.skip("the damaged heap is the GNU C library's")
 
 
+def limit_running(pid, which, soft):
+    """Give the running process @pid the soft limit @soft of the kind @which
+    (resource.RLIMIT_...), its hard one as it is.  Return the soft limit it
+    had.  Only Linux changes the limits of another process: elsewhere the row
+    that asks is skipped."""
+    import pytest
+    import resource
+    if not hasattr(resource, "prlimit"):
+        pytest.skip("this system cannot change the limits of a running program")
+    old, hard = resource.prlimit(pid, which)
+    resource.prlimit(pid, which, (soft, hard))
+    return old
+
+
 def needs(*tools):
     """Mark a module, a class or a test as needing the host tools named.
 

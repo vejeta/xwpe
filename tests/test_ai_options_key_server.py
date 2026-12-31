@@ -16,7 +16,7 @@ import pytest
 import wpe_driver
 from build_config import requires
 from find_stand_in import Server
-from host_tools import needs
+from host_tools import limit_running, needs
 from loopback_room import ROOM_NEEDS, Room
 from wpe_driver import WpeSession, box_says, wait_until
 
@@ -886,8 +886,7 @@ def _new_address_and_key(s, url, button, name="mine"):
 
 def _leave_little_room(s):
     """From now on the running editor, and only it, can write no file longer than FULL_ROOM bytes."""
-    _, hard = resource.prlimit(s.proc.pid, resource.RLIMIT_FSIZE)
-    resource.prlimit(s.proc.pid, resource.RLIMIT_FSIZE, (FULL_ROOM, hard))
+    limit_running(s.proc.pid, resource.RLIMIT_FSIZE, FULL_ROOM)
 
 
 # @scenario SC-ai-options-key-server
