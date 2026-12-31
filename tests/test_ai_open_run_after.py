@@ -33,6 +33,11 @@ while sys.stdin.readline():
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "only words"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "result": "done"})
 '''
+# Where the stand-in tells of its command, and a request for another one that it puts before it.
+TOLD = '    emit({"type": "assistant", "message": {"content": [ran]}})\n'
+ASKS_FOR_ANOTHER = '''    emit({"type": "control_request", "request_id": "other", "request": {"subtype": "can_use_tool",
+          "tool_name": "Bash", "input": {"command": "sleep 1"}, "tool_use_id": "other"}})
+'''
 FILES = ("open", "base", "steer")
 LONG_AGO = (1000000000, 1000000000)
 
@@ -412,10 +417,17 @@ def test_after_a_turn_the_review_is_that_turns_and_in_the_next_one_the_runs(tmp_
 
 # @scenario SC-ai-open-run-11
 @requires("enable-ai-agent-host")
-def test_a_command_that_is_over_before_the_editor_reads_of_it_is_the_runs(tmp_path):
+@pytest.mark.parametrize("beside", ["alone", "another-just-allowed"])
+def test_a_command_that_is_over_before_the_editor_reads_of_it_is_the_runs(tmp_path, beside):
     """The editor is at other work while the engine tells of a command and the command ends: its files are dated from
-    the moment the word can have come, so r takes them back and asks nothing."""
+    the moment the word can have come, so r takes them back and asks nothing.  So too when the editor has just let
+    another command start, which is at work from then on only."""
     ws = Cut(tmp_path, "hosted", then=TURN_ENDS + READS_ON, reports=True, XWPE_AI_BACKEND="mock")   # its hold
+    if beside == "another-just-allowed":
+        engine = ws.dir / "engine.py"
+        engine.write_text(engine.read_text().replace(TOLD, ASKS_FOR_ANOTHER + TOLD))
+        assert ASKS_FOR_ANOTHER in engine.read_text()
+        ws.commit("engine.py")
     fifo = tmp_path / "stop"
     os.mkfifo(fifo)
     ws.env["XWPE_AI_MOCK_HOLD"] = "engine-says=%s" % fifo
@@ -428,6 +440,8 @@ def test_a_command_that_is_over_before_the_editor_reads_of_it_is_the_runs(tmp_pa
         fifo.write_text("\n")
         assert wait_until(s, lambda: "\nq 1\n" in ws.open_file().read_text(), 60, what="the look at the turn's end"), \
             ws.trace()[-800:]
+        assert "ba" in "".join(re.findall(r"^d (\w) ", ws.open_file().read_text(), re.M)), \
+            "a kill now would end the command's time where it began:\n" + ws.open_file().read_text()
         ws.end("SIGKILL")
     del ws.env["XWPE_AI_MOCK_HOLD"]
     with ws.start() as s:

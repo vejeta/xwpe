@@ -1477,7 +1477,7 @@ void wpe_seen_moment_now(WpeSeenMoment *m)
 #define SEEN_MS_PER_S  1000L
 #define SEEN_NS_PER_MS 1000000L
 
-/** wpe_seen_moment_back -The moment @ms milliseconds before it.  (we_seen.h) */
+/** wpe_seen_moment_back - The moment @ms milliseconds before it.  (we_seen.h) */
 void wpe_seen_moment_back(WpeSeenMoment *m, long ms)
 {
  long ns = m->moment_at.tv_nsec - ms % SEEN_MS_PER_S * SEEN_NS_PER_MS;

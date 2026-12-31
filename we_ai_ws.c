@@ -3474,8 +3474,12 @@ static void ws_work_still(void *data)
 /** wpe_ai_checkpoint_work_told - See we_ai.h. */
 void wpe_ai_checkpoint_work_told(long ago_ms)
 {
- if (ws_work_n++ > 0) return;
- ws_work_say_ago(WPE_OPENRUN_BEGINS, ago_ms);
+ int others = ws_work_n++;
+
+ if (others > 0 && ago_ms <= 0) return;
+ ws_work_say_ago(WPE_OPENRUN_BEGINS, ago_ms);         /* beside others: it may have begun before them */
+ if (ago_ms > 0) ws_work_say(WPE_OPENRUN_WORKS);      /* killed before the timer's first line, it was at work until now all the same */
+ if (others > 0) return;
  ws_work_timer = wpe_timer_add(WS_WORK_SAY_MS, 1, ws_work_still, NULL);
 }
 

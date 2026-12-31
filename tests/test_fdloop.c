@@ -254,6 +254,11 @@ static void on_data_since(int fd, void *data)
  quiet_seen = wpe_fd_quiet_ms();
 }
 
+static void writes_a_byte(void *data)
+{
+ if (write(*(int *)data, "x", 1) != 1) quiet_seen = -1;
+}
+
 /* What came while the loop was at other work: any time since the wait before.  What ended a sleep: just now. */
 static int test_quiet_moment_of_what_came(void)
 {
@@ -272,13 +277,80 @@ static int test_quiet_moment_of_what_came(void)
  late = quiet_seen >= before && quiet_seen <= asked;
 
  asked = wpe_clock_ms();
- fired_a = 0;
- wpe_timer_add(NEVER_MS / 2, 0, count_a, NULL);
- while (!fired_a) wpe_fd_poll(-1);
- slept = wpe_fd_quiet_ms() > asked;
+ quiet_seen = 0;
+ wpe_timer_add(NEVER_MS / 2, 0, writes_a_byte, &p[1]);
+ while (!quiet_seen) wpe_fd_poll(-1);
+ slept = quiet_seen > asked;
  wpe_fd_del(p[0]);
  close(p[0]); close(p[1]);
  if (!late || !slept) { printf("FAIL: the quiet moment: after work %d, after a sleep %d\n", late, slept); return 1; }
+ return 0;
+}
+
+static int64_t quiet_after_nested;
+
+/* A callback before the reader's: it polls again, as a dialog does, and the nested round serves the reader. */
+static void on_data_then_nested_round(int fd, void *data)
+{
+ on_data(fd, data);
+ wpe_fd_poll(0);
+ quiet_after_nested = wpe_fd_quiet_ms();
+}
+
+/* What was there before the outer round is not dated from that round when a nested one hands it over; and the
+   callback that polled again still reads the moment of its own data. */
+static int test_quiet_moment_through_a_nested_round(void)
+{
+ int a[2], b[2], bad;
+ int64_t asked;
+
+ if (pipe(a) != 0 || pipe(b) != 0) return 1;
+ wpe_fd_add(a[0], POLLIN, on_data_then_nested_round, NULL);
+ wpe_fd_add(b[0], POLLIN, on_data_since, NULL);
+ wpe_fd_poll(0);
+ asked = wpe_clock_ms();
+ if (write(a[1], "x", 1) != 1 || write(b[1], "x", 1) != 1) return 1;
+ while (wpe_clock_ms() < asked + SLOW_TICK_MS)     /* other work */
+  ;
+ quiet_seen = 0;
+ wpe_fd_poll(-1);
+ bad = quiet_seen == 0 || quiet_seen > asked || quiet_after_nested > asked;
+ wpe_fd_del(a[0]); wpe_fd_del(b[0]);
+ close(a[0]); close(a[1]); close(b[0]); close(b[1]);
+ if (bad) { printf("FAIL: the quiet moment through a nested round: %ld and %ld ms late\n",
+                   (long)(quiet_seen - asked), (long)(quiet_after_nested - asked)); return 1; }
+ return 0;
+}
+
+/* A box a callback opens: the running reader is not watched meanwhile, and what waited behind the box is dated from
+   its last round, not from before it.  He may have saved files while it was up. */
+static void on_data_then_box(int fd, void *data)
+{
+ int64_t until = wpe_clock_ms() + SLOW_TICK_MS;
+
+ on_data_since(fd, NULL);
+ if (!data) return;
+ wpe_fd_add(fd, POLLIN, on_data_then_box, NULL);          /* the box comes once */
+ if (write(*(int *)data, "y", 1) != 1) return;
+ while (wpe_clock_ms() < until) wpe_fd_poll(0);
+}
+
+static int test_quiet_moment_behind_a_box(void)
+{
+ int p[2], keys[2], bad;
+ int64_t began;
+
+ if (pipe(p) != 0 || pipe(keys) != 0) return 1;
+ wpe_fd_add(keys[0], POLLIN, NULL, NULL);
+ wpe_fd_add(p[0], POLLIN, on_data_then_box, &p[1]);
+ began = wpe_clock_ms();
+ if (write(p[1], "x", 1) != 1) return 1;
+ wpe_fd_poll(0);
+ wpe_fd_poll(0);
+ bad = quiet_seen < began + SLOW_TICK_MS - TIMING_SLACK_MS;
+ wpe_fd_del(p[0]); wpe_fd_del(keys[0]);
+ close(p[0]); close(p[1]); close(keys[0]); close(keys[1]);
+ if (bad) { printf("FAIL: what waited behind a box is dated %ld ms after it began\n", (long)(quiet_seen - began)); return 1; }
  return 0;
 }
 
@@ -3027,6 +3099,8 @@ int main(void)
  rc |= test_callback_deletes_itself_and_adds_another();
  rc |= test_timer_and_fd_in_one_poll();
  rc |= test_quiet_moment_of_what_came();
+ rc |= test_quiet_moment_through_a_nested_round();
+ rc |= test_quiet_moment_behind_a_box();
  rc |= test_nested_poll_runs_each_due_timer_once();
  rc |= test_nested_poll_does_not_refire_the_running_timer();
  rc |= test_nested_poll_from_an_fd_callback();

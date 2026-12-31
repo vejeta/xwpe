@@ -44,7 +44,9 @@ void wpe_fd_dispatch(int fd);
 int  wpe_fd_poll(int timeout_ms);
 int  wpe_fd_poll_held(int bound_ms);
 int64_t wpe_clock_ms(void);
-/* For a callback: what it reads now was written no earlier than this moment of wpe_clock_ms, as far as the loop can tell. */
+/* For a descriptor's callback: what it reads now was written no earlier than this moment of wpe_clock_ms, as far as the
+   loop can tell.  What came while a question kept the descriptor waiting is dated from that question's end.  0 outside
+   a callback. */
 int64_t wpe_fd_quiet_ms(void);
 void wpe_fd_refusal(const char *what, int fd, char *line, size_t sz);
 int  wpe_timer_add(long interval_ms, int repeat, wpe_timer_callback cb, void *data);
