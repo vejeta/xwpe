@@ -56,10 +56,14 @@ def _slow(ms):
 
 def _start_save(w):
     """Type one letter at the top, press File > Save and wait until the editor
-    has cut the file to write it again (the copy of the old text is made)."""
+    has cut the file to write it again (the copy of the old text is made).
+
+    The short Save is over in a second or two of real time, so the file is
+    looked at from the key on: a pause the wait scale stretches comes too late."""
     size = os.path.getsize(w.path)
     w.key(TYPED, delay=0.6)
-    w.key(ALT.FILE, "s", delay=0.5)
+    w.key(ALT.FILE, delay=0.5)
+    w.key_at_his_pace("s", pace=0.05)
     assert wait_until(w, lambda: os.path.getsize(w.path) < size, SETTLED_S,
                       what="the Save to begin writing the file"), "the Save never began"
 

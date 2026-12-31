@@ -396,6 +396,15 @@ jobs:
         # declared absence.
         run: sh tests/ci-install.sh
 
+      # The profile Ubuntu 26.04 has for pasta refuses it a network inside a
+      # namespace of another program, and the rows make their hosts of those.
+      # The job "Sandbox on Ubuntu as it is installed" keeps the profile.
+      - name: Allow pasta the networks of the made hosts
+        run: |
+          if [ -e /etc/apparmor.d/usr.bin.pasta ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/usr.bin.pasta
+          fi
+
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh
 
