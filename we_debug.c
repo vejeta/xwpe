@@ -32201,6 +32201,21 @@ static int e_d_gdb_sync_on_loop(ECNT *cn)
 #define E_D_HOLD_HIT_WORDS "already hit "
 
 /**
+ * e_d_ask_last_words_kept - Ask the system, with a plan like every other
+ * question the editor asks a tool.
+ * Return: as wpe_child_last_words_kept; -1 too when out of memory.
+ */
+static int e_d_ask_last_words_kept(void)
+{
+ WpeStartPlan *plan = wpe_startplan_fixed(WPE_START_PROBE, "last words",
+                                          wpe_child_last_words_argv);
+ int kept = plan ? wpe_child_last_words_kept(plan) : -1;
+
+ wpe_startplan_free(plan);
+ return(kept);
+}
+
+/**
  * e_d_hold_wanted - Does the user lose a program's last words here unless it
  * is held at its exit?  The system is asked at the first session of the
  * editor; a test asks for the hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
@@ -32212,7 +32227,7 @@ static int e_d_hold_wanted(void)
  if (wpe_test_fault_count(WPE_TEST_FAULT_GDB_HOLDS_THE_END) != 0)
   return(1);
  if (lost < 0)
-  lost = (wpe_child_last_words_kept() == 0);
+  lost = (e_d_ask_last_words_kept() == 0);
  return(lost);
 }
 

@@ -7101,12 +7101,16 @@ int wpe_child_run_to_file_plan(const struct WpeStartPlan *plan, char *const argv
 #define WPE_LAST_WORDS_LIMIT_MS   2000    /* a shell that says one word */
 #define WPE_LAST_WORDS_GOT_MAX    64
 
+char *const wpe_child_last_words_argv[] =
+ { WPE_STARTPLAN_SHELL, WPE_STARTPLAN_SHELL_OPT, "echo " WPE_LAST_WORDS, NULL };
+
 /**
  * wpe_capture_on_terminal - Run @argv as the leader of the session of the
- * terminal @slave and wait until it has ended.
+ * terminal @slave, as @plan describes it, and wait until it has ended.
  * Return: 1 when it ran and ended, 0 when it could not be run or did not end.
  */
-static int wpe_capture_on_terminal(int slave, char *const argv[])
+static int wpe_capture_on_terminal(const struct WpeStartPlan *plan, int slave,
+                                   char *const argv[])
 {
  WpeCapture cap, *outer = wpe_capture_now;
  WpeChildSpec spec;
@@ -7115,7 +7119,7 @@ static int wpe_capture_on_terminal(int slave, char *const argv[])
  memset(&cap, 0, sizeof cap);
  cap.deaf = WPE_CAPTURE_IGNORES_ESC;
  cap.status = WPE_CAPTURE_STATUS_LOST;
- wpe_capture_spec(&spec, NULL, argv, NULL, "the terminal");
+ wpe_capture_spec(&spec, plan, argv, NULL, "the terminal");
  spec.io = WPE_CHILD_IO_TTY_PATH;
  spec.tty_fd = slave;
  spec.stdin_null = 0;
@@ -7135,17 +7139,15 @@ static int wpe_capture_on_terminal(int slave, char *const argv[])
  * Return: 1 when the word is there, 0 when the system threw it away, -1 when
  * the question could not be asked.
  */
-static int wpe_child_last_words_round(void)
+static int wpe_child_last_words_round(const struct WpeStartPlan *plan)
 {
- static char *const argv[] = { WPE_STARTPLAN_SHELL, WPE_STARTPLAN_SHELL_OPT,
-                               "echo " WPE_LAST_WORDS, NULL };
  char name[WPE_CHILD_TTY_PATH_SIZE], got[WPE_LAST_WORDS_GOT_MAX];
  int master, slave, kept = -1;
  ssize_t n;
 
  if (wpe_child_pty_make(&master, &slave, name, sizeof name) != 0)
   return(-1);
- if (wpe_capture_on_terminal(slave, argv) &&
+ if (wpe_capture_on_terminal(plan, slave, wpe_child_last_words_argv) &&
      fcntl(master, F_SETFL, fcntl(master, F_GETFL, 0) | O_NONBLOCK) == 0)
  {
   n = read(master, got, sizeof got - 1);
@@ -7164,14 +7166,16 @@ static int wpe_child_last_words_round(void)
  * Linux keeps it.  FreeBSD throws it away when the program leads the
  * terminal's session, as a program under gdb does, so there the user loses
  * the last lines unless the program is held until they are read.
+ * @plan: the plan of wpe_child_last_words_argv; NULL only in the child
+ * owner's own unit test, as every other start of the editor's needs one.
  * Return: 1 kept, 0 lost, -1 when it could not be asked.
  */
-int wpe_child_last_words_kept(void)
+int wpe_child_last_words_kept(const struct WpeStartPlan *plan)
 {
  int round, kept = 1;
 
  for (round = 0; kept == 1 && round < WPE_LAST_WORDS_ROUNDS; round++)
-  kept = wpe_child_last_words_round();
+  kept = wpe_child_last_words_round(plan);
  return(kept);
 }
 

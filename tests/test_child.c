@@ -2484,6 +2484,25 @@ static void test_what_a_session_leader_wrote_last_is_measured(void)
 	close(master);
 }
 
+/* The question the editor asks before it holds a program at its exit.  Linux
+ * keeps the text and FreeBSD does not: there a wrong answer either loses the
+ * user's last lines or holds his programs for nothing. */
+static void test_the_question_about_last_words_is_answered_by_the_system(void)
+{
+	struct utsname u;
+	int before = open_fds(), answer = wpe_child_last_words_kept(NULL);
+
+	if (uname(&u) != 0)
+		snprintf(u.sysname, sizeof u.sysname, "unknown");
+	printf("REPORT last-words sys=%s answer=%d\n", u.sysname, answer);
+	chk("it could be asked", answer >= 0, 1);
+	if (strcmp(u.sysname, "Linux") == 0)
+		chk("Linux keeps them", answer, 1);
+	if (strcmp(u.sysname, "FreeBSD") == 0)
+		chk("FreeBSD loses them", answer, 0);
+	chk("it left nothing open", open_fds(), before);
+}
+
 /* The Run menu's program on a terminal the kernel refuses it still runs, on
  * the pty, and the refusal is read there first: Messages says why. */
 /* @scenario SC-child-tty-08 */
@@ -4752,6 +4771,7 @@ int main(int argc, char **argv)
 	run_row(test_the_parent_keeps_no_slave_after_a_pty_start);
 	run_row(test_a_tty_fd_is_left_open_for_its_caller);
 	run_row(test_what_a_session_leader_wrote_last_is_measured);
+	run_row(test_the_question_about_last_words_is_answered_by_the_system);
 	run_row(test_a_program_that_may_run_without_says_so_and_runs);
 	run_row(test_the_handlers_end_every_child_and_its_group);
 	run_row(test_a_child_in_the_editors_group_is_signalled_alone);

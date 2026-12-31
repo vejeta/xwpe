@@ -3,6 +3,8 @@ until the editor has read its terminal.  The user sees nothing of that stop.  Li
 ask for the hold with XWPE_TEST_FAULT=gdb-holds-the-end:1.
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_gdb_holds_the_end.py
 """
+import sys
+
 import pytest
 from host_tools import require
 from wpe_driver import WpeSession, wait_until
@@ -53,6 +55,23 @@ def _session(tmp_path, source, filename, interface):
     env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-holds-the-end:1",
            "XWPE_UI_TRACE": str(tmp_path / "trace")}
     return WpeSession(str(tmp_path), source, filename=filename, wait=2.0, env_extra=env)
+
+
+@pytest.mark.parametrize("interface", INTERFACES)
+def test_the_system_is_asked_and_where_it_keeps_the_text_nothing_is_held(tmp_path, interface):
+    """No test variable: the editor asks the system itself, as a user's editor does."""
+    require("gdb", "gcc")
+    if not sys.platform.startswith("linux"):
+        pytest.skip("only Linux is known to keep the text")
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_UI_TRACE": str(tmp_path / "trace")}
+    with WpeSession(str(tmp_path), PRINTS, filename="hold.c", wait=2.0, env_extra=env) as w:
+        _start(w)
+        assert "not started" not in _text(w), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        _ends(w)
+    said = _trace(tmp_path)
+    assert "child unplanned" not in said, said
+    assert LET_GO not in said, said
 
 
 def _text(w):

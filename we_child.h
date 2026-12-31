@@ -390,7 +390,9 @@ void wpe_child_place_keep(WpeChild *c, const char *entry);
 int  wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
                      WpeChildEndedFn ended, void *data);
 int  wpe_child_pty_make(int *master, int *slave, char *name, size_t n);
-int  wpe_child_last_words_kept(void);
+/* The command wpe_child_last_words_kept runs, for the plan it is started with. */
+extern char *const wpe_child_last_words_argv[];
+int  wpe_child_last_words_kept(const struct WpeStartPlan *plan);
 int  wpe_child_signal(WpeChild *c, int sig);
 int  wpe_child_signal_pid(WpeChild *c, int sig);
 int  wpe_child_signal_named(WpeChild *c, int pid, int sig);
