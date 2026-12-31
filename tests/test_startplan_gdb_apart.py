@@ -517,8 +517,9 @@ def test_gdb_a_refused_pin_stops_the_start_and_nothing_else_is_sent(tmp_path, in
     folder = GdbFolder(tmp_path, interface)
     fake = tmp_path / "bin"
     fake.mkdir()
-    (fake / gdb_program()).write_text(FAKE_GDBS[interface])
-    (fake / gdb_program()).chmod(stat.S_IRWXU)
+    stand_in = fake / gdb_program()
+    stand_in.write_text(FAKE_GDBS[interface])
+    stand_in.chmod(stat.S_IRWXU)
     env = folder.env()
     env["PATH"] = "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
     with WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env) as s:
@@ -552,8 +553,9 @@ def test_a_gdb_that_refuses_the_pin_for_another_reason_is_told_in_its_own_words(
     folder = GdbFolder(tmp_path, interface)
     fake = tmp_path / "bin"
     fake.mkdir()
-    (fake / gdb_program()).write_text({"cli": FAKE_GDB_OTHER_CLI, "mi": FAKE_GDB_OTHER_MI}[interface])
-    (fake / gdb_program()).chmod(stat.S_IRWXU)
+    stand_in = fake / gdb_program()
+    stand_in.write_text({"cli": FAKE_GDB_OTHER_CLI, "mi": FAKE_GDB_OTHER_MI}[interface])
+    stand_in.chmod(stat.S_IRWXU)
     env = folder.env()
     env["PATH"] = "%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin"))
     with WpeSession(str(folder.ws), SEED_C, filename="t.c", env_extra=env) as s:
