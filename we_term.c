@@ -2757,15 +2757,21 @@ static int e_t_raw_putc(int c)
  return(putchar(c));
 }
 
+/** e_t_raw_string - Send one terminfo string past curses; none while the terminal is not the editor's. */
+static void e_t_raw_string(const char *s)
+{
+ if (e_t_term_state != E_T_TERM_OWNED)
+  return;
+ tputs(s, 1, e_t_raw_putc);
+}
+
 /** e_t_raw_move - Place the terminal's cursor at column @x of row @y, whatever column it stands in. */
 static void e_t_raw_move(int y, int x)
 {
  char *cup = tigetstr("cup");
 
- if (e_t_term_state != E_T_TERM_OWNED)
-  return;
  if (cup != NULL && cup != (char *)-1)
-  tputs(tparm(cup, (long)y, (long)x, 0L, 0L, 0L, 0L, 0L, 0L, 0L), 1, e_t_raw_putc);
+  e_t_raw_string(tparm(cup, (long)y, (long)x, 0L, 0L, 0L, 0L, 0L, 0L, 0L));
 }
 
 /**
@@ -2897,7 +2903,7 @@ static int e_t_raw_wrap(int on)
 
  if (off_seq == NULL || off_seq == (char *)-1 || on_seq == NULL || on_seq == (char *)-1)
   return(0);
- tputs(on ? on_seq : off_seq, 1, e_t_raw_putc);
+ e_t_raw_string(on ? on_seq : off_seq);
  return(1);
 }
 
