@@ -2612,6 +2612,33 @@ def test_a_first_stop_in_the_library_marks_the_line_of_his_that_called_it(tmp_pa
         assert w.mark_line() == C_EARLY_CALL_LINE, _text(w)
 
 
+C_BEFORE_MAIN_LAST_LINE = 8
+C_BEFORE_MAIN_MAIN_LINE = 12
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("key,presses", [pytest.param((CTRL_G, "f"), 1, id="finish"), pytest.param((F8,), 3, id="over")])
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_the_way_out_of_a_function_that_runs_before_main_ends_at_main(tmp_path, interface, key, presses):
+    """Only the system's own start called it: the program ran to its end, past main."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_BEFORE_MAIN, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        _go_to_line(w, C_EARLY_CALL_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_EARLY_CALL_LINE, PAUSE_START_S,
+                          what="the stop before main"), _text(w)
+        for _ in range(presses):                     # a compiler may give the closing brace no line
+            was = w.mark_line()
+            w.key(*key)
+            assert wait_until(w, lambda: w.mark_line() not in (None, was), PAUSE_STOP_S,
+                              what="the next stop"), _text(w)
+            if w.mark_line() > C_BEFORE_MAIN_LAST_LINE:
+                break
+        assert w.mark_line() == C_BEFORE_MAIN_MAIN_LINE, _text(w)
+
+
 # A library that says its lines, and whose source is on no disk of his: OpenBSD's C library, and any with its debug
 # symbols installed.  Its breakpoint is met below a line of his, or with no frame of his at all.
 LIBRARY_WITH_LINES = ("static volatile int ran;\nvoid taken(void)\n{\n  ran++;\n}\n\n"

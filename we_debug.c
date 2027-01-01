@@ -26398,7 +26398,7 @@ static int e_d_where_row_line(char *row, char *file)
   e_d_where_frame = frame;               /* the frame this row belongs to */
  if (line < 0 || !e_d_stop_marks_user_frame() || e_d_source_is_here(WpeEditor, file))
   return(line);
- if (e_d_stop_before_his_code && e_d_source_is_users(file))
+ if ((e_d_stop_before_his_code || e_d_leaving_walk) && e_d_source_is_users(file))
   return(line);                          /* his, gone from the disk: a later step says so */
  return(-1);
 }
@@ -33228,6 +33228,19 @@ static const E_D_STEP e_d_gdb_way_steps[] =
 };
 
 /**
+ * e_d_run_on_to_main - Nothing of his called the library the program is in
+ * (its start, before main, or its end): it runs on and stops at main, when
+ * main is still to come.
+ * @cn: the editor.
+ */
+static void e_d_run_on_to_main(ECNT *cn)
+{
+ e_d_gs_reset(&e_d_gs, cn);
+ e_d_ga_chain_start(cn, e_d_gdb_leave_steps, &e_d_gs, e_d_gs_leave_finished,
+                    E_D_GA_ASK);
+}
+
+/**
  * e_d_gs_way_finished - The frame below his is selected (or his frame is the
  * next one): send the finish that leaves the library.
  * @end: how the chain ended; @ctx: the context.
@@ -33235,6 +33248,7 @@ static const E_D_STEP e_d_gdb_way_steps[] =
 static void e_d_gs_way_finished(const E_D_CHAIN_END *end, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
+ int his = st->line >= 0;
 
  e_d_leaving_walk = 0;
  e_d_gs_free(st);
@@ -33243,7 +33257,10 @@ static void e_d_gs_way_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
- (void)e_d_ga_go_step(e_d_ga_window(), E_D_GDB_FINISH, NULL);
+ if (his)
+  (void)e_d_ga_go_step(e_d_ga_window(), E_D_GDB_FINISH, NULL);
+ else
+  e_d_run_on_to_main(e_d_ga_window()->ed);
 }
 
 /**
@@ -33252,7 +33269,7 @@ static void e_d_gs_way_finished(const E_D_CHAIN_END *end, void *ctx)
  * press whatever the depth of the sort, not one finish per library frame.
  * @cn: the editor.
  *
- * With no frame of his in the stack the plain finish goes out, as before.
+ * With no frame of his in the stack it runs on to main.
  */
 static void e_d_leave_by_frame(ECNT *cn)
 {
@@ -33282,6 +33299,23 @@ static int e_d_gdb_pause_kept_instead(ECNT *cn)
  return(1);
 }
 
+/** e_d_frame_is_his - Is a frame's source here, or one of his that is gone from the disk? */
+static int e_d_frame_is_his(const char *file, void *ctx)
+{
+ (void)ctx;
+ return(e_d_source_is_here(WpeEditor, file) || e_d_source_is_users(file));
+}
+
+/**
+ * e_d_gm_stack_holds_his - Did code of his call the library MI's stop is in?
+ * Return: 1 also for a stack longer than the session keeps, whose end is not known.
+ */
+static int e_d_gm_stack_holds_his(void)
+{
+ return(e_d_session.nframes >= E_DS_FRAMES_MAX ||
+        e_ds_frame_to_mark(&e_d_session, e_d_frame_is_his, NULL) != E_DS_NOT_FOUND);
+}
+
 /**
  * e_d_leave_back_to_his_code - A step ended in a library, after his code was
  * shown: send the program out of it with "finish", bounded, so F8 off the end
@@ -33304,10 +33338,12 @@ static int e_d_leave_back_to_his_code(ECNT *cn)
   e_d_stands_in_library_say(cn);
   return(1);
  }
- if (e_d_gdbmi_on())
+ if (!e_d_gdbmi_on())
+  e_d_leave_by_frame(cn);
+ else if (e_d_gm_stack_holds_his())
   (void)e_d_ga_go_step(cn->f[cn->mxedt], E_D_GDB_FINISH, NULL);
  else
-  e_d_leave_by_frame(cn);
+  e_d_run_on_to_main(cn);
  return(1);
 }
 
@@ -33322,9 +33358,7 @@ static int e_d_ga_leave_unknown_source(ECNT *cn)
 {
  if (e_d_leave_back_to_his_code(cn))
   return(0);
- e_d_gs_reset(&e_d_gs, cn);
- e_d_ga_chain_start(cn, e_d_gdb_leave_steps, &e_d_gs, e_d_gs_leave_finished,
-                    E_D_GA_ASK);
+ e_d_run_on_to_main(cn);
  return(0);
 }
 
