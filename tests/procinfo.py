@@ -1412,6 +1412,12 @@ def in_session(pid, session):
         return ()                    # it ended, or the system does not say
 
 
+def leads_a_group(pid):
+    """Is the process @pid the leader of its process group?  A row asks it on
+    OpenBSD, which names no session but the asker's own."""
+    return pid in _group_pids(pid)
+
+
 def group_members_in_session(pgid, session):
     """The pids of the processes in group @pgid that belong to @session,
     zombies included; [] once the group has none.

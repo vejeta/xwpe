@@ -1291,7 +1291,7 @@ FAKE_RUSTC = (
 )
 # "line" is where the cursor goes before Run, "typed" that line after a Q.
 SILENT_ADAPTERS = {
-    "stdio": {"adapter": "gdb", "file": "main.rs", "prog": DAP_RUST_PROG,
+    "stdio": {"adapter": gdb_program(), "file": "main.rs", "prog": DAP_RUST_PROG,
               "line": 2, "typed": "Q    let x = 3;"},
     "reverse-tcp": {"adapter": "dlv", "file": "main.go", "prog": DAP_GO_PROG,
                     "line": 4, "typed": "Q    x := 3"},
@@ -2614,12 +2614,13 @@ BLOCKED_C_PROG = (
     "  printf(\"READY\\n\");\n"
     "  if (fgets(line, sizeof line, stdin))\n"
     "    printf(\"GOT:%s\", line);\n"
-    "  return 0;\n"
+    "  line[0] = 0;\n"
+    "  return line[0];\n"
     "}\n"
 )
 
 
-BLOCKED_BREAK_LINE = 8            # return 0;  after the line is read
+BLOCKED_BREAK_LINE = 8            # line[0] = 0;  after the line is read
 
 
 def _start_blocked_run(w):
@@ -2720,7 +2721,7 @@ def test_text_pasted_before_the_program_reads_reaches_it_whole(tmp_path):
 
 
 RUNNING_REFUSAL = "The program is running"
-BLOCKED_AFTER_LINE = 9            # }  the line after BLOCKED_BREAK_LINE
+BLOCKED_AFTER_LINE = 9            # the return: clang gives the closing brace no line of its own
 EDITOR_BUSY_KEY_S = 0.5           # the key waits this long for the editor
 GDB_STEP_COMMANDS = ("CMD n", "CMD s")   # the gdb stub's log of F8 and F7
 

@@ -361,9 +361,7 @@ def test_esc_keeps_it_and_an_end_while_he_looks_loses_nothing(tmp_path):
         _next_start_names(ws, *HIS)
         s.key(ESC, delay=1.0)
         in_his_file(s)
-        s.key(ALT_X, delay=1.0)
-        if s.proc.poll() is None:
-            s.key("q", delay=0.0)
+        s.key(ALT_X, delay=0.0)
         assert s.ended_within(60) == 0, shown(s)
     held.trace_path.write_text("")
     with ws.start() as s:                     # it is a kept review now

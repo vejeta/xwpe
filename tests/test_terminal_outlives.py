@@ -16,6 +16,7 @@ import sys
 import pytest
 
 import gui_owner
+import procinfo
 from host_tools import require
 from wpe_driver import WpeSession, wait_until
 
@@ -259,10 +260,9 @@ def test_a_program_under_jdb_has_such_a_terminal_too(tmp_path):
         w.key(DEBUG_RUN, delay=1.0)
         assert wait_until(w, lambda: (tmp_path / "facts").exists(), JAVA_S, what="the program"), _screen(w)
         pid = _facts(tmp_path)[0]
-        try:
-            session = os.getsid(pid)
-        except PermissionError:          # OpenBSD names no session but the asker's own; its ps names the group
-            session = int(gui_owner.run_tool(["ps", "-o", "pgid=", "-p", str(pid)], GONE_S).stdout)
+        session = gui_owner.session_of(pid)
+        if session is None and procinfo.leads_a_group(pid):     # OpenBSD names no session but the asker's own
+            session = pid
         assert _session_is_led_as_it_can_be(session, pid)
         (tmp_path / "go").write_text("")
         assert _shown(w, "exited with code 5", JAVA_S), _screen(w)

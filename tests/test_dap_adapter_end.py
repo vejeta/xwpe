@@ -16,13 +16,13 @@ import sys
 import pytest
 
 import procinfo
-from host_tools import needs
+from host_tools import gdb_program, needs
 from wpe_driver import ALT, WpeSession, expect_until, wait_until
 from test_debugger_ends import _messages_above_status_row
 from test_signal_save import (ADAPTER_TURN_S, CTRL_G, DAP_RUST_PROG, DEBUGGER_START_S,
                               adapter_answered, never_stopping_adapter_env)
 
-ADAPTER_NAME = "gdb"           # the stand-in is first on PATH under this name
+ADAPTER_NAME = gdb_program()   # the stand-in is first on PATH under this name
 DIED_WORDS = "gdb ended unexpectedly"
 SAID_S = 10
 
@@ -102,7 +102,7 @@ def recording_gdb_env(tmp_path):
     bindir.mkdir()
     ends = tmp_path / ENDS_NAME
     wrapper = bindir / ADAPTER_NAME
-    wrapper.write_text(RECORDING_GDB % (sys.executable, shutil.which("gdb"), str(ends)))
+    wrapper.write_text(RECORDING_GDB % (sys.executable, shutil.which(ADAPTER_NAME), str(ends)))
     wrapper.chmod(0o755)
     return {"XWPE_DAP_ADAPTER": "gdb",
             "PATH": "%s:%s" % (bindir, os.environ.get("PATH", "/usr/bin:/bin"))}, ends
