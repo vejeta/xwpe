@@ -766,6 +766,14 @@ class Stopped:
         Signing._program(self.ws / "my-signer", SIGNS_WHEN_TOLD)
         os.mkfifo(self.ws / ".git" / "xwpe-test-held")
 
+    def a_filter_of_the_staging_waits(self):
+        for name, text in ACTS:
+            (self.ws / name).write_text(text)
+            _git(self.ws, "add", name)
+        _git(self.ws, "commit", "-q", "-m", "attributes", "--no-gpg-sign")
+        os.mkfifo(self.ws / "never")
+        _filter_at_the_staging(self.row, 'read go < "%s"' % (self.ws / "never"))
+
     def stands(self):
         return _head(self.ws, self.tmp_path), (self.ws / ".git" / "index").read_bytes()
 
@@ -810,12 +818,17 @@ class Stopped:
 
 
 # @scenario SC-ai-signing-stopped-1
-def test_the_time_limit_while_the_signer_waits_commits_nothing(tmp_path):
-    """A signer that waits for a password nobody gives: the limit ends it, and the pane says that."""
+@pytest.mark.parametrize("waits,starts", [("signer", 2), ("filter", 1)])
+def test_the_time_limit_while_the_signer_waits_commits_nothing(tmp_path, waits, starts):
+    """A signer that waits for a password nobody gives: the limit ends it, and the pane says that.  The same when a
+    clean filter of the staging, the start before the signer's, does not come back."""
     row = Stopped(tmp_path)
-    row.signs_when_told()
+    if waits == "signer":
+        row.signs_when_told()
+    else:
+        row.a_filter_of_the_staging_waits()
     row.more.update(gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S))
-    row.stops(NOT_IN_TIME % gui_owner.product_option_seconds("AIToolTimeout", LIMIT_S), starts=2)
+    row.stops(NOT_IN_TIME % gui_owner.product_option_seconds("AIToolTimeout", LIMIT_S), starts=starts)
 
 
 # @scenario SC-ai-signing-stopped-2
