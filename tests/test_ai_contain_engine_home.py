@@ -22,9 +22,11 @@ import time
 from pathlib import Path
 
 import pytest
+import gui_owner
 import host_git
 from build_config import requires
 from contain_support import home_outside_emptied, read_text, see_the_review
+from git_standin import GitStandin
 from host_tools import bash_speaks, needs
 from procinfo import cpu_seconds
 from test_ai_open_run_dated import _a_tick_after
@@ -40,6 +42,7 @@ NOTES = ".claude.json"
 FOLDER = ".claude"
 WAIT_S = 25
 LONG_AFTER_NS = 5 * 10 ** 9      # longer than the doubt about what came right after a kill
+NOT_SENT_S = 3                   # an engine that has its request reports in a fraction of it
 REVIEW_FILES = 1
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"     # the stand-in's commands are the system's, not the developer's
 KINDS = ["chat", "hosted"]
@@ -1318,6 +1321,40 @@ def test_a_commit_the_user_made_between_two_turns_is_not_the_engines(tmp_path, h
             read_text(e.trace)[-1500:]
     said = [line for line in read_text(e.trace).splitlines() if "changeset git says" in line]
     assert all("1 " + words in line and " mine" not in line for line in said), said
+
+
+def engine_with_a_held_git(tmp_path, home, ws, **more):
+    """(a git that can be held, an engine whose editor uses it and whose own commands use the system's)."""
+    held = GitStandin(tmp_path)
+    env = held.env()
+    e = Engine(tmp_path, home, "hosted", ws=ws,
+               env={**env, "PATH": "%s:%s:%s" % (held.dir, tmp_path / "bin", SYSTEM_PATH)}, **more)
+    e.trace = held.trace_path
+    return held, e
+
+
+# @scenario SC-ai-contain-engine-home-head-asked-first
+def test_git_says_where_head_stands_before_the_engine_has_its_request(tmp_path, home):
+    """However long git takes for it, the engine's first commit is not in that answer, so the review names it."""
+    logged_in(home)
+    ws = tmp_path / "ws"
+    plain(ws)
+    commit = "export PATH=%s; %s" % (SYSTEM_PATH, COMMIT)
+    held, engine = engine_with_a_held_git(tmp_path, home, ws, probes={"run": [commit]})
+    with engine as e:
+        held.hold_family(gui_owner.HISTORY_BOX)
+        try:
+            e.ask()
+            assert wait_until(e.s, held.held_pids, WAIT_S, what="git at the question"), read_text(e.trace)[-1500:]
+            early = wait_until(e.s, (e.out / REPORT).exists, NOT_SENT_S, what="an engine that was sent its request")
+        finally:
+            held.release()
+        assert e.report()["run"][commit][0] == 0
+        e.turn_over()
+        assert wait_until(e.s, lambda: "1 commit made during" in read_text(e.trace), WAIT_S,
+                          what="the commit's line (the engine worked while git was asked: %s)" % early), \
+            read_text(e.trace)[-1500:]
+        assert not early, "the engine worked while git was asked where HEAD stands"
 
 
 # @scenario SC-ai-contain-engine-home-git-links-many
