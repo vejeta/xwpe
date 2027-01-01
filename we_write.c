@@ -6801,8 +6801,15 @@ int wpe_write_folders_remove(int rootfd, char made[][WPE_PATH_SIZE], int n)
  return(gone);
 }
 
-/* The most folders one new file may ask for. */
-#define WRITE_WAY_FOLDERS_MAX 32
+/** write_way_parts - How many folders the absolute path @dir names: the most that may have to be made for it. */
+static int write_way_parts(const char *dir)
+{
+ int n = 0;
+
+ for (; *dir; dir++)
+  n += *dir == '/';
+ return(n);
+}
 
 /**
  * wpe_write_way_make - Make the folders a new file needs, when the folder it goes into is not there.
@@ -6818,7 +6825,7 @@ int wpe_write_way_make(const char *file, WpeWriteWay *way)
  char dir[WPE_PATH_SIZE];
  const char *slash = strrchr(file, '/');
  struct stat st;
- int top, rc, why;
+ int top, rc, why, parts;
 
  memset(way, 0, sizeof *way);
  if (file[0] != '/' || slash == file)
@@ -6832,10 +6839,11 @@ int wpe_write_way_make(const char *file, WpeWriteWay *way)
  dir[slash - file] = '\0';
  if (lstat(dir, &st) == 0 || errno != ENOENT)
   return(0);                               /* the write itself says what is wrong there */
- if (!(way->made = calloc(WRITE_WAY_FOLDERS_MAX, sizeof *way->made)))
+ parts = write_way_parts(dir);
+ if (!(way->made = calloc((size_t)parts, sizeof *way->made)))
   return(-1);
  top = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
- rc = top < 0 ? -1 : wpe_write_folders_make(top, dir + 1, way->made, &way->n, WRITE_WAY_FOLDERS_MAX);
+ rc = top < 0 ? -1 : wpe_write_folders_make(top, dir + 1, way->made, &way->n, parts);
  why = errno;
  if (top >= 0)
   close(top);

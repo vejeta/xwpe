@@ -160,9 +160,10 @@ def test_a_change_outside_under_unsaved_text_is_warned_about(tmp_path, home):
 
 
 # @scenario SC-ai-host-outside-write-folder
-def test_a_new_file_in_a_folder_that_is_not_there_gets_its_folder(tmp_path, home):
+@pytest.mark.parametrize("folders", ["a/b", "/".join("d%d" % n for n in range(40))], ids=["two", "forty"])
+def test_a_new_file_in_a_folder_that_is_not_there_gets_its_folder(tmp_path, home, folders):
     put(home / "outside" / "other", "x\n")
-    note = home / "outside" / "a" / "b" / "new.txt"
+    note = home / "outside" / folders / "new.txt"
     with engine(tmp_path, home, [write(note)]) as e:
         e.ask()
         asked(e, OUTSIDE, "y")

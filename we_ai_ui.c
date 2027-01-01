@@ -34343,8 +34343,8 @@ static void host_own_folder_failed(FENSTER *f, const char *real, int err, char *
  * @why/@whysz: receive what the engine is told.
  *
  * What the user gets: his yes lands on disk, by the same write as the editor's own agent makes: the old
- * text is kept, the review and `r` know the file, and a link or another file put there after the question
- * is refused.  A folder that is not there is made for the file, as the engine makes it where it writes
+ * text is kept and `r` brings it back, a file that was new stays at `r` and is named, and a link or another
+ * file put there after the question is refused.  A folder that is not there is made for the file, as the engine makes it where it writes
  * itself, and the pane names it.  The engine is told that the file holds its text and that its own tools
  * do not see it.
  */
