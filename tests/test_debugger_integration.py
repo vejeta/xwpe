@@ -5462,14 +5462,23 @@ def test_a_signal_stop_inside_library_code_marks_the_line_that_called_it(
             % (ABORT_LINE, _mark_line(w), _screen(w))
 
 
+# FreeBSD throws away what a program wrote last unless it is read before the program is gone: there gdb holds it at
+# its exit until the editor has read it, and the terminal of a program under jdb has a process that waits for the
+# editor.  The seams give other systems the same.
+ENDS_WAIT_FOR_THE_EDITOR = sys.platform.startswith("freebsd")
+LAST_WORDS = pytest.mark.parametrize("kept", [False, True], ids=["as-here", "last-words-kept"])
+KEEPS_LAST_WORDS = {"XWPE_TEST_FAULT": "gdb-holds-the-end:1,terminal-outlives:1"}
+
+
 # @scenario SC-debug-18
-def test_the_end_of_the_program_with_no_window_open_ends_the_session(tmp_path):
+@LAST_WORDS
+def test_the_end_of_the_program_with_no_window_open_ends_the_session(tmp_path, kept):
     """Every window is closed while gdb's program runs on to its end: the
     session ends on its own (gdb is gone) and the editor still takes keys."""
     _need("gcc", "gdb")
     gate = program_gate.ProgramGate(tmp_path)
     with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
-                    filename="p.c", wait=1.5) as w:
+                    filename="p.c", wait=1.5, env_extra=KEEPS_LAST_WORDS if kept else {}) as w:
         _move_down(w, GATED_FIRST_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -10492,9 +10501,10 @@ C_GATED_LINE = 5
 END_MOMENTS = pytest.mark.parametrize("moment", ["editor-held", "box-open"])
 
 
-def _exits_with_3_said_once(w, gate, program, moment):
+def _exits_with_3_said_once(w, gate, program, moment, kept):
     """The program, process @program, stands at its stop.  It ends with code 3
-    at @moment: Messages says so once, and nothing else about the end."""
+    at @moment: Messages says so once, and nothing else about the end.  @kept:
+    its last process waits for the editor, which is not there for it yet."""
     w.key(CTRL_G, "r", delay=0.8)
     assert gate.arrived(w, 1), "the program should run to its gate:\n%s" % _screen(w)
     if moment == "box-open":
@@ -10504,7 +10514,10 @@ def _exits_with_3_said_once(w, gate, program, moment):
         os.kill(w.proc.pid, signal.SIGSTOP)
     try:
         gate.open(1)
-        assert _wait_for(w, lambda: procinfo.all_ended(program), STEP_TIMEOUT_S), "the program should end"
+        if kept or ENDS_WAIT_FOR_THE_EDITOR:
+            w._drain(JDB_NO_END_YET_S)
+        else:
+            assert _wait_for(w, lambda: procinfo.all_ended(program), STEP_TIMEOUT_S), "the program should end"
     finally:
         os.kill(w.proc.pid, signal.SIGCONT)
     if moment == "box-open":
@@ -10518,28 +10531,30 @@ def _exits_with_3_said_once(w, gate, program, moment):
 
 # @scenario SC-debug-13
 @END_MOMENTS
-def test_jdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+@LAST_WORDS
+def test_jdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment, kept):
     """jdb goes with the program, and the editor learns of both at once."""
     _need("jdb", "javac")
     gate = program_gate.ProgramGate(tmp_path)
     with WpeSession(str(tmp_path), gate.fill(JDB_GATED_EXIT3_PROG, "java", fixed_pass=1),
-                    filename="P.java", wait=1.5) as w:
+                    filename="P.java", wait=1.5, env_extra=KEEPS_LAST_WORDS if kept else {}) as w:
         _start_jdb_session_on(w, JDB_EXIT3_LINE)
-        _exits_with_3_said_once(w, gate, procinfo.descendants(w.proc.pid), moment)
+        _exits_with_3_said_once(w, gate, procinfo.descendants(w.proc.pid), moment, kept)
 
 
 # @scenario SC-debug-13
 @END_MOMENTS
-def test_gdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment):
+@LAST_WORDS
+def test_gdb_says_the_programs_code_once_whenever_it_ends(tmp_path, moment, kept):
     """gdb stays when the program ends: the same words, over both interfaces."""
     _need("gcc", "gdb")
     gate = program_gate.ProgramGate(tmp_path)
     with WpeSession(str(tmp_path), gate.fill(C_GATED_EXIT3_PROG, "c", fixed_pass=1),
-                    filename="p.c", wait=1.5) as w:
+                    filename="p.c", wait=1.5, env_extra=KEEPS_LAST_WORDS if kept else {}) as w:
         _stop_in_the_function(w, C_GATED_LINE, START_TIMEOUT_S)
         program = set(procinfo.descendants(w.proc.pid)) - set(_children(w, "gdb"))
         assert program, "gdb should have started the program"
-        _exits_with_3_said_once(w, gate, program, moment)
+        _exits_with_3_said_once(w, gate, program, moment, kept)
 
 
 # The program would write a file on the line after its stop.

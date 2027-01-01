@@ -32609,6 +32609,10 @@ static const E_D_STEP e_d_hold_steps[] =
  * e_d_hold_let_go - The program has said all it had to say: read it and let
  * it end.  A Pause pressed meanwhile is over with the program, and nothing is
  * left to do of the step or the line he asked for.
+ *
+ * For him the program still runs, so a Messages he closed stays closed here.
+ * Opened under the highlighted bar of an empty desk it was a window to come
+ * back to, the program's end waited for him to do so, and gdb never went.
  */
 static void e_d_hold_let_go(void)
 {
@@ -32616,7 +32620,7 @@ static void e_d_hold_let_go(void)
  e_d_pause_kept_is_taken();
  e_d_run.pause = E_D_PAUSE_NONE;
  e_d_ga.pause_asked = 0;
- e_d_drain_pty_to_messages(1);
+ e_d_drain_pty_to_messages(0);
  e_d_out_show();                   /* what gdb said before the hold */
  wpe_ui_trace("the program's end is let go");
  e_d_gdb_awaits.cont = 1;

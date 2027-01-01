@@ -245,6 +245,8 @@ Bugs fixed in 1.6.x:
 * On FreeBSD, Ctrl-Z typed to a program run with Ctrl-F9 stopped it for good:
   Ctrl-C did nothing any more.  Ctrl-Z does nothing there now, as on Linux, and
   Ctrl-C ends the program.
+* On FreeBSD a gdb session whose program ended after you had closed every window
+  did not end.  It does.
 * On FreeBSD a Python script that blocks the signal SIGURG for a while could
   stop once more after Pause and Run.  It runs on.
 * On FreeBSD the last text of a program that printed and ended at once was
