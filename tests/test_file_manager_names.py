@@ -259,6 +259,7 @@ def test_typing_a_name_finds_it_by_the_real_name_behind_the_cut(tmp_path):
 
 SGR_PRESS, SGR_MOVE, SGR_RELEASE = "\033[<0;%d;%dM", "\033[<32;%d;%dM", "\033[<0;%d;%dm"
 F6 = "\033[17~"                             # the next window: the File Manager behind
+ALT_N = "\033n"                             # to the Name field
 ALT_F = "\033f"                             # to the Files list
 RETURN = "\r"
 DRAGGED_ROW_END = "26.txt"                  # how the list shows YEAR_NAMES[1]
@@ -335,6 +336,48 @@ def test_a_folder_typed_in_the_name_field_is_entered(tmp_path, typed):
         opened = "\n".join(w.display())
     assert "inside.txt" in listed and "Is a directory" not in listed, listed
     assert "text of the deep file" in opened, opened
+
+
+# @scenario SC-fm-names-13
+@pytest.mark.parametrize("typed", ["deep/inside.txt", "{full}/deep/inside.txt", "{full}/near.txt"])
+def test_one_return_on_a_name_with_its_folder_opens_it(tmp_path, typed):
+    (tmp_path / "deep").mkdir()
+    for path in (tmp_path / "deep" / "inside.txt", tmp_path / "near.txt"):
+        path.write_text("text of %s\n" % path.name)
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.0)
+        w.key(typed.format(full=tmp_path), delay=0.6)
+        w.key(RETURN, delay=1.0)
+        opened = "\n".join(w.display())
+    assert "text of %s" % os.path.basename(typed) in opened, opened
+
+
+# @scenario SC-fm-names-13
+@pytest.mark.parametrize("key", [RETURN, "\033s"], ids=["return", "alt_s"])
+def test_save_as_with_a_folder_in_the_name_saves_there_at_once(tmp_path, key):
+    (tmp_path / "deep").mkdir()
+    saved = tmp_path / "deep" / "copy.c"
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(ALT_F, delay=0.5)
+        w.key("a", delay=0.8)
+        w.key(ALT_N, delay=0.4)
+        w.key("deep/copy.c", delay=0.6)
+        w.key(key, delay=0.5)
+        assert wait_until(w, saved.exists, DROP_WAIT_S, what="the saved file"), "\n".join(w.display())
+    assert saved.read_text() == SEED
+
+
+# @scenario SC-fm-names-13
+def test_a_name_in_a_folder_that_is_not_there_opens_nothing(tmp_path):
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.0)
+        w.key("nowhere/x.txt", delay=0.6)
+        w.key(RETURN, delay=1.0)
+        said = "\n".join(w.display())
+        w.key(RETURN, delay=0.8)
+        after = "\n".join(w.display())
+    assert "Folder not found: nowhere" in said, said
+    assert TITLE in after and not (tmp_path / "nowhere").exists(), after
 
 
 # @scenario SC-fm-names-06

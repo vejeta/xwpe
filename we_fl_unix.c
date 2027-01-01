@@ -1365,8 +1365,9 @@ static char *fm_folder_to_return_to(ECNT *cn, FENSTER *f, const FLBFFR *b)
  * goes to the home folder so that its relative names still mean something.
  * When even the home folder is closed there is nowhere left to stand and the
  * editor ends with its message, as it always did.
+ * Return: 1 when the editor stands in @dir, 0 when it does not.
  */
-static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
+static int fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
 {
   FENSTER *over = f;
   WpeWork  work;
@@ -1380,7 +1381,7 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
   {
     e_work_end(&work);
     e_work_say_end(over, 1, FM_ENTER_STOPPED);
-    return;
+    return(0);
   }
   e_work_end(&work);
   if(!answers)
@@ -1388,15 +1389,16 @@ static void fm_change_folder(ECNT *cn, FENSTER *f, const char *dir)
     /* it stays where it is: going to sleep on the folder would take the unsaved text along */
     e_say_path_refused(over, "folder", dir, ETIMEDOUT);
     free(fm_step_out_of_silent_folder(cn));   /* one sentence for one key */
-    return;
+    return(0);
   }
   if(chdir(dir) == 0)
-    return;
+    return(1);
   err = errno;
   e_say_path_refused(over, "folder", dir, err);
 
   /* we cannot determine where we are, try the home */
   fm_stand_at_home(cn);
+  return(0);
 }
 
 /* The options the Save As window works with: hidden files and folders shown, an existing file overwritten
@@ -1987,18 +1989,45 @@ static int fm_typed_is_folder(FENSTER *f, const char *name)
 static int fm_typed_folder_end(FENSTER *f, FLBFFR *b, int c)
 {
   const char *mask = b->sw == 0 && b->prj_sel != FM_PRJ_NONE ? "*.prj" : SUDIR;
-  size_t n = strlen(b->rdfile);
-  int    i;
+  char  listed[WPE_PATH_SIZE];
+  int   i;
 
-  if(c == WPE_CR && n + 1 + strlen(mask) < WPE_PATH_SIZE && fm_typed_is_folder(f, b->rdfile))
-  {
-    if(b->rdfile[n - 1] != DIRC)
-      b->rdfile[n++] = DIRC;
-    strcpy(b->rdfile + n, mask);
-  }
+  if(c == WPE_CR && fm_typed_is_folder(f, b->rdfile) &&
+     wpe_path_join(listed, sizeof listed, b->rdfile, mask) == 0)
+    memcpy(b->rdfile, listed, strlen(listed) + 1);
   for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
     ;
   return(i);
+}
+
+/** fm_key_of_return - The manager's own key in this mode: what Return in the Name field does. */
+static int fm_key_of_return(const FLBFFR *b)
+{
+  switch(b->sw)
+  {
+    case 1:           return(AltR);
+    case 2:           return(AltW);
+    case 4:           return(AltS);
+    case FM_MODE_ADD: return(AltA);
+    default:          return(AltE);
+  }
+}
+
+/**
+ * fm_key_after_folder - What a name typed with its folder goes on with, once the folder is entered.
+ * @b: the manager, the name alone in its field; @typed: the key that ended the field.
+ *
+ * What the user gets: one Return on "src/main.c" opens it, and in Save As it saves there, as in every file
+ * dialog.  A mask only lists.
+ * Return: the key, or 0 to stay in the field.
+ */
+static int fm_key_after_folder(const FLBFFR *b, int typed)
+{
+  int key = fm_key_of_return(b);
+
+  if((typed != WPE_CR && typed != key) || b->rdfile[0] == '\0' || strpbrk(b->rdfile, "*?[") != NULL)
+    return(0);
+  return(key);
 }
 
 int WpeHandleFileManager(ECNT * cn)
@@ -2016,6 +2045,7 @@ int WpeHandleFileManager(ECNT * cn)
   int             winnum = 0, nco, fmode, len;
   POINT           mark_end;
   int             g[4], cold = AltN;
+  int             goes_on = 0;     /* the key a name typed with its folder waits for, 0: none */
   char            filen[WPE_NAME_SIZE], *ftmp, *svdir = NULL;
   char           *dirtmp = NULL;
   PIC            *outp = NULL;
@@ -2088,6 +2118,7 @@ int WpeHandleFileManager(ECNT * cn)
 
           /* restore original filename */
           strcpy(b->rdfile, f->fd.file);
+          goes_on = fm_key_after_folder(b, c);
           c = AltC;
         }
 #if  MOUSE
@@ -2135,18 +2166,7 @@ int WpeHandleFileManager(ECNT * cn)
         {
           WpeFileNameTake(f, filen, b->rdfile);
           if(c == WPE_CR)
-          {
-            if(b->sw == 1)
-              c = AltR;
-            else if(b->sw == 2)
-              c = AltW;
-            else if(b->sw == 4)
-              c = AltS;
-            else if(b->sw == 5)
-              c = AltA;
-            else
-              c = AltE;
-          }
+            c = fm_key_of_return(b);
         }
         /* entry window is left, make the entry unhighlighted */
         if(c != AltN)
@@ -2292,9 +2312,15 @@ int WpeHandleFileManager(ECNT * cn)
       /* change dir button activation */
       case AltC:
         c = cold;
+        j = goes_on;
+        goes_on = 0;
         /* if the current dir is equal to the "newly" entered dir, break */
         if(!strcmp(f->ed->dirct, f->dirct))
+        {
+          if(j != 0)
+            c = j;
           break;
+        }
 
         /* in wastebasket mode, we do not allow to go out of it through
            a soft link */
@@ -2317,7 +2343,8 @@ int WpeHandleFileManager(ECNT * cn)
         }
 
         /* change to the desired dir with system error checking */
-        fm_change_folder(cn, f, f->dirct);
+        if(fm_change_folder(cn, f, f->dirct) && j != 0)
+          c = j;
 
         /* get current directory */
         dirtmp = WpeGetCurrentDir(f->ed);

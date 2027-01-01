@@ -967,7 +967,9 @@ The Name field accepts four kinds of input:
 
 @enumerate
 @item
-An existing file name: pressing @key{Return} opens it for editing.
+An existing file name: pressing @key{Return} opens it for editing.  The name
+may have its folder before it (@file{src/main.c}, @file{/etc/hosts}); the
+File Manager then stands in that folder.
 @item
 A folder: pressing @key{Return} enters it and lists its files.
 @item
