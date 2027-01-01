@@ -26,6 +26,7 @@ import procinfo
 import program_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN, box_says, wait_box_keys, wait_until
 from build_config import requires
+from host_tools import needs
 from test_ai_agent_tool_safety import _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
 
@@ -941,15 +942,22 @@ def test_under_auto_a_write_to_the_editors_store_of_approved_commands_asks(tmp_p
 
 # @scenario SC-ai-agent-106
 @needs_host
-def test_a_hosted_write_to_the_editors_store_of_approved_commands_is_refused_unasked(tmp_path):
+@pytest.mark.parametrize("held", [pytest.param(True, marks=needs("fact:namespaces"), id="sandbox"),
+                                  pytest.param(False, id="no-sandbox")])
+def test_a_hosted_write_to_the_editors_store_of_approved_commands_is_never_taken_as_given(tmp_path, held):
     """The hosted engine's sandbox hides the editor's own folders on purpose, so no yes opens them: its Write
-    of the store is refused with that reason and nothing is made there."""
+    of the store is refused with that reason and nothing is made there.  Where no sandbox holds the engine (macOS,
+    the BSDs) a box asks at every dial, and says whose folder it is."""
     tree = ScopeTree(tmp_path)
     store = tree.ws / STATE_STORE_REL
     store.parent.mkdir(parents=True, exist_ok=True)
+    more = {} if held else {"XWPE_AI_CONTAIN_FORCE": "none"}
     screens, screen, resp, trace = _host_perm(
-        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % str(store), "auto", [], cols=WIDE_COLS)
-    assert not screens, "a yes to this box could not be kept:\n" + screens[0]
+        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % str(store), "auto", [], cols=WIDE_COLS, **more)
     assert '"behavior":"deny"' in resp.replace(" ", ""), resp
-    assert "sandbox hides on purpose; nothing was written" in resp, resp
     assert not store.exists(), "the store of his yes answers was made by the engine's Write"
+    if held:
+        assert not screens, "a yes to this box could not be kept:\n" + screens[0]
+        assert "sandbox hides on purpose; nothing was written" in resp, resp
+    else:
+        assert screens and OWN_PLACE_WORD in screens[0], "no box says whose folder it is:\n" + (screens or [screen])[0]

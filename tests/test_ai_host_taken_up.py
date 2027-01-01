@@ -275,6 +275,7 @@ def test_a_task_the_engine_ended_before_getting_stands_in_the_next_box(tmp_path)
     with ws.start() as s:
         ws.ask()
         ws.said("host result")
+        ws.said("between two turns begins")      # the first turn's own look at git is over: the next one is his task's
         held.hold_family(gui_owner.HISTORY_BOX)
         try:
             ws.ask(NOT_SENT)
