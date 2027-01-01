@@ -113,7 +113,6 @@ def test_edit_in_a_linked_worktree_whose_repository_died(tmp_path, monkeypatch, 
         flag.touch()
         w.key(F3, delay=3)
         w.key(str(work / "keep.txt"), delay=0.5)
-        w.key("\r", delay=1.0)                  # to the file's folder, with its name chosen
         w.key("\r", delay=1.0)
         assert wait_screen(w, "kept", END_DEADLINE_S), _screen(w)
         w.key("ONE", delay=0.5)

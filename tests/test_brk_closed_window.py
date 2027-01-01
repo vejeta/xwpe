@@ -323,8 +323,7 @@ def test_gdb_goes_to_the_cursor_in_a_program_built_elsewhere(tmp_path,
             "F8 started nothing:\n%s" % "\n".join(w.display())
         w.key(F3, delay=1.0)
         w.key("pkg/util.c", delay=0.5)
-        w.key("\r", delay=1.0)               # into the folder
-        w.key("\r", delay=1.0)               # the file
+        w.key("\r", delay=1.0)
         assert "IN_pkg" in "\n".join(w.display()), "\n".join(w.display())
         _down(w, BREAK_LINE - 1)
         w.key(*CTRL_G_CURSOR, delay=1.0)

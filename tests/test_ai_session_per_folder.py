@@ -391,8 +391,7 @@ def test_a_save_as_into_another_folder_during_a_run_does_not_move_the_runs_talk(
             s.key("\033n", delay=0.4)                   # the dialog's Name field
             s.key("../B/moved.c", delay=0.4)              # the dialog starts in A's folder; a short name fits its field
             assert wait_screen(s, "moved.c", POLL_S), "the Save As dialog never showed the name:\n" + "\n".join(s.display())
-            s.key("\r", delay=1.0)                      # Enter in the Name field takes the name
-            s.key("\r", delay=1.0)                      # and the next one saves
+            s.key("\r", delay=1.0)                      # Enter in the Name field saves there
             assert wait_until(s, (b / "moved.c").exists, POLL_S), "the Save As never happened:\n" + "\n".join(s.display())
             srv.release.set()
             assert wait_until(s, _kept(tmp_path, a, ANSWER_A), POLL_S), \
@@ -793,7 +792,6 @@ def test_a_line_typed_after_the_chats_window_was_saved_elsewhere_goes_to_the_fol
             s.key("\033n", delay=0.4)
             s.key("../C/moved.c", delay=0.4)              # the dialog starts in B's folder
             assert wait_screen(s, "moved.c", POLL_S), "the Save As dialog never showed the name:\n" + "\n".join(s.display())
-            s.key("\r", delay=1.0)
             s.key("\r", delay=1.0)
             assert wait_until(s, (c / "moved.c").exists, POLL_S), "the Save As never happened"
             s.key(F6, delay=0.6)                         # the next window: the chat's pane, its input row armed

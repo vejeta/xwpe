@@ -769,8 +769,7 @@ def test_a_project_of_the_same_name_in_another_folder_is_another_project(tmp_pat
                     **COLS_ROWS) as w:
         w.key(KEY_ALT_1, delay=1.0)
         w.key('\033[13~', delay=1.5)        # F3
-        w.key(CLEAR_NAME + 'sub/d.prj' + KEY_RETURN, delay=2.5)    # into sub/
-        w.key(KEY_RETURN, delay=2.5)        # open it
+        w.key(CLEAR_NAME + 'sub/d.prj' + KEY_RETURN, delay=2.5)
         text = _screen_text(w)
         assert w.alive(), text
     assert 'util.c' in text, text
@@ -796,7 +795,6 @@ def test_a_project_opened_by_name_is_the_same_one_from_another_folder(tmp_path):
             w.key('\033[13~', delay=1.5)
             w.key(CLEAR_NAME + 'sub/' + KEY_RETURN, delay=2.5)     # the manager moves
             w.key('\x7f' * 8 + '../d.prj' + KEY_RETURN, delay=2.5)
-            w.key(KEY_RETURN, delay=2.5)
             text = _screen_text(w)
         finally:
             os.chmod(str(prj), 0o600)
@@ -825,7 +823,6 @@ def test_a_project_from_the_xwperc_key_is_not_another_folders_project(tmp_path):
         w.key('p', delay=2.0)               # Window > Project
         w.key('\033[13~', delay=1.5)        # F3
         w.key(CLEAR_NAME + 'sub/d.prj' + KEY_RETURN, delay=2.5)
-        w.key(KEY_RETURN, delay=2.5)
         text = _screen_text(w)
         assert w.alive(), text
     assert 'util.c' in text, text
@@ -846,7 +843,6 @@ def test_a_relative_project_is_still_the_same_one_from_its_own_window_folder(tmp
         w.key('\033[13~', delay=1.5)
         w.key(CLEAR_NAME + 'sub/' + KEY_RETURN, delay=2.5)
         w.key('\x7f' * 8 + '../d.prj' + KEY_RETURN, delay=2.5)
-        w.key(KEY_RETURN, delay=2.5)
         text = _screen_text(w)
         assert w.alive(), text
     assert 'was not opened' not in text, text

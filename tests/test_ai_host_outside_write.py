@@ -142,7 +142,7 @@ def test_a_change_outside_under_unsaved_text_is_warned_about(tmp_path, home):
     """The file is open beside the project with words typed in it: the box says they go, Undo has them."""
     note = put(home / "outside" / "note.txt", OLD)
     with engine(tmp_path, home, [write(note)]) as e:
-        for key in ("\033OR", str(note), "\r", "\r"):
+        for key in ("\033OR", str(note), "\r"):
             e.s.key(key, delay=0.8)
         e.s.key("mine ", delay=0.5)
         e.s.key("\0331", delay=0.8)
