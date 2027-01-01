@@ -1040,9 +1040,10 @@ static void ai_pane_put_continuation(FENSTER *f, const char *seg, int role)
  ai_pane_mark_continuation(e_window_text(wf), ai_pane_last_transcript_row(wf));
 }
 
-/* The largest row the wrapper hands the pane: the width is capped well below
-   this, the cap only bounds the copy. */
-#define AI_WRAP_SEG_MAX 1200
+/* The largest row the wrapper hands the pane: what a row of the pane's widest
+   measure may hold, so a line of emoji wraps by its cells; the cap only bounds
+   the copy. */
+#define AI_WRAP_SEG_MAX (AI_PANE_MAX_COLS * E_BUFFER_ROW_MOST_PER_CELL + E_BUFFER_ROW_MOST_OVER)
 
 /**
  * ai_pane_row_bytes - The bytes one row of the pane's buffer may hold.

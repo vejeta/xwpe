@@ -20,6 +20,8 @@ CELLS = (20, 39, 40, 41, 79, 80, 81)
 # one unit of each kind, with the cells it takes
 ACCENT, DECOMPOSED = "\u00e9", "e\u0301"
 CJK, FACE = "\u4e2d", "\U0001F600"
+JOINER = "\u200d"
+FAMILY = JOINER.join("\U0001F468\U0001F469\U0001F467\U0001F466")
 ENTER, DOWN, HOME, END = "\r", "\x1b[B", "\x1b[H", "\x1b[F"
 BACKSPACE = "\x7f"
 
@@ -133,6 +135,28 @@ def test_typing_into_a_full_row_keeps_every_byte(tmp_path, unit):
     keys = [HOME, "\x1b[C", "a", " ", "b"]
     assert saved_after(tmp_path, line + "\nlast\n", *keys) == \
         (unit + "a b" + line[len(unit):] + "\nlast\n").encode()
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["read", "typed"])
+def test_a_row_of_family_emoji_is_as_wide_as_max_columns(tmp_path, typed):
+    """A family is 25 bytes in two cells: the row ends at the last column all the same."""
+    fits = WIDTH // 2
+    line = FAMILY * (fits + 1)
+    session = open_file(tmp_path, b"\n" if typed else (line + "\n").encode())
+    try:
+        if typed:
+            for _ in range(fits + 1):
+                session.key(FAMILY, delay=0.1)
+        session.key(TEXT_START, delay=0.8)
+        # the plain screen keeps the last joiner of each family
+        rows = [row.count(JOINER) for row in session.display()]
+        session.key("z", UNDO)
+        session.save()
+    finally:
+        session.close()
+    first = next(y for y, count in enumerate(rows) if count)
+    assert rows[first:first + 2] == [fits, 1], rows
+    assert (tmp_path / "t.txt").read_bytes().startswith((line + "\n").encode())
 
 
 def test_enter_inside_a_long_wide_row(tmp_path):

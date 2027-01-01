@@ -11,7 +11,7 @@ and 42), which the sanitizer build stops at the first byte too many.
 import pytest
 from build_config import requires
 import gui_owner
-from wpe_driver import WpeSession, ALT, wait_trace
+from wpe_driver import WpeSession, ALT, pane_rows_drawn, wait_trace
 
 pytestmark = requires("enable-ai")
 
@@ -20,9 +20,15 @@ POLL_S = 40
 # Max. Columns of the assistant's pane, and the widest row the wrapper cuts to
 # (one less).  The wrapper's own segment room is a little larger.
 ROW_BYTES = 400
-SEGMENT_ROOM = 1200
+SEGMENT_ROOM = 2016
 EDGES = [1, ROW_BYTES - 2, ROW_BYTES - 1, ROW_BYTES, ROW_BYTES + 1, 2 * ROW_BYTES,
          SEGMENT_ROOM - 1, SEGMENT_ROOM, SEGMENT_ROOM + 1]
+
+
+# Four people, each with a skin tone: 41 bytes in two cells.
+MAN = "\U0001F468"
+TONED_FAMILY = "\u200d".join(who + "\U0001F3FD" for who in MAN + "\U0001F469\U0001F467\U0001F466")
+FAMILIES = 32                 # 64 cells: with the word behind them, less than the pane's measure of 80
 
 
 def _env(tmp_path, turns, extra=None):
@@ -71,3 +77,19 @@ def test_a_search_query_at_every_edge_of_a_row_reaches_the_fetch(tmp_path, lengt
 def test_a_row_of_nothing_but_spaces_ends_the_run_cleanly(tmp_path):
     trace = _agent(tmp_path, ["DONE " + " " * ROW_BYTES])
     assert "agent end reason=" in trace, trace
+
+
+# @scenario SC-ai-agent-187
+def test_a_reply_of_family_emoji_fills_the_row_it_fits(tmp_path):
+    """Many bytes in few cells: the line is wrapped by its cells, so all of it
+    is on the one row it fits."""
+    line = TONED_FAMILY * FAMILIES + "ZEND"
+    with WpeSession(str(tmp_path), SEED, cols=200, env_extra=_env(tmp_path, ["DONE " + line])) as s:
+        s.key(ALT.AI); s.key("g", delay=0.5)
+        s.key("go"); s.key("\r", delay=0.8)
+        assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S, 1), \
+            gui_owner.trace_text(tmp_path / "ai.trace")
+        rows = pane_rows_drawn(s)
+    emoji = [y for y, row in enumerate(rows) if MAN in row]       # the plain screen keeps the first member
+    end = [y for y, row in enumerate(rows) if "ZEND" in row]
+    assert emoji and emoji == end, "\n".join(ascii(row) for row in rows)

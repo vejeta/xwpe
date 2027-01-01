@@ -2376,6 +2376,7 @@
   {"id": "SC-ai-agent-17", "requirement": "The permission dial", "layer": "ncurses", "test": "tests/test_ai_pane_row_edges.py::test_a_reply_line_at_every_edge_of_a_row_ends_the_run_cleanly", "status": "new"},
   {"id": "SC-ai-agent-17", "requirement": "The permission dial", "layer": "ncurses", "test": "tests/test_ai_pane_row_edges.py::test_a_search_query_at_every_edge_of_a_row_reaches_the_fetch", "status": "new"},
   {"id": "SC-ai-agent-17", "requirement": "The permission dial", "layer": "ncurses", "test": "tests/test_ai_pane_row_edges.py::test_a_row_of_nothing_but_spaces_ends_the_run_cleanly", "status": "new"},
+  {"id": "SC-ai-agent-187", "requirement": "A line of emoji in the assistant's pane wraps by its cells", "layer": "ncurses", "test": "tests/test_ai_pane_row_edges.py::test_a_reply_of_family_emoji_fills_the_row_it_fits", "status": "new"},
   {"id": "SC-ai-agent-130", "requirement": "A bad AIAgentMaxSteps value keeps the default of 40", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_bad_step_limit_keeps_forty", "status": "new"},
   {"id": "SC-ai-agent-130", "requirement": "XWPE_AI_AGENT_MAX_STEPS sets the limit for one session", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_the_step_limit_is_set_by_the_environment_for_one_session", "status": "new"},
   {"id": "SC-ai-agent-130", "requirement": "AIToolTimeout takes whole seconds from 1 to 86400 and any other value keeps 60", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_command_is_armed_with_the_bound_the_value_kept", "status": "new"},

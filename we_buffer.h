@@ -41,9 +41,12 @@
 #define E_BUFFER_ROW_BYTES(w)   ((w) + 2)
 /* What a row of a file may hold is two numbers.  Max. Columns counts the
    cells it is drawn in, and only the wrap rule (e_buffer_wrap_cut) asks for
-   it.  Its bytes are at most four a column and some over, which only a row of
-   letters with several marks each reaches. */
-#define E_BUFFER_ROW_MOST_PER_CELL 4
+   it.  Its bytes are bounded too, so that marks without end cannot make a row
+   without end: a column has the room of half an emoji with every mark that is
+   drawn, so a row of family emoji is as wide as a row of letters, and only
+   marks past those reach the bound.  A row's memory is its own text's
+   (buffer_row_alloc), never sized by this bound. */
+#define E_BUFFER_ROW_MOST_PER_CELL (E_CLUSTER_MAX_BYTES / E_CLUSTER_WIDE_COLS)
 #define E_BUFFER_ROW_MOST_OVER     256
 #define E_BUFFER_ROW_TEXT_MAX(b) (e_buffer_row_most((b)->mx.x))
 

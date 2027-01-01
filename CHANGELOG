@@ -50,6 +50,8 @@ Bugs fixed in 1.6.x:
   each member, and in kitty, Konsole and tmux the text behind it stood beside
   the cursor. Where the terminal or the font has no picture for the whole, you
   see its first member. The file keeps the bytes it has.
+* A long line of family emoji wrapped before the column you set in Max. Columns
+  (at 58 cells with 120). It now wraps by its cells, as every line does.
 * Ctrl-Z in a program started from the editor, then fg, no longer paints the
   editor's screen over that program or switches its mouse reports on.
 * When you allow the hosted engine to change a file outside the opened folder,

@@ -3082,7 +3082,7 @@ static void case_the_view_reads_two_items_on_one_row(void)
    without a line break goes on in the next one. */
 static const char *rows_text(BUFFER *b, int y0, int n)
 {
- static char out[512];
+ static char out[4096];
  size_t used = 0;
  int y;
 
@@ -3098,11 +3098,12 @@ static const char *rows_text(BUFFER *b, int y0, int n)
 }
 
 /* The shape every row of a file has, written from the rule and not from
-   the owner: at most Max. Columns (b->mx.x) bytes of text; then the line
-   break or the zero of a row whose line goes on below; the zero right after
-   the break; the last byte of the row's room (Max. Columns + 2 bytes) zero.
-   A row of exactly Max. Columns bytes is one row with its break, which the
-   old rule (a byte always left free) did not allow. */
+   the owner: no more bytes of text than a row may hold; then the line break
+   or the zero of a row whose line goes on below; the zero right after the
+   break; room for Max. Columns (b->mx.x) bytes, the break and the zero, or
+   more, its last byte zero.  A row of exactly Max. Columns bytes is one row
+   with its break, which the old rule (a byte always left free) did not
+   allow. */
 static int row_obeys(const BUFFER *b, const STRING *l)
 {
  int hard;
@@ -3117,7 +3118,7 @@ static int row_obeys(const BUFFER *b, const STRING *l)
   return(0);
  if (l->nrc != l->len + hard || l->s[l->nrc] != '\0')
   return(0);
- return(l->s[b->mx.x + 1] == '\0');
+ return(l->room >= b->mx.x + 2 && l->nrc < l->room && l->s[l->room - 1] == '\0');
 }
 
 /* Does every row of b keep the row shape (row_obeys)? */
@@ -3554,6 +3555,31 @@ static void case_text_cut_into_rows_fits_the_width(void)
  setlocale(LC_CTYPE, "C.UTF-8");     /* so the ideograph is two cells wide */
  chk_text_rows("41 a two-cell character astride the margin", astride, 2);
  chk("41 ... the character whole on the second row", buf.bf[1].s[0], 0xe4);
+ fixture_free();
+}
+
+/* A man, a woman, a girl and a boy, each with a skin tone: one picture of two
+   cells, the emoji in use with the most bytes. */
+#define TONED_FAMILY \
+ "\xf0\x9f\x91\xa8\xf0\x9f\x8f\xbd\xe2\x80\x8d\xf0\x9f\x91\xa9\xf0\x9f\x8f\xbd\xe2\x80\x8d" \
+ "\xf0\x9f\x91\xa7\xf0\x9f\x8f\xbd\xe2\x80\x8d\xf0\x9f\x91\xa6\xf0\x9f\x8f\xbd"
+
+/* Many bytes in few cells wrap by the cells. */
+static void case_a_row_of_family_emoji_is_as_wide_as_max_columns(void)
+{
+ char text[(HALF_WIDTH + 1) * (sizeof TONED_FAMILY - 1) + 2] = "";
+ int i, family = (int) sizeof TONED_FAMILY - 1;
+
+ fixture(1, E_BUFFER_HISTORY_FULL);
+ setlocale(LC_CTYPE, "C.UTF-8");
+ for (i = 0; i < HALF_WIDTH; i++)
+  strcat(text, TONED_FAMILY);
+ strcat(text, "\n");
+ chk_text_rows("41 families to the last column", text, 1);
+ text[HALF_WIDTH * family] = '\0';
+ strcat(text, TONED_FAMILY "\n");
+ chk_text_rows("41 one family more", text, 2);
+ chk("41 ... the first row full", buf.bf[0].len, HALF_WIDTH * family);
  fixture_free();
 }
 
@@ -5391,11 +5417,11 @@ static void case_a_row_is_never_cut_short(void)
  e_buffer_test_fail_allocs(0);
  chk_str("R no memory, the row as it was", (char *) buf.bf[0].s, "abcdefgh\n");
  chk("R a long row is made",
-     e_buffer_set_line_ended(&buf, 0, repeated('s', 300, ""), 300, WPE_WR), E_BUFFER_OK);
- buf.mx.x = 4;                   /* at most 272 bytes a row */
+     e_buffer_set_line_ended(&buf, 0, repeated('s', 400, ""), 400, WPE_WR), E_BUFFER_OK);
+ buf.mx.x = 4;                   /* at most 344 bytes a row */
  chk("R a split too long is refused",
-     e_buffer_split_line(&buf, 0, 280, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR), E_BUFFER_RANGE);
- chk_str("R refused, the row as it was", (char *) buf.bf[0].s, repeated('s', 300, "\n"));
+     e_buffer_split_line(&buf, 0, 350, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR), E_BUFFER_RANGE);
+ chk_str("R refused, the row as it was", (char *) buf.bf[0].s, repeated('s', 400, "\n"));
  chk("R refused, no row added", buf.mxlines, 1);
  buf.mx.x = RANDOM_WIDTH;
  fixture_free();
@@ -5509,6 +5535,7 @@ int main(void)
  case_a_block_record_is_alone_in_its_step();
  case_a_character_change_through_the_owner_is_whole_or_nothing();
  case_text_cut_into_rows_fits_the_width();
+ case_a_row_of_family_emoji_is_as_wide_as_max_columns();
  case_every_row_a_maker_makes_fits_the_width();
  case_a_row_that_does_not_fit_is_refused();
  case_enter_at_the_end_of_a_full_soft_row_gives_it_its_break();
