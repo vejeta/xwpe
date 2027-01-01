@@ -18,11 +18,12 @@ import shutil
 import pytest
 from host_tools import needs
 
-from wpe_driver import WpeSession, expect_until, wait_screen, wait_trace, wait_until
+from wpe_driver import WpeSession, cols_for, expect_until, wait_screen, wait_trace, wait_until
 
 QUIET_LINE = "a second of silence is over"      # the editor's line when a box has had its second
 
-ENTRY_WAIT_S = 120  # dlv compiles Go's library and the package, then stops in main
+DLV_LINE_TAIL = 80  # "Got a connection, launched process", the program's own name and its number
+ENTRY_WAIT_S = 120 # dlv compiles Go's library and the package, then stops in main
 STEP_WAIT_S = 20    # dlv answers a step, or a watch, by then
 
 # Iterative factorial: `fact` grows 1 -> 1 -> 2 -> 6 -> 24 -> 120 as the loop
@@ -183,7 +184,9 @@ def test_go_dap_a_watch_made_before_the_run_is_in_view_when_messages_opens(tmp_p
     Watches window is in.  The user asked for the watch, so its value is in view at
     the stop, and Messages has the line."""
     _write_go_module(tmp_path)
+    # Messages is two rows high here: dlv's own line names the program by its whole path, and keeps to one of them.
     with WpeSession(str(tmp_path), PROG, filename="main.go", wait=2.0,
+                    cols=cols_for(str(tmp_path), tail=DLV_LINE_TAIL),
                     env_extra={"PATH": _dlv_whose_helper_speaks(tmp_path)}) as w:
         w.key(CTRL_G, "w", delay=1.0)         # Make Watch dialog
         w.key(*"fact", delay=0.05)
