@@ -2695,7 +2695,7 @@ def test_a_way_out_that_met_another_stop_leaves_none_at_main(tmp_path, interface
             w.key(CTRL_G, "b", delay=0.5)
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() == first, PAUSE_START_S, what="the first stop"), _text(w)
-        w.key(CTRL_G, "f", delay=0.5)
+        w.key(F8, delay=0.5)                         # the one line of the function ends it
         assert wait_until(w, lambda: w.mark_line() == then, PAUSE_STOP_S, what="his next breakpoint"), _text(w)
         w.key(CTRL_G, "r", delay=0.5)
         assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
@@ -2747,6 +2747,7 @@ C_EARLY_WITH_A_LOCAL = ("__attribute__((constructor)) static void early(void)\n{
 C_EARLY_INCLUDES = "#include <dlfcn.h>\n#include <stdio.h>\n#include <unistd.h>\n"
 C_THEN_MAIN = "int main(void)\n{\n  puts(\"in main\");\n  return 0;\n}\n"
 C_LOCAL_CALL_LINE = 7        # the call, below the three includes
+C_MAIN_BELOW_THE_HEADER = 7
 
 
 # @scenario SC-debug-172
@@ -2780,18 +2781,24 @@ def test_a_first_stop_in_a_library_nothing_of_his_called_goes_on_to_main(tmp_pat
 
 # @scenario SC-debug-172
 def test_a_first_stop_below_a_source_of_his_that_is_gone_names_it_and_stands(tmp_path):
-    """The line interface ran on to main: his call is in a header that is on the disk no more."""
+    """The line interface ran on to main: his call is in a header that is on the disk no more.  Where gdb names the
+    header without its folder (clang) it could be the library's own, and the program goes on to main."""
     require("gcc", "gdb")
     his = _his_folder_beside_a_library(tmp_path)
     (his / "h.h").write_text(C_EARLY_WITH_A_LOCAL % "unlink(\"h.h\");")
-    # By its whole name: clang hands a name on as it was written, and a relative one could be the library's.
     with WpeSession(str(his), C_EARLY_INCLUDES + "#include \"%s\"\n" % (his / "h.h") + C_THEN_MAIN, filename="p.c",
                     wait=2.0, env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None or "Stopped in h.h:4" in _text(w), PAUSE_START_S,
                           what="the first stop"), _text(w)
-        assert "Stopped in h.h:4" in _text(w), _text(w)
-        assert w.mark_line() is None, _text(w)
+        told = gui_owner.run_tool([gdb_program(), "-q", "-batch", "-ex", "info line early", str(his / "p.e")],
+                                  PAUSE_STOP_S).stdout
+        assert b"h.h\"" in told, told
+        if b"/h.h\"" in told:
+            assert "Stopped in h.h:4" in _text(w), _text(w)
+            assert w.mark_line() is None, _text(w)
+        else:
+            assert w.mark_line() == C_MAIN_BELOW_THE_HEADER, _text(w)
 
 
 # @scenario SC-debug-172
