@@ -3121,7 +3121,7 @@ static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
  if (!pid || pid != ws_cut.pid || !o->root || strcmp(root, o->root) != 0) return 0;
  ws_work_clock(&now, WPE_OPENRUN_WORKS);
  if (!keepers_alone && !wpe_openrun_dates_count(o, root, &now)) return 0;
- *last =o->has_over ? o->over : o->span[o->spans - 1].to;
+ *last = o->has_over ? o->over : o->span[o->spans - 1].to;
  return o->has_over ? WPE_GIT_SIGN_OVER : WPE_GIT_SIGN_LAST;
 }
 

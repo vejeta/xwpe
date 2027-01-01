@@ -11463,7 +11463,7 @@ static int contain_link_refused(const WpeContainView *v, const char *path, const
   no = 1;
  for (i = 0; one.n && !no && i < contain_links_kept_n; i++)
   no = contain_links_kept[i].lacks || contain_links_has(&contain_links_kept[i], CONTAIN_LINK_CAME, &one.v[0]) ||
-       (contain_links_kept[i].running &&contain_links_came(&contain_links_kept[i], &one.v[0]));
+       (contain_links_kept[i].running && contain_links_came(&contain_links_kept[i], &one.v[0]));
  if (no)
   contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
  if (no && one.n)
