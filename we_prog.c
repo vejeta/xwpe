@@ -5864,33 +5864,34 @@ static void e_build_say_record(BUFFER *b)
  e_view_append(b, line);
 }
 
+/* The row of Messages the first line of a tool's words is put on.  The first
+   of them may find Messages at another width, and the rows above it move. */
+static int g_build_words_first;
+
 /**
- * e_build_words_row - The row of Messages a tool's next line is put on.
+ * e_build_words_begin - A tool is about to say its lines in Messages.
  * @f: any window of the desk.
  *
- * Asked before the lines are said and given to e_build_words_listed after
- * them, with Messages open, closed or never opened.  An empty last row is the
- * one the next line takes.
+ * Called before the lines are said, and e_build_words_listed after them, with
+ * Messages open, closed or never opened.  An empty last row is the one the
+ * next line takes.
  */
-int e_build_words_row(FENSTER *f)
+void e_build_words_begin(FENSTER *f)
 {
  FENSTER *mf = e_window_pane_find(f->ed, WPE_PANE_MESSAGES);
  BUFFER *b = mf != NULL ? e_window_text(mf) : e_p_m_buffer;
- int last;
+ int last = b != NULL ? e_view_output_last(b) : -1;
 
- if (b == NULL)
-  return(0);
- last = e_view_output_last(b);
  if (last >= 0 && wpe_row_len(b, last) == 0)
-  return(last);
- return(last + 1);
+  g_build_words_first = last;
+ else
+  g_build_words_first = last + 1;
 }
 
 /**
- * e_build_words_listed - Make the lines a tool said in Messages walkable and
- * go to the first one.
- * @f: the window on top; @first: the row of the tool's first line
- * (e_build_words_row, asked before it was said).
+ * e_build_words_listed - Make the lines a tool said in Messages since
+ * e_build_words_begin walkable and go to the first one.
+ * @f: the window on top.
  *
  * What the user gets: when a debug adapter refuses to start because the
  * program does not build, the compiler's lines it said are in Messages and
@@ -5899,13 +5900,13 @@ int e_build_words_row(FENSTER *f)
  * above them is not gone to.
  * Return: as e_show_error: 0 when it went to a line, else 1.
  */
-int e_build_words_listed(FENSTER *f, int first)
+int e_build_words_listed(FENSTER *f)
 {
  FENSTER *mf = e_find_or_create_messages(f->ed);
  char cwd_saved[WPE_PATH_SIZE];
  int cwd_chg = e_build_pushd(e_p_source_window(f->ed), cwd_saved, sizeof cwd_saved);
 
- e_make_error_list_from(mf, first);       /* the adapter built in the build's folder */
+ e_make_error_list_from(mf, g_build_words_first);       /* the adapter built in the build's folder */
  if (cwd_chg)
   e_build_popd(cwd_saved);
  return(e_show_error(0, f));
@@ -10398,6 +10399,7 @@ static void e_messages_rows_follow(const WpeRowMap *m)
   err_li[i].row = e_buffer_row_followed(m, err_li[i].row);
  }
  g_build_first_row = e_buffer_row_followed(m, g_build_first_row);
+ g_build_words_first = e_buffer_row_followed(m, g_build_words_first);
  g_build.is = e_buffer_row_followed(m, g_build.is + 1) - 1;    /* the last row above the step's own */
  wpe_progrow_rows_follow(m);
  wpe_asktext_rows_follow(m);
