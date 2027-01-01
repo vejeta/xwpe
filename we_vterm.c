@@ -210,17 +210,11 @@ static int e_vt_write_sequence(VTerm *vt, const unsigned char *s, const EUtf8Clu
  return 1;
 }
 
-/* e_vt_sequence_at - Does an emoji with something behind it that belongs to it
-   start at @s, of which @avail bytes may be read?  @c receives it. */
-static int e_vt_sequence_at(const unsigned char *s, int avail, EUtf8Cluster *c)
+/* e_vt_is_sequence - Is @c an emoji with something behind it that belongs to
+   it? */
+static int e_vt_is_sequence(const EUtf8Cluster *c)
 {
- int cp;
-
- (void)e_utf8_scalar_at(s, avail, &cp);
- if (!e_utf8_is_regional(cp) && !e_utf8_is_pictographic(cp))
-  return 0;
- (void)e_utf8_cluster_at(s, avail, c);
- return c->nmarks > 0;
+ return c->nmarks > 0 && (e_utf8_is_regional(c->base) || e_utf8_is_pictographic(c->base));
 }
 
 /* e_vt_write_output - Send what the program printed, the @len bytes at @s, to
@@ -228,20 +222,17 @@ static int e_vt_sequence_at(const unsigned char *s, int avail, EUtf8Cluster *c)
 static void e_vt_write_output(VTerm *vt, const unsigned char *s, int len)
 {
  EUtf8Cluster c;
- int at = 0, sent = 0;
+ int at, sent = 0;
 
- while (at < len)
+ for (at = 0; at < len; at += c.bytes)
  {
-  if (s[at] < E_UTF8_MIN_2_BYTES || !e_vt_sequence_at(s + at, len - at, &c))
-  {
-   at += e_utf8_seq_len(s + at, len - at);
+  (void)e_utf8_cluster_at(s + at, len - at, &c);
+  if (!e_vt_is_sequence(&c))
    continue;
-  }
   vterm_input_write(vt, (const char *)s + sent, (size_t)(at - sent));
   sent = at;
-  at += c.bytes;
-  if (e_vt_write_sequence(vt, s + sent, &c))
-   sent = at;
+  if (e_vt_write_sequence(vt, s + at, &c))
+   sent = at + c.bytes;
  }
  vterm_input_write(vt, (const char *)s + sent, (size_t)(len - sent));
 }
