@@ -2914,6 +2914,10 @@ static void on_trace_ask_group(const char *line)
 	errno = 0;
 	answer = kill(-group, 0);
 	printf("REPORT group sys-says=%d errno=%d: %s\n", answer, errno, line);
+	test_sleep_ms(50);
+	errno = 0;
+	answer = kill(-group, 0);
+	printf("REPORT group later sys-says=%d errno=%d\n", answer, errno);
 }
 
 static void test_a_slow_capture_is_named_with_its_deadline(void)
