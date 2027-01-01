@@ -73,9 +73,12 @@ def _in_sight(s, words):
     return rows
 
 
+def _press_and_release(at):
+    return "".join("\033[<%d;%d;%d%s" % (LEFT, at[0] + 1, at[1] + 1, end) for end in "Mm")
+
+
 def _click(s, at):
-    for end in "Mm":
-        s.key("\033[<%d;%d;%d%s" % (LEFT, at[0] + 1, at[1] + 1, end), delay=0.1)
+    s.key(_press_and_release(at), delay=0.2)
 
 
 def _row_on_screen(s, words, below=0):
@@ -149,9 +152,8 @@ def _by_enter(s):
 
 
 def _by_double_click(s):
-    at = _row_on_screen(s, LONG_NAMES[0], below=1)
-    _click(s, at)
-    _click(s, at)
+    """Both clicks in one write: a delay between them is stretched on a slow machine, and makes two clicks of them."""
+    s.key(_press_and_release(_row_on_screen(s, LONG_NAMES[0], below=1)) * 2, delay=0.8)
 
 
 def _by_alt_t(s):

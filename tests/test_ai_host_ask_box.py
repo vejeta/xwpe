@@ -15,6 +15,7 @@ import re
 import pytest
 from build_config import requires
 from gui_owner import box_settled, trace_text
+from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_box_keys, wait_screen, read_pane, pane_logical_lines)
 from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
 
@@ -267,12 +268,18 @@ def test_w5d_a_notebook_that_cannot_be_read_says_so_and_still_asks(tmp_path, nam
 
 
 # @scenario SC-ai-agent-51
-def test_w8_a_write_beyond_the_workspace_at_auto_shows_the_mark_and_its_text(tmp_path):
+@pytest.mark.parametrize("held", [pytest.param(True, marks=needs("fact:namespaces"), id="sandbox"),
+                                  pytest.param(False, id="no-sandbox")])
+def test_w8_a_write_beyond_the_workspace_at_auto_shows_the_mark_and_its_text(tmp_path, held):
     target = str(tmp_path / "out" / "w.txt")
     tool_input = {"file_path": target, "content": "OUTSIDETOKEN\n"}
-    trace, answer, pane, seen, ws = _ask_box(tmp_path, "Write", tool_input, "auto", _yes)
+    env = {} if held else {"XWPE_AI_CONTAIN_FORCE": "none"}
+    trace, answer, pane, seen, ws = _ask_box(tmp_path, "Write", tool_input, "auto", _yes, env=env)
     assert "outside the workspace" in seen["first"], seen["first"]
     assert "OUTSIDETOKEN" in seen["first"], "the box shows the mark and not the text:\n" + seen["first"]
+    if not held:                                 # the engine reaches the place and writes itself
+        _sent(tool_input, answer)
+        return
     # The engine cannot reach the place: the editor wrote the text shown, and the engine is told that it is done.
     assert answer["behavior"] == "deny" and answer["message"].startswith("This is not an error"), answer
     with open(target) as made:

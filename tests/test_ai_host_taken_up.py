@@ -16,6 +16,7 @@ import gui_owner
 import procinfo
 from build_config import requires
 from git_standin import GitStandin
+from host_tools import needs
 from test_ai_host_review_turn import shown
 from test_ai_open_run_dated import NAMES, _a_tick_after, _his, _texts
 from test_ai_review_kept import Ws
@@ -25,7 +26,10 @@ pytestmark = [requires("enable-ai", "enable-ai-agent-host")]
 
 GIT = pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 HOW = pytest.mark.parametrize("how", ["/resume", "go on with it"], ids=["resume", "next-message"])
+HELD = pytest.mark.parametrize("held", [pytest.param(True, marks=needs("fact:namespaces"), id="sandbox"),
+                                        pytest.param(False, id="no-sandbox")])
 WAIT_S = 40
+ASKED = "approve question open"
 REVERTED = "changeset revert all failed="    # the editor's note at the end of r
 TASK_BOX = "Prompt ("                    # the title of the box a task is typed in
 ONLY_READS = "only look"
@@ -76,6 +80,7 @@ class Taken(Ws):
 
     def __init__(self, tmp_path, git, first, later, standin=None):
         super().__init__(tmp_path, git=git, standin=standin)
+        self.allowed = 0                         # the commands he was asked about and said y to
         del self.env["XWPE_AI_HOST_CMD"]
         folder = self.dir / "bin"
         folder.mkdir()
@@ -95,6 +100,24 @@ class Taken(Ws):
         assert wait_until(self.s, lambda: self.trace().count(words) >= count, WAIT_S, what=words), \
             self.trace()[-2500:] + shown(self.s)
 
+    def turn_ends(self, count):
+        """The @count-th turn ends.  Where no sandbox holds a command (macOS, the BSDs) one that follows a command's
+        output is asked about first: he goes to the question with Alt-A O and says y."""
+        def over():
+            return self.trace().count("host result") >= count
+        assert wait_until(self.s, lambda: over() or self.trace().count(ASKED) > self.allowed, WAIT_S,
+                          what="the end of the turn or its question"), self.trace()[-2500:] + shown(self.s)
+        if not over():
+            self.allowed += 1
+            self.arms()
+            self.answer("y")
+        self.said("host result", count)
+
+    def arms(self):
+        """He goes to the open question with Alt-A O, and it reads answers."""
+        armed = self.trace().count(gui_owner.QUESTION_ARMED)
+        self.s.open_question_by_key()
+        self.said(gui_owner.QUESTION_ARMED, armed + 1)
 
     def engines(self):
         """The stand-ins that run under the editor; what started one in its sandbox is not counted."""
@@ -130,9 +153,7 @@ class Taken(Ws):
 
     def reverts(self):
         """He goes to the open review with Alt-A O and answers r; returns the review as listed, and what r said."""
-        armed = self.trace().count(gui_owner.QUESTION_ARMED)
-        self.s.open_question_by_key()
-        self.said(gui_owner.QUESTION_ARMED, armed + 1)
+        self.arms()
         return self.answers_r()
 
     def answers_r(self):
@@ -167,7 +188,7 @@ def test_what_the_commands_did_before_and_after_the_engine_ended_goes_back(tmp_p
     with ws.start() as s:
         ws.ask()
         ws.goes_on(how)
-        ws.said("host result", 2)
+        ws.turn_ends(2)
         ws.ends()
         listed, said = ws.reverts()
         between = _texts(ws, "a.txt", "b.txt", "new1", "new2")
@@ -199,13 +220,13 @@ def test_what_he_saved_from_another_program_between_two_answers_stays(tmp_path, 
             mine.write_text(HIS_LATER)
             _a_tick_after(s, mine)
         ws.goes_on(how)
-        ws.said("host result", 2)
+        ws.turn_ends(2)
         if back:
             _a_tick_after(s, ws.dir / "b.txt")
             mine.write_text(HIS_LATER)
             _a_tick_after(s, mine)
             ws.ask("and more")
-            ws.said("host result", 3)
+            ws.turn_ends(3)
         ws.ends()
         listed, said = ws.reverts()
         older, said_older = ws.reverts_the_older()
@@ -218,9 +239,12 @@ def test_what_he_saved_from_another_program_between_two_answers_stays(tmp_path, 
 
 # @scenario SC-ai-host-taken-up-03
 @GIT
-def test_what_he_saved_between_two_answers_of_one_session_stays(tmp_path, git):
+@HELD
+def test_what_he_saved_between_two_answers_of_one_session_stays(tmp_path, git, held):
     """The same with an engine that did not end: his save falls between its first answer and its second."""
     ws = Taken(tmp_path, git, ['write("a.txt"); write("new1")', 'write("b.txt")', 'pass'], [])
+    if not held:
+        ws.env["XWPE_AI_CONTAIN_FORCE"] = "none"
     mine = ws.dir / "a.txt"
     with ws.start() as s:
         ws.ask()
@@ -228,7 +252,7 @@ def test_what_he_saved_between_two_answers_of_one_session_stays(tmp_path, git):
         mine.write_text(HIS_LATER)
         _a_tick_after(s, mine)
         ws.ask("and more")
-        ws.said("host result", 2)
+        ws.turn_ends(2)
         ws.ask_box()
         s.key("\033", delay=0.5)
         ws.said("host end notice=")
