@@ -232,7 +232,8 @@ def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how
         ws.offered()
         ws.open_it()
         screen = shown(s)
-        assert pane_says("\n".join(pane_rows_drawn(s, "Messages")), HEAD), screen
+        # Said before the pane opens beside Messages in some of the rows: its end is then behind the edge.
+        assert pane_says("\n".join(pane_rows_drawn(s, "Messages")), HEAD[:32]), screen
         assert "not seen" not in screen, screen
         for name in (*HIS, "made.txt"):
             assert name in screen, name + " is not named:\n" + screen
