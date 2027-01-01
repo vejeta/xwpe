@@ -2374,7 +2374,8 @@ project that leads out counts as outside) and judges where a path really lands:
   `y` the editor writes that text itself, the way its own agent's writes are
   made (the old text is kept). The pane says `[agent] the editor wrote it for
   the engine: <file>`, and the engine is told that the file is on disk and that
-  its own tools do not see it. A Read you allow is answered with the text, at
+  its own tools do not see it. A folder that is not there is made for the new
+  file (`[agent] the editor made its folder: <folder>`). A Read you allow is answered with the text, at
   most its first 64 KiB. A file in a place of credentials (`~/.ssh`) is refused
   without a question, and so is a notebook cell: the engine is told to send
   the whole notebook. In a folder of `AIHostWrite`, and with `AIContain` off,

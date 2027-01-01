@@ -2582,7 +2582,8 @@ with Write or Edit: the box shows the change at every dial, and after your
 @kbd{y} the editor writes that text itself, the way its own agent's writes are
 made (the old text is kept).  The pane says @samp{[agent] the editor wrote it
 for the engine: @var{file}}, and the engine is told that the file is on disk
-and that its own tools do not see it.  A Read you allow is answered with the
+and that its own tools do not see it.  A folder that is not there is made for
+the new file (@samp{[agent] the editor made its folder: @var{folder}}).  A Read you allow is answered with the
 text, at most its first 64 KiB.  A file in a place of credentials
 (@file{~/.ssh}) is refused without a question, and so is a notebook cell: the
 engine is told to send the whole notebook.  In a folder of

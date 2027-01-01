@@ -137,6 +137,45 @@ def test_a_new_file_outside_is_made(tmp_path, home):
     assert note.read_text() == NEW
 
 
+# @scenario SC-ai-host-outside-write-folder
+def test_a_new_file_in_a_folder_that_is_not_there_gets_its_folder(tmp_path, home):
+    put(home / "outside" / "other", "x\n")
+    note = home / "outside" / "a" / "b" / "new.txt"
+    with engine(tmp_path, home, [write(note)]) as e:
+        e.ask()
+        asked(e, OUTSIDE, "y")
+        answers = ended(e)
+        pane = e.pane("the editor made its folder")
+    assert note.read_text() == NEW, answers
+    assert "the editor has written it" in answers[0]["message"], answers
+    assert "the editor made its folder" in pane and WROTE in pane, pane
+
+
+# @scenario SC-ai-host-outside-write-folder-no
+@pytest.mark.parametrize("why", ["said no", "a link put there", "closed"])
+def test_a_folder_that_is_not_there_is_not_made_for_nothing(tmp_path, home, why):
+    """After a no, behind a link put there after the box, and in a folder closed to writing nothing is made."""
+    top = put(home / "outside" / "other", "x\n").parent
+    away = put(home / "away" / "other", "x\n").parent
+    note = top / "a" / "b" / "new.txt"
+    closed_to_writing = 0o555
+    with engine(tmp_path, home, [write(note)]) as e:
+        e.ask()
+        assert wait_screen(e.s, OUTSIDE, WAIT_S), "\n".join(e.s.display())
+        if why == "a link put there":
+            (top / "a").symlink_to(away)
+        elif why == "closed":
+            top.chmod(closed_to_writing)
+        e.s.key("n" if why == "said no" else "y", delay=0.8)
+        answers = ended(e)
+        pane = e.pane("turn complete")
+    assert sorted(p.name for p in away.iterdir()) == ["other"], answers
+    left = {"other", "a"} if why == "a link put there" else {"other"}
+    assert {p.name for p in top.iterdir()} == left, answers
+    assert answers[0]["behavior"] == "deny" and "the editor has written it" not in answers[0]["message"], answers
+    assert WROTE not in pane and "the editor made its folder" not in pane, pane
+
+
 # @scenario SC-ai-host-outside-write-no
 def test_a_no_changes_nothing_and_nothing_is_called_edited(tmp_path, home):
     note = put(home / "outside" / "note.txt", OLD)

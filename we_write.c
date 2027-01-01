@@ -6799,8 +6799,72 @@ int wpe_write_folders_remove(int rootfd, char made[][WPE_PATH_SIZE], int n)
  return(gone);
 }
 
+/* The most folders one new file may ask for. */
+#define WRITE_WAY_FOLDERS_MAX 32
+
 /**
- * write_named_copy_aim - What a text or a stream the user named is for.
+ * wpe_write_way_make - Make the folders a new file needs, when the folder it goes into is not there.
+ * @file: the file, absolute, as it was resolved and judged; @way: receives what was made.
+ * Return: 0 when the folder is there, or -1 with errno and nothing left behind.  After a 0 the caller ends @way with
+ * wpe_write_way_keep or wpe_write_way_undo.
+ *
+ * What the user gets: a yes to a file in a folder that is not there makes both.  Each part of the way is entered
+ * from the top and never through a link, so one put there after the question leads nowhere.
+ */
+int wpe_write_way_make(const char *file, WpeWriteWay *way)
+{
+ char dir[WPE_PATH_SIZE];
+ const char *slash = strrchr(file, '/');
+ struct stat st;
+ int top, rc, why;
+
+ memset(way, 0, sizeof *way);
+ if (file[0] != '/' || slash == file)
+  return(0);
+ if ((size_t)(slash - file) >= sizeof dir)
+ {
+  errno = ENAMETOOLONG;
+  return(-1);
+ }
+ memcpy(dir, file, (size_t)(slash - file));
+ dir[slash - file] = '\0';
+ if (lstat(dir, &st) == 0 || errno != ENOENT)
+  return(0);                               /* the write itself says what is wrong there */
+ if (!(way->made = calloc(WRITE_WAY_FOLDERS_MAX, sizeof *way->made)))
+  return(-1);
+ top = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ rc = top < 0 ? -1 : wpe_write_folders_make(top, dir + 1, way->made, &way->n, WRITE_WAY_FOLDERS_MAX);
+ why = errno;
+ if (top >= 0)
+  close(top);
+ if (rc != 0)
+  wpe_write_way_undo(way);
+ errno = why;
+ return(rc);
+}
+
+/** wpe_write_way_keep - The file is written: the folders made for it stay. */
+void wpe_write_way_keep(WpeWriteWay *way)
+{
+ free(way->made);
+ memset(way, 0, sizeof *way);
+}
+
+/** wpe_write_way_undo - The file was not written: the folders made for it go, those still empty. */
+void wpe_write_way_undo(WpeWriteWay *way)
+{
+ int top = way->n > 0 ? open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+
+ if (top >= 0)
+ {
+  (void)wpe_write_folders_remove(top, way->made, way->n);
+  close(top);
+ }
+ wpe_write_way_keep(way);
+}
+
+/**
+ * write_named_copy_aim -What a text or a stream the user named is for.
  * @aim: receives it.
  *
  * A file the user named for a list or a text (an options file, a project, the

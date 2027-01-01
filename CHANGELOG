@@ -106,8 +106,9 @@ Bugs fixed in 1.6.x:
 * When you allow the hosted engine to change a file outside the opened folder,
   the change is made.  Its sandbox does not show such a file, so the change was
   lost while the pane said "edited".  The editor now writes the text you were
-  shown, and tells the engine so.  A file outside that you let it read is
-  handed to it, and the pane no longer says "edited" of an edit you refused.
+  shown, and tells the engine so, and makes the folder of a new file when it is
+  not there.  A file outside that you let it read is handed to it, and the pane
+  no longer says "edited" of an edit you refused.
 * Options > AI asks where your model server is, not which product it is: Local
   server (Ollama, llama.cpp, LM Studio, vLLM, Strata, OmniRoute) or Other server
   (URL).  The editor sees by itself, when it lists the models, which protocol

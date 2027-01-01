@@ -34254,7 +34254,7 @@ static const char *host_act_deciding_path(FENSTER *f, const char *name, const wp
  * @why/@whysz: receive the sentence of a refusal, said here.
  *
  * What the user gets: a yes that will land on disk.  What cannot land is refused before he is asked: a
- * place of credentials the sandbox hides, a folder that is not there, a notebook cell (the engine is told
+ * place of credentials the sandbox hides, a notebook cell (the engine is told
  * to send the whole file).  A tool the editor does not know is left to the engine: what it would write is
  * not known.
  * Return: 1 to go on (@own->needed says who writes), 0 when refused.
@@ -34306,6 +34306,15 @@ static void host_own_write_failed(FENSTER *f, const char *real, int put, const W
  host_say_refusal(f, why);
 }
 
+/** host_own_folder_failed - The folder of a write of the editor's could not be made: the pane and the engine are told. */
+static void host_own_folder_failed(FENSTER *f, const char *real, int err, char *why, size_t whysz)
+{
+ wpe_ai_trace("host write by the editor failed %s", real);
+ (void)wpe_fmt_shown(why, whysz, "Cannot write %s: its folder is not there and could not be made (%s); %s", real,
+                     strerror(err), host_outcome_of(HOST_TOOL_CLASS_WRITE));
+ host_say_refusal(f, why);
+}
+
 /**
  * host_editor_writes - Write the text the user said yes to, in the file the engine's sandbox does not reach.
  * @f: the window the pane belongs to; @act: the request; @own: the file, what the look saw and the text;
@@ -34313,22 +34322,32 @@ static void host_own_write_failed(FENSTER *f, const char *real, int put, const W
  *
  * What the user gets: his yes lands on disk, by the same write as the editor's own agent makes: the old
  * text is kept, the review and `r` know the file, and a link or another file put there after the question
- * is refused.  The engine is told that the file holds its text and that its own tools do not see it.
+ * is refused.  A folder that is not there is made for the file, as the engine makes it where it writes
+ * itself, and the pane names it.  The engine is told that the file holds its text and that its own tools
+ * do not see it.
  */
 static void host_editor_writes(FENSTER *f, const wpe_host_act *act, const struct host_own_write *own,
                                char *why, size_t whysz)
 {
  WpeWriteOutcome o;
  const char *what = act->kind == WPE_HOST_ACT_EDIT ? "the file with your edit made" : "the text you sent";
+ WpeWriteWay way;
  char *result;
  int put;
 
+ if (wpe_write_way_make(own->real, &way) != 0) {
+  host_own_folder_failed(f, own->real, errno, why, whysz);
+  return;
+ }
  memset(&o, 0, sizeof o);
  put = ai_agent_write_asking(f, own->real, own->real, own->text, &own->look, own->replaced, 0, &o);
  if (put != AI_WRITE_PUT) {
+  wpe_write_way_undo(&way);
   host_own_write_failed(f, own->real, put, &o, why, whysz);
   return;
  }
+ if (way.n > 0) ai_pane_record(f, AI_ROLE_MACHINERY, way.made[way.n - 1], "[agent] the editor made its folder: /");
+ wpe_write_way_keep(&way);
  result = ai_agent_written_result(f, &o);
  wpe_ai_loop_note_write(&g_host_loop);
  wpe_ai_reload_open_window(f, own->real);

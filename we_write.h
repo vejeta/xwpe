@@ -676,6 +676,16 @@ int  wpe_write_record_is_leftover(const char *name);
 int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max);
 int wpe_write_folders_make_private(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max);
 int wpe_write_folders_remove(int rootfd, char made[][WPE_PATH_SIZE], int n);
+/** The folders made for one new file whose folder was not there. */
+typedef struct {
+ char (*made)[WPE_PATH_SIZE];      /* their paths below "/", in the order made; malloc'd */
+ int n;
+} WpeWriteWay;
+/* Make the folder of the absolute path @file when it is not there, never through a link: 0, or -1 with errno and
+   nothing left behind.  Once the file is written the folders stay (_keep); when it was not they go (_undo). */
+int wpe_write_way_make(const char *file, WpeWriteWay *way);
+void wpe_write_way_keep(WpeWriteWay *way);
+void wpe_write_way_undo(WpeWriteWay *way);
 /* The folder @rel_dir below the open folder @rootfd, opened one component at a time without following a
    link ("" gives @rootfd again).  The descriptor, or -1 with errno.  A file is then written into it with
    wpe_write_restore_text_at. */
