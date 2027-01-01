@@ -21,8 +21,9 @@ Cannot reproduce:
 
 Bugs fixed in 1.6.x:
 * When the assistant writes a file whose window holds text you have not saved,
-  the box says so before your yes, and the pane says it after the write. That
-  text left the window without a word; Undo in the window brings it back.
+  the box says so before your yes, and the pane says it after the write, as it
+  does when a revert in the review takes the place of such text. It left the
+  window without a word; Undo in the window brings it back.
 * A folder typed in the File Manager's Name field is entered by Return, and its
   files are listed. It was refused with "Is a directory", and one typed with its
   whole path left you in the folder above it. One Return on a name typed with

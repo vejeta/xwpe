@@ -7121,6 +7121,39 @@ static int ws_window_take_text(FENSTER *w, const char *text, int on_disk)
  return 1;
 }
 
+/** ws_window_unsaved - Does this window hold text of the user's that is on no disk? */
+static int ws_window_unsaved(FENSTER *w)
+{
+ const BUFFER *b = e_window_text(w);
+
+ return w->save != 0 && wpe_write_window_asks_at_close(w) && b->run_serial != b->text_serial + 1;
+}
+
+/**
+ * ws_window_gives_way - Put the assistant's text, or the one a revert brought back, in the place of the window's.
+ * @w/@text/@on_disk: as ws_window_take_text takes them.
+ *
+ * What the user gets: words he had typed and not saved never leave his window without a word: the pane names the
+ * file and how they come back.  The text put there is remembered, so the next write does not call it his.
+ * Return: as ws_window_take_text.
+ */
+static int ws_window_gives_way(FENSTER *w, const char *text, int on_disk)
+{
+ BUFFER *b = e_window_text(w);
+ unsigned before = b->text_serial;
+ int his = ws_window_unsaved(w);
+ char *line;
+
+ if (!ws_window_take_text(w, text, on_disk)) return 0;
+ b->run_serial = b->text_serial + 1;
+ if (!his || b->text_serial == before) return 1;       /* the same text stands there */
+ line = wpe_fmt_dup("[AI] the text you had not saved in %s gave way: Undo in its window brings it back",
+                    e_window_file_name(w));
+ if (line) wpe_ai_pane_note(w, line);
+ free(line);
+ return 1;
+}
+
 /**
  * ws_window_file_unread - A reload could not show the file: say why, and the window's idea of it is stale.
  * @w: the open window; @path: its file.
@@ -7168,7 +7201,7 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
   ws_window_file_unread(w, path);
   return 0;
  }
- if (!ws_window_take_text(w, text, on_disk)) {
+ if (!ws_window_gives_way(w, text, on_disk)) {
   free(text);
   wpe_write_identity_stale(&w->file_id);   /* the window does not hold the file: the next Save asks */
   return 0;
@@ -8130,14 +8163,6 @@ int wpe_ai_path_outside_workspace(FENSTER *f, const char *path)
  return wpe_ai_path_landing(f, path, NULL, 0);
 }
 
-/** ws_window_unsaved - Does this window hold text of the user's that is on no disk? */
-static int ws_window_unsaved(FENSTER *w)
-{
- const BUFFER *b = e_window_text(w);
-
- return w->save != 0 && wpe_write_window_asks_at_close(w) && b->run_serial != b->text_serial + 1;
-}
-
 /**
  * wpe_ai_window_unsaved - Does the window showing a file hold text the user has not saved?
  * @f: any window of the editor; @path: the file, as the tool named it.
@@ -8154,23 +8179,6 @@ int wpe_ai_window_unsaved(FENSTER *f, const char *path)
 }
 
 /**
- * ws_window_holds_runs_text - The window shows what the run wrote: remember it, and tell what became of his text.
- * @w: the window; @his: it held unsaved text of the user's before.
- */
-static void ws_window_holds_runs_text(FENSTER *w, int his)
-{
- BUFFER *b = e_window_text(w);
- char *line;
-
- b->run_serial = b->text_serial + 1;
- if (!his) return;
- line = wpe_fmt_dup("[AI] the text you had not saved in %s gave way to it: Undo in its window brings it back",
-                    e_window_file_name(w));
- if (line) wpe_ai_pane_note(w, line);
- free(line);
-}
-
-/**
  * wpe_ai_reload_open_window - Show a file a tool just wrote, as one undo step.
  * @f: any window of the editor; @path: the file, as the tool named it.
  *
@@ -8184,12 +8192,8 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
  char abs[WPE_PATH_SIZE];
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
- int his;
- if (!w) return 0;
- his = ws_window_unsaved(w);
- if (!ws_window_reload_undoable(w, full, 0)) return 0;
- ws_window_holds_runs_text(w, his);
- return 1;
+
+ return w && ws_window_reload_undoable(w, full, 0);
 }
 
 /**
@@ -8245,11 +8249,8 @@ int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
 
- int his = w && ws_window_unsaved(w);
-
- if (!w || !ws_window_take_text(w, text, 0)) return 0;
+ if (!w || !ws_window_gives_way(w, text, 0)) return 0;
  e_window_show_replaced_text(w);
- ws_window_holds_runs_text(w, his);
  return 1;
 }
 

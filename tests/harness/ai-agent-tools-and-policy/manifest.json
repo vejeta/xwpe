@@ -942,6 +942,13 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-unsaved-window-revert",
+   "requirement": "A revert over words typed since in the file's window says that they went, and one Undo brings them back",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_a_revert_over_words_typed_since_says_it_and_one_undo_brings_them_back",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-unsaved-window-dial",
    "requirement": "Where the dial passes a write the pane says that the window's unsaved text went, and Undo brings it back",
    "layer": "ncurses",

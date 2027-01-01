@@ -115,7 +115,7 @@ the model works):
   included; the pane says `Ctrl-U to undo (buffer only)` because the disk keeps
   the agent's text until you save or revert it in the changeset. When that window
   holds text you have not saved, the box says so before your `y` and the pane
-  says it after the write: Undo in the window brings it back. When it finishes
+  says it after the write, and after a revert: Undo in the window brings it back. When it finishes
   the pane has an input row for a **follow-up** (`Alt-A a` takes you there).  (Multi-file edit vs Agent:
   Multi-file proposes one coordinated change and asks once; the Agent works
   step-by-step, reading and acting as it goes.)

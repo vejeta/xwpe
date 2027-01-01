@@ -19,7 +19,7 @@ TURNS = "@@TURN@@".join(["TOOL write_file t.c\n%s\n@@END" % FIRST, "TOOL write_f
                          "DONE both written"])
 BOX = "Write t.c ?"
 WARNED = "text you have not saved"
-TOLD = "the text you had not saved in t.c gave way to it"
+TOLD = "the text you had not saved in t.c gave way"
 UNDO = "\x15"
 WAIT_S = 20
 
@@ -91,3 +91,29 @@ def test_at_the_edits_dial_the_pane_says_it_and_undo_brings_the_words_back(tmp_p
     assert pane_says(pane, TOLD), pane
     assert sum(TOLD in line for line in pane_logical_lines(pane.splitlines())) <= 1, pane
     assert HIS + SEED.strip() in back, back
+
+
+# @scenario SC-ai-unsaved-window-revert
+@pytest.mark.parametrize("typed", [HIS, ""], ids=["his_words", "nothing_typed"])
+def test_a_revert_over_words_typed_since_says_it_and_one_undo_brings_them_back(tmp_path, typed):
+    """He leaves the review for later, goes on typing in the file, and then reverts."""
+    path, trace = tmp_path / "t.c", str(tmp_path / "ai.trace")
+    with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, "edits"), rows=40, cols=100) as s:
+        _started(s)
+        _over(s, path)
+        wait_review_answerable(s, trace)
+        s.goes_to_questions = False                    # he goes to his file, and stays there
+        s.key("\033", delay=0.8)
+        s.key("\0331", delay=0.5)
+        if typed:
+            s.key(typed, delay=0.5)
+        s.goes_to_questions = True
+        s.key(ALT.AI)
+        s.key("O", delay=0.5)
+        wait_review_answerable(s, trace)
+        s.key("r", delay=0.5)
+        assert wait_until(s, lambda: path.read_text() == SEED, WAIT_S, what="the old file"), "\n".join(s.display())
+        pane = "\n".join(pane_text_with_history(s, ["both written"]))
+        back = _undone(s, 1)
+    assert pane_says(pane, TOLD) == bool(typed), pane
+    assert typed + SECOND in back, back
