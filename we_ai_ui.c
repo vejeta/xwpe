@@ -15647,11 +15647,29 @@ static int ai_browse_top(const FENSTER *wf, int first, int c, int *top)
 }
 
 /**
+ * ai_question_rows_end_this_way - Do the question's rows end where this key goes?
+ * @wf: Messages; @c: the key.
+ *
+ * What the user gets: PgUp at the question's first row goes on in the assistant's pane, where the reasons are that
+ * the question's first row sends him to, and PgDn at its last row brings the pane back down.
+ */
+static int ai_question_rows_end_this_way(const FENSTER *wf, int c)
+{
+ int top = e_window_screen(wf)->c.y;
+
+ if (c == BUP || c == CUP)
+  return top <= g_ai_net_rows_from;
+ if (c == BDO || c == CDO)
+  return top >= e_window_text(wf)->mxlines - ai_window_rows(wf);
+ return 0;
+}
+
+/**
  * ai_question_browse_key - A key that moves, at a question in the pane or in Messages.
  * @f: any window of the editor; @c: the key.
  *
  * What the user gets: the keys scroll the question's rows in Messages, or the assistant's pane when all of them
- * are in view; the wheel scrolls the window under the pointer.
+ * are in view or end where the key goes; the wheel scrolls the window under the pointer.
  * Return: 1 when it was used.
  */
 static int ai_question_browse_key(FENSTER *f, int c)
@@ -15670,7 +15688,7 @@ static int ai_question_browse_key(FENSTER *f, int c)
   return 1;
  }
  wf = ai_question_rows_window();
- if (!wf)
+ if (!wf || ai_question_rows_end_this_way(wf, c))
   return wpe_ai_pane_browse_key(f, c);
  if (!ai_browse_top(wf, g_ai_net_rows_from, c, &top))
   return 0;
