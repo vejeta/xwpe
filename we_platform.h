@@ -1199,6 +1199,18 @@ static inline int wpe_platform_no_new_privs(void)
 # define WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP 1
 #endif
 
+/**
+ * WPE_PLATFORM_GDB_CALLS_IN_SIGSUSPEND - May gdb call a function of a program that was stopped in sigsuspend or pause?
+ *
+ * FreeBSD's kernel goes back to the sleep when the debugger lets the program go, whatever its registers say, so the
+ * call never begins and gdb answers no more (15.1, measured; a program stopped in read or nanosleep makes the call).
+ */
+#if defined(__FreeBSD__)
+# define WPE_PLATFORM_GDB_CALLS_IN_SIGSUSPEND 0
+#else
+# define WPE_PLATFORM_GDB_CALLS_IN_SIGSUSPEND 1
+#endif
+
 /*
  * WPE_PLATFORM_WANTS_PINNED_SIGNAL - A signal for one process that cannot
  * reach another given its number meanwhile: a file that needs it asks by

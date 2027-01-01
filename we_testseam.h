@@ -106,7 +106,8 @@
  X(MAKE_KEEPS_FOLDERS, "make-keeps-folders", 0, WPE_SEAM_ALWAYS, "a make run by make does not say which folder it works in unless it is asked, as on macOS (we_prog.c)") \
  X(GDB_LOSES_INTERRUPTS, "gdb-loses-interrupts", 0, WPE_SEAM_ALWAYS, "gdb does not hand a SIGINT on to its program, as on NetBSD, so the program gets it (we_debug.c)") \
  X(GDB_TRAPS_A_CALL, "gdb-traps-a-call", 0, WPE_SEAM_ALWAYS, "a function of the program called where an interrupt cut a step short meets a SIGTRAP, as under FreeBSD's gdb (we_debug.c)") \
- X(GDB_HOLDS_THE_END, "gdb-holds-the-end", 0, WPE_SEAM_ALWAYS, "gdb holds the program at its exit, as where the system throws away unread text when the program ends (we_debug.c)") \
+ X(GDB_CALL_SLEEPS_ON, "gdb-call-sleeps-on", 0, WPE_SEAM_ALWAYS, "a function of the program called where it was stopped in sigsuspend is not run until a signal comes, as on FreeBSD (we_debug.c)") \
+ X(GDB_HOLDS_THE_END,"gdb-holds-the-end", 0, WPE_SEAM_ALWAYS, "gdb holds the program at its exit, as where the system throws away unread text when the program ends (we_debug.c)") \
  X(TERMINAL_OUTLIVES, "terminal-outlives", 0, WPE_SEAM_ALWAYS, "the terminal of a program under Run or jdb is led by a process of the editor's that outlives the program, as where the system throws away unread text when a session's leader ends (we_startplan.c)") \
  X(CONTAIN_WRAPPER, "contain-wrapper", 0,WPE_SEAM_ALWAYS, "the sandbox's wrapper is given an overlay with no source, so bubblewrap stops before the helper (we_contain.c)") \
  X(CONTAIN_NO_SELF_EXE, "contain-no-self-exe", 0, WPE_SEAM_ALWAYS, "the system has no /proc/self/exe, as macOS and OpenBSD (we_contain.c)") \

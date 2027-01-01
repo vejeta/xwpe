@@ -2183,6 +2183,8 @@ typedef struct
                                the thread stepping: a SIGTRAP may follow */
  int calls_off;             /* gdb was told to call no function of the program
                                (e_d_gs_calls_cmd) */
+ int in_sigsuspend;         /* the stop shown is in a sleep that a call of
+                               gdb's would go back to (e_d_gs_asleep_cmd) */
  int int_refused;           /* the program handles SIGINT itself: changes
                                wait for its next stop for this session */
  int int_quiet;             /* the debugger had written nothing unread when
@@ -2966,6 +2968,17 @@ static int e_d_gdb_traps_a_call(void)
 {
  return(!WPE_PLATFORM_GDB_CALLS_IN_A_CUT_STEP ||
         wpe_test_fault_count(WPE_TEST_FAULT_GDB_TRAPS_A_CALL) != 0);
+}
+
+/**
+ * e_d_gdb_call_sleeps_on - Does a function that gdb calls in a program stopped in sigsuspend never begin here?
+ *
+ * A test asks for it with XWPE_TEST_FAULT=gdb-call-sleeps-on:1.
+ */
+static int e_d_gdb_call_sleeps_on(void)
+{
+ return(!WPE_PLATFORM_GDB_CALLS_IN_SIGSUSPEND ||
+        wpe_test_fault_count(WPE_TEST_FAULT_GDB_CALL_SLEEPS_ON) != 0);
 }
 
 /**
@@ -30933,13 +30946,43 @@ static const E_D_STEP e_d_gs_settle_steps[] =
  * program and stands on it until the program goes on: the first call there ends gdb on an error of its own, and with
  * the first thread chosen again the next step or Finish runs past its end.  A signal of the program's own is
  * delivered once more after a call, so its box comes twice and the step stays where it was.  FreeBSD's does where a
- * Pause cut a step short: the call meets a SIGTRAP, and he gets a box about a signal his program never had.
+ * Pause cut a step short: the call meets a SIGTRAP, and he gets a box about a signal his program never had; and where
+ * the program sleeps in sigsuspend: the call never begins, and the editor would wait for gdb until he gives up.
  */
 static int e_d_gdb_must_not_call(void)
 {
+ if (e_d_run.in_sigsuspend)
+  return(1);
  if (e_d_gdb_loses_interrupts())
   return(e_d_run.by_interrupt || e_d_stop_signalled);
  return(e_d_gdb_traps_a_call() && e_d_run.by_interrupt && !e_d_run.cont);
+}
+
+#define E_D_GDB_WHICH_FUNCTION "info symbol $pc"
+#define E_D_SIGSUSPEND_NAME    "sigsuspend"     /* _sigsuspend, __sys_sigsuspend; pause() sleeps in it too */
+
+/**
+ * e_d_gs_asleep_cmd - step: where a call would never begin, gdb is asked which function the program stands in, at
+ * every stop: a step that a Pause cut may end there without a word of the interrupt.
+ *
+ * What the user gets: Pause in a program that waits in pause() is there at once, with his line marked, and the next
+ * key goes on.
+ */
+static int e_d_gs_asleep_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ e_d_run.in_sigsuspend = 0;
+ if (!e_d_gdb_call_sleeps_on())
+  return(0);
+ return(wpe_fmt_whole(cmd, n, "%s", E_D_GDB_WHICH_FUNCTION) == WPE_FMT_OK);
+}
+
+static int e_d_gs_asleep_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ e_d_run.in_sigsuspend = ans->text != NULL && strstr(ans->text, E_D_SIGSUSPEND_NAME) != NULL;
+ return(E_D_STEP_NEXT);
 }
 
 /**
@@ -31980,6 +32023,7 @@ static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
    breakpoint, which the next run must not stop on again. */
 static const E_D_STEP e_d_gdb_stop_steps[] =
 {
+ { e_d_gs_asleep_cmd, e_d_gs_asleep_answered },
  { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
@@ -40557,6 +40601,7 @@ static int e_d_gm_watch_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 static const E_D_STEP e_d_gdbmi_stop_steps[] =
 {
  { e_d_gm_settle_cmd, e_d_gs_ignore_answer },
+ { e_d_gs_asleep_cmd, e_d_gs_asleep_answered },
  { e_d_gs_calls_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_flush_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_frames_cmd, e_d_gm_frames_answered },

@@ -32,6 +32,9 @@ if said is None:
     sys.exit("no such capability: " + sys.argv[2])
 sys.stdout.buffer.write(said)
 """
+# FreeBSD's own entries of the xterm family leave the alternate screen out on
+# purpose.  The rows are about giving the terminal back, so theirs has it.
+ALTERNATE_SCREEN = "\n\tsmcup=\\E[?1049h, rmcup=\\E[?1049l,\n"
 PADDING = re.compile(rb"\$<[0-9.]+[*/]*>")
 
 
@@ -81,6 +84,8 @@ def private_database(base, term=TERM_NAME, edit=None):
     so a database the editor and tput would not pick up is an error of the
     row, not a silent fallback to the host's."""
     source = _source_of(term)
+    if "rmcup=" not in source:
+        source = source.rstrip() + ALTERNATE_SCREEN
     if edit is not None:
         source = edit(source)
     base = str(base)

@@ -2937,6 +2937,43 @@ def test_no_function_of_his_is_called_where_a_pause_cut_a_step_short(tmp_path, i
         assert calls.read_text()[len(before):].startswith("t"), "the trap of the cut step never came"
 
 
+# A function of his whose name holds sigsuspend, where gdb is asked nothing more of the program: what stands behind
+# the name on Linux, where a call in the real sigsuspend works.
+C_NAMED_SIGSUSPEND = ("#include <stdio.h>\n\nvolatile long n;\n\nvoid my_sigsuspend(void)\n{\n"
+                      "  for (;;) {\n    n++;\n    n--;\n  }\n}\n\nint main(void)\n{\n"
+                      "  printf(\"HALF\" \"LINE\");\n  my_sigsuspend();\n  return 0;\n}\n")
+NAMED_SIGSUSPEND_LINES = (7, 8, 9)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("sleeps_on", [
+    pytest.param(True, id="sleeps-on"),
+    pytest.param(False, id="elsewhere", marks=pytest.mark.skipif(
+        sys.platform.startswith("freebsd"), reason="a call sleeps on here: the other half is this system's"))])
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_no_function_of_his_is_called_where_it_would_go_back_to_sleep(tmp_path, interface, sleeps_on):
+    """Pause in a program that waits in pause(): under FreeBSD a function gdb calls there never begins, and the editor
+    waited for gdb until he gave up.  None is called there, so what the program wrote without a line end comes later;
+    everywhere else it is shown at the Pause."""
+    require("gcc", "gdb", "fact:gdb-gets-the-interrupt")
+    env = {"XWPE_GDB_INTERFACE": interface}
+    if sleeps_on:
+        env["XWPE_TEST_FAULT"] = "gdb-call-sleeps-on:1"
+    with WpeSession(str(tmp_path), C_NAMED_SIGSUSPEND, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is None, PAUSE_STOP_S, what="the program running"), _text(w)
+        w._drain(0.5)
+        w.key(CTRL_G, "i")
+        assert wait_until(w, lambda: w.mark_line() in NAMED_SIGSUSPEND_LINES and "Paused" in w.display()[-1],
+                          PAUSE_STOP_S, what="the Pause"), _text(w)
+        w._drain(1.0)
+        assert ("HALFLINE" in _text(w).split("Messages")[-1]) == (not sleeps_on), _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() in NAMED_SIGSUSPEND_LINES, PAUSE_STOP_S, what="F8 after it"), _text(w)
+
+
 # Two waits on one line: F8 out of the first one goes on with a step of its own, and that step waits in the second.
 C_TWO_WAITS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d); sleep(3600);\n"
                "  return 0;\n}\n" % _asleep_s(6))
