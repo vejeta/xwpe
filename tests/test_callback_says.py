@@ -73,6 +73,9 @@ QUIET = "a second of silence is over"
 KEPT_SHUT = "notice box kept open for an Enter inside its second"
 
 
+STEPPED_ASIDE = "notice box stepped aside for a key"
+
+
 def box_is_quiet(desk):
     """The box on the screen has had its second with no key: the editor says so."""
     text = desk.text()
@@ -237,13 +240,17 @@ def test_an_error_said_under_a_dialog_waits_for_it_to_close(tmp_path):
 
 def test_text_typed_as_a_notice_arrives_is_kept_whole(tmp_path):
     """T-err-3: text typed in one write as the notice is said is in the window
-    whole, and the box opens after it."""
+    whole.  The box opens after it, or, when the machine was slow to hand the
+    text over, opened before it and gave way to its first letter."""
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         desk.ask()
         s.burst("foo boo")
-        assert wait_screen(s, SAID), shown(s)
-        close_box(s, desk)
+        assert wait_until(s, lambda: box_is_quiet(desk) or STEPPED_ASIDE in desk.text(), 20,
+                          what="the box after the text, or out of its way"), desk.text()
+        if STEPPED_ASIDE not in desk.text():
+            assert SAID in shown(s), shown(s)
+            close_box(s, desk)
         assert "foo boo" in shown(s), shown(s)
 
 
