@@ -15,6 +15,8 @@ debugger is needed, so it always runs.
 import os
 import signal
 
+import pytest
+
 import gui_owner
 import procinfo
 from wpe_driver import TURN_S, WpeSession, wait_until
@@ -60,34 +62,51 @@ RECOVERED_TICKS_PER_TURN = int(20 * TURN_S)
 LOOK_TURN_S = 0.2          # how often the fake's and the editor's end are looked for
 
 
-def _flooding_a68g(tmp_path):
-    """Put a fake a68g first on PATH that records its PID, prints a short
-    banner, then floods its output forever with no prompt: the shape of a
-    runaway abend.  Auto-selected because the file is .a68.  Return the
-    environment that puts it on PATH."""
+# Which start of the fake keeps running.  The first one is the check of the
+# source; the second, the debugger, comes only when the check passed.
+IN_THE_CHECK = 1
+IN_THE_DEBUGGER = 2
+NEVER_WRITTEN = "fake-a68g.fifo"
+while_it_runs = pytest.mark.parametrize("stays", [IN_THE_CHECK, IN_THE_DEBUGGER], ids=["check", "debugger"])
+
+
+def _runaway_a68g(tmp_path, stays):
+    """Put a fake a68g first on PATH that records its PID and prints a short
+    banner.  With @stays IN_THE_CHECK its check then waits for ever, silent,
+    so the editor's cap on a build's output does not end it before the row
+    does; with IN_THE_DEBUGGER the check passes and the debugger floods its
+    output forever with no prompt: the shape of a runaway abend.
+    Auto-selected because the file is .a68.  Return the environment that puts
+    it on PATH."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    pids, fifo = tmp_path / FAKE_PIDS, tmp_path / NEVER_WRITTEN
+    os.mkfifo(fifo)
+    check = "read never < %s" % fifo if stays == IN_THE_CHECK else "exit 0"
     fake = bindir / "a68g"
     fake.write_text(
         "#!/bin/sh\n"
         "echo $$ >> %s\n"
         'echo "Algol 68 Genie (fake flood)"\n'
+        "read first < %s\n"
+        'if [ "$first" = $$ ]; then %s; fi\n'
         'while : ; do echo "abend: runaway error $RANDOM"; done\n'
-        % (tmp_path / FAKE_PIDS)
+        % (pids, pids, check)
     )
     fake.chmod(0o755)
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
 
 
-def _live_fakes(tmp_path):
+def _live_fakes(tmp_path, since=IN_THE_CHECK):
     """PIDs of the fake a68g runs of this test that are still running (and
-    still that fake: the command line names this test's directory)."""
+    still that fake: the command line names this test's directory), from the
+    start @since on."""
     try:
         pids = [int(p) for p in (tmp_path / FAKE_PIDS).read_text().split()]
     except OSError:
         return []
     live = []
-    for pid in pids:
+    for pid in pids[since - 1:]:
         cmdline = procinfo.command_line(pid)
         if cmdline is None:
             continue
@@ -107,11 +126,11 @@ def _end_fakes(tmp_path):
             pass
 
 
-def _wait_for_the_fake(w, tmp_path):
-    """True once the fake a68g of this row runs; False after QUIT_TIMEOUT_S.
-    The editor is read while the row waits, so the flood does not fill its
-    terminal."""
-    return wait_until(w, lambda: bool(_live_fakes(tmp_path)),
+def _wait_for_the_fake(w, tmp_path, stays):
+    """True once the start @stays of the fake a68g runs; False after
+    QUIT_TIMEOUT_S.  The editor is read while the row waits, so the flood
+    does not fill its terminal."""
+    return wait_until(w, lambda: bool(_live_fakes(tmp_path, stays)),
                       QUIT_TIMEOUT_S, what="the fake a68g to run",
                       turn_s=LOOK_TURN_S)
 
@@ -126,7 +145,7 @@ def _wait_for_the_editor_to_end(w):
 # @scenario SC-debug-15
 def test_wpe_survives_a_flooding_debugger(tmp_path):
     """A debugger that floods output forever must not make xwpe busy-loop."""
-    env_extra = _flooding_a68g(tmp_path)
+    env_extra = _runaway_a68g(tmp_path, IN_THE_DEBUGGER)
     try:
         _drive_the_flood(tmp_path, env_extra)
     finally:
@@ -134,16 +153,17 @@ def test_wpe_survives_a_flooding_debugger(tmp_path):
 
 
 # @scenario SC-debug-15
-def test_quitting_the_editor_ends_a_running_build(tmp_path):
-    """Alt-X while the fake a68g's check still floods: the editor quits and
-    the check, which runs in a process group of its own, is gone too
-    instead of being left spinning with no editor to show it."""
-    env_extra = _flooding_a68g(tmp_path)
+@while_it_runs
+def test_quitting_the_editor_ends_a_running_build(tmp_path, stays):
+    """Alt-X while the fake a68g's check, or its debugger, still runs: the
+    editor quits and the program, which runs in a process group of its own,
+    is gone too instead of being left with no editor to show it."""
+    env_extra = _runaway_a68g(tmp_path, stays)
     try:
         with WpeSession(str(tmp_path), A68, filename="factorial.a68",
                         wait=2.0, env_extra=env_extra) as w:
             w.key(CTRL_G, "r", delay=1.0)
-            assert _wait_for_the_fake(w, tmp_path) and _live_fakes(tmp_path), \
+            assert _wait_for_the_fake(w, tmp_path, stays) and _live_fakes(tmp_path, stays), \
                 "the fake a68g should be running"
             w.key(ALT_X, delay=0.5)
             assert _wait_for_the_editor_to_end(w) and w.proc.poll() is not None, \
@@ -155,16 +175,17 @@ def test_quitting_the_editor_ends_a_running_build(tmp_path):
 
 
 # @scenario SC-debug-15
-def test_sigterm_to_the_editor_ends_a_running_build(tmp_path):
-    """SIGTERM to the editor, by its PID, while the fake a68g's check still
-    floods: the editor ends and the check, in a process group of its own,
-    ends with it."""
-    env_extra = _flooding_a68g(tmp_path)
+@while_it_runs
+def test_sigterm_to_the_editor_ends_a_running_build(tmp_path, stays):
+    """SIGTERM to the editor, by its PID, while the fake a68g's check, or its
+    debugger, still runs: the editor ends and the program, in a process group
+    of its own, ends with it."""
+    env_extra = _runaway_a68g(tmp_path, stays)
     try:
         with WpeSession(str(tmp_path), A68, filename="factorial.a68",
                         wait=2.0, env_extra=env_extra) as w:
             w.key(CTRL_G, "r", delay=1.0)
-            assert _wait_for_the_fake(w, tmp_path) and _live_fakes(tmp_path), \
+            assert _wait_for_the_fake(w, tmp_path, stays) and _live_fakes(tmp_path, stays), \
                 "the fake a68g should be running"
             os.kill(w.proc.pid, signal.SIGTERM)
             assert _wait_for_the_editor_to_end(w) and w.proc.poll() is not None, \
