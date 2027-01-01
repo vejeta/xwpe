@@ -7723,6 +7723,14 @@ int e_next_error(FENSTER *f)
  return(e_show_error(err_no = (err_no + 1) % err_num, f));
 }
 
+/**
+ * e_cur_error - Enter or a double click in Messages: go to the place row @y
+ * names.
+ * @y: the row of Messages; @f: the window the user is in.
+ *
+ * A message that goes on over several rows jumps from each of them, and a
+ * row that stands for several places goes to the first.
+ */
 int e_cur_error(int y, FENSTER *f)
 {
  int i;
@@ -7730,6 +7738,8 @@ int e_cur_error(int y, FENSTER *f)
  if(err_num)
  {
   for(i = 1; i < err_num && err_li[i].y <= y; i++);
+  while (i > 1 && err_li[i-2].y == err_li[i-1].y)
+   i--;
   return(e_show_error(err_no = i - 1, f));
  }
  e_pr_uul(f->fb);

@@ -738,14 +738,18 @@ def _messages_now(s):
 def _changeset_row(rows):
     """The row Messages shows for one change, "" when it shows none.
 
-    Found as the row under the review's header, not as the row carrying the
-    "[AI]" mark: a row the window's width cut can have lost the mark, the line
-    and the counts, and losing them is one of the things this is read for.
+    Found as the row under the review's header, which ends in "===" on its
+    first row or a later one, not as the row carrying the "[AI]" mark: a row
+    the window's width cut can have lost the mark, the line and the counts,
+    and losing them is one of the things this is read for.
     """
-    messages = _messages_rows(rows)
-    for i, r in enumerate(messages):
-        if r.startswith("=== AI changeset") and i + 1 < len(messages):
-            return _row_text(messages[i + 1])
+    messages = [_row_text(r) for r in _messages_rows(rows)]
+    heads = [i for i, r in enumerate(messages) if r.startswith("=== AI changeset")]
+    if not heads:
+        return ""
+    for i in range(heads[0], len(messages) - 1):
+        if messages[i].endswith(" ==="):
+            return messages[i + 1]
     return ""
 
 

@@ -4307,6 +4307,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_lsp_server_end.py \
   tests/test_dap_adapter_end.py \
   tests/test_macos_platform.py \
+  tests/test_messages_wrap.py \
   tests/test_menu_console_mouse.py \
   tests/test_menu_nav.py \
   tests/test_menu_low_screen.py \

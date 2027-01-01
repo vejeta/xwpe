@@ -15528,6 +15528,17 @@ int wpe_ai_messages_rows(void)
  return wf ? e_window_text(wf)->mxlines : 0;
 }
 
+/** wpe_ai_messages_last_line - See we_ai_box.h. */
+int wpe_ai_messages_last_line(void)
+{
+ FENSTER *wf = ai_messages_window(e_window_top(WpeEditor));
+ BUFFER *b = wf ? e_window_text(wf) : NULL;
+ int row = b ? b->mxlines - 1 - wpe_wait_foot_rows(b) : 0;
+
+ while (row > 0 && wpe_row_len(b, row) == 0) row--;
+ return row > 0 ? wpe_line_first_row(b, row) : 0;
+}
+
 /** ai_window_rows - The rows of text a window shows. */
 static int ai_window_rows(const FENSTER *wf)
 {
@@ -15588,13 +15599,29 @@ void wpe_ai_question_rows_from(int first)
  g_ai_net_rows_from = first;
 }
 
+/**
+ * ai_question_rows_all_shown - Bring the first row of a question back in view when the window has room for them all.
+ *
+ * What the user gets: Messages keeps empty rows under its last line, and a question that needs those rows too has
+ * them.  Its first row is not out of sight above an empty one.
+ */
+static void ai_question_rows_all_shown(void)
+{
+ FENSTER *wf = g_ai_net_rows_from == AI_NO_ROWS ? NULL : ai_messages_window(e_window_top(WpeEditor));
+
+ if (wf && e_window_screen(wf)->c.y > g_ai_net_rows_from)
+  ai_window_scroll_to(wf, g_ai_net_rows_from);
+}
+
 /** wpe_ai_question_show_rows - See we_ai_box.h. */
 void wpe_ai_question_show_rows(void)
 {
  FENSTER *wf = ai_question_rows_window();
 
- if (!wf)
+ if (!wf) {
+  ai_question_rows_all_shown();
   return;
+ }
  ai_window_scroll_to(wf, g_ai_net_rows_from);
  wpe_ai_trace("question shows its rows from the first");
  if (wpe_ai_question_armed())
@@ -31324,6 +31351,7 @@ static void ai_plan_register_rows(FENSTER *f, ai_plan_rows *rows)
 {
  char line[1400];
  char *texts[AI_PLAN_MAX];
+ int at[AI_PLAN_MAX];
  int i;
  if (rows->n == 0) return;
  ai_messages_start_run(f);
@@ -31331,9 +31359,10 @@ static void ai_plan_register_rows(FENSTER *f, ai_plan_rows *rows)
  for (i = 0; i < rows->n; i++) {
   snprintf(line, sizeof line, "%s:%d: %s", rows->shown[i], rows->line[i], AI_PLAN_ROW_TEXT);
   wpe_ai_message(line, f);
+  at[i] = wpe_ai_messages_last_line();
   texts[i] = AI_PLAN_ROW_TEXT;
  }
- e_set_error_list(rows->n, rows->file, rows->line, NULL, texts);
+ e_set_error_list(rows->n, rows->file, rows->line, at, texts);
  wpe_ai_trace("plan rows n=%d", rows->n);
 }
 

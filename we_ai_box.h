@@ -136,10 +136,13 @@ int wpe_ai_question_unasked(void);
 #define WPE_AI_KEY_ELSEWHERE (-2)
 void wpe_ai_question_can_wait(void);
 int wpe_ai_messages_rows(void);                  /* how many rows Messages has now, 0 when it is not open */
+int wpe_ai_messages_last_line(void);             /* the row its last line begins at, the lines that wait below left out */
 /* The open question's rows begin at this row of Messages.  When they are more than the window shows, PgUp, PgDn,
    the arrows, Home and End scroll them. */
 void wpe_ai_question_rows_from(int first);
-void wpe_ai_question_show_rows(void);            /* ... and they stand with the first one on top */
+/* ... and they stand with the first one on top, or all of them in view when the window has room for them: what
+   the question begins with (what an answer came to) is read without scrolling. */
+void wpe_ai_question_show_rows(void);
 int wpe_ai_question_armed(void);                 /* does the open question take answers now? */
 void wpe_ai_question_settled(const struct WpeAsk *ask); /* the question was shown and what was typed before it dropped: text typed unarms it */
 int wpe_ai_question_repeat_key(void);           /* the key said to be pressed again in a second, or 0 */

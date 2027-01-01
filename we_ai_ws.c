@@ -1031,11 +1031,16 @@ void wpe_ai_checkpoint_folders_sweep(void)
  wpe_ckf_sweep(time(NULL));
 }
 
+/* What his last answer could not put back, in the words Messages had for it: the review that comes back begins
+   with them.  Empty when nothing failed. */
+static char ws_owed_line[WPE_CK_SENTENCE_MAX];
+
 static void ws_answered_forget(void);
 static void ws_back_forget(void);
 
 static void ck_clear(void)
 {
+ ws_owed_line[0] = '\0';
  WPE_FMT_SHOWN(ws_commit_msg, "%s", WS_COMMIT_MSG_DEFAULT);
  wpe_ckrec_free(ck_rec);
  ck_rec = NULL;
@@ -12151,6 +12156,7 @@ static void ws_say_last_line(FENSTER *f, int failed, int kept, int unseen, int s
  if (closed) wpe_ckrec_last_line_closed(line, sizeof line, ws_path_under_root(closed, ck_dir), failed);
  else if (failed || kept || unseen || saved || !ws_run_git_last_line(line, sizeof line))
   wpe_ckrec_last_line(line, sizeof line, failed, kept, unseen, saved);
+ if (failed > 0) WPE_FMT_SHOWN(ws_owed_line, "%s", line);
  wpe_ai_trace("changeset last line %s", line);
  wpe_ai_message(line, f);
 }
@@ -21941,7 +21947,7 @@ static char *ws_row_or_group_line(const ws_change *c, int n, int i, const char *
 static void ws_show_rows(FENSTER *f, ws_change *c, const char **marks, int n)
 {
  char **files = malloc((size_t)n * sizeof *files);
- int *lines = malloc((size_t)n * sizeof *lines), nj = 0, i;
+ int *lines = malloc((size_t)n * sizeof *lines), *rows = malloc((size_t)n * sizeof *rows), nj = 0, i;
  char **texts = malloc((size_t)n * sizeof *texts);
  for (i = 0; i < n; i++) {
   char *line = ws_row_or_group_line(c, n, i, marks ? marks[i] : NULL);
@@ -21951,11 +21957,12 @@ static void ws_show_rows(FENSTER *f, ws_change *c, const char **marks, int n)
   }
   if (wpe_ckrec_kind_is_gone(c[i].kind) || c[i].folder) continue;      /* there is no text to go to */
   files[nj] = c[i].path; lines[nj] = c[i].line; texts[nj] = c[i].text;
+  rows[nj] = wpe_ai_messages_last_line();      /* Enter on any row of it, and the row Alt-T shows */
   nj++;
  }
- e_set_error_list(nj, files, lines, NULL, texts);   /* Alt-T / Alt-V now step these */
+ e_set_error_list(nj, files, lines, rows, texts);   /* Alt-T / Alt-V now step these */
  wpe_ai_trace("changeset jump list n=%d", nj);
- free(files); free(lines); free(texts);
+ free(files); free(lines); free(rows); free(texts);
 }
 
 /**
@@ -22432,9 +22439,9 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen, int 
  }
  wpe_ai_free_list(seen, ns);
  if (left) ws_say_kept_unseen(f, left);
- if (bad > 0 || nk > 0 || saved > 0) ws_say_last_line(f, bad, nk, unseen, saved);
- ws_heap_say(f);
  wpe_ai_message("[AI] file-by-file review done", f);
+ ws_heap_say(f);
+ if (bad > 0 || nk > 0 || saved > 0) ws_say_last_line(f, bad, nk, unseen, saved);    /* last: what he has to know stays in sight */
  wpe_ai_trace("changeset file-by-file failed=%d", bad);
  *never_asked = left + bad;               /* a file never asked about, or one whose revert failed, is no answer */
  *later = left;
@@ -22713,6 +22720,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    wpe_ai_trace("changeset keep all");
    return ws_ck_settle_kept(f) ? WS_REVIEW_DONE : ws_review_leaves_unsettled(f, c, n);
   }
+  if (k == 'R' || k == 'F') ws_owed_line[0] = '\0';        /* this answer says what it came to */
   if (k == 'R') {
    int not_reverted = 0;
 
@@ -24085,21 +24093,39 @@ static void ws_say_cut_off(FENSTER *f, int files)
  wpe_ai_message(line, f);
 }
 
+#define WS_REVIEW_OPENS (-1)     /* the review opens: it does not come back after an answer of his */
+
+/**
+ * ws_review_comes_back - Say that the review is shown again after an answer that did not end it.
+ * @f: any window of the editor.
+ * Return: the row of Messages it begins at: the last line the answer left, so that its reason is in view with it.
+ */
+static int ws_review_comes_back(FENSTER *f)
+{
+ int row = wpe_ai_messages_last_line();
+
+ wpe_ai_message("[AI] the review, again:", f);
+ return row;
+}
+
 /**
  * ws_review_build_and_show - Build the review's rows from the disk as it is now and show them with their keys.
- * @f: any window of the editor; @c/@n: receive the rows; @unseen: receives the places not seen.
+ * @f: any window of the editor; @answer_row: the row of Messages where the review that comes back begins, or
+ * WS_REVIEW_OPENS; @c/@n: receive the rows; @unseen: receives the places not seen.
  * Return: how many rows (none: nothing is shown but the empty review's words, and no keys).
  *
  * What the user gets: the same review every time it is shown, whether it is the first or the one
  * that comes back after a `c` that made no commit, read again from the files as they are now.
+ * Above its rows, in the same view, stands what his last answer came to.
  */
-static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unseen)
+static int ws_review_build_and_show(FENSTER *f, int answer_row, ws_change **c, int *n, int *unseen)
 {
  const char **marks;
  int facts_incomplete = 0;
 
  ws_review_rows_read(f, c, n, unseen, &marks, &facts_incomplete);
- ws_review_first_row = wpe_ai_messages_rows();
+ ws_review_first_row = answer_row == WS_REVIEW_OPENS ? wpe_ai_messages_rows() : answer_row;
+ if (answer_row == WS_REVIEW_OPENS && *n > 0 && ws_owed_line[0]) wpe_ai_message(ws_owed_line, f);
  if (ws_cut.shown) ws_say_cut_off(f, ws_count_files(*c, *n));
  ws_say_review_header(f, *n, *unseen);
  ws_say_run_git(f, ws_review_where_known ? &ws_review_where : NULL);
@@ -24302,11 +24328,11 @@ static int ws_changeset_review_rounds(FENSTER *f)
  ws_hand_settle();                    /* after the basket's record: it says whether a name that is gone is a revert's doing */
  for (round = 0; ; round++) {
   ws_change *c = NULL;
-  int n = 0, unseen = 0, answer;
+  int n = 0, unseen = 0, answer, answer_row = WS_REVIEW_OPENS;
 
   ws_hookcmt_settle_pending(f);                   /* the hooks he stopped: what they left, before the review reads git */
-  if (round > 0) wpe_ai_message("[AI] the review, again:", f);
-  if (ws_review_build_and_show(f, &c, &n, &unseen) == 0) {
+  if (round > 0) answer_row = ws_review_comes_back(f);
+  if (ws_review_build_and_show(f, answer_row, &c, &n, &unseen) == 0) {
    ws_free_changes(c, n);
    if (ws_round_git_silent() || ck_unread_places > ck_places_said) {      /* the same places twice: he has read it */
     ck_places_said = ck_unread_places;
