@@ -5054,6 +5054,8 @@ static void ai_egress_refused_flush(void)
  free(held);
 }
 
+static void ai_say_what_was_set_aside(void);
+
 /**
  * ai_contain_egress_once - Say, when it changes, what the engine's hosts are not.
  * @f: the window whose pane shows it.
@@ -5063,15 +5065,13 @@ static void ai_egress_refused_flush(void)
  * connection error to explain it.  An entry of the list that was dropped (a wildcard, a port,
  * a private address) is named with its reason.  The same words are not said twice.
  */
-static void host_say_what_was_set_aside(void);
-
 static void ai_contain_egress_once(FENSTER *f)
 {
  static char said[AI_CONTAIN_NOTICE_MAX];
  char note[AI_CONTAIN_NOTICE_MAX], line[AI_CONTAIN_NOTICE_MAX];
 
  wpe_contain_refused_say_set(ai_egress_refused_say);
- wpe_contain_told_set(host_say_what_was_set_aside);     /* the engine of a chat is watched like a hosted one */
+ wpe_contain_told_set(ai_say_what_was_set_aside);     /* the engine of a chat is watched like a hosted one */
  if (!wpe_contain_egress_note(ai_egress_profile(), note, sizeof note) || strcmp(note, said) == 0)
   return;
  (void) WPE_FMT_SHOWN(said, "%s", note);
@@ -27577,6 +27577,25 @@ static void ai_say_notes_in(FENSTER *f, const char *notes)
  free(copy);
 }
 
+static ECNT *host_session_desktop(void);
+
+/**
+ * ai_say_what_was_set_aside - Say in the pane what the watch found in the repositories of an engine, the chat's or
+ * a hosted one, so a commondir set aside or a new repository that could run a program is never a silent thing.  The
+ * look calls this from the loop whenever it has a line: while the engine works, and at its end, which may be
+ * reported after a session's own end was shown.
+ */
+static void ai_say_what_was_set_aside(void)
+{
+ ECNT *hosted = host_session_desktop(), *cn = hosted ? hosted : WpeEditor;     /* a chat has no session */
+ char *notes = wpe_contain_notes_take();
+
+ if (!notes)
+  return;
+ ai_say_notes_in(cn ? ai_pane_existing(cn) : NULL, notes);
+ free(notes);
+}
+
 /**
  * ai_say_watch_notes - Put the lines the watch set aside in the task's pane and the trace.
  * @op: the task the lines belong to; @notes: the lines, one per row (not changed).
@@ -32010,21 +32029,10 @@ static WpeAiWaitRun *g_host_farewell_waited;   /* the wait of a new task for it,
 
 static void host_works_over(void);
 
-/**
- * host_say_what_was_set_aside - Say in the pane what the watch found in the repositories of the session,
- * so a commondir set aside or a new repository that could run a program is never a silent thing.  The
- * look calls this from the loop whenever it has a line: while the session goes on, and at its end, which
- * may be reported after the session's own end was shown.
- */
-static void host_say_what_was_set_aside(void)
+/** host_session_desktop - The desktop of the session, or of the last one once it is over; NULL when there was none. */
+static ECNT *host_session_desktop(void)
 {
- ECNT *hosted = g_host_cn ? g_host_cn : g_host_over_cn, *cn = hosted ? hosted : WpeEditor;     /* a chat has no session */
- char *notes = wpe_contain_notes_take();
-
- if (!notes)
-  return;
- ai_say_notes_in(cn ? ai_pane_existing(cn) : NULL, notes);
- free(notes);
+ return g_host_cn ? g_host_cn : g_host_over_cn;
 }
 
 /**
@@ -32036,7 +32044,7 @@ static void host_say_what_was_set_aside(void)
  */
 static void host_session_over(void)
 {
- host_say_what_was_set_aside();
+ ai_say_what_was_set_aside();
  host_works_over();
  wpe_ai_checkpoint_engine(0);
  wpe_ai_checkpoint_run_over();
@@ -35424,7 +35432,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  ai_taint_new_host_session();     /* before the engine starts: what the kept session had read is read again, not forgotten */
  if (resume[0])
   wpe_ai_taint_read(wpe_conv_read(g_host_talk));
- wpe_contain_told_set(host_say_what_was_set_aside);
+ wpe_contain_told_set(ai_say_what_was_set_aside);
  wpe_gitserve_asker_set(git_question_asked);
  wpe_gitserve_begin();
  g_host = host_start_session(f, resume, instructions, err, sizeof err);
@@ -35629,6 +35637,7 @@ int  wpe_ai_host_turn_active(void) { return 0; }
 int  wpe_ai_host_active(void) { return 0; }
 int  wpe_ai_host_interrupt_pending(void) { return 0; }
 void wpe_ai_host_interrupt(void) { }
+static ECNT *host_session_desktop(void) { return NULL; }
 #endif /* WPE_AI_AGENT_HOST */
 
 /* ======================= Bottom-bar action menu ========================= */
