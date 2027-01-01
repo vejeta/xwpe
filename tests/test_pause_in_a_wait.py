@@ -2622,18 +2622,24 @@ C_LOADS_IT_EARLY = ("#include <dlfcn.h>\n#include <stdio.h>\n\n__attribute__((co
 C_MAIN_LINE = 11
 
 
+def _his_folder_beside_a_library(tmp_path, debug="-g"):
+    """His folder, whose gdb stops in the library beside it, which is built with @debug and whose source is gone."""
+    away, his = tmp_path / "away", tmp_path / "his"
+    away.mkdir()
+    his.mkdir()
+    (away / "lib.c").write_text(LIBRARY_WITH_LINES)
+    gui_owner.run_tool(["gcc", debug, "-shared", "-fPIC", "-o", str(away / "lib.so"), str(away / "lib.c")], PAUSE_START_S)
+    (away / "lib.c").unlink()
+    (his / ".gdbinit").write_text("set breakpoint pending on\nbreak taken\n")
+    return his
+
+
 # @scenario SC-debug-172
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_a_first_stop_in_a_library_that_says_its_lines_marks_his_call(tmp_path, interface):
     """The line interface went past his breakpoint and on to main."""
     require("gcc", "gdb")
-    away, his = tmp_path / "away", tmp_path / "his"
-    away.mkdir()
-    his.mkdir()
-    (away / "lib.c").write_text(LIBRARY_WITH_LINES)
-    gui_owner.run_tool(["gcc", "-g", "-shared", "-fPIC", "-o", str(away / "lib.so"), str(away / "lib.c")], PAUSE_START_S)
-    (away / "lib.c").unlink()
-    (his / ".gdbinit").write_text("set breakpoint pending on\nbreak taken\n")
+    his = _his_folder_beside_a_library(tmp_path)
     with WpeSession(str(his), C_LOADS_IT_EARLY.replace("LIB", '"../away/lib.so"'), filename="p.c", wait=2.0,
                     env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
         w.key(CTRL_G, "r", delay=1.0)
@@ -2643,6 +2649,65 @@ def test_a_first_stop_in_a_library_that_says_its_lines_marks_his_call(tmp_path, 
         w.key(CTRL_G, "r", delay=1.0)                # the program goes on from there
         assert wait_until(w, lambda: w.mark_line() == C_MAIN_LINE or "in main" in _text(w), PAUSE_START_S,
                           what="his program after the library"), _text(w)
+
+
+# His early call with a local to watch; %s is what the program does before it.
+C_EARLY_WITH_A_LOCAL = ("__attribute__((constructor)) static void early(void)\n{\n  int mine = 42; %s\n"
+                        "  ((void (*)(void))dlsym(dlopen(\"../away/lib.so\", RTLD_NOW), \"taken\"))();\n  mine++;\n}\n")
+C_EARLY_INCLUDES = "#include <dlfcn.h>\n#include <stdio.h>\n#include <unistd.h>\n"
+C_THEN_MAIN = "int main(void)\n{\n  puts(\"in main\");\n  return 0;\n}\n"
+C_LOCAL_CALL_LINE = 7        # the call, below the three includes
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_first_stop_in_a_library_marks_his_call_in_a_window_whose_file_is_gone(tmp_path, interface):
+    """His source is still in the window, so the mark has a line to go to."""
+    require("gcc", "gdb")
+    his = _his_folder_beside_a_library(tmp_path)
+    source = C_EARLY_INCLUDES + C_EARLY_WITH_A_LOCAL % "unlink(\"p.c\");" + C_THEN_MAIN
+    with WpeSession(str(his), source, filename="p.c", wait=2.0, env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        assert w.mark_line() == C_LOCAL_CALL_LINE, _text(w)
+
+
+# @scenario SC-debug-172
+def test_a_first_stop_below_a_source_of_his_that_is_gone_names_it_and_stands(tmp_path):
+    """The line interface ran on to main: his call is in a header that is on the disk no more."""
+    require("gcc", "gdb")
+    his = _his_folder_beside_a_library(tmp_path)
+    (his / "h.h").write_text(C_EARLY_WITH_A_LOCAL % "unlink(\"h.h\");")
+    with WpeSession(str(his), C_EARLY_INCLUDES + "#include \"h.h\"\n" + C_THEN_MAIN, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None or "Stopped in h.h:4" in _text(w), PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        assert "Stopped in h.h:4" in _text(w), _text(w)
+        assert w.mark_line() is None, _text(w)
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("debug", ["-g", "-g0"])
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_the_watches_read_his_locals_at_a_first_stop_in_a_library(tmp_path, interface, debug):
+    """The mark is on his call, so a watch is read there, whether the library says its lines or not."""
+    require("gcc", "gdb")
+    his = _his_folder_beside_a_library(tmp_path, debug=debug)
+    source = C_EARLY_INCLUDES + C_EARLY_WITH_A_LOCAL % "" + C_THEN_MAIN
+    with WpeSession(str(his), source, filename="p.c", wait=2.0, env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_LOCAL_CALL_LINE, PAUSE_START_S,
+                          what="the first stop on his call"), _text(w)
+        w.key(CTRL_G, "w", delay=1.0)
+        w.key("mine", delay=0.5)
+        w.key("\r", delay=0.5)
+        assert wait_until(w, lambda: "mine: " in _text(w), PAUSE_STOP_S, what="the watch"), _text(w)
+        assert "mine: 42" in _text(w), _text(w)
+        w.key(F8, delay=0.5)                         # out of the library, to his next line
+        assert wait_until(w, lambda: w.mark_line() == C_LOCAL_CALL_LINE + 1, PAUSE_STOP_S,
+                          what="his next line"), _text(w)
 
 
 # A sort so long that the leave out of the library reaches its bound under gdb's line interface:

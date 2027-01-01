@@ -19580,6 +19580,36 @@ def test_gdb_says_a_projects_removed_header_is_gone(tmp_path, folder, gdb_interf
         _says_the_header_is_gone(w)
 
 
+# A header that holds main, and that the program takes from the disk before it.
+MAIN_HEADER_TEXT = ("#include <unistd.h>\n"
+                    "__attribute__((constructor)) static void early(void) { unlink(\"%s\"); }\n"
+                    "int main(void)\n"
+                    "{\n"
+                    "    return 0;\n"
+                    "}\n")
+MAIN_HEADER_LINE = 5
+
+
+# @scenario SC-debug-05
+@pytest.mark.parametrize("folder", HEADER_PLACES, ids=HEADER_PLACE_IDS)
+def test_gdb_stands_at_a_first_stop_in_a_projects_removed_header(tmp_path, folder, gdb_interface):
+    """gdb names the header without the folder above, and nothing of his was
+    shown before: it is said, not run past to main like a library's."""
+    _need("gcc", "gdb")
+    (tmp_path / folder).mkdir(exist_ok=True)
+    named = folder + "/twice.h" if folder else "twice.h"
+    (tmp_path / folder / "twice.h").write_text(MAIN_HEADER_TEXT % named)
+    (tmp_path / "p.c").write_text("#include \"%s\"\n" % named)
+    (tmp_path / "p.prj").write_text(HEADER_PRJ)
+    gone = "twice.h:%d, which is not" % MAIN_HEADER_LINE
+    with WpeSession(str(tmp_path), HEADER_PRJ, filename="p.prj") as w:
+        _open_the_project(w)
+        w.key(F8, delay=1.0)
+        _answer_the_projects_asks_until(
+            w, lambda: gone in _screen(w) or "exited with code" in _screen(w))
+        assert _wait_for(w, lambda: gone in _screen(w), STEP_TIMEOUT_S), _screen(w)
+
+
 def _listed_windows(w, name):
     """How many windows the Window list names @name."""
     w.key(ALT_0, delay=0.8)

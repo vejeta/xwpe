@@ -452,6 +452,11 @@ static int e_d_leave_steps;          /* the finishes sent since his code was las
 static int e_d_leaving_walk;         /* the stack is read to find the frame of his that called
                                         the library the step is in */
 static int e_d_reached_his_code;     /* a stop in his code was shown this session */
+/* A signal stopped the program (gdb said so, over the line interface or MI):
+   set while that stop is read, cleared when the next stop or session begins. */
+static int e_d_stop_signalled;
+/* The stop is in a library's source before a stop of this session showed his code: set and cleared as above. */
+static int e_d_stop_before_his_code;
 /* One state for a step of his (F7, F8): it begins at his key, before the first request is
    sent, and ends where the stop is shown to him, whatever that stop is (his line, the bound
    of the way out, an error, the program's end, a new session).  A Pause pressed while it is
@@ -6235,6 +6240,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_pause_facts_forget();         /* the last session's Pause, whichever debugger starts */
  g_pdb_post_mortem = 0;            /* an exception's stop of the last session is over */
  e_d_reached_his_code = 0;         /* the new program is at its start again */
+ e_d_stop_signalled = e_d_stop_before_his_code = 0;   /* gdb's last stop says nothing of another debugger's */
  e_d_leave_steps = 0;
  e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
  e_d_dialogue.put_there = 1;
@@ -26338,13 +26344,6 @@ static int e_d_stop_file_line(char *line)
 
 static int e_d_where_frame;   /* number of the last "#N" row of the walk */
 
-/* A signal stopped the program (gdb said so, over the line interface or MI):
-   set while that stop is read, cleared when the next stop is taken up. */
-static int e_d_stop_signalled;
-
-/* The stack begins in a library's source before a stop of this session showed his code: set and cleared as above. */
-static int e_d_stop_before_his_code;
-
 /**
  * e_d_stop_marks_user_frame - Is the stop one where the mark goes to the
  * innermost frame whose source is here, and not to the library's?
@@ -26397,13 +26396,11 @@ static int e_d_where_row_line(char *row, char *file)
  e_ds_take_where_row(&e_d_session, e_deb_type, row);
  if (frame != E_DS_NOT_FOUND)
   e_d_where_frame = frame;               /* the frame this row belongs to */
- if (line >= 0 && e_d_place_is_before_his_code(file))
-  e_d_stop_before_his_code = 1;
- if (line < 0 || !e_d_stop_marks_user_frame())
+ if (line < 0 || !e_d_stop_marks_user_frame() || e_d_source_is_here(WpeEditor, file))
   return(line);
- if (access(file, R_OK) != 0)
-  return(-1);
- return(line);
+ if (e_d_stop_before_his_code && e_d_source_is_users(file))
+  return(line);                          /* his, gone from the disk: a later step says so */
+ return(-1);
 }
 
 /**
@@ -31165,7 +31162,8 @@ static int e_d_gs_where_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
   return(E_D_STEP_STOP);
  if (e_d_gs_where_is_below_his(st))
   st->line = -1;
- if (st->line >= 0 && e_d_stop_marks_user_frame() && e_d_where_frame > 0)
+ /* At gdb's first stop the line may be his above a library without symbols. */
+ if (st->line >= 0 && (e_deb_type == DEB_GDB || e_d_stop_marks_user_frame()) && e_d_where_frame > 0)
   st->pause_frame = e_d_where_frame;
  return(E_D_STEP_NEXT);
 }
@@ -31254,6 +31252,29 @@ static int e_d_gs_source_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
      e_d_source_is_users(full) && strlen(full) < sizeof st->file)
   memcpy(st->file, full, strlen(full) + 1);
  return(E_D_STEP_NEXT);
+}
+
+/* steps: a first stop in a library that says its lines.  Asked once the place
+   has its whole name, so a source of his that gdb names relatively is not taken
+   for a library's.  The listing gives the innermost frame of his to mark. */
+
+static int e_d_gs_before_where_cmd(char *cmd, size_t n, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (st->line <= 0 || !e_d_place_is_before_his_code(st->file) ||
+     wpe_fmt_whole(cmd, n, "%s", E_D_GDB_WHERE) != WPE_FMT_OK)
+  return(E_D_STEP_CMD_NONE);
+ e_d_stop_before_his_code = 1;
+ st->line = -1;
+ return(E_D_STEP_CMD_SEND);
+}
+
+static int e_d_gs_before_frame_cmd(char *cmd, size_t n, void *ctx)
+{
+ if (!e_d_stop_before_his_code)
+  return(E_D_STEP_CMD_NONE);
+ return(e_d_gs_frame_cmd(cmd, n, ctx));
 }
 
 /* steps: a source of his that has gone from the disk.  gdb's listing is read
@@ -32090,6 +32111,8 @@ static const E_D_STEP e_d_gdb_stop_steps[] =
  { e_d_gs_where_cmd,  e_d_gs_where_answered },
  { e_d_gs_frame_cmd,  e_d_gs_frame_answered },
  { e_d_gs_source_cmd, e_d_gs_source_answered },
+ { e_d_gs_before_where_cmd, e_d_gs_where_answered },
+ { e_d_gs_before_frame_cmd, e_d_gs_frame_answered },
  { e_d_gs_gone_where_cmd, e_d_gs_gone_where_answered },
  { e_d_gs_gone_frame_cmd, e_d_gs_frame_answered },
  { e_d_gs_stack_cmd,  e_d_gs_stack_answered },
@@ -32260,11 +32283,6 @@ static void e_d_gdb_stop_place(E_D_GA_CTX *st)
   return;
  }
  snprintf(st->file, sizeof st->file, "%s", e_d_file);
- if (e_d_place_is_before_his_code(st->file))
- {
-  st->line = -1;
-  st->need_where = 1;
- }
 }
 
 /**
@@ -40481,6 +40499,13 @@ static int e_d_gm_stop_in_his_gone_source(void)
  return(e_d_source_of_his_is_gone(WpeEditor, fr->file));
 }
 
+/** e_d_gm_frame_is_here - Can the editor show a frame's source: on the disk, or in a window he has open? */
+static int e_d_gm_frame_is_here(const char *file, void *ctx)
+{
+ (void)ctx;
+ return(e_d_source_is_here(WpeEditor, file));
+}
+
 /**
  * e_d_gm_mark_from_session - Mark the stop on the innermost frame the
  * session holds whose source is here, and after Pause make that frame gdb's
@@ -40496,7 +40521,7 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
 
  st->where_rows = e_d_session.nframes;
  e_d_where_frame = 0;
- m = e_d_session.marked_frame;
+ m = e_ds_frame_to_mark(&e_d_session, e_d_gm_frame_is_here, NULL);
  if (e_d_gm_stop_in_his_gone_source())
  {
   e_d_no_source_note(e_d_session.frames[0].file, e_d_session.frames[0].line);
