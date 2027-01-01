@@ -2849,7 +2849,7 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
 /** wpe_host_said_ago_ms - See we_ai_host.h. */
 long wpe_host_said_ago_ms(const wpe_host *h)
 {
- return h && h->said_from_ms ? (long)(wpe_clock_ms() - h->said_from_ms) : 0;
+ return h && h->said_from_ms ? wpe_clock_since_at_most(h->said_from_ms) : 0;
 }
 
 /* The statuses a shell leaves for a command it could not run. */

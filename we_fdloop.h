@@ -44,6 +44,12 @@ void wpe_fd_dispatch(int fd);
 int  wpe_fd_poll(int timeout_ms);
 int  wpe_fd_poll_held(int bound_ms);
 int64_t wpe_clock_ms(void);
+/* The most milliseconds that can have passed since wpe_clock_ms read @from_ms, for a moment that must not be dated too
+   late: both readings are cut to whole ones, so their difference can be almost one short. */
+static inline long wpe_clock_since_at_most(int64_t from_ms)
+{
+ return (long)(wpe_clock_ms() - from_ms) + 1;
+}
 /* For a descriptor's callback: what it reads now was written no earlier than this moment of wpe_clock_ms, as far as the
    loop can tell.  What came while a question kept the descriptor waiting is dated from that question's end.  0 outside
    a callback. */

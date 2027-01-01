@@ -25,6 +25,9 @@ Bugs fixed in 1.6.x:
   show, the pane names that folder and the setting that shows it.  It says so
   once per program, and nothing about programs nobody asked for.  It works too
   where the shell, git and make speak another language than English.
+* A file that a hosted engine's command wrote in its first millisecond could be
+  listed as "by it or by you" after the editor was killed, and r left it.  It
+  is the run's, and r puts your text back.
 * On FreeBSD the euro sign in an ISO-8859-15 terminal was shown as a question
   mark. It is shown as the euro sign.
 * Ten thousand links in the engine's folder (~/.claude) no longer stop the

@@ -246,6 +246,40 @@ static int test_timer_and_fd_in_one_poll(void)
 
 /* --- since when can what a callback reads have been there? */
 
+#define SINCE_ROUNDS 400               /* begun at as many places of a millisecond */
+#define NS_PER_S     1000000000LL
+
+static int64_t ns_now(void)
+{
+ struct timespec ts;
+
+ clock_gettime(CLOCK_MONOTONIC, &ts);
+ return (int64_t)ts.tv_sec * NS_PER_S + ts.tv_nsec;
+}
+
+/* A file made right after the reading is never dated before it: what may have passed is no less than what did. */
+static int test_time_since_a_reading_is_never_short(void)
+{
+ int i;
+ int64_t from_ns, passed_ns;
+ int64_t from_ms;
+
+ for (i = 0; i < SINCE_ROUNDS; i++)
+ {
+  from_ms = wpe_clock_ms();
+  from_ns = ns_now();                                /* after it: what is measured is never more than what passed */
+  while (ns_now() < from_ns + 130000 + i * 1000)     /* other work, part of a millisecond */
+   ;
+  passed_ns = ns_now() - from_ns;
+  if (wpe_clock_since_at_most(from_ms) * (int64_t)WPE_TIMER_NS_PER_MS < passed_ns)
+  {
+   printf("FAIL: %lld ns passed and at most %ld ms are said\n", (long long)passed_ns, wpe_clock_since_at_most(from_ms));
+   return 1;
+  }
+ }
+ return 0;
+}
+
 static int64_t quiet_seen;
 
 static void on_data_since(int fd, void *data)
@@ -3098,6 +3132,7 @@ int main(void)
  rc |= test_late_timer_does_not_burst();
  rc |= test_callback_deletes_itself_and_adds_another();
  rc |= test_timer_and_fd_in_one_poll();
+ rc |= test_time_since_a_reading_is_never_short();
  rc |= test_quiet_moment_of_what_came();
  rc |= test_quiet_moment_through_a_nested_round();
  rc |= test_quiet_moment_behind_a_box();
