@@ -13046,6 +13046,7 @@ QUIET_SYNC_PY_PROG = (
 # (never reached in the window), and whether the sync is seen at once
 QUIET_SYNC_CASES = {
     "gdb": dict(BRK_LIVE_CASES["gdb"], prog=QUIET_SYNC_GDB_PROG, break_at=6,
+                need=tuple(BRK_LIVE_CASES["gdb"]["need"]) + ("fact:gdb-gets-the-interrupt",),
                 toggle=7, solid=True),
     "pdb": dict(BRK_LIVE_CASES["pdb"], prog=QUIET_SYNC_PY_PROG, break_at=4,
                 toggle=5, solid=False),
