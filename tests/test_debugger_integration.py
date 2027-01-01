@@ -14,6 +14,7 @@ A test whose debugger or compiler is missing skips and names the binary.
 import fcntl
 import inspect
 import os
+import pdb
 import platform
 import re
 import shutil
@@ -15915,7 +15916,11 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
         _assert_solid(w, PDB_TOGGLE_LINE, "set while pdb was held")
 
 
-# A pdb that looks at the file's time before every command, as Python 3.13's does on any Python.
+# A pdb that looks at the file's time before every command; Python has the look since 3.13.
+PDB_LOOKS_AT_THE_FILE = hasattr(pdb.Pdb, "_validate_file_mtime")
+
+
+
 def _pdb_checks_the_file_before_every_command(tmp_path):
     (tmp_path / "patch").mkdir()
     (tmp_path / "patch" / "sitecustomize.py").write_text(
@@ -15930,6 +15935,7 @@ def _pdb_checks_the_file_before_every_command(tmp_path):
 
 # A file saved at a stop makes pdb warn in front of its next answer: the warning is not that answer.
 # @scenario SC-debug-49
+@pytest.mark.skipif(not PDB_LOOKS_AT_THE_FILE, reason="this Python's pdb does not warn of a file saved since")
 def test_pdb_answers_after_a_save_at_a_stop_are_not_refusals(tmp_path):
     _need("python3")
     with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py", wait=1.5,
@@ -17876,10 +17882,16 @@ SPLIT_OUTPUT_CASES = {
 
 def _output_rows_after_start(lines):
     """The rows of Messages after the debugger's "Starting program" line,
-    without the empty row that ends the text: the program's own output."""
+    which a long path to p.e continues on the next rows, without the empty
+    row that ends the text: the program's own output."""
     at = [i for i, line in enumerate(lines)
           if line.startswith(SPLIT_OUTPUT_START)]
-    rows = lines[at[-1] + 1:] if at else lines
+    rows = lines
+    if at:
+        end = at[-1] + 1
+        while end < len(lines) and not "".join(lines[at[-1]:end]).endswith("/p.e"):
+            end += 1
+        rows = lines[end:]
     while rows and rows[-1] == "":
         rows = rows[:-1]
     return rows

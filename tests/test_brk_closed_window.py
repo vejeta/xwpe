@@ -148,10 +148,11 @@ def _put(root, name, text):
     path.write_text(text)
 
 
-def _session(tmp_path, debugger, folders, program=None):
+def _session(tmp_path, debugger, folders, program=None, **size):
     """An editor with the helper of @folders[0] on top, the other helpers and
     the program opened under it, the program nearest.  @program replaces the
-    program that calls the helpers."""
+    program that calls the helpers; @size: the terminal's rows, when a row
+    reads more of Messages than the usual ones show."""
     d = DEBUGGERS[debugger]
     main_name, main_of = d["main"]
     leaf = d["helper"][0]
@@ -167,7 +168,7 @@ def _session(tmp_path, debugger, folders, program=None):
                       filename=os.path.normpath(
                           os.path.join(folders[0], leaf)),
                       args=others + (main_name,), env_extra=d["env"],
-                      wait=1.5)
+                      wait=1.5, **size)
 
 
 def _break_and_close(w):
@@ -455,7 +456,7 @@ ALONE = {"pdb": "print(1)\n",
 def test_a_breakpoint_whose_file_is_gone_is_named_at_the_start(tmp_path,
                                                               debugger):
     leaf = DEBUGGERS[debugger]["helper"][0]
-    with _session(tmp_path, debugger, ("pkg",), ALONE[debugger]) as w:
+    with _session(tmp_path, debugger, ("pkg",), ALONE[debugger], rows=50) as w:
         _break_and_close(w)
         os.remove(tmp_path / "pkg" / leaf)
         w.key(CTRL_G, "r", delay=1.0)
