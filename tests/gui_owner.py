@@ -1826,15 +1826,7 @@ def session_of(pid):
         return None
 
 
-def own_session():
-    """The session id of this very process, or None when the system says it has
-    none.  OpenBSD answers getsid(0) with ESRCH once the session leader of the
-    caller has exited, as in a run left in the background after its ssh session
-    ended; then there is no session of pytest's to keep out of a sweep."""
-    try:
-        return os.getsid(0)
-    except OSError:
-        return None
+own_session = procinfo.own_session
 
 
 def start_ticks(pid):

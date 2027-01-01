@@ -236,10 +236,10 @@ def _mac_footprint_kb(pid):
 
 
 # FreeBSD's allocator keeps freed pages for some ten seconds, and their
-# addresses for good.  A program that is weighed with held_kb is started with
-# this, so what it frees goes back at once; other allocators do not read the
-# variable.
-GIVES_BACK_AT_ONCE = {"MALLOC_CONF": "dirty_decay_ms:0,muzzy_decay_ms:0,retain:false"}
+# addresses for good, and OpenBSD's keeps some large blocks for the next ones.
+# A program that is weighed with held_kb is started with this, so what it frees
+# goes back at once; other allocators do not read the variables.
+GIVES_BACK_AT_ONCE = {"MALLOC_CONF": "dirty_decay_ms:0,muzzy_decay_ms:0,retain:false", "MALLOC_OPTIONS": "<<<<<<<"}
 
 
 def held_kb(pid):
@@ -1386,6 +1386,17 @@ def _is_below(pid, root, table):
     return False
 
 
+def own_session():
+    """The session id of this very process, or None when the system says it has
+    none.  OpenBSD answers getsid(0) with ESRCH once the session leader of the
+    caller has exited, as in a run left in the background after its ssh session
+    ended; then there is no session of pytest's to keep out of a sweep."""
+    try:
+        return os.getsid(0)
+    except OSError:
+        return None
+
+
 def in_session(pid, session):
     """(pid,) when the process @pid belongs to @session, else (): what a row
     vouches for of a process it knows by a number only.
@@ -1433,7 +1444,7 @@ def end_group(pgid, *, why, below=None, vouched=(), sig=signal.SIGKILL):
     @below, for a system without a subreaper where orphans leave the tree)."""
     if not isinstance(pgid, int) or pgid < FIRST_USER_PID:
         _refuse(why, "process group %r: not a group this run started" % (pgid,))
-    if pgid in (os.getpgid(0), os.getsid(0)):
+    if pgid in (os.getpgid(0), own_session()):
         _refuse(why, "process group %d: the caller's own group or session" % pgid)
     members = _group_pids(pgid)
     if not members:

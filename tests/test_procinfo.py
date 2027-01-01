@@ -952,7 +952,7 @@ def test_end_group_refuses_a_real_group_of_another_tree(sent, monkeypatch, procf
     if not procfs:
         monkeypatch.setattr(procinfo, "has_procfs", lambda: False)
     table = procinfo.process_table()
-    own = {os.getpgid(0), os.getsid(0)}
+    own = {os.getpgid(0), procinfo.own_session()}
     foreign = None
     for pid in sorted(table):
         try:

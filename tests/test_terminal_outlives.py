@@ -259,7 +259,10 @@ def test_a_program_under_jdb_has_such_a_terminal_too(tmp_path):
         w.key(DEBUG_RUN, delay=1.0)
         assert wait_until(w, lambda: (tmp_path / "facts").exists(), JAVA_S, what="the program"), _screen(w)
         pid = _facts(tmp_path)[0]
-        session = os.getsid(pid)
+        try:
+            session = os.getsid(pid)
+        except PermissionError:          # OpenBSD names no session but the asker's own; its ps names the group
+            session = int(gui_owner.run_tool(["ps", "-o", "pgid=", "-p", str(pid)], GONE_S).stdout)
         assert _session_is_led_as_it_can_be(session, pid)
         (tmp_path / "go").write_text("")
         assert _shown(w, "exited with code 5", JAVA_S), _screen(w)
