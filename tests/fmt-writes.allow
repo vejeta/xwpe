@@ -323,7 +323,6 @@ FMT|we_debug.c|e_d_gs_settle_cmd|1|move
 FMT|we_debug.c|e_d_gs_settle_next_marker|1|move
 FMT|we_debug.c|e_d_gs_stack_cmd|1|move
 FMT|we_debug.c|e_d_gs_stop_draw|1|move
-FMT|we_debug.c|e_d_gs_tbreak_cmd|1|move
 FMT|we_debug.c|e_d_gs_watch_cmd|1|move
 FMT|we_debug.c|e_d_gs_where_cmd|1|move
 FMT|we_debug.c|e_d_gs_where_row|1|move

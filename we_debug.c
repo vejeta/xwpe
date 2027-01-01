@@ -32113,8 +32113,7 @@ static int e_d_gb_main_cmd(char *cmd, size_t n, void *ctx)
  (void)ctx;
  if (e_d_way_to_main_brk <= 0)
   return(0);
- snprintf(cmd, n, E_D_GDB_DELETE_FMT, e_d_way_to_main_brk);
- return(1);
+ return(wpe_fmt_whole(cmd, n, E_D_GDB_DELETE_FMT, e_d_way_to_main_brk) == WPE_FMT_OK);
 }
 
 static int e_d_gb_main_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
@@ -33208,8 +33207,7 @@ static int e_d_gs_break_main_cmd(char *cmd, size_t n, void *ctx)
   return(0);                       /* gdb holds it still */
  if (e_d_gdbmi_on())
   set = E_D_GDBMI_BREAK_MAIN;
- snprintf(cmd, n, "%s", set);
- return(1);
+ return(wpe_fmt_whole(cmd, n, "%s", set) == WPE_FMT_OK);
 }
 
 /** e_d_gs_break_main_answered - Keep gdb's number; it gives none in a program without a main. */
