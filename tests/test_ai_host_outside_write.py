@@ -198,6 +198,23 @@ def test_a_folder_that_is_not_there_is_not_made_for_nothing(tmp_path, home, why)
     assert WROTE not in pane and "the editor made its folder" not in pane, pane
 
 
+# @scenario SC-ai-host-outside-write-folder-way
+def test_a_folder_is_made_behind_one_that_may_only_be_gone_through(tmp_path, home):
+    """The folders above his own may be closed to reading, as another user's home is."""
+    way = put(home / "outside" / "way" / "mine" / "other", "x\n").parent.parent
+    note = way / "mine" / "new" / "new.txt"
+    only_through, as_before = 0o311, 0o755
+    way.chmod(only_through)
+    try:
+        with engine(tmp_path, home, [write(note)]) as e:
+            e.ask()
+            asked(e, OUTSIDE, "y")
+            answers = ended(e)
+    finally:
+        way.chmod(as_before)
+    assert note.is_file() and note.read_text() == NEW, answers
+
+
 # @scenario SC-ai-host-outside-write-no
 def test_a_no_changes_nothing_and_nothing_is_called_edited(tmp_path, home):
     note = put(home / "outside" / "note.txt", OLD)

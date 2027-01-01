@@ -11,6 +11,7 @@
 
 /* This file defines the functions the type check of we_write.h wraps. */
 #define WPE_WRITE_DEFINING_SHOWN 1
+#define WPE_PLATFORM_WANTS_FOLDER_WAY   /* a folder that is only gone through (write_folder_enter) */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -6597,11 +6598,12 @@ int wpe_write_record_is_leftover(const char *name)
 /**
  * write_folder_enter - Open the folder named @comp below an open folder, never through a link.
  * @fd: the open folder; @comp: one component.
- * Return: the descriptor, or -1.
+ * Return: the descriptor, for names in the folder only, or -1.  One that may be gone through and not read (another
+ * user's /home) is entered where the system can.
  */
 static int write_folder_enter(int fd, const char *comp)
 {
- return(openat(fd, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+ return(openat(fd, comp, WPE_PLATFORM_FOLDER_WAY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
 }
 
 /**
@@ -6864,7 +6866,7 @@ void wpe_write_way_undo(WpeWriteWay *way)
 }
 
 /**
- * write_named_copy_aim -What a text or a stream the user named is for.
+ * write_named_copy_aim - What a text or a stream the user named is for.
  * @aim: receives it.
  *
  * A file the user named for a list or a text (an options file, a project, the
