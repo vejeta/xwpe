@@ -317,7 +317,7 @@ static inline WpeShownUnit shown_unit_of(const unsigned char *s,
  if (s[0] < WPE_SHOWN_BLANK || s[0] == WPE_SHOWN_DEL)
   return shown_unit_control(s[0]);
  if (s[0] < WPE_SHOWN_ASCII_END)
-  return shown_unit_letter(s, c, marks, 1, 1);
+  return shown_unit_letter(s, c, marks, 1, c->cols);
  if (n < 2 || cp == 0)
   return shown_unit_hex(s, 1);
  if (cp >= WPE_SHOWN_C1_FIRST && cp <= WPE_SHOWN_C1_LAST)
@@ -350,7 +350,7 @@ static inline WpeShownUnit wpe_shown_unit(const unsigned char *s, int avail)
 {
  EUtf8Cluster c;
 
- (void)e_utf8_cluster_at(s, avail, &c);
+ (void)e_utf8_letter_at(s, avail, &c);
  return shown_unit_of(s, &c, 0);
 }
 

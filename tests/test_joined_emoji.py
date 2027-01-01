@@ -1,6 +1,6 @@
-"""An emoji sequence (a family, a skin tone, a heart with its style) is sent to the terminal as pieces that stand alone:
-some terminals draw the sequence as one picture and some as its parts, and the cursor and the text behind it stand
-where he types in both.  Nothing is asked of the terminal and nothing is switched.
+"""An emoji sequence (a family, a skin tone, a heart with its style) is one picture of two cells: some terminals draw
+the sequence as one picture and some as its parts, and the cursor and the text behind it stand where he types in both.
+Nothing is asked of the terminal and nothing is switched.
 
 Two stand-in terminals read what the editor writes: one joins as kitty, Konsole and tmux do, one draws the parts as
 xterm, VTE and st do.  A letter with a vowel sign, a conjunct and a keycap are sent whole, and what stands behind them
@@ -35,23 +35,29 @@ SQUARES = "\u2b1c\U0001F7E8\U0001F7E7\U0001F7EB\u2b1b"      # how the five tones
 FLAG_ES, FLAG_ET = "\U0001F1EA\U0001F1F8", "\U0001F1EA\U0001F1F9"
 BEHIND = "ZED"
 WIDE = 2
-# What stands before BEHIND on a line of its own, how it is drawn, and the cells the editor counts for it.
+# What stands before BEHIND on a line of its own, its first picture, and the cells the editor counts for it.
 KINDS = {
-    "family of three": (ZWJ.join((MAN, WOMAN, GIRL)), MAN + WOMAN + GIRL, 6),
-    "family of four": (ZWJ.join((MAN, WOMAN, GIRL, BOY)), MAN + WOMAN + GIRL + BOY, 8),
-    "skin tone": (THUMB + TONE, THUMB + SQUARES[2], 4),
-    "tone in a family": (WOMAN + TONE + ZWJ + LAPTOP, WOMAN + SQUARES[2] + LAPTOP, 6),
+    "family of three": (ZWJ.join((MAN, WOMAN, GIRL)), MAN, 2),
+    "family of four": (ZWJ.join((MAN, WOMAN, GIRL, BOY)), MAN, 2),
+    "four tones in a family": (ZWJ.join(a + b for a, b in zip((MAN, WOMAN, GIRL, BOY), TONES)), MAN, 2),
+    "skin tone": (THUMB + TONE, THUMB, 2),
+    "tone in a family": (WOMAN + TONE + ZWJ + LAPTOP, WOMAN, 2),
+    "flag of a region": ("\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", "\U0001F3F4", 2),
     "all tones, first on the line": (TONES, SQUARES, 10),
     "tone after a letter": ("a" + TONE, "a" + SQUARES[2], 3),
     "tone after a flag": (FLAG_ES + TONE, FLAG_ES + SQUARES[2], 4),
-    "heart": ("\u2764" + EMOJI_STYLE, "\u2764", 1),
+    "heart": ("\u2764" + EMOJI_STYLE, "\u2764 ", 2),
     "smile as text": (SMILE + TEXT_STYLE, SMILE, 2),
     "flag": (FLAG_ES, FLAG_ES, 2),
     "two flags": (FLAG_ES + FLAG_ET, FLAG_ES + FLAG_ET, 4),
     "half a flag": (FLAG_ES[0], "E", 1),
     "a flag and a half": (FLAG_ES + FLAG_ET[0], FLAG_ES + "E", 3),
-    "keycap": ("1" + EMOJI_STYLE + "\u20e3", "1\u20e3", 1),
+    "keycap": ("1" + EMOJI_STYLE + "\u20e3", "1 ", 2),
 }
+# What a terminal that draws the parts leaves of a sequence is its first member; one that joins shows all of it, with a
+# blank behind a smile it makes narrow.
+WHOLE = {kind: sequence + (" " if kind == "smile as text" else "") for kind, (sequence, drawn, _) in KINDS.items()
+         if drawn.rstrip() == sequence[0] and len(sequence) > 1}
 DOWN, END, PAGE_DOWN, PAGE_UP = "\x1b[B", "\x1b[F", "\x1b[6~", "\x1b[5~"
 
 
@@ -93,7 +99,7 @@ class EmojiScreen(wpe_driver.SafeScreen):
             return True
         if is_regional(ch):
             return len(before) == 1 and is_regional(before)
-        return before.endswith(ZWJ) and before[0] >= MAN[0] and ch >= MAN[0]
+        return before.endswith(ZWJ) and before[0] >= BOY and ch >= BOY
 
     def _width(self, ch):
         if is_regional(ch):
@@ -165,8 +171,8 @@ class EmojiTerminal(WpeSession):
 # @scenario SC-term-joined-01
 @pytest.mark.parametrize("joins", [True, False], ids=["joins", "parts"])
 def test_the_text_behind_an_emoji_sequence_stands_where_the_editor_counts_it(tmp_path, joins):
-    """Each kind on a line of its own: what follows it and the cursor stand behind the cells of its parts, the same in
-    both terminals, and the file keeps its bytes."""
+    """Each kind on a line of its own: an emoji is one picture of two cells, what follows it and the cursor stand behind
+    them, the same in both terminals, and the file keeps its bytes."""
     text = SEED + "".join(sequence + BEHIND + "\n" for sequence, _, _ in KINDS.values())
     stands, cursor = {}, {}
     with EmojiTerminal(str(tmp_path), text, joins) as w:
@@ -179,7 +185,10 @@ def test_the_text_behind_an_emoji_sequence_stands_where_the_editor_counts_it(tmp
         w.key("!", delay=0.3)
         assert w.saved_text() == text[:-1] + "!\n"
     assert cursor == {kind: cells for kind, (_, _, cells) in KINDS.items()}, "the editor's own count changed"
-    assert stands == {kind: (drawn, cells) for kind, (_, drawn, cells) in KINDS.items()}
+    if not joins:                                     # the marks that stayed on the first picture take no cell
+        stands = {kind: at and ("".join(ch for ch in at[0] if wcwidth(ch) > 0), at[1]) for kind, at in stands.items()}
+    whole = WHOLE if joins else {}
+    assert stands == {kind: (whole.get(kind, drawn), cells) for kind, (_, drawn, cells) in KINDS.items()}
 
 
 # @scenario SC-term-joined-02
@@ -335,6 +344,50 @@ def test_joined_letters_scrolled_by_one_row_stand_right_and_keep_the_border(tmp_
                 assert behind - left == (0, 2, 4)[n % 3], (keys, n)
             shown = [w.screen.buffer[y][w.screen.columns - 1].data for y in range(first, first + 15)]
             assert all(cell.strip() for cell in shown) == all(cell.strip() for cell in edge), "the border is torn"
+
+
+class SkippingScreen(LetterPartsScreen):
+    """A tmux on such a terminal: a move to the column where it believes the cursor to be is left out.  It counts a
+    joined letter as one cell, and only a letter written or a return brings its belief back to the truth."""
+    believed = 0
+
+    def _draw_one(self, ch):
+        joined = ch in SIGNS
+        super()._draw_one(ch)
+        self.believed += 0 if joined else max(0, self._width(ch))
+
+    def carriage_return(self):
+        super().carriage_return()
+        self.believed = 0
+
+    def cursor_position(self, line=None, column=None):
+        if (line or 1) - 1 == self.cursor.y and (column or 1) - 1 == self.believed:
+            return
+        super().cursor_position(line, column)
+        self.believed = self.cursor.x
+
+
+# @scenario SC-term-joined-11
+def test_a_terminal_that_leaves_out_moves_is_brought_back_to_a_true_column(tmp_path):
+    """The row's first cell is written again behind a joined letter, so the move to the text behind it is not one the
+    terminal believes to have made."""
+    with LetterTerminal(str(tmp_path), SEED + KA + AA + BEHIND + "\n", SkippingScreen) as w:
+        first, left = w.first_row()
+        assert w.screen.column_of(first + 1, BEHIND) == left + 2
+
+
+# @scenario SC-term-joined-12
+@LETTER_TERMINALS
+def test_an_emoji_at_the_edge_of_the_window_tears_nothing(tmp_path, kind):
+    """A line of emoji longer than the window: none is drawn over the border or wraps into the next row."""
+    lines = [ZWJ.join((MAN, WOMAN, GIRL, BOY)) * 60, "x" + (THUMB + TONE) * 60, BEHIND]
+    with LetterTerminal(str(tmp_path), SEED + "\n".join(lines) + "\n", kind) as w:
+        w.first_row()
+        rows = w.screen.rows_with(BEHIND)
+        assert len(rows) == 1
+        last = w.screen.columns - 1
+        edge = {w.screen.buffer[y][last].data for y in range(rows[0] - 2, rows[0] + 1)}
+        assert all(len(cell) == 1 and cell not in MAN + WOMAN + GIRL + BOY + THUMB + TONE for cell in edge), edge
 
 
 JOB = '''#!%s

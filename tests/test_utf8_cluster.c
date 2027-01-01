@@ -36,6 +36,9 @@
 #define CP_PAST_UNICODE 0x110000
 #define CP_SURROGATE 0xD800
 #define CP_LAST 0x10FFFF
+/* How many marks the rows of a full unit put after a letter: more than the
+   grid draws and more than one unit's text could hold if all were copied. */
+#define MARKS_PAST_THE_UNIT (2 * E_CLUSTER_MAX_MARKS + 3)
 #define CP_HEART 0x2764
 #define CP_DEVA_KA 0x915
 #define CP_ZWSP 0x200B
@@ -107,19 +110,15 @@ static void test_marks_past_the_limit(void)
   int n = 0, k;
 
   row[n++] = 'a';
-  for (k = 0; k < 6; k++)
+  for (k = 0; k < MARKS_PAST_THE_UNIT; k++)
   {
     row[n++] = (char)0xCC;
     row[n++] = (char)0x81;
   }
-  chk_int("marks past the limit are kept, not drawn: bytes", cluster_of(row, n, &c), 13);
+  chk_int("marks past the limit are kept, not drawn: bytes", cluster_of(row, n, &c), n);
   chk_int("marks past the limit are kept, not drawn: marks", c.nmarks, E_CLUSTER_MAX_MARKS);
   chk_int("marks past the limit are kept, not drawn: cols", c.cols, 1);
 }
-
-/* How many marks the unit rows put after a letter: more than the grid draws
-   and more than one unit's text could hold if every mark were copied. */
-#define MARKS_PAST_THE_UNIT 10
 
 /* @lead (@lead_bytes of it) then MARKS_PAST_THE_UNIT acute accents in @row.
    Return: the bytes written. */
@@ -424,11 +423,45 @@ static void test_a_long_chain_of_joined_emoji_is_cut_alike_both_ways(void)
  }
 }
 
-/** A long run of regional letters is walked over in bounded steps. */
-static void test_a_long_run_of_flags_is_bounded(void)
+/** An emoji is two cells however many code points spell it, and all of them
+    are there to be drawn. */
+static void test_a_sequence_is_two_cells(void)
+{
+  static const struct { const char *what, *text; int marks, cols; } rows[] = {
+    {"a family of four", "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466", 6, 2},
+    {"a family of four with tones",
+     "\U0001F468\U0001F3FB\u200d\U0001F469\U0001F3FC\u200d\U0001F467\U0001F3FD\u200d\U0001F466\U0001F3FE", 10, 2},
+    {"a thumb with a tone", "\U0001F44D\U0001F3FD", 1, 2},
+    {"a narrow hand with a tone", "\u261d\U0001F3FD", 1, 2},
+    {"a heart as an emoji", "\u2764\ufe0f", 1, 2},
+    {"a heart", "\u2764", 0, 1},
+    {"a smile as text", "\U0001F600\ufe0e", 1, 2},
+    {"a keycap as an emoji", "1\ufe0f\u20e3", 2, 2},
+    {"a keycap", "1\u20e3", 1, 1},
+    {"a digit with the selector alone", "1\ufe0f", 1, 1},
+    {"a flag", "\U0001F1EA\U0001F1F8", 1, 2},
+    {"half a flag", "\U0001F1EA", 0, 1},
+    {"the flag of a region", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", 6, 2},
+  };
+  EUtf8Cluster c;
+  unsigned i;
+  int len;
+
+  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
+  {
+    len = (int)strlen(rows[i].text);
+    chk_int(rows[i].what, cluster_of(rows[i].text, len, &c), len);
+    chk_int(rows[i].what, c.nmarks, rows[i].marks);
+    chk_int(rows[i].what, c.cols, rows[i].cols);
+    chk_int(rows[i].what, wpe_shown_cluster((const unsigned char *)rows[i].text, len).cells, rows[i].cols);
+  }
+}
+
+/** A long run of regional letters is flags to its end, both ways. */
+static void test_a_long_run_of_flags_is_flags_to_its_end(void)
 {
   unsigned char row[4 * 200 + 1];
-  int i, fwd[MAX_PLACES], bwd[MAX_PLACES], nb, len = 4 * 100;
+  int i, len = 4 * 100;
 
   for (i = 0; i < 100; i++)
   {
@@ -437,12 +470,11 @@ static void test_a_long_run_of_flags_is_bounded(void)
     row[4 * i + 2] = 0x87;
     row[4 * i + 3] = (unsigned char)(0xA6 + i % 26);
   }
-  (void)fwd;
-  (void)bwd;
-  (void)nb;
-  chk_int("the last place past the bound of a long run is one letter",
-          len - e_utf8_place_before(row, len, len), 4);
-  chk_int("a place inside the bound of a long run is a flag",
+  chk_int("the last place of a long run is a flag",
+          len - e_utf8_place_before(row, len, len), 8);
+  chk_int("the last place of an odd run is one letter",
+          len - 4 - e_utf8_place_before(row, len - 4, len - 4), 4);
+  chk_int("a place inside a long run is a flag",
           e_utf8_place_end(row, 4 * 62, len) - 4 * 62, 8);
   chk_int("the first place of them is one flag", e_utf8_place_end(row, 0, len), 8);
 }
@@ -514,7 +546,8 @@ static void test_a_joiner_and_a_selector_join(void)
   chk_int("a virama joins: one cluster", cluster_of(virama, 6, &c), 6);
   chk_int("a virama joins: the base", c.base, CP_DEVA_KA);
   chk_int("a virama joins: its mark", c.nmarks, 1);
-  chk_int("a zero-width joiner joins the emoji before it", cluster_of(zwj, 11, &c), 7);
+  chk_int("a zero-width joiner joins the emoji before it", cluster_of(zwj, 7, &c), 7);
+  chk_int("a zero-width joiner joins the emoji on both sides", cluster_of(zwj, 11, &c), 11);
   chk_int("a zero-width joiner joins: its mark", c.marks[0], CP_ZWJ);
   chk_int("a zero-width non-joiner joins the letter before it", cluster_of(zwnj, 7, &c), 5);
   chk_int("a zero-width non-joiner joins: its mark", c.marks[0], CP_ZWNJ);
@@ -601,7 +634,8 @@ int main(void)
   test_floor_before_and_at_agree();
   test_the_next_place_is_the_one_the_walk_names();
   test_a_sequence_is_one_place();
-  test_a_long_run_of_flags_is_bounded();
+  test_a_sequence_is_two_cells();
+  test_a_long_run_of_flags_is_flags_to_its_end();
   test_a_long_chain_of_joined_emoji_is_cut_alike_both_ways();
   test_last_scalar_steps_into_a_cluster();
   test_a_zero_width_space_is_not_a_mark();

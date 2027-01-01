@@ -165,7 +165,7 @@ static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
  * wpe_glyph_fit_cells - Bring the ink of the character in @layout into the
  * width of its cells.
  * @place: where the layout is drawn, its origin at the top left of the cell;
- * the move and the size are put into it; @base: the character.
+ * the move and the size are put into it; @emoji: it is one.
  *
  * Ink wider than the cells is made smaller, on the same line of writing as
  * the letters beside it; ink that only stands to one side is moved in.  What
@@ -175,7 +175,7 @@ static int wpe_glyph_mark_shift(PangoLayout *layout, const char *utf8,
  * letter itself has the right size.
  */
 static void wpe_glyph_fit_cells(cairo_matrix_t *place, PangoLayout *layout,
-                                int cells_px, int base)
+                                int cells_px, int emoji)
 {
  PangoRectangle ink, advance;
  double scale, baseline;
@@ -183,7 +183,7 @@ static void wpe_glyph_fit_cells(cairo_matrix_t *place, PangoLayout *layout,
  pango_layout_get_pixel_extents(layout, &ink, &advance);
  if (ink.width <= 0 || (ink.x >= 0 && ink.x + ink.width <= cells_px))
   return;
- if (advance.width <= cells_px && !e_utf8_is_pictographic(base))
+ if (advance.width <= cells_px && !emoji)
   return;
  if (ink.width <= cells_px)
  {
@@ -217,9 +217,59 @@ static int wpe_glyph_place(cairo_matrix_t *place, PangoLayout *layout,
  e_utf8_cluster_at((const unsigned char *)utf8, u8len, &c);
  shift = wpe_glyph_mark_shift(layout, utf8, u8len, cells_px);
  place->x0 = shift;
- if (c.nmarks == 0 || e_utf8_is_pictographic(c.base))
-  wpe_glyph_fit_cells(place, layout, cells_px, c.base);
+ if (c.nmarks == 0 || e_utf8_is_emoji(&c))
+  wpe_glyph_fit_cells(place, layout, cells_px, e_utf8_is_emoji(&c));
  return shift;
+}
+
+/**
+ * wpe_glyph_is_one_picture - Did the font make one picture of the text in
+ * @layout, and not one for each of its parts?
+ */
+static int wpe_glyph_is_one_picture(PangoLayout *layout)
+{
+ PangoLayoutIter *iter = pango_layout_get_iter(layout);
+ PangoLayoutRun *run;
+ int k, wide = 0;
+
+ do
+ {
+  run = pango_layout_iter_get_run_readonly(iter);
+  for (k = 0; run != NULL && k < run->glyphs->num_glyphs; k++)
+   wide += run->glyphs->glyphs[k].geometry.width > 0;
+ }
+ while (pango_layout_iter_next_run(iter));
+ pango_layout_iter_free(iter);
+ return wide <= 1;
+}
+
+/**
+ * wpe_glyph_set_text - Put the text of one cell into @layout.
+ * @utf8/@u8len: the text.
+ *
+ * What the user gets: an emoji sequence is one picture.  Where the font has
+ * none for it (a family whose members each have a skin tone), the first
+ * member is shown in the two cells, and not all of them too small to see.
+ * Return: the bytes of the text that are in @layout.
+ */
+static int wpe_glyph_set_text(PangoLayout *layout, const char *utf8, int u8len)
+{
+ EUtf8Cluster c;
+ int at;
+
+ pango_layout_set_text(layout, utf8, u8len);
+ if (u8len <= E_UTF8_MAX_BYTES)
+  return u8len;
+ e_utf8_cluster_at((const unsigned char *)utf8, u8len, &c);
+ if (!e_utf8_is_pictographic(c.base) || wpe_glyph_is_one_picture(layout))
+  return u8len;
+ for (at = c.base_bytes; at < u8len && !e_utf8_ends_in_joiner((const unsigned char *)utf8, 0, at); at++)
+  ;
+ pango_layout_set_text(layout, utf8, at);
+ if (wpe_glyph_is_one_picture(layout))
+  return at;
+ pango_layout_set_text(layout, utf8, c.base_bytes);
+ return c.base_bytes;
 }
 
 /**
@@ -375,7 +425,7 @@ static int wpe_glyph_show_text(cairo_t *cr, PangoLayout *layout, int x, int y,
  cairo_matrix_t place;
  int shift = 0;
 
- pango_layout_set_text(layout, utf8, u8len);
+ u8len = wpe_glyph_set_text(layout, utf8, u8len);
  cairo_matrix_init_identity(&place);
  if (u8len > 1)
   shift = wpe_glyph_place(&place, layout, utf8, u8len, cells_px);

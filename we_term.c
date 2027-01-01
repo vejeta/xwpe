@@ -2491,6 +2491,25 @@ static int e_t_cell_has_marks(int ch)
 
 #define E_T_CELL_WCHARS (WPE_CELL_SCALARS_MAX + 1)  /* the cell and the end */
 
+/* The five skin tones, light to dark, as squares of the same two cells. */
+static const int e_t_tone_square[] = { 0x2B1C, 0x1F7E8, 0x1F7E7, 0x1F7EB, 0x2B1B };
+
+/**
+ * e_t_stands_alone - What shows half an emoji sequence, a tone or a letter of a flag that stands by itself.
+ * @c: the only character of a cell.
+ *
+ * Terminals draw such a half into the cell before it, where it is not seen, or
+ * give it other cells.  A tone is its square and the letter a plain one.
+ */
+static int e_t_stands_alone(int c)
+{
+ if (e_utf8_is_regional(c))
+  return('A' + (c - E_PLACE_REGIONAL_FIRST));
+ if (e_utf8_is_tone(c) && e_t_locale_cols(e_t_tone_square[c - E_PLACE_TONE_FIRST]) == e_t_locale_cols(c))
+  return(e_t_tone_square[c - E_PLACE_TONE_FIRST]);
+ return(c);
+}
+
 /**
  * e_t_cell_wchars_of - The characters one screen cell is sent as.
  * @ch: SCREENCELL.ch; @wc: receives the base and its marks, ended by 0.
@@ -2500,8 +2519,8 @@ static int e_t_cell_has_marks(int ch)
  * frame stay where the grid put them.  An accent alone leaves on a blank (the
  * grid's rule, wpe_cell_scalars): sent alone, the terminal would fold it into
  * the cell before it and every later cell of the row would land one column
- * left.  A curses that keeps fewer marks than the grid draws sends the base
- * and the marks it keeps.
+ * left.  A joiner an emoji ends in is left out: a terminal could draw the
+ * emoji of the next cell into this one.
  */
 static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
 {
@@ -2510,9 +2529,9 @@ static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
  int i, kept = 1;
  wint_t mark;
 
- if (n > CCHARW_MAX)
-  n = CCHARW_MAX;
- wc[0] = (wchar_t)e_t_locale_wchar(scalars[0]);
+ if (n > 1 && scalars[n - 1] == E_PLACE_ZWJ && e_utf8_is_pictographic(scalars[0]))
+  n--;
+ wc[0] = (wchar_t)e_t_locale_wchar(n > 1 ? scalars[0] : e_t_stands_alone(scalars[0]));
  for (i = 1; i < n; i++)
  {
   mark = e_t_locale_wchar(scalars[i]);
@@ -2522,95 +2541,22 @@ static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
  wc[kept] = 0;
 }
 
-/* The two marks that say how an emoji is drawn, and so how wide. */
-#define E_T_STYLE_TEXT  0xFE0E
-#define E_T_STYLE_EMOJI 0xFE0F
-
-/* The five skin tones, light to dark, as squares of the same two cells: a tone
-   is drawn into whatever stands before it, a square never is. */
-static const int e_t_tone_square[] = { 0x2B1C, 0x1F7E8, 0x1F7E7, 0x1F7EB, 0x2B1B };
-
-/** e_t_row_base - The base of the cell at @at when it is on the row of the cell @of, else 0. */
-static int e_t_row_base(int of, int at)
-{
- if (at < 0 || at / MAXSCOL != of / MAXSCOL)
-  return(0);
- return(e_t_cell_base(schirm[at].ch));
-}
-
-/**
- * e_t_half_a_flag - Is this regional letter without its partner?
- * @at: the cell's place in the grid, with a regional letter in it.
- *
- * The letters pair from the start of their run, as the terminal pairs them.
- */
-static int e_t_half_a_flag(int at)
-{
- int before = 0;
-
- while (e_utf8_is_regional(e_t_row_base(at, at - before - 1)))
-  before++;
- return(before % 2 == 0 && !e_utf8_is_regional(e_t_row_base(at, at + 1)));
-}
-
-/**
- * e_t_piece_base - The character that shows a cell's base and joins no neighbour.
- * @at: the cell's place in the grid; @c: its base.
- *
- * A skin tone is its square, and half a flag its letter.  The two letters of a
- * flag stay: every terminal gives the flag their two cells.
- */
-static int e_t_piece_base(int at, int c)
-{
- int square;
-
- if (e_utf8_is_tone(c))
- {
-  square = e_t_tone_square[c - E_PLACE_TONE_FIRST];
-  return(e_t_locale_cols(square) == e_t_locale_cols(c) ? square : c);
- }
- if (e_utf8_is_regional(c) && e_t_half_a_flag(at))
-  return('A' + (c - E_PLACE_REGIONAL_FIRST));
- return(c);
-}
-
-/**
- * e_t_cell_as_piece - Make one cell's characters a picture of their own in every terminal.
- * @at: the cell's place in the grid; @c: its base; @wc: its characters, changed in place.
- *
- * What the user gets: some terminals draw a family, a skin tone or a heart
- * with its style as one picture and some as the parts, and the cursor and the
- * rest of the row stand where he types in all of them.  Each cell is sent so
- * that it takes the width the editor counts: the joiner and the marks that
- * choose a style are left out, and the base is one that stands alone.  Only
- * what is drawn changes, the text keeps its bytes.
- */
-static void e_t_cell_as_piece(int at, int c, wchar_t wc[E_T_CELL_WCHARS])
-{
- int emoji = e_utf8_is_pictographic(c) || e_utf8_is_extend_emoji(c);
- int i, kept = 1;
-
- wc[0] = (wchar_t)e_t_locale_wchar(e_t_piece_base(at, c));
- for (i = 1; wc[i]; i++)
- {
-  if (wc[i] == E_T_STYLE_TEXT || wc[i] == E_T_STYLE_EMOJI || (emoji && wc[i] == E_PLACE_ZWJ))
-   continue;
-  wc[kept++] = wc[i];
- }
- wc[kept] = 0;
-}
-
 /**
  * e_t_send_wide - Send a cell as one wide character with its marks.
- * @at: the cell's place in the grid; @c: the base to show; @cell_ch: SCREENCELL.ch.
+ * @c: the base to show; @cell_ch: SCREENCELL.ch.
+ *
+ * A curses that keeps fewer marks than the grid draws is given those it keeps.
  */
-static void e_t_send_wide(int at, int c, int cell_ch)
+static void e_t_send_wide(int c, int cell_ch)
 {
  cchar_t cc;
  wchar_t wc[E_T_CELL_WCHARS];
 
  e_t_cell_wchars_of(cell_ch, wc);
- e_t_cell_as_piece(at, c, wc);
+ if (c != e_t_cell_base(cell_ch))
+  wc[0] = (wchar_t)e_t_locale_wchar(c);
+ if (CCHARW_MAX < E_T_CELL_WCHARS)
+  wc[CCHARW_MAX] = 0;
  setcchar(&cc, wc, A_NORMAL, 0, NULL);
  add_wch(&cc);
 }
@@ -2665,9 +2611,6 @@ static const EtRange e_t_joining_marks[] = {
 static const EtRange e_t_hangul_first[] = { {0x1100, 0x115F}, {0xA960, 0xA97C} };
 static const EtRange e_t_hangul_next[] = { {0x1100, 0x11FF}, {0xA960, 0xA97C}, {0xAC00, 0xD7FB} };
 
-/* The marks that put a frame round a character: a keycap, a circle, a square. */
-static const EtRange e_t_frame_marks[] = { {0x20DD, 0x20E0}, {0x20E2, 0x20E4} };
-
 #define E_T_IN(cp, ranges) e_t_in_ranges((cp), (ranges), (int)(sizeof(ranges) / sizeof((ranges)[0])))
 
 /** e_t_in_ranges - Is @cp in one of the @n sorted ranges? */
@@ -2688,9 +2631,12 @@ static int e_t_in_ranges(int cp, const EtRange *ranges, int n)
  return(0);
 }
 
-/** e_t_cell_width - The columns the grid gives the character whose first cell is at @at. */
+/** e_t_cell_width - The columns the grid gives the character whose first cell is at @at: an emoji two, also when its
+    first character is a narrow one (a heart, a keycap). */
 static int e_t_cell_width(int at)
 {
+ if (schirm[at].flags & CELL_WIDE)
+  return(2);
  return(e_t_locale_cols(e_t_cell_base(schirm[at].ch)) > 1 ? 2 : 1);
 }
 
@@ -2718,18 +2664,20 @@ static int e_t_joins_before(int before, int at)
  return(0);
 }
 
-/** e_t_differs_alone - Is the cell at @at one that terminals count differently with no neighbour's help? */
+/**
+ * e_t_differs_alone - Is the cell at @at one that terminals count differently with no neighbour's help?
+ *
+ * Every character of more than one code point is: an emoji sequence has the
+ * cells of its parts in some terminals, and GNU screen gives each mark a cell.
+ */
 static int e_t_differs_alone(int at)
 {
  int cps[WPE_CELL_SCALARS_MAX];
- int i, n;
 
  if (schirm[at].ch <= 127)
   return(0);
- n = wpe_cell_scalars(schirm[at].ch, cps);
- for (i = 1; i < n; i++)
-  if (E_T_IN(cps[i], e_t_frame_marks) || E_T_IN(cps[i], e_t_joining_marks))
-   return(1);
+ if (wpe_cell_scalars(schirm[at].ch, cps) > 1)
+  return(1);
  return(E_T_IN(cps[0], e_t_spacing_marks) && e_t_locale_cols(cps[0]) > 0);
 }
 
@@ -2871,7 +2819,6 @@ static int e_t_raw_cell(int i, int j, int bare)
  }
  e_t_raw_pen(j, i, A_NORMAL);
  e_t_cell_wchars_of(schirm[at].ch, wc);
- e_t_cell_as_piece(at, c, wc);
  for (k = 0; wc[k] && !(bare && k); k++)
   e_t_raw_letter(wc[k]);
  return(e_t_cell_width(at));
@@ -2881,16 +2828,21 @@ static int e_t_raw_cell(int i, int j, int bare)
  * e_t_piece_overrun - How far behind its own cells could a terminal draw a piece?
  * @at: its first cell; @cells: the cells the editor counts for it.
  *
- * As far as with a cell for every mark, which is how GNU screen counts.
+ * As far as with the cells of each of its characters and one for every mark,
+ * which is how GNU screen counts.
  */
 static int e_t_piece_overrun(int at, int cells)
 {
  int cps[WPE_CELL_SCALARS_MAX];
- int k, wide = 0;
+ int k, i, n, wide = 0;
 
  for (k = 0; k < cells; k += e_t_cell_width(at + k))
-  wide += e_t_cell_width(at + k) + wpe_cell_scalars(schirm[at + k].ch, cps) - 1;
- return(wide - cells);
+ {
+  n = wpe_cell_scalars(schirm[at + k].ch, cps);
+  for (i = 0; i < n; i++)
+   wide += e_t_locale_cols(cps[i]) > 1 ? 2 : 1;
+ }
+ return(wide > cells ? wide - cells : 0);
 }
 
 /**
@@ -2910,7 +2862,7 @@ static void e_t_draw_piece(int i, int j, int cells, int bare)
  for (k = 0; k < cells; )
   k += e_t_raw_cell(i, j + k, bare);
  e_t_raw_putc('\r');
- if (j > 0 && e_t_piece_cells(i * MAXSCOL, i * MAXSCOL + j) == 0 && !e_utf8_is_regional(e_t_row_base(i * MAXSCOL, i * MAXSCOL)))
+ if (j > 0 && e_t_piece_cells(i * MAXSCOL, i * MAXSCOL + j) == 0)
   e_t_raw_cell(i, 0, 0);
  e_t_raw_move(i, j + cells);
 }
@@ -2934,11 +2886,7 @@ static void e_t_draw_row_pieces(int i, int cols)
   if (cells == 0)
   {
    if (j < covered)
-   {
-    if (e_utf8_is_regional(e_t_cell_base(schirm[first + j].ch)))
-     covered = j + 2;           /* both letters of a flag, or it is torn */
     j += e_t_raw_cell(i, j, 0);
-   }
    else
     j += e_t_cell_width(first + j);
    continue;
@@ -3006,28 +2954,23 @@ static int e_t_cell_changed(int at)
  * e_t_row_sent_whole - Is a row sent with all its cells, also those that did not change?
  * @row: the row; @cols: how many cells of it the terminal has.
  *
- * What the user gets: a flag's second letter, sent alone, is drawn into the
- * flag that stood there, and half a flag is drawn otherwise when only its
- * neighbour changed.  So a changed row with a regional letter is written from
- * its start.  So is one that has a piece (e_t_piece_cells) or had one: curses
- * believes blanks there and would leave the old picture standing.
+ * What the user gets: no old picture stays.  A changed row that has a piece
+ * (e_t_piece_cells) or had one is written from its start: curses believes
+ * blanks there and would leave the picture standing.
  */
 static int e_t_row_sent_whole(int row, int cols)
 {
 #ifdef NCURSES
- int first = row * MAXSCOL, changed = 0, letters = 0;
- int at;
+ int first = row * MAXSCOL, changed = 0;
+ int at, had;
 
- for (at = first; at < first + cols; at++)
- {
-  letters |= e_utf8_is_regional(e_t_cell_base(schirm[at].ch));
-  changed |= e_t_cell_changed(at);
- }
+ for (at = first; at < first + cols && !changed; at++)
+  changed = e_t_cell_changed(at);
  if (!changed)
   return(0);
- letters |= e_t_row_pieces[row];
+ had = e_t_row_pieces[row];
  e_t_row_pieces[row] = 0;
- if (!letters && !(e_t_unicode_term && e_t_row_has_piece(first, first + cols)))
+ if (!had &&!(e_t_unicode_term && e_t_row_has_piece(first, first + cols)))
   return(0);
  wredrawln(stdscr, row, 1);
  return(1);
@@ -3245,7 +3188,7 @@ int e_t_refresh()
     if (c > 127 || e_t_cell_has_marks(cell_ch))
     {
      int cw = e_t_locale_cols(c);
-     e_t_send_wide(at, c, cell_ch);
+     e_t_send_wide(c, cell_ch);
      /* Skip placeholder cells for wide chars (emoji, CJK = 2 columns) */
      if (cw > 1)
      {

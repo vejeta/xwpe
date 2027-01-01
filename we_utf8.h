@@ -343,9 +343,10 @@ static inline int e_utf8_char_before(const unsigned char *s, int pos, int len)
    are no marks (we_shown.h includes this header, after its predicates). */
 #include "we_shown.h"
 
-/* The most marks of one cluster that are kept to be drawn; the rest belong to
-   the cluster's bytes but are not drawn. */
-#define E_CLUSTER_MAX_MARKS 4
+/* The most code points behind the base of one cluster that are kept to be
+   drawn; the rest belong to the cluster's bytes but are not drawn.  The
+   longest emoji in use, a family of four with a skin tone each, has ten. */
+#define E_CLUSTER_MAX_MARKS 10
 
 /* The most bytes one cluster holds: its base and the marks kept to be drawn,
    each at most E_UTF8_MAX_BYTES. */
@@ -357,7 +358,9 @@ static inline int e_utf8_char_before(const unsigned char *s, int pos, int len)
 /* The most columns a cluster takes: a wide base. */
 #define E_CLUSTER_WIDE_COLS 2
 
-/* One character of a row as the user sees it: a base and the marks after it. */
+/* One character of a row as the user sees it: a base and the marks after it.
+   What an emoji sequence adds to its first emoji (a joiner and the next
+   emoji, a skin tone, the second letter of a flag) is held with the marks. */
 typedef struct {
  int bytes;                       /* every byte of the cluster, all marks */
  int base_bytes;                  /* the bytes of the cluster's first code point */
@@ -509,28 +512,53 @@ static inline int e_utf8_takes_marks(int cp)
  return(!e_utf8_is_mark(cp));
 }
 
-/**
- * e_utf8_cluster_at - The character of a row that starts at @s: a base and
- * every mark after it, how many columns it takes and what to draw.
- * @s: the first byte; @avail: the bytes that may be read, 1 or more;
- * @c: receives the cluster.
- *
- * The one place that decides what one character of a row is, so a key step,
- * a drawn cell, a clicked cell and a cursor column cover the same bytes.  It
- * takes 1 or 2 columns, never 0: a place always has a cell, so no loop loses
- * progress and the cursor always has somewhere to stand.  Marks with no base
- * before them (the row's start, after a tab, a control, a stray byte or an
- * invisible character) are a cluster of their own drawn on a blank.  Marks
- * past E_CLUSTER_MAX_MARKS stay in the bytes and are kept in the file but not
- * drawn.  A stray byte or a cut sequence is one byte of base 0, as the glyph
- * reader makes it.
- * Return: the bytes of the cluster, all marks included; 0 when @avail is
- * less than 1.
- */
-static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
-                                    EUtf8Cluster *c)
+/** e_utf8_take_scalar - Put a code point into the cluster @c, to be drawn when
+    there is room for it.  @end: the bytes of the cluster with it. */
+static inline void e_utf8_take_scalar(EUtf8Cluster *c, int cp, int end)
 {
- int cp, w, n, at, mark, mn;
+ if (c->nmarks < E_CLUSTER_MAX_MARKS)
+ {
+  c->marks[c->nmarks++] = cp;
+  c->drawn_bytes = end;
+ }
+ c->bytes = end;
+}
+
+/** e_utf8_take_marks - Put every mark of the row @s that follows the bytes of
+    @c into it. */
+static inline void e_utf8_take_marks(const unsigned char *s, int avail,
+                                     EUtf8Cluster *c, int at)
+{
+ int mark, n;
+
+ c->bytes = at;
+ while (at < avail)
+ {
+  n = e_utf8_scalar_at(s + at, avail - at, &mark);
+  if (!e_utf8_is_mark(mark))
+   return;
+  at += n;
+  e_utf8_take_scalar(c, mark, at);
+ }
+}
+
+/**
+ * e_utf8_letter_at - A base and every mark after it: the first step of
+ * e_utf8_cluster_at, which a reader of rows asks instead.
+ * @s: the first byte; @avail: the bytes that may be read, 1 or more;
+ * @c: receives the letter.
+ *
+ * It takes 1 or 2 columns, never 0.  Marks with no base before them (the
+ * row's start, after a tab, a control, a stray byte or an invisible
+ * character) are drawn on a blank.  A stray byte or a cut sequence is one
+ * byte of base 0, as the glyph reader makes it.
+ * Return: the bytes of the letter, all marks included; 0 when @avail is less
+ * than 1.
+ */
+static inline int e_utf8_letter_at(const unsigned char *s, int avail,
+                                   EUtf8Cluster *c)
+{
+ int cp, w, n, at, mn;
 
  c->bytes = 0;
  c->base_bytes = 0;
@@ -563,83 +591,21 @@ static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
   if (w >= E_CLUSTER_WIDE_COLS)
    c->cols = E_CLUSTER_WIDE_COLS;
  }
- while (at < avail)
- {
-  mn = e_utf8_scalar_at(s + at, avail - at, &mark);
-  if (!e_utf8_is_mark(mark))
-   break;
-  if (c->nmarks < E_CLUSTER_MAX_MARKS)
-  {
-   c->marks[c->nmarks++] = mark;
-   c->drawn_bytes = at + mn;
-  }
-  at += mn;
- }
- c->bytes = at;
- return(at);
+ e_utf8_take_marks(s, avail, c, at);
+ return(c->bytes);
 }
 
 /**
- * e_utf8_cluster_of_scalars - The cluster of the code points a cell holds.
- * @cps: the cell's code points, @count of them, 0 for none; @c: receives it.
+ * e_utf8_letter_floor - The first byte of the letter (e_utf8_letter_at) that
+ * covers byte @x of the row @s of @len bytes: @x itself when one starts there
+ * or the row ends there.
  *
- * A terminal of its own (we_vterm.c) hands over what the program sent as the
- * code points of one cell, its letter first and then the marks that belong to
- * it, and the same rule that reads a row of the editor's text decides which
- * of them are one character here: a cell is drawn whole, and a cell no
- * program filled is a blank.  Marks past E_CLUSTER_MAX_MARKS are dropped, as
- * they are in a row.  The cluster has no text of its own: @c->bytes,
- * @c->base_bytes and @c->drawn_bytes stay 0.
- * Return: the code points the cluster took, from 0 to @count.
+ * It backs up over the marks before @x to the base they belong to, or to the
+ * first of them when no base takes them.  The walk is as long as the run of
+ * marks, at most the row.
+ * Return: the column of the letter's first byte, 0 to @len.
  */
-static inline int e_utf8_cluster_of_scalars(const int *cps, int count,
-                                            EUtf8Cluster *c)
-{
- int at = 0, mn, mark;
-
- c->bytes = 0;
- c->base_bytes = 0;
- c->drawn_bytes = 0;
- c->cols = 1;
- c->base = WPE_SHOWN_BLANK;
- c->nmarks = 0;
- for (mn = 0; mn < E_CLUSTER_MAX_MARKS; mn++)
-  c->marks[mn] = 0;
- if (cps == NULL || count < 1 || cps[0] < 1)
-  return(0);
- if (e_utf8_takes_marks(cps[0]))
- {
-  c->base = cps[0];
-  if (e_utf8_scalar_cols(cps[0]) >= E_CLUSTER_WIDE_COLS)
-   c->cols = E_CLUSTER_WIDE_COLS;
-  at = 1;
- }
- for (mn = at; mn < count; mn++)
- {
-  mark = cps[mn];
-  if (!e_utf8_is_mark(mark))
-   break;
-  if (c->nmarks < E_CLUSTER_MAX_MARKS)
-   c->marks[c->nmarks++] = mark;
-  at = mn + 1;
- }
- return(at);
-}
-
-/**
- * e_utf8_cluster_floor - The first byte of the cluster that covers byte @x of
- * the row @s of @len bytes: @x itself when a cluster starts there or the row
- * ends there.
- *
- * The cursor, a block mark and a hit stand only on places this returns, so
- * none of them sits between a letter and its accent.  It reads the same
- * clusters a walk from the row's start by e_utf8_cluster_at visits: it backs
- * up over the marks before @x to the base they belong to, or to the first of
- * them when no base takes them.  The walk is as long as the run of marks, at
- * most the row.
- * Return: the column of the cluster's first byte, 0 to @len.
- */
-static inline int e_utf8_cluster_floor(const unsigned char *s, int len, int x)
+static inline int e_utf8_letter_floor(const unsigned char *s, int len, int x)
 {
  int p, q, prev, cp;
 
@@ -665,55 +631,21 @@ static inline int e_utf8_cluster_floor(const unsigned char *s, int len, int x)
  return(q);
 }
 
-/**
- * e_utf8_cluster_before - Where the cluster that ends just before @pos
- * starts.
- * @s: the text; @pos: a cluster boundary, 1 or more; @len: the bytes of @s
- * that may be read.
+/* ---- the cluster: a letter, or a sequence of emoji ----
  *
- * Left steps over exactly what Right and Delete take.
- * Return: the first byte of that cluster, from 0 to @pos - 1.
- */
-static inline int e_utf8_cluster_before(const unsigned char *s, int pos, int len)
-{
- return(e_utf8_cluster_floor(s, len, pos - 1));
-}
-
-/**
- * e_utf8_cluster_after - Where the cluster that starts at @pos ends.
- * @s: the text; @pos: a cluster boundary; @len: the bytes of @s that may be
- * read.
- *
- * The next place of a row: Right and Delete step over exactly this, and
- * e_utf8_cluster_before is the previous place, so the two agree byte for
- * byte.  A letter and the accents typed after it are one place.
- * Return: the first byte after the cluster, @pos itself at the row's end.
- */
-static inline int e_utf8_cluster_after(const unsigned char *s, int pos, int len)
-{
- EUtf8Cluster c;
-
- if (pos >= len)
-  return(len < pos ? pos : len);
- return(pos + e_utf8_cluster_at(s + pos, len - pos, &c));
-}
-
-/* ---- places: a sequence of emoji is one place ----
- *
- * A cluster (above) is what the screen draws in a cell or two: a letter and
- * its marks.  A place is what a key, a click, Find and the wrap take whole,
- * and it may be several clusters: an emoji joined to the next one by a
- * zero-width joiner (UAX #29, GB11), a pair of regional letters (a flag,
- * GB12 and GB13), an emoji with its skin tone or tag characters (a flag of
- * a region).  The cells stay what each cluster takes, the sum the
- * terminal's wcwidth gives, so the cursor stands where xterm, VTE, kitty and
- * tmux draw; only the steps change.  The walks are bounded: a place holds at
- * most E_PLACE_MAX_UNITS clusters and the run of regional letters behind a
- * place is counted over at most E_PLACE_RI_BOUND of them, as the marks of a
- * cluster are bounded, so no key walks a long run again. */
+ * One emoji is one picture of two cells, also when the text spells it with
+ * several code points: an emoji joined to the next one by a zero-width joiner
+ * (UAX #29, GB11), a pair of regional letters (a flag, GB12 and GB13), an
+ * emoji with its skin tone, the black flag with the tag characters of a
+ * region, a heart or a keycap with the selector that asks for its emoji form.
+ * Terminals count such a sequence in different ways, so the terminal's writer
+ * places what stands behind it (e_t_draw_pieces, we_term.c).  A cluster holds
+ * at most E_PLACE_MAX_UNITS emoji; a longer chain is cut into several. */
 #define E_PLACE_MAX_UNITS 32
-#define E_PLACE_RI_BOUND 64
 #define E_PLACE_ZWJ 0x200D
+#define E_PLACE_STYLE_EMOJI 0xFE0F
+#define E_PLACE_KEYCAP 0x20E3
+#define E_PLACE_REGIONAL_BYTES 4     /* every regional letter is four bytes long */
 #define E_PLACE_REGIONAL_FIRST 0x1F1E6
 #define E_PLACE_REGIONAL_LAST 0x1F1FF
 #define E_PLACE_TONE_FIRST 0x1F3FB
@@ -763,7 +695,8 @@ static inline int e_utf8_is_regional(int cp)
  return(cp >= E_PLACE_REGIONAL_FIRST && cp <= E_PLACE_REGIONAL_LAST);
 }
 
-/** e_utf8_is_tone - A skin tone, which has cells of its own. */
+/** e_utf8_is_tone - A skin tone: it colours the emoji before it, and has cells
+    of its own behind anything else. */
 static inline int e_utf8_is_tone(int cp)
 {
  return(cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST);
@@ -776,29 +709,40 @@ static inline int e_utf8_is_extend_emoji(int cp)
  return(e_utf8_is_tone(cp) || (cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST));
 }
 
-/** e_utf8_unit_base - The code point a cluster that starts at @p is based on. */
+/** e_utf8_unit_base - The code point a letter that starts at @p is based on. */
 static inline int e_utf8_unit_base(const unsigned char *s, int len, int p)
 {
  EUtf8Cluster c;
 
  if (p >= len)
   return(0);
- e_utf8_cluster_at(s + p, len - p, &c);
+ e_utf8_letter_at(s + p, len - p, &c);
  return(c.base);
 }
 
-/** e_utf8_regionals_before - How many clusters based on a regional letter
-    stand right before @pos (a letter may carry an accent), counted over at
-    most E_PLACE_RI_BOUND. */
+/** e_utf8_regional_ends_at - Are the four bytes before @pos a regional letter? */
+static inline int e_utf8_regional_ends_at(const unsigned char *s, int pos)
+{
+ return(pos >= E_PLACE_REGIONAL_BYTES && s[pos - 4] == 0xF0 && s[pos - 3] == 0x9F &&
+        s[pos - 2] == 0x87 && s[pos - 1] >= 0xA6 && s[pos - 1] <= 0xBF);
+}
+
+/** e_utf8_regionals_before - How many regional letters stand right before
+    @pos (a letter may carry an accent).  A run of plain ones is counted by
+    its bytes, so a long line of flags opens and moves as any other. */
 static inline int e_utf8_regionals_before(const unsigned char *s, int len, int pos)
 {
  int n = 0, p = pos, q;
 
- while (p > 0 && n < E_PLACE_RI_BOUND)
+ while (p > 0)
  {
-  q = e_utf8_cluster_floor(s, len, p - 1);
-  if (!e_utf8_is_regional(e_utf8_unit_base(s, len, q)))
-   break;
+  q = p - E_PLACE_REGIONAL_BYTES;
+  if (!e_utf8_regional_ends_at(s, p))
+  {
+   q = e_utf8_letter_floor(s, len, p - 1);
+   if (!e_utf8_is_regional(e_utf8_unit_base(s, len, q)))
+    break;
+  }
   n++;
   p = q;
  }
@@ -819,7 +763,7 @@ static inline int e_utf8_ends_in_half_sequence(const unsigned char *s, int n)
  if (n <= 0)
   return(0);
  return(e_utf8_ends_in_joiner(s, 0, n) ||
-        e_utf8_is_regional(e_utf8_unit_base(s, n, e_utf8_cluster_before(s, n, n))));
+        e_utf8_is_regional(e_utf8_unit_base(s, n, e_utf8_letter_floor(s, n, n - 1))));
 }
 
 /** e_utf8_sequence_goes_on - Does the character @cp go on with the emoji
@@ -832,98 +776,160 @@ static inline int e_utf8_sequence_goes_on(const unsigned char *s, int n, int cp)
  return(e_utf8_is_pictographic(cp) && e_utf8_ends_in_joiner(s, 0, n));
 }
 
-/**
- * e_utf8_place_end - Where the place that starts at @pos ends.
- * @s: the text; @pos: a place boundary; @len: the bytes that may be read.
- *
- * The next place of a row, for Right, Delete, a click, Find and the wrap.
- * Return: the first byte after the place, @pos itself at the row's end.
- */
-static inline int e_utf8_place_end(const unsigned char *s, int pos, int len)
+/** e_utf8_style_cols - The columns of the letter @c with the selector that
+    asks for its emoji form: a heart, a keycap are two cells wide with it. */
+static inline int e_utf8_style_cols(const EUtf8Cluster *c)
 {
- EUtf8Cluster c;
- int end, base, units = 1, cp, k, flag_open = 0, pictographic;
+ if (c->nmarks < 1 || c->marks[0] != E_PLACE_STYLE_EMOJI)
+  return(c->cols);
+ if (e_utf8_is_pictographic(c->base) || (c->nmarks > 1 && c->marks[1] == E_PLACE_KEYCAP))
+  return(E_CLUSTER_WIDE_COLS);
+ return(c->cols);
+}
 
- if (pos >= len)
-  return(len < pos ? pos : len);
- end = pos + e_utf8_cluster_at(s + pos, len - pos, &c);
- base = c.base;
- pictographic = e_utf8_is_pictographic(base);
- if (!pictographic && !e_utf8_is_regional(base))
-  return(end);
- if (e_utf8_is_regional(base))
- {
-  int before = e_utf8_regionals_before(s, len, pos);
+/** e_utf8_take_sequence - Put into @c, a letter of the row @s, what goes on
+    with it as one emoji, and give it the two columns of one. */
+static inline void e_utf8_take_sequence(const unsigned char *s, int avail,
+                                        EUtf8Cluster *c)
+{
+ int cp, n, units, flag = e_utf8_is_regional(c->base);
 
-  /* Pairs run from the run's start; a run longer than the bound is paired
-     over its first E_PLACE_RI_BOUND letters and its rest is single letters,
-     so a walk back never has to count over the whole run. */
-  flag_open = before < E_PLACE_RI_BOUND && before % 2 == 0;
- }
- while (end < len && units < E_PLACE_MAX_UNITS)
+ if (!flag && !e_utf8_is_pictographic(c->base))
+  return;
+ for (units = 1; c->bytes < avail && units < E_PLACE_MAX_UNITS; units++)
  {
-  k = e_utf8_scalar_at(s + end, len - end, &cp);
-  if (k < 1)
-   break;
-  if (flag_open && e_utf8_is_regional(cp))
-   flag_open = 0;                               /* the second letter of the flag */
-  else if (pictographic && ((cp >= E_PLACE_TONE_FIRST && cp <= E_PLACE_TONE_LAST) ||
-                            (cp >= E_PLACE_TAG_FIRST && cp <= E_PLACE_TAG_LAST)))
-   ;                                            /* a skin tone, a tag character */
-  else if (pictographic && e_utf8_ends_in_joiner(s, pos, end) &&
-           e_utf8_is_pictographic(cp))
-   ;                                            /* the emoji a joiner joins */
-  else
-   break;
-  end += e_utf8_cluster_at(s + end, len - end, &c);
-  units++;
-  if (!pictographic)
-   break;                                       /* a flag is two letters, no more */
+  n = e_utf8_scalar_at(s + c->bytes, avail - c->bytes, &cp);
+  if (e_utf8_scalar_cols(cp) < 1)
+   return;                                      /* a locale that does not know emoji */
+  if (flag && (units > 1 || !e_utf8_is_regional(cp)))
+   return;                                      /* a flag is two letters, no more */
+  if (!flag && !e_utf8_is_tone(cp) &&
+      !(e_utf8_ends_in_joiner(s, 0, c->bytes) && e_utf8_is_pictographic(cp)))
+   return;
+  n += c->bytes;
+  e_utf8_take_scalar(c, cp, n);
+  e_utf8_take_marks(s, avail, c, n);
+  c->cols = E_CLUSTER_WIDE_COLS;
  }
- return(end);
 }
 
 /**
- * e_utf8_place_floor - The first byte of the place that covers byte @x of the
- * row @s of @len bytes: @x itself when a place starts there or the row ends
- * there.
+ * e_utf8_cluster_at - The character of a row that starts at @s: a letter with
+ * every mark after it, or a whole emoji sequence, how many columns it takes
+ * and what to draw.
+ * @s: the first byte, where a cluster starts; @avail: the bytes that may be
+ * read, 1 or more; @c: receives the cluster.
+ *
+ * The one place that decides what one character of a row is, so a key step,
+ * a drawn cell, a clicked cell and a cursor column cover the same bytes.  It
+ * takes 1 or 2 columns, never 0: a place always has a cell, so no loop loses
+ * progress and the cursor always has somewhere to stand.  What is past
+ * E_CLUSTER_MAX_MARKS stays in the bytes and is kept in the file but not
+ * drawn.
+ * Return: the bytes of the cluster; 0 when @avail is less than 1.
+ */
+static inline int e_utf8_cluster_at(const unsigned char *s, int avail,
+                                    EUtf8Cluster *c)
+{
+ int at = e_utf8_letter_at(s, avail, c);
+
+ if (at < 1)
+  return(at);
+ if (c->nmarks > 0)
+  c->cols = e_utf8_style_cols(c);
+ /* A tone and a regional letter have four bytes; any other emoji needs a
+    joiner before it: most letters are answered here. */
+ if (at < avail && (s[at] >= 0xF0 || e_utf8_ends_in_joiner(s, 0, at)))
+  e_utf8_take_sequence(s, avail, c);
+ return(c->bytes);
+}
+
+/** e_utf8_is_emoji - Is the cluster @c drawn as an emoji: an emoji by itself
+    or a sequence that is given two columns for its narrow first character (a
+    flag, a keycap)? */
+static inline int e_utf8_is_emoji(const EUtf8Cluster *c)
+{
+ return(e_utf8_is_pictographic(c->base) ||
+        (c->cols == E_CLUSTER_WIDE_COLS && e_utf8_scalar_cols(c->base) == 1));
+}
+
+/**
+ * e_utf8_cluster_of_scalars -The cluster of the code points a cell holds.
+ * @cps: the cell's code points, @count of them, 0 for none; @c: receives it.
+ *
+ * A terminal of its own (we_vterm.c) hands over what the program sent as the
+ * code points of its cells, and the same rule that reads a row of the
+ * editor's text decides which of them are one character here: a cell no
+ * program filled is a blank.  What is past E_CLUSTER_MAX_MARKS is dropped, as
+ * it is in a row.  The cluster has no text of its own: @c->bytes,
+ * @c->base_bytes and @c->drawn_bytes stay 0.
+ * Return: the code points the cluster took, from 0 to @count.
+ */
+static inline int e_utf8_cluster_of_scalars(const int *cps, int count,
+                                            EUtf8Cluster *c)
+{
+ unsigned char text[E_CLUSTER_MAX_BYTES];
+ int n = 0, len = 0, used = 0;
+
+ while (cps != NULL && n < count && cps[n] > 0 && len + E_UTF8_MAX_BYTES <= (int)sizeof text)
+  len += e_utf8_encode(cps[n++], text + len);
+ if (len < 1 || (!e_utf8_takes_marks(cps[0]) && !e_utf8_is_mark(cps[0])))
+ {
+  text[0] = WPE_SHOWN_BLANK;
+  len = 1;
+  n = 0;
+ }
+ (void)e_utf8_cluster_at(text, len, c);
+ if (n > 0)
+  used = e_utf8_codepoints(text, c->bytes);
+ c->bytes = 0;
+ c->base_bytes = 0;
+ c->drawn_bytes = 0;
+ return(used);
+}
+
+/**
+ * e_utf8_cluster_floor - The first byte of the cluster that covers byte @x of
+ * the row @s of @len bytes: @x itself when a cluster starts there or the row
+ * ends there.
  *
  * The cursor, a block mark and a hit stand only on places this returns, so
  * none of them sits inside an emoji sequence or between a letter and its
- * accent.
+ * accent.  It reads the same clusters a walk from the row's start by
+ * e_utf8_cluster_at visits.
  * A search asks this twice for each hit of a line, so a byte below 0x80 is
  * answered at once: it is no mark and no emoji, and starts a place.
- * Return: the column of the place's first byte, 0 to @len.
+ * Return: the column of the cluster's first byte, 0 to @len.
  */
-static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
+static inline int e_utf8_cluster_floor(const unsigned char *s, int len, int x)
 {
- int u, cand, pq, cb, pb, p, n, before;
+ EUtf8Cluster c;
+ int u, cand, pq, cb, pb, p, n;
 
  if (x > 0 && x < len && s[x] < E_UTF8_MIN_2_BYTES)
   return(x);
- u = cand = e_utf8_cluster_floor(s, len, x);
+ u = cand = e_utf8_letter_floor(s, len, x);
  if (u <= 0 || u >= len)
   return(u);
  cb = e_utf8_unit_base(s, len, u);
  if (e_utf8_is_regional(cb))
  {
   /* the second letter of a flag, when the run's letters before it are odd */
-  before = e_utf8_regionals_before(s, len, u);
-  if (before < E_PLACE_RI_BOUND && before % 2 == 1)
-   return(e_utf8_cluster_floor(s, len, u - 1));
+  if (e_utf8_scalar_cols(cb) > 0 && e_utf8_regionals_before(s, len, u) % 2 == 1)
+   return(e_utf8_letter_floor(s, len, u - 1));
   return(u);
  }
  if (!e_utf8_is_pictographic(cb) && !e_utf8_is_extend_emoji(cb))
   return(u);                    /* only an emoji, a tone or a tag joins what is before it */
 
- /* The start of the chain of clusters that join: a tone or a tag behind an
+ /* The start of the chain of letters that join: a tone or a tag behind an
     emoji or behind another of them, an emoji behind a joiner.  The chain is
-    walked back without a bound, a step for each cluster, and then forward
-    from its start by e_utf8_place_end, which takes at most E_PLACE_MAX_UNITS
-    clusters a time: Left and Right cut a long chain in the same places. */
+    walked back without a bound, a step for each letter, and then forward from
+    its start by e_utf8_cluster_at, which takes at most E_PLACE_MAX_UNITS of
+    them a time: Left and Right cut a long chain in the same places. */
  while (cand > 0)
  {
-  pq = e_utf8_cluster_floor(s, len, cand - 1);
+  pq = e_utf8_letter_floor(s, len, cand - 1);
   cb = e_utf8_unit_base(s, len, cand);
   pb = e_utf8_unit_base(s, len, pq);
   if (!(e_utf8_is_pictographic(pb) || e_utf8_is_extend_emoji(pb)))
@@ -936,7 +942,7 @@ static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
  p = cand;
  while (p < len)
  {
-  n = e_utf8_place_end(s, p, len);
+  n = p + e_utf8_cluster_at(s + p, len - p, &c);
   if (n > u)
    return(p);
   p = n;
@@ -945,13 +951,42 @@ static inline int e_utf8_place_floor(const unsigned char *s, int len, int x)
 }
 
 /**
- * e_utf8_place_before - Where the place that ends just before @pos starts:
+ * e_utf8_cluster_before - Where the cluster that ends just before @pos
+ * starts.
+ * @s: the text; @pos: a cluster boundary, 1 or more; @len: the bytes of @s
+ * that may be read.
+ *
  * Left and Backspace step over exactly what Right and Delete take.
+ * Return: the first byte of that cluster, from 0 to @pos - 1.
  */
-static inline int e_utf8_place_before(const unsigned char *s, int pos, int len)
+static inline int e_utf8_cluster_before(const unsigned char *s, int pos, int len)
 {
- return(e_utf8_place_floor(s, len, pos - 1));
+ return(e_utf8_cluster_floor(s, len, pos - 1));
 }
+
+/**
+ * e_utf8_cluster_after - Where the cluster that starts at @pos ends.
+ * @s: the text; @pos: a cluster boundary; @len: the bytes of @s that may be
+ * read.
+ *
+ * The next place of a row, for Right, Delete, a click, Find and the wrap;
+ * e_utf8_cluster_before is the previous one, so the two agree byte for byte.
+ * Return: the first byte after the cluster, @pos itself at the row's end.
+ */
+static inline int e_utf8_cluster_after(const unsigned char *s, int pos, int len)
+{
+ EUtf8Cluster c;
+
+ if (pos >= len)
+  return(len < pos ? pos : len);
+ return(pos + e_utf8_cluster_at(s + pos, len - pos, &c));
+}
+
+/* The same three for a reader of places (a key, a hit, a wrap): every cluster
+   is a place of the cursor, and nothing else is one. */
+#define e_utf8_place_end    e_utf8_cluster_after
+#define e_utf8_place_floor  e_utf8_cluster_floor
+#define e_utf8_place_before e_utf8_cluster_before
 
 /**
  * e_utf8_last_scalar - Where the last code point before @pos starts: the one

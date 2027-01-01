@@ -111,6 +111,49 @@ static int e_vt_cell_attr(VTermScreen *vs, VTermScreenCell *cell)
 
 /* -------------------------------------------------------------- rendering */
 
+/* The most code points read for one character of the interpreted screen: one
+   more than is drawn, so a longer sequence is seen to end. */
+#define E_VT_GLYPH_SCALARS (E_CLUSTER_MAX_MARKS + 2)
+
+/* e_vt_cell_scalars - Put the code points of @cell behind the @n in @cps.
+   Return: how many @cps holds then. */
+static int e_vt_cell_scalars(const VTermScreenCell *cell, int n, int cps[E_VT_GLYPH_SCALARS])
+{
+ int i;
+
+ for (i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell->chars[i] && n < E_VT_GLYPH_SCALARS; i++)
+  cps[n++] = (int)cell->chars[i];
+ return n;
+}
+
+/* e_vt_glyph_at - The character that starts in the cell @cell at @pos, and
+   the cells the program believes it to take.
+
+   The interpreter gives each emoji of a sequence cells of its own.  The
+   cluster owner says what goes on in the next cells, so a flag or a family a
+   program prints is one picture, and the cells behind it stay the program's
+   count. */
+static int e_vt_glyph_at(VTermScreen *vs, VTermPos pos, const VTermScreenCell *cell, EUtf8Cluster *glyph)
+{
+ int cps[E_VT_GLYPH_SCALARS];
+ int n = e_vt_cell_scalars(cell, 0, cps), cells = cell->width > 1 ? 2 : 1;
+ VTermScreenCell next;
+ EUtf8Cluster more;
+
+ (void)e_utf8_cluster_of_scalars(cps, n, glyph);
+ if (e_utf8_is_regional(glyph->base) || e_utf8_is_pictographic(glyph->base))
+  for (pos.col += cells; vterm_screen_get_cell(vs, pos, &next) && next.chars[0]; pos.col += next.width)
+  {
+   n = e_vt_cell_scalars(&next, n, cps);
+   if (e_utf8_cluster_of_scalars(cps, n, &more) != n)
+    break;
+   *glyph = more;
+   cells += next.width;
+  }
+ glyph->cols = cells > 1 ? 2 : 1;
+ return cells;
+}
+
 /* e_vt_paint_cell - Render one VT cell at (x,y) into schirm and return
    how many extra columns it consumed (1 for a wide/CJK glyph, else 0).
 
@@ -124,8 +167,7 @@ static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
  VTermScreenCell cell;
  VTermPos pos;
  EUtf8Cluster glyph;
- int scalars[VTERM_MAX_CHARS_PER_CELL];
- int attr, i;
+ int attr, i, room, cells;
 
  pos.row = y;
  pos.col = x;
@@ -136,10 +178,12 @@ static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
  }
 
  attr = e_vt_cell_attr(vs, &cell);
- for (i = 0; i < VTERM_MAX_CHARS_PER_CELL; i++)
-  scalars[i] = (int)cell.chars[i];
- (void)e_utf8_cluster_of_scalars(scalars, VTERM_MAX_CHARS_PER_CELL, &glyph);
- return e_put_cluster_cell(x, y, &glyph, attr, x + 1 < MAXSCOL);
+ cells = e_vt_glyph_at(vs, pos, &cell, &glyph);
+ room = x + 1 < MAXSCOL;
+ i = 1 + e_put_cluster_cell(x, y, &glyph, attr, room);
+ for (; i < cells && x + i < MAXSCOL; i++)
+  e_pr_char(x + i, y, ' ', attr);
+ return i - 1;
 }
 
 /* e_vt_paint_grid - Paint the whole interpreted screen into schirm. */

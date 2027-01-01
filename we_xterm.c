@@ -596,7 +596,9 @@ static int e_xft_compose(const int *scalars, int n, int *base)
  * What the user gets: as wpe_glyph_show_text on the other renderer, a letter
  * with accents or a symbol wider than its cells leaves no ink in the cell
  * beside it, and an accent alone is drawn in its own cell.  A letter and
- * accents the font has as one character are drawn as that character.
+ * accents the font has as one character are drawn as that character.  Of an
+ * emoji sequence, which this renderer cannot join, the first emoji is drawn,
+ * and the two letters of a flag each in one cell.
  */
 static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_idx)
 {
@@ -614,8 +616,10 @@ static void e_xft_draw_cell_text(int sc, int px, int py, int cells_px, int fg_id
  XftDrawString32(WpeXInfo.xftdraw, &WpeXInfo.xftcolors[fg_idx],
                  e_xft_font_for(scalars[0]), px, py + WpeXInfo.xftfont->ascent,
                  &base, 1);
- for (; i < n; i++)
-  if (e_xft_mark_has_ink(scalars[i]))
+ for (; i < n && !e_utf8_is_pictographic(scalars[0]); i++)
+  if (e_utf8_is_regional(scalars[i]))
+   e_xft_draw_mark(scalars[i], px + cells_px / 2, py, cells_px / 2, fg_idx);
+  else if (e_xft_mark_has_ink(scalars[i]))
    e_xft_draw_mark(scalars[i], px, py, cells_px, fg_idx);
  if (clipped)
   XftDrawSetClip(WpeXInfo.xftdraw, NULL);

@@ -60,6 +60,27 @@ def _has_ink(cell):
     return len(cell.getcolors(CELL_W * CELL_H)) > 1
 
 
+MAN, TONE = "\U0001F468", "\U0001F3FD"
+FAMILY = "\u200d".join((MAN, "\U0001F469", "\U0001F467", "\U0001F466"))
+# Each of these is one picture of two cells, other than the one of its first character.
+SEQUENCES = [FAMILY, MAN + TONE, "\u2764\ufe0f", "1\ufe0f\u20e3", "\U0001F1EA\U0001F1F8"]
+EMOJI_LINES = ["cursor", "xxZED", MAN + "ZED"] + [s + "ZED" for s in SEQUENCES] + [""]
+EMOJI_SEED = {"XWPE_TEST_SOURCE": "\n".join(EMOJI_LINES).encode("utf-8"), "XWPE_TEST_FILE": "t.txt"}
+
+
+@pytest.mark.parametrize("xwpe", [EMOJI_SEED], indirect=True)
+def test_an_emoji_sequence_is_one_picture_of_two_cells(xwpe):
+    """The text behind stands in the third cell and has no ink of the emoji in it; the emoji fills its two cells."""
+    image = xwpe.screenshot()
+    behind = _cells(image, 1, 2, 4)
+    assert _has_ink(_cells(image, 1, 2)), "no letter where one is expected"
+    for line, sequence in enumerate(SEQUENCES, 3):
+        assert _same(_cells(image, line, 2, 4), behind), ascii(sequence)
+        for half in (0, 1):
+            assert _has_ink(_cells(image, line, half)), "%s has nothing in cell %d" % (ascii(sequence), half)
+        assert not _same(_cells(image, line, 0, 2), _cells(image, 2, 0, 2)), ascii(sequence)
+
+
 @pytest.mark.parametrize("xwpe", [SEED], indirect=True)
 def test_an_accent_is_drawn_joined_to_its_letter(xwpe):
     """The two spellings of a word have the same picture."""
