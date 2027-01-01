@@ -194,7 +194,8 @@ typedef struct {
                                         lost or never made.  Read only when @kept */
  long keep_pid;                      /* the keeper's number, 0 until it was read: never signalled, only
                                         left out of a look at the group */
- WpeProcidMark mark;                 /* NAMED only: which process the number meant when it was heard */
+ int own_note;                       /* @kept only: the file its keeper speaks in while no run is open, or no descriptor */
+ WpeProcidMark mark;                /* NAMED only: which process the number meant when it was heard */
  volatile sig_atomic_t held;         /* NAMED only: what holds that process (wpe_procid_hold_marked) */
  char tag[WPE_CHILD_TAG_MAX];        /* the word the command was started with, "" for none */
  WpeChildOut out[WPE_CHILD_OUT_MAX]; /* what carries it outside the group */
@@ -1739,7 +1740,8 @@ static int wpe_child_note_fd = WPE_CHILD_NO_FD;    /* the file the keepers say t
 
 /**
  * wpe_child_keeper_note - Hand the record's keeper the file it says the
- * editor's end in, or with none open take the last one from it.  One that
+ * editor's end in: that of the open run, else the one of its own command.
+ * With neither open take the last one from it.  One that
  * cannot be given it says nothing, which the next start takes for a doubt.
  */
 static void wpe_child_keeper_note(const WpeChildRest *r)
@@ -1752,10 +1754,11 @@ static void wpe_child_keeper_note(const WpeChildRest *r)
  struct iovec from;
  struct msghdr m;
  struct cmsghdr *c;
+ const int fd = wpe_child_note_fd >= 0 ? wpe_child_note_fd : r->own_note;
 
  if (!r->kept || r->keep_fd < 0)
   return;
- if (wpe_child_note_fd < 0)
+ if (fd < 0)
  {
   (void)wpe_child_keeper_tell(r, order);
   return;
@@ -1772,7 +1775,7 @@ static void wpe_child_keeper_note(const WpeChildRest *r)
  c->cmsg_level = SOL_SOCKET;
  c->cmsg_type = SCM_RIGHTS;
  c->cmsg_len = CMSG_LEN(sizeof(int));
- memcpy(CMSG_DATA(c), &wpe_child_note_fd, sizeof wpe_child_note_fd);
+ memcpy(CMSG_DATA(c), &fd, sizeof fd);
  if (wpe_child_sendmsg_now(r->keep_fd, &m) != 1)
   wpe_child_trace_note("child keeper: it could not be given its file");
 }
@@ -1793,6 +1796,34 @@ void wpe_child_keepers_note(int fd)
   if (wpe_child_rests[i].id)
    wpe_child_keeper_note(&wpe_child_rests[i]);
  WpeChildSignalRestore(&saved);
+}
+
+static WpeChildRest *wpe_child_rest_find(int id);
+
+/** wpe_child_keeper_own_note - See we_child.h. */
+void wpe_child_keeper_own_note(int id, int fd)
+{
+ WpeChildRest *r;
+ sigset_t saved;
+
+ WpeChildSignalBlock(&saved);
+ r = wpe_child_rest_find(id);
+ if (r && r->kept && r->own_note < 0)
+ {
+  r->own_note = fd;
+  wpe_child_keeper_note(r);
+ }
+ else if (fd >= 0)
+  close(fd);
+ WpeChildSignalRestore(&saved);
+}
+
+/** wpe_child_keeper_own_drop - Close the file of the record's own command. */
+static void wpe_child_keeper_own_drop(WpeChildRest *r)
+{
+ if (r->kept && r->own_note >= 0)
+  close(r->own_note);
+ r->own_note = WPE_CHILD_NO_FD;
 }
 
 /**
@@ -2599,6 +2630,7 @@ static void wpe_child_rest_close(WpeChildRest *r)
  r->group_gone = 0;
  r->renumbered = 0;
  wpe_child_keeper_drop(r);
+ wpe_child_keeper_own_drop(r);
  r->kept = 0;
  r->keep_fd = WPE_CHILD_NO_FD;
  r->keep_pid = 0;
@@ -2765,6 +2797,7 @@ static void wpe_child_rest_fill(WpeChildRest *r, int id, int kind, int policy,
  r->kept = 0;
  r->keep_fd = WPE_CHILD_NO_FD;
  r->keep_pid = 0;
+ r->own_note = WPE_CHILD_NO_FD;
  r->due_ms = WPE_CHILD_REST_NO_DUE;
  r->kill_ms = 0;
  r->serial = ++wpe_child_rest_serial;

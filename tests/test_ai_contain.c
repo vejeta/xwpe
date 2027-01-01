@@ -9621,10 +9621,11 @@ static const char *start_word_of_this_system(unsigned long long value)
 #define SIGN_AGO_S 10
 
 /** sign_long_ago - The last sign of any editor, for the watch. */
-static int sign_long_ago(const char *root, long pid, WpeSeenMoment *last)
+static int sign_long_ago(const char *root, long pid, const char *record, WpeSeenMoment *last)
 {
 	(void)root;
 	(void)pid;
+	(void)record;
 	wpe_seen_moment_now(last);
 	last->moment_at.tv_sec -= SIGN_AGO_S;
 	return 1;

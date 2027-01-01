@@ -120,11 +120,11 @@ void wpe_gitwatch_records_in(const char *folder);
 int  wpe_gitwatch_journal_replay(const char *path, WpeGitSayFn say, void *data, int *held);
 
 /* The same for a record the journal primitive (we_journal.h) has already read and judged
-   not to be a running editor's: @text, cut in place, is the whole record.  Returns ENDED or
-   UNCHECKED; the caller keeps @text. */
-int  wpe_gitwatch_journal_replay_text(char *text, WpeGitSayFn say, void *data, int *held);
+   not to be a running editor's: @text, cut in place, is the whole record and @path its file.  Returns ENDED
+   or UNCHECKED; the caller keeps @text. */
+int  wpe_gitwatch_journal_replay_text(const char *path, char *text,WpeGitSayFn say, void *data, int *held);
 
-/* Remove the journal at @path. */
+/* Remove the journal at @path and what lies beside it (wpe_journal_side). */
 void wpe_gitwatch_journal_remove(const char *path);
 
 /* The marks of an index the watch cannot read itself (a split index, a
@@ -150,8 +150,9 @@ void wpe_gitwatch_index_runner_set(WpeGitIndexFn fn);
 #define WPE_GIT_SIGN_OVER 2     /* the end of the command, seen by the process that stayed beside it */
 
 /* When the command of the editor @pid, which has ended, was at work in @root for the last time: WPE_GIT_SIGN_* with the
-   moment in @last, 0 when nobody can tell (no such file, another boot, a clock that was set). */
-typedef int (*WpeGitLastSignFn)(const char *root, long pid, WpeSeenMoment *last);
+   moment in @last, 0 when nobody can tell (no such file, another boot, a clock that was set).  @record: the command's
+   journal, "" when not known; its keeper may have spoken beside it. */
+typedef int (*WpeGitLastSignFn)(const char *root, long pid, const char *record, WpeSeenMoment *last);
 
 /* Set the function above.  With it a .git that the user made after a kill stays his; without it, or when it cannot
    tell, such a .git is set aside as one the command could have made. */

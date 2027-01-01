@@ -1496,7 +1496,7 @@ static int gw_over_since(WpeGitWatch *w, WpeSeenMoment *over)
   return 0;
  if (!w->sign_asked) {                /* once: the answer is in files, and a look can meet thousands of links */
   w->sign_asked = 1;
-  w->sign = gw_last_sign(w->root, (long)w->owner_pid, &w->sign_at);
+  w->sign = gw_last_sign(w->root, (long)w->owner_pid, w->record, &w->sign_at);
  }
  if (!w->sign)
   return 0;
@@ -3333,6 +3333,8 @@ static void gw_host_name_new(WpeGitWatch *w, const WpeGitEntry *e)
 #define GW_LINK_TOOL_WHY "git itself does not use that folder, so it is kept as it is. Look where it leads before you " \
                          "run the program that does."
 
+#define GW_LINK_ANNEX "annex"         /* the store of git-annex, at the top of a git folder */
+
 /* One link as a look finds it: @name in the folder @dir, @path whole, below the git folder @top. */
 typedef struct {
  const char *top, *dir, *name, *path;
@@ -3358,10 +3360,10 @@ static int gw_link_at_top(const char *top, const char *dir)
 
 /**
  * gw_link_is_tools - Is @name, at the top of a git folder, a folder's name that git itself does not use?
- * Other programs (git-annex and its like) keep folders of their own there; git follows no link in them.
+ * Other programs keep folders of their own there; git follows no link in them.
  * Git's files count too: what a link leads to can be a folder today and a file tomorrow.  A name with a capital letter
- * (MERGE_MSG) or a dot (gc.log, config.worktree, each .lock) is git's.  The store of git-lfs is written by every
- * add and checkout of a file it filters.
+ * (MERGE_MSG) or a dot (gc.log, config.worktree, each .lock) is git's.  The stores of git-lfs and git-annex are
+ * written by every add and checkout of a file they filter.
  */
 static int gw_link_is_tools(const char *name)
 {
@@ -3370,7 +3372,7 @@ static int gw_link_is_tools(const char *name)
                                      "lost-found", "fsmonitor--daemon", "svn", "common", "config", "description",
                                      "index", "packed-refs", "shallow", "commondir", "gitdir", "locked",
                                      "rebased-patches", "subtree-cache", "gitweb", "archimport", "cvs-authors",
-                                     "cvs-revisions", "lfs", NULL };
+                                     "cvs-revisions", "lfs", GW_LINK_ANNEX, NULL };
 
  return !gw_in_list(gits, name) && strpbrk(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ.") == NULL;
 }
@@ -3460,6 +3462,15 @@ static int gw_link_is_tools_own(const GwLinkAt *at)
  return gw_link_is_tools(first);
 }
 
+/** gw_link_is_annexs - Is it the link git-annex makes in a linked worktree's folder, to the store in the main one? */
+static int gw_link_is_annexs(const GwLinkAt *at)
+{
+ char real[WPE_PATH_SIZE];
+ const char *end = strcmp(at->name, GW_LINK_ANNEX) == 0 ? gw_link_end(at->top, at->path, real) : NULL;
+
+ return end && strcmp(end, GW_LINK_ANNEX) == 0;
+}
+
 /** gw_link_is_to_folder - Does the link @path lead to a folder that is there? */
 static int gw_link_is_to_folder(const char *path)
 {
@@ -3533,7 +3544,8 @@ static int gw_link_judge(WpeGitWatch *w, const GwLinkAt *at)
  if (gw_link_target(at->path, target) != 0)
   return 0;
  if (gw_link_was_there(w, at->path, target) || gw_link_is_gits(at->name, target) ||
-     (at_main && gw_link_is_named_elsewhere(at->name)) || gw_link_is_his(w, at->path))
+     (at_main && gw_link_is_named_elsewhere(at->name)) || (at_top && gw_link_is_annexs(at)) ||
+     gw_link_is_his(w, at->path))
   return 0;
  if (at_top && strcmp(at->name, GW_HEAD) == 0)
   gw_link_keep(w, at->path, target, GW_LINK_HEAD_WHY);
@@ -3591,7 +3603,8 @@ static int gw_link_goes_below(const WpeGitWatch *w, const GwLinkAt *at)
 {
  if (strcmp(at->top, at->dir) == 0 && (strcmp(at->name, "hooks") == 0 || strcmp(at->name, "info") == 0))
   return 0;
- if (gw_link_is_fan(at) || (gw_link_at_top(at->top, at->dir) && gw_link_is_tools(at->name)))
+ if (gw_link_is_fan(at) || (gw_link_at_top(at->top, at->dir) &&
+                            (gw_link_is_tools(at->name) || strcmp(at->name, GW_LINK_ANNEX) == 0)))
   return 0;
  return !gw_stack_has(&w->mains, at->path);
 }
@@ -4872,7 +4885,7 @@ int wpe_gitwatch_journal_save(WpeGitWatch *w, const char *path)
 /** wpe_gitwatch_journal_remove - See we_gitwatch.h. */
 void wpe_gitwatch_journal_remove(const char *path)
 {
- wpe_write_record_remove(path);
+ wpe_journal_remove(path);
 }
 
 /* ---- reading a journal back, strictly ---- */
@@ -5410,7 +5423,7 @@ static void gwj_say_replay(WpeGitSayFn say, void *data, const char *root)
 }
 
 /** wpe_gitwatch_journal_replay_text - See we_gitwatch.h. */
-int wpe_gitwatch_journal_replay_text(char *text, WpeGitSayFn say, void *data, int *held)
+int wpe_gitwatch_journal_replay_text(const char *path, char *text, WpeGitSayFn say, void *data, int *held)
 {
  GwJ j;
  int rc = WPE_GITJOURNAL_UNCHECKED;
@@ -5423,6 +5436,8 @@ int wpe_gitwatch_journal_replay_text(char *text, WpeGitSayFn say, void *data, in
   gwj_say_unchecked(say, data, "", "there was no memory to read it");
   return WPE_GITJOURNAL_UNCHECKED;
  }
+ if (wpe_path_copy(j.w->record, sizeof j.w->record, path) != 0)
+  j.w->record[0] = '\0';              /* the word beside it is not found, and what came after the kill is a doubt */
  if (gwj_parse(&j, text) != 0 && j.why) {
   gwj_say_unchecked(say, data, j.w->root, j.why);
  } else if (j.unrecorded) {
@@ -5463,7 +5478,7 @@ int wpe_gitwatch_journal_replay(const char *path, WpeGitSayFn say, void *data, i
   free(text);
   return WPE_GITJOURNAL_LIVE;
  }
- rc = wpe_gitwatch_journal_replay_text(text, say, data, held);
+ rc = wpe_gitwatch_journal_replay_text(path, text, say, data, held);
  free(text);
  return rc;
 }

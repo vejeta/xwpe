@@ -1165,9 +1165,9 @@ def test_a_link_in_gits_folder_is_found_at_the_start_after_a_kill(tmp_path, home
         assert wait_until(e.s, lambda: links_below(logs) == ["own"], WAIT_S, what="the links to go"), links_below(logs)
 
 
-def killed_at_work(tmp_path, home, ws, state, run):
-    """A hosted engine has done @run and still works when its editor is killed; back once that is some seconds ago."""
-    with Engine(tmp_path, home, "hosted", ws=ws, env=state, probes={"run": [run], "gate": True}) as e:
+def killed_at_work(tmp_path, home, kind, ws, state, run):
+    """An engine has done @run and still works when its editor is killed; back once that is some seconds ago."""
+    with Engine(tmp_path, home, kind, ws=ws, env=state, probes={"run": [run], "gate": True}) as e:
         os.mkfifo(str(ws / GATE))
         e.ask()
         assert wait_until(e.s, (ws / STARTED).exists, WAIT_S, what="the engine at work")
@@ -1178,36 +1178,61 @@ def killed_at_work(tmp_path, home, ws, state, run):
 
 
 # @scenario SC-ai-contain-engine-home-git-links-his
-def test_a_link_the_user_made_after_the_kill_stays(tmp_path, home):
+@both
+def test_a_link_the_user_made_after_the_kill_stays(tmp_path, home, kind):
     logged_in(home)
     state = {"XDG_STATE_HOME": str(tmp_path / "state")}
     ws = tmp_path / "ws"
     plain(ws)
     note = put(home / "note.txt", "MINE\n")
     logs = ws / ".git" / "logs" / "refs" / "heads"
-    killed_at_work(tmp_path, home, ws, state, lay_links(ws / ".git", ["logs/refs/heads/zz"], note))
+    killed_at_work(tmp_path, home, kind, ws, state, lay_links(ws / ".git", ["logs/refs/heads/zz"], note))
     assert links_below(logs) == ["zz"], "the engine laid no link"
     (logs / "his").symlink_to(note)
-    with Engine(tmp_path, home, "hosted", ws=ws, env=state) as e:
+    with Engine(tmp_path, home, kind, ws=ws, env=state) as e:
         e.ask()
-        assert wait_until(e.s, lambda: taken(e, logs / "zz"), WAIT_S, what="the look for links"), links_below(logs)
+        assert wait_until(e.s, lambda: "zz" not in links_below(logs), WAIT_S, what="the look for links"), \
+            links_below(logs)
         assert links_below(logs) == ["his"], read_text(e.trace)[-1500:]
+
+
+# @scenario SC-ai-contain-engine-home-git-made-his
+@both
+def test_a_git_folder_the_user_made_after_the_kill_stays(tmp_path, home, kind):
+    """Also with a hook of his in it.  And the record of the engine goes with the word its keeper left beside it."""
+    logged_in(home)
+    state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    ws = tmp_path / "ws"
+    killed_at_work(tmp_path, home, kind, ws, state, "true")
+    records = tmp_path / "state" / "xwpe" / "ai-watch"
+    left = [p.name for p in records.iterdir()]
+    assert [n for n in left if n.endswith(".d")], left
+    assert not (ws / ".git").exists()
+    git(ws, "init", "-q")
+    put(ws / ".git" / "hooks" / "pre-commit", "#!/bin/sh\n").chmod(0o755)
+    was = (ws / ".git").stat().st_ino
+    with Engine(tmp_path, home, kind, ws=ws, env=state) as e:
+        e.ask()
+        assert wait_until(e.s, lambda: not [n for n in left if (records / n).exists()], WAIT_S,
+                          what="the record and the word beside it to go"), list(records.iterdir())
+        assert (ws / ".git").exists() and (ws / ".git").stat().st_ino == was, read_text(e.trace)[-1500:]
 
 
 # @scenario SC-ai-contain-engine-home-git-links-tools
 @pytest.mark.parametrize("shape", ["plain", "worktree"])
 @pytest.mark.parametrize("kind", ["hosted"])
 def test_a_folder_of_another_program_in_gits_folder_is_left_and_named(tmp_path, home, kind, shape):
-    """git-annex links its folder into a linked worktree's.  A name that git or its filter writes goes, also when the
-    link leads to a folder, and so does one below a branch's folder that is named as git's own."""
+    """git-annex links its folder into a linked worktree's, and that leads nowhere else.  A name that git or its filter
+    (git-lfs, git-annex) writes goes, also when the link leads to a folder, and so does one below a branch's folder that
+    is named as git's own."""
     logged_in(home)
     ws = tmp_path / "ws"
     store = home / "store"
     store.mkdir()
     if shape == "plain":
         plain(ws)
-        top, at_top, left = ws / ".git", ws / ".git", {"annex": store}
-        gone = ["shallow", "packed-refs", "gc.log", "lfs", "rebased-patches", "refs/heads/objects/ab/zz"]
+        top, at_top, left = ws / ".git", ws / ".git", {"other": store}
+        gone = ["shallow", "packed-refs", "gc.log", "lfs", "annex", "rebased-patches", "refs/heads/objects/ab/zz"]
     else:
         worktree(home / "project", ws)
         top, at_top = home / "project" / ".git", home / "project" / ".git" / "worktrees" / "ws"
@@ -1223,8 +1248,8 @@ def test_a_folder_of_another_program_in_gits_folder_is_left_and_named(tmp_path, 
         assert [rep["run"][r] for r in runs] == [[0, ""]] * len(runs)
         assert wait_until(e.s, lambda: all(taken(e, top / at) for at in gone), WAIT_S, what="the look for links"), \
             [at for at in gone if not taken(e, top / at)]
-        named = at_top / ("annex" if shape == "plain" else "other")
-        said = "%s became a link to %s while the engine ran: git itself does not use that folder" % (named, store)
+        said = "%s became a link to %s while the engine ran: git itself does not use that folder" % (
+            at_top / "other", store)
         assert wait_until(e.s, lambda: said in read_text(e.trace), WAIT_S, what="the line"), read_text(e.trace)[-1500:]
     text = read_text(e.trace)
     assert text.count("became a link to") == text.count(said), text[-1500:]

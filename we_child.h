@@ -284,6 +284,8 @@ void wpe_child_trace_set(void (*trace)(const char *line));
    that live and to each made later, until another takes its place.  Takes @fd, which is closed on exec; -1 when no run
    is open any more: the keepers give the last one back and say nothing. */
 void wpe_child_keepers_note(int fd);
+/* The same for the keeper of the command @id alone, in which it speaks while no run is open.  Takes @fd. */
+void wpe_child_keeper_own_note(int id, int fd);
 /* One line of the containment owner (we_contain.c) into the same trace and the same status row. */
 void wpe_child_trace_note(const char *line);
 void wpe_child_say_note(const char *line);

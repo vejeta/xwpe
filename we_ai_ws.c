@@ -3106,13 +3106,10 @@ static void ws_cut_forget(void)
  ws_cut.pid = 0;
 }
 
-/**
- * ws_cut_last_sign - When the editor @pid last said that its command was at work in @root (WpeGitLastSignFn).
- *
- * What the user gets: what he made in git's folders after a kill is told from what the command made, by the lines of
- * the open run, or by its keepers alone when no tool was told of.  A chat has no open run: nobody can tell there.
- */
-static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
+static void ws_open_gone_take(WpeOpenRun *o, const char *folder);
+
+/** ws_cut_run_sign - The same from the file of the run that was cut off, when it is that editor's and of @root. */
+static int ws_cut_run_sign(const char *root, long pid, WpeSeenMoment *last)
 {
  const WpeOpenRun *o = &ws_cut.run;
  WpeOpenRunClock now;
@@ -3123,6 +3120,26 @@ static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
  if (!keepers_alone && !wpe_openrun_dates_count(o, root, &now)) return 0;
  *last = o->has_over ? o->over : o->span[o->spans - 1].to;
  return o->has_over ? WPE_GIT_SIGN_OVER : WPE_GIT_SIGN_LAST;
+}
+
+/**
+ * ws_cut_last_sign - When the editor @pid last said that its command was at work in @root (WpeGitLastSignFn).
+ *
+ * What the user gets: what he made in git's folders after a kill is told from what the command made, by the lines of
+ * the open run, or by its keepers alone when no tool was told of.  A chat has no open run, and an engine between two
+ * turns may have none: there the keeper spoke beside @record.
+ */
+static int ws_cut_last_sign(const char *root, long pid, const char *record, WpeSeenMoment *last)
+{
+ WpeOpenRun alone = { 0 };
+ char beside[WPE_PATH_SIZE];
+ int sign = ws_cut_run_sign(root, pid, last);
+
+ if (sign || !record[0] || wpe_journal_side(record, beside, sizeof beside) != 0) return sign;
+ ws_open_gone_take(&alone, beside);
+ if (!alone.has_over) return 0;
+ *last = alone.over;
+ return WPE_GIT_SIGN_OVER;
 }
 
 /** ws_cut_unread - Is a run held that was cut off, and that neither git nor the walk has told the changes of yet? */

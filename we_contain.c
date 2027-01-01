@@ -39,6 +39,7 @@
 #include "we_gitfront.h"
 #include "we_gitdoor.h"
 #include "we_journal.h"
+#include "we_ai_gone.h"
 #include "we_path.h"
 #include "we_pin.h"
 #include "we_places.h"
@@ -19740,6 +19741,34 @@ static int contain_journal_write(ContainRun *run)
  return 0;
 }
 
+/**
+ * contain_end_note_begin - Give the keeper of an engine's command a file beside the run's record to say its end in.
+ * @run: the run, its command started.
+ *
+ * What the user gets: a chat keeps no open run, and after a kill the next editor knows all the same when its engine
+ * was over, so a link he made in git's folders later stays.  The file goes with the record (wpe_journal_remove).
+ * Without it that link is set aside and named.
+ */
+static void contain_end_note_begin(const ContainRun *run)
+{
+ char dir[WPE_PATH_SIZE], path[WPE_PATH_SIZE], boot[WPE_JOURNAL_BOOT_MAX], *head;
+ int fd = -1;
+
+ if (!run->hosted || !run->journal[0])
+  return;
+ wpe_journal_boot(boot, sizeof boot);
+ if (wpe_journal_side_make(run->journal, dir, sizeof dir) == 0 &&
+     wpe_path_join(path, sizeof path, dir, WPE_GONE_LEAF) == 0) {
+  head = wpe_gone_head(strrchr(dir, '/') + 1, boot);
+  if (head && wpe_journal_write_whole(path, head, strlen(head)) == 0)
+   fd = wpe_write_record_open(path);
+  free(head);
+ }
+ if (fd < 0)
+  wpe_child_trace_note("agent watch: the keeper has no file beside the record");
+ wpe_child_keeper_own_note(run->pgid, fd);
+}
+
 /* ---- the rooms: one private folder per start of the editor's git ------------------------- */
 
 #define CONTAIN_ROOMS_SUB      "rooms"             /* below the run folder */
@@ -21014,10 +21043,9 @@ static int contain_replay_watch(const char *path, char *text, size_t len, WpeJou
 {
  int held = 0;
 
- (void)path;
  (void)len;
  contain_token_take();
- wpe_gitwatch_journal_replay_text(text, say, data, &held);
+ wpe_gitwatch_journal_replay_text(path, text, say, data, &held);
  contain_token_drop();
  if (!contain_look_whole())
   return WPE_JOURNAL_KEEP;   /* the check did not finish: the record stays for the next start, so no check is lost to Esc or a limit */
@@ -22022,6 +22050,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  if (run && rc == 0) {
   run->pgid = c->pid;
   run->armed = 1;
+  contain_end_note_begin(run);
   if (rec)
    contain_room_run_begin(rec, run);         /* the room is busy until the owner has seen this start over */
  } else if (run) {
