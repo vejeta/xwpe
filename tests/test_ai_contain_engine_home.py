@@ -24,7 +24,7 @@ import pytest
 import host_git
 from build_config import requires
 from contain_support import home_outside_emptied, read_text, see_the_review
-from host_tools import needs
+from host_tools import bash_speaks, needs
 from procinfo import cpu_seconds
 from wpe_driver import WpeSession, ALT, wait_until, wait_screen, pane_text_with_history
 
@@ -84,6 +84,8 @@ STANDIN = textwrap.dedent('''\
         rep["answer"] = sys.stdin.readline()
     for n, command in enumerate(probes.get("bash", [])):
         status, words = shell(command)
+        if status:
+            words = "Exit code %d\\n%s" % (status, words)
         emit({"type": "assistant", "message": {"id": "b%d" % n, "content": [
             {"type": "tool_use", "id": "t%d" % n, "name": "Bash", "input": {"command": command}}]}})
         emit({"type": "user", "message": {"content": [
@@ -953,6 +955,25 @@ def test_a_program_the_engines_command_missed_is_named_with_its_folder(tmp_path,
         pane = e.pane("(PATH link tool)")
     assert len(said) == 1 and "mytools (PATH link tool). List the folder in AIHostRead" in said[0], said
     assert "(PATH link tool)" in pane and "(PATH link other)" not in pane, pane
+
+
+# @scenario SC-ai-contain-engine-home-program-missed-spanish
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_a_program_missed_in_spanish_is_named_and_a_printed_sentence_names_none(tmp_path, home, kind):
+    """A command that only prints such a sentence, as of a build's log, missed nothing."""
+    logged_in(home)
+    for name in ("tool", "other"):
+        put(home / "mytools" / name, "#!/bin/sh\necho toolran\n").chmod(0o755)
+        (home / ".local" / "bin").mkdir(parents=True, exist_ok=True)
+        (home / ".local" / "bin" / name).symlink_to(home / "mytools" / name)
+    path = "%s:%s" % (tmp_path / "bin", home / ".local" / "bin")
+    runs = ["echo 'sh: 1: other: not found'", "bash -c 'tool; exit $?'"]
+    with Engine(tmp_path, home, kind, path=path, env=bash_speaks("es_ES.UTF-8"), probes={"bash": runs}) as e:
+        e.ask()
+        e.report()
+        e.turn_over()
+        said = [l for l in read_text(e.trace).splitlines() if "link missed: " in l]
+    assert len(said) == 1 and "mytools (PATH link tool). List the folder in AIHostRead" in said[0], said
 
 
 MANY_LINKS = 10000

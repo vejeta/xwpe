@@ -1821,6 +1821,10 @@ static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
  }
 }
 
+/* The first line of a failed command's result, before its output. */
+#define HOST_RESULT_STATUS_HEAD "Exit code "
+#define HOST_RESULT_STATUS_MOST 255
+
 /** host_result_words - The text of the tool result @blk: a string, or its first piece of text; "" for none. */
 static const char *host_result_words(struct json_object *blk)
 {
@@ -1837,6 +1841,25 @@ static const char *host_result_words(struct json_object *blk)
  return "";
 }
 
+/** host_result_failed - Is the tool result @blk one of a call that failed? */
+static int host_result_failed(struct json_object *blk)
+{
+ struct json_object *err;
+
+ return json_object_object_get_ex(blk, "is_error", &err) && json_object_get_boolean(err);
+}
+
+/** host_result_status - How the call of the tool result @blk ended: the number its @words begin with, else 1 for a failure. */
+static int host_result_status(struct json_object *blk, const char *words)
+{
+ long status;
+
+ if (!host_result_failed(blk)) return 0;
+ if (strncmp(words, HOST_RESULT_STATUS_HEAD, strlen(HOST_RESULT_STATUS_HEAD))) return 1;
+ status = strtol(words + strlen(HOST_RESULT_STATUS_HEAD), NULL, 10);
+ return status > 0 && status <= HOST_RESULT_STATUS_MOST ? (int)status : 1;
+}
+
 /** host_handle_user - Read the tool results a user message carries; each one answers a tool the engine ran. */
 static void host_handle_user(wpe_host *h, struct json_object *msg,
                              const wpe_host_events *ev, void *ud)
@@ -1847,14 +1870,15 @@ static void host_handle_user(wpe_host *h, struct json_object *msg,
  if (!json_object_is_type(content, json_type_array)) return;
  n = json_object_array_length(content);
  for (i = 0; i < n; i++) {
-  struct json_object *blk = json_object_array_get_idx(content, i), *t, *id, *err;
+  struct json_object *blk = json_object_array_get_idx(content, i), *t, *id;
+  const char *words;
+
   if (!blk || !json_object_object_get_ex(blk, "type", &t)) continue;
   if (strcmp(json_object_get_string(t), "tool_result")) continue;
   if (!json_object_object_get_ex(blk, "tool_use_id", &id)) continue;
-  if (ev->on_tool_result) ev->on_tool_result(json_object_get_string(id), host_result_words(blk), ud);
-  host_resolve_edit(h, json_object_get_string(id),
-                    json_object_object_get_ex(blk, "is_error", &err) && json_object_get_boolean(err),
-                    ev, ud);
+  words = host_result_words(blk);
+  if (ev->on_tool_result) ev->on_tool_result(json_object_get_string(id), words, host_result_status(blk, words), ud);
+  host_resolve_edit(h, json_object_get_string(id), host_result_failed(blk), ev, ud);
  }
 }
 

@@ -8084,8 +8084,153 @@ static void test_a_program_behind_a_link_is_named_only_when_a_command_misses_it(
 	chk_true("not when another program is named", !missed_says(&v, &wpe_contain_tool, "git-tool; gone",
 	                                                           "sh: 1: gone: not found", 127));
 	chk_true("another start's links are not this one's", !missed_says(&v, &wpe_contain_git, NULL, yes[0], 1));
+	chk_true("a text that a command printed says nothing", !missed_says(&v, &wpe_contain_tool, "cat build.log", yes[0], 0));
+	chk_true("nor one searched for the name", !missed_says(&v, &wpe_contain_tool, "grep git-tool build.log", yes[0], 0));
+	chk_true("the command's own program is named also when the next one worked",
+	         missed_says(&v, &wpe_contain_tool, "git-tool -x; true", yes[0], 0));
+	chk_true("git's command too", missed_says(&v, &wpe_contain_tool, "git tool x || true", yes[5], 0));
 	wpe_contain_notice_reset();
 	wpe_contain_view_free(&v);
+}
+
+/* What a user with a desktop in another language reads: the same programs, their own translations. */
+/* @scenario SC-ai-contain-path-link-missed-languages */
+static void test_a_program_behind_a_link_is_named_in_every_language(void)
+{
+	static const struct {
+		const char *words;
+		int status;
+	} yes[] = {
+		{ "bash: l\xc3\xadnea 1: git-tool: orden no encontrada\n", 127 },
+		{ "bash: Zeile 1: git-tool: Kommando nicht gefunden\n", 127 },
+		{ "bash: ligne 1: git-tool : commande introuvable\n", 127 },
+		{ "bash\xef\xbc\x9a\xe8\xa1\x8c 1\xef\xbc\x9agit-tool\xef\xbc\x9a\xe6\x9c\xaa\xe6\x89\xbe\xe5\x88\xb0\n", 127 },
+		{ "env: \xc2\xabgit-tool\xc2\xbb: No existe el fichero o el directorio\n", 127 },
+		{ "env: \xc2\xab\xc2\xa0git-tool\xc2\xa0\xc2\xbb: Aucun fichier ou dossier de ce nom\n", 127 },
+		{ "env: \xe2\x80\x9egit-tool\xe2\x80\x9c: Datei oder Verzeichnis nicht gefunden\n", 127 },
+		{ "timeout: fallo al ejecutar la orden \xc2\xabgit-tool\xc2\xbb: No existe el fichero o el directorio\n", 127 },
+		{ "./b.sh: l\xc3\xadnea 3: /h/bin/git-tool: No existe el fichero o el directorio\n", 127 },
+		{ "git: 'tool' no es un comando de git. Mira 'git --help'.\n\nEl comando m\xc3\xa1s similar es\n\ttool\n", 1 },
+		{ "git : 'tool' n'est pas une commande git. Voir 'git --help'.\n", 1 },
+		{ "git: \xc2\xabtool\xc2\xbb \n", 1 },
+		{ "make: git-tool: No existe el fichero o el directorio\nmake: *** [Makefile:2: a] Error 127\n", 2 },
+		{ "bash: Zeile 1: git-tool: Kommando nicht gefunden\nmake: *** [Makefile:2: a] Fehler 127\n", 2 }
+	};
+	static const struct {
+		const char *words;
+		int status;
+	} no[] = {
+		{ "cat: git-tool: No existe el fichero o el directorio\n", 1 },
+		{ "cat: git-tool: No existe el fichero o el directorio\nbash: l\xc3\xadnea 1: gone: orden no encontrada\n", 127 },
+		{ "bash: l\xc3\xadnea 1: git-tools: orden no encontrada\n", 127 },
+		{ "bash: l\xc3\xadnea 1: my-git-tool: orden no encontrada\n", 127 },
+		{ "git: 'tools' no es un comando de git. Mira 'git --help'.\n", 1 },
+		{ "make: git-tool: No existe el fichero o el directorio\nmake: *** [Makefile:2: a] Error 1\n", 2 },
+		{ "bash: l\xc3\xadnea 1: git-tool: orden no encontrada\n", 0 }
+	};
+	WpeContainView v;
+	size_t i;
+
+	memset(&v, 0, sizeof v);
+	wpe_contain_list_add(&v.links_unshown_from, "/h/bin/git-tool");
+	wpe_contain_list_add(&v.links_unshown, "/h/tools");
+	for (i = 0; i < sizeof yes / sizeof yes[0]; i++)
+		chk_true(yes[i].words, missed_says(&v, &wpe_contain_tool, "x", yes[i].words, yes[i].status));
+	for (i = 0; i < sizeof no / sizeof no[0]; i++)
+		chk_true(no[i].words, !missed_says(&v, &wpe_contain_tool, "x", no[i].words, no[i].status));
+	wpe_contain_notice_reset();
+	wpe_contain_view_free(&v);
+}
+
+/** el_link - Make the link @rel below the folder @dir, in the place of one that is there, leading to @text. */
+static void el_link(const char *dir, const char *rel, const char *text)
+{
+	char path[PATH_MAX];
+
+	hv_path(path, sizeof path, dir, rel);
+	unlink(path);
+	if (symlink(text, path) != 0)
+		printf("FAIL: symlink %s: %s\n", path, strerror(errno));
+}
+
+/* @scenario SC-ai-contain-engine-home-links-by-name */
+static void test_a_link_an_engine_left_is_told_from_the_users_by_its_whole_name(void)
+{
+	static const char *const his[] = { "ab", "projects/a", "projects/name", "kept" };
+	static const char *const left[] = { "a", "abc", "name", "projects/ab", "turned", "way" };
+	char root[PATH_MAX], dir[PATH_MAX], path[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(dir, sizeof dir, root, "home/engine");
+	mk_dir(dir);
+	for (i = 0; i < 4; i++) {
+		static const char *const folders[] = { "projects", "one", "two", "fix" };
+
+		hv_path(path, sizeof path, dir, folders[i]);
+		mk_dir(path);
+		strncat(path, "/x", sizeof path - strlen(path) - 1);
+		mk_file(path, "x\n");
+	}
+	el_link(dir, "to", "one");
+	for (i = 0; i < sizeof his / sizeof his[0]; i++)
+		el_link(dir, his[i], strchr(his[i], '/') ? "../fix/x" : "fix/x");
+	el_link(dir, "turned", "fix/x");
+	el_link(dir, "way", "to/x");
+	wpe_contain_test_links_begin(dir);
+	el_link(dir, "to", "two");                 /* "way" has its old words and leads elsewhere */
+	el_link(dir, "turned", "one/x");
+	for (i = 0; i < 4; i++)
+		el_link(dir, left[i], strchr(left[i], '/') ? "../fix/x" : "fix/x");
+	wpe_contain_test_links_end(0);
+	for (i = 0; i < sizeof his / sizeof his[0]; i++)
+		chk(his[i], wpe_contain_test_links_refused(dir, his[i], 0), 0);
+	for (i = 0; i < sizeof left / sizeof left[0]; i++)
+		chk(left[i], wpe_contain_test_links_refused(dir, left[i], 0), 1);
+	rm_tree(dir);
+	hv_restore(root);
+}
+
+/** el_three_left - Make the engine's folder @dir, in which an engine whose end had memory for @most names left three links. */
+static void el_three_left(const char *dir, size_t most)
+{
+	char path[PATH_MAX];
+
+	mk_dir(dir);
+	hv_path(path, sizeof path, dir, "x");
+	mk_file(path, "x\n");
+	wpe_contain_test_links_begin(dir);
+	el_link(dir, "a", "x");
+	el_link(dir, "b", "x");
+	el_link(dir, "c", "x");
+	wpe_contain_test_links_end(most);
+}
+
+/* @scenario SC-ai-contain-engine-home-links-no-memory */
+static void test_a_link_an_engine_left_is_refused_when_there_was_no_memory_for_its_name(void)
+{
+	static const char *const left[] = { "a", "b", "c" };
+	char root[PATH_MAX], dir[PATH_MAX];
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(dir, sizeof dir, root, "home/engine");
+	el_three_left(dir, 1);
+	for (i = 0; i < 3; i++)
+		chk("no memory when the engine ended", wpe_contain_test_links_refused(dir, left[i], 0), 1);
+	rm_tree(dir);
+	hv_path(dir, sizeof dir, root, "home/engine2");
+	el_three_left(dir, 0);
+	for (i = 0; i < 3; i++)
+		chk("no memory when the list is read", wpe_contain_test_links_refused(dir, left[i], 1), 1);
+	for (i = 0; i < 3; i++)
+		chk("and the list is whole afterwards", wpe_contain_test_links_refused(dir, left[i], 0), 1);
+	rm_tree(dir);
+	hv_restore(root);
 }
 
 /** ht_plan_wraps - Make and free the plan of @p for /bin/true in @ws.  Return: 1 when the plan wraps the start
@@ -13640,6 +13785,9 @@ int main(int argc, char **argv)
 	test_the_start_with_many_packages_is_timed();
 	test_the_links_left_out_are_said_once_with_their_folder_and_the_key_to_list_it();
 	test_a_program_behind_a_link_is_named_only_when_a_command_misses_it();
+	test_a_program_behind_a_link_is_named_in_every_language();
+	test_a_link_an_engine_left_is_told_from_the_users_by_its_whole_name();
+	test_a_link_an_engine_left_is_refused_when_there_was_no_memory_for_its_name();
 	test_a_bin_folder_whose_tree_is_a_hidden_place_or_holds_one_gives_its_links_nothing();
 	test_the_editors_own_hook_start_keeps_no_link_note();
 	test_a_link_into_the_runtime_folder_is_not_offered_in_the_note();

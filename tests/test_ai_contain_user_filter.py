@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from build_config import requires
-from host_tools import needs
+from host_tools import bash_speaks, needs
 
 from contain_support import home_outside_emptied
 from test_ai_contain_d185_commit import _session
@@ -98,3 +98,13 @@ def test_a_git_lfs_that_is_a_link_to_another_folder_is_named_and_works_once_list
     pane, trace = _run_with_a_changed_file(tmp_path / "two", home, LINKED,
                                            {"XWPE_AI_CONTAIN_READ": str(home / "opt" / "git-lfs")})
     assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + pane
+
+
+# @scenario SC-ai-contain-user-filter-link-spanish
+def test_a_git_lfs_behind_a_link_is_named_where_the_shell_speaks_spanish(tmp_path, request):
+    """Where sh is bash, "git-lfs: orden no encontrada" is all a Spanish desktop reads of it."""
+    home = _home_with_git_lfs(request, LINKED, "opt/git-lfs/git-lfs")
+    (home / ".gitconfig").write_text(SETTINGS.replace("clean = git-lfs clean -- %f", "clean = bash -c 'git-lfs clean'"))
+    pane, trace = _run_with_a_changed_file(tmp_path, home, LINKED, bash_speaks("es_ES.UTF-8"))
+    assert CHECKPOINT_BY_GIT not in trace, "the premise: the link is followed"
+    assert pane_says(pane, "(PATH link git-lfs)") and pane_says(pane, "AIContainRead"), pane + trace[-1500:]

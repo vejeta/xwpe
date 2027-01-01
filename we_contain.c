@@ -10497,6 +10497,7 @@ typedef struct {
  char way[WPE_PATH_SIZE];    /* the folder the last link looked at named as its target's, "" for none */
  char way_real[WPE_PATH_SIZE];    /* ... and where that folder leads, "" where it is not */
  int cut;                    /* the folders whose links are followed hold more than one look goes through */
+ int lacks;                  /* a name could not be kept for want of memory: what is not in the list proves nothing */
 } ContainEngineLinks;
 
 /* One name of the engine's folder that stays as it is, as it was when the engine started. */
@@ -10738,6 +10739,8 @@ static int contain_engine_was_told(const char *path)
    the end, or at the next start when the editor was killed. */
 
 static int contain_links_lost;     /* the list could not be written: this session goes by what it told */
+static int contain_links_unread;   /* no memory for a list of an earlier engine: this start follows no link */
+static size_t contain_links_memory = SIZE_MAX;    /* names a list has memory for; a unit test lowers it */
 
 /** contain_links_free - Forget a list; its file stays. */
 static void contain_links_free(ContainEngineLinks *l)
@@ -10812,12 +10815,12 @@ static const ContainEngineLink *contain_links_next(const ContainEngineLinks *l, 
  return NULL;
 }
 
-/** contain_links_add - Keep one name.  0, or -1 out of memory. */
-static int contain_links_add(ContainEngineLinks *l, const ContainEngineLink *a)
+/** contain_links_add_to - Keep one name.  0, or -1 out of memory. */
+static int contain_links_add_to(ContainEngineLinks *l, const ContainEngineLink *a)
 {
  ContainEngineLink *to;
 
- if (contain_links_index_room(l) != 0)
+ if (l->n >= contain_links_memory || contain_links_index_room(l) != 0)
   return -1;
  if (l->n == l->cap) {
   to = realloc(l->v, (l->cap * 2 + CONTAIN_ENGINE_TOLD_MAX) * sizeof *to);
@@ -10838,6 +10841,15 @@ static int contain_links_add(ContainEngineLinks *l, const ContainEngineLink *a)
  free(to->rel);
  free(to->text);
  free(to->real);
+ return -1;
+}
+
+/** contain_links_add - Keep one name; the list knows when it lacks one.  0, or -1 out of memory. */
+static int contain_links_add(ContainEngineLinks *l, const ContainEngineLink *a)
+{
+ if (contain_links_add_to(l, a) == 0)
+  return 0;
+ l->lacks = 1;
  return -1;
 }
 
@@ -11283,7 +11295,7 @@ static int contain_links_look(ContainEngineLinks *l, ContainEngineLinks *now)
   contain_links_tell(l, first);
  }
  contain_links_unseen(now);
- return !now->cut;
+ return !now->cut && !now->lacks && !l->lacks;
 }
 
 /**
@@ -11307,14 +11319,15 @@ static void contain_links_keep_came(ContainEngineLinks *kept, const ContainEngin
   one.v[0].kind = CONTAIN_LINK_CAME;
   (void)contain_links_add(kept, &one.v[0]);
  }
+ kept->lacks |= one.lacks;
  contain_links_free(&one);
 }
 
 /**
  * contain_links_settle - The engine of @l is gone: only the links that came with it, and are there still, are kept.
  *
- * A folder too full to look through keeps the list as it is, that of an engine still running: a link that is not
- * in it stays refused until a look sees all.
+ * A folder too full to look through, or too little memory for it, keeps the list as it is, that of an engine still
+ * running: a link that is not in it stays refused until a look sees all.
  */
 static void contain_links_settle(ContainEngineLinks *l)
 {
@@ -11323,7 +11336,7 @@ static void contain_links_settle(ContainEngineLinks *l)
 
  memset(&now, 0, sizeof now);
  memset(&kept, 0, sizeof kept);
- if (l->running && !contain_links_look(l, &now)) {
+ if ((l->running && !contain_links_look(l, &now)) || l->lacks) {
   contain_links_free(&now);
   return;
  }
@@ -11333,6 +11346,10 @@ static void contain_links_settle(ContainEngineLinks *l)
   if (l->v[i].kind == CONTAIN_LINK_CAME)
    contain_links_keep_came(&kept, &now, &l->v[i]);
  contain_links_free(&now);
+ if (kept.lacks) {
+  contain_links_free(&kept);
+  return;
+ }
  contain_links_free(l);
  *l = kept;
  if (l->file[0] && contain_links_store(l) != 0)
@@ -11409,12 +11426,15 @@ static void contain_links_load(const char *dir)
  DIR *d;
 
  contain_links_kept_free();
+ contain_links_unread = 0;
  d = contain_links_folder(folder, sizeof folder, WPE_OWN_LOOK) == 0 ? wpe_read_folder(folder, &ask, &o) : NULL;
  while (d && (e = readdir(d)) != NULL) {
   if (e->d_name[0] == '.' || wpe_path_join(file, sizeof file, folder, e->d_name) != 0 ||
       contain_links_read(&l, file) != 0)
    continue;
-  if (strcmp(l.dir, dir) != 0 || !(more = realloc(contain_links_kept, (contain_links_kept_n + 1) * sizeof *more))) {
+  more = strcmp(l.dir, dir) == 0 ? realloc(contain_links_kept, (contain_links_kept_n + 1) * sizeof *more) : NULL;
+  if (!more) {
+   contain_links_unread |= strcmp(l.dir, dir) == 0;
    contain_links_free(&l);
    continue;
   }
@@ -11439,10 +11459,10 @@ static int contain_link_refused(const WpeContainView *v, const char *path, const
 
  memset(&one, 0, sizeof one);
  contain_links_take(&one, path, rel);
- if (one.n == 0 || strcmp(one.v[0].real, real) != 0)
+ if (one.n == 0 || strcmp(one.v[0].real, real) != 0 || contain_links_unread)
   no = 1;
  for (i = 0; one.n && !no && i < contain_links_kept_n; i++)
-  no = contain_links_has(&contain_links_kept[i], CONTAIN_LINK_CAME, &one.v[0]) ||
+  no = contain_links_kept[i].lacks || contain_links_has(&contain_links_kept[i], CONTAIN_LINK_CAME, &one.v[0]) ||
        (contain_links_kept[i].running &&contain_links_came(&contain_links_kept[i], &one.v[0]));
  if (no)
   contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
@@ -11450,6 +11470,45 @@ static int contain_link_refused(const WpeContainView *v, const char *path, const
   contain_link_tell(v->engine_dir, &one.v[0]);
  contain_links_free(&one);
  return no;
+}
+
+static ContainEngineLinks contain_links_tested;    /* the list of the unit tests' engine */
+
+/** wpe_contain_test_links_begin - See we_contain.h. */
+void wpe_contain_test_links_begin(const char *dir)
+{
+ WpeContainView v;
+
+ memset(&v, 0, sizeof v);
+ contain_path_set(v.engine_dir, sizeof v.engine_dir, dir);
+ contain_links_begin(&contain_links_tested, &v);
+}
+
+/** wpe_contain_test_links_end - See we_contain.h. */
+void wpe_contain_test_links_end(size_t most)
+{
+ contain_links_memory = most ? most : SIZE_MAX;
+ contain_links_close(&contain_links_tested);
+ contain_links_memory = SIZE_MAX;
+}
+
+/** wpe_contain_test_links_refused - See we_contain.h. */
+int wpe_contain_test_links_refused(const char *dir, const char *rel, size_t most)
+{
+ WpeContainView v;
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int refused;
+
+ memset(&v, 0, sizeof v);
+ contain_path_set(v.engine_dir, sizeof v.engine_dir, dir);
+ if (wpe_path_join(path, sizeof path, dir, rel) != 0 || !realpath(path, real))
+  return -1;
+ contain_links_memory = most ? most : SIZE_MAX;
+ contain_links_load(dir);
+ refused = contain_link_refused(&v, path, rel, real);
+ contain_links_kept_free();
+ contain_links_memory = SIZE_MAX;
+ return refused;
 }
 
 /**
@@ -17518,12 +17577,18 @@ static const struct {
 #define CONTAIN_MISSED_LINE_MAX 1024      /* of a line's words, as far as such a sentence is looked for */
 #define CONTAIN_MISSED_STATUS 127         /* what a shell ends with when it did not find the program */
 #define CONTAIN_MISSED_QUOTES "'\"`"
+#define CONTAIN_MISSED_GIT "git"
+#define CONTAIN_MISSED_GIT_LEAD "git-"    /* git's command X is the program git-X */
+#define CONTAIN_MISSED_MAKE "make"        /* how make's line on a failed recipe begins ... */
+#define CONTAIN_MISSED_MAKE_TAIL " 127"   /* ... and ends, in every language */
+#define CONTAIN_COMMAND_BLANKS " \t"
 #define CONTAIN_COMMAND_ENDS ";|&()`\n"   /* behind one of these a shell reads the next program's name */
 
 /** contain_missed_quote - How many bytes of a quotation mark begin @s, as programs put it around a name; 0 for none. */
 static size_t contain_missed_quote(const char *s)
 {
- static const char *const curled[] = { "\xe2\x80\x98", "\xe2\x80\x99", "\xe2\x80\x9c", "\xe2\x80\x9d" };
+ static const char *const curled[] = { "\xe2\x80\x98", "\xe2\x80\x99", "\xe2\x80\x9c", "\xe2\x80\x9d",
+                                       "\xe2\x80\x9e", "\xc2\xab", "\xc2\xbb" };   /* German and Polish; Spanish, French, Russian */
  size_t i;
 
  if (*s && strchr(CONTAIN_MISSED_QUOTES, *s))
@@ -17588,11 +17653,74 @@ static size_t contain_missed_link(const ContainLinksUnshown *out, const char *na
  return 0;
 }
 
+/** contain_missed_program - Where the next program's name begins in the shell line @command; its end when there is none. */
+static const char *contain_missed_program(const char *command)
+{
+ size_t len;
+
+ for (;;) {
+  command += strspn(command, CONTAIN_COMMAND_BLANKS CONTAIN_COMMAND_ENDS);
+  len = strcspn(command, CONTAIN_COMMAND_BLANKS CONTAIN_COMMAND_ENDS);
+  if (!memchr(command, '=', len))
+   return command;
+  command += len;                          /* VAR=value before the program */
+ }
+}
+
+/** contain_missed_at - The link of @out that the word at @program is, also as git's command: "git lfs" is git-lfs. */
+static size_t contain_missed_at(const ContainLinksUnshown *out, const char *program, int *found)
+{
+ char name[WPE_PATH_SIZE];
+ size_t at, len = strcspn(program, CONTAIN_COMMAND_BLANKS CONTAIN_COMMAND_ENDS);
+
+ *found = 0;
+ if (WPE_FMT_WHOLE(name, "%.*s", (int)(len < sizeof name ? len : sizeof name), program) != WPE_FMT_OK)
+  return 0;
+ at = contain_missed_link(out, name, found);
+ if (*found || strcmp(name, CONTAIN_MISSED_GIT) != 0)
+  return at;
+ program += len + strspn(program + len, CONTAIN_COMMAND_BLANKS);
+ len = strcspn(program, CONTAIN_COMMAND_BLANKS CONTAIN_COMMAND_ENDS);
+ if (WPE_FMT_WHOLE(name, CONTAIN_MISSED_GIT_LEAD "%.*s", (int)(len < sizeof name ? len : sizeof name), program) != WPE_FMT_OK)
+  return 0;
+ return contain_missed_link(out, name, found);
+}
+
+/** contain_missed_in_command - The first link of @out that stands where the shell line @command names a program. */
+static size_t contain_missed_in_command(const ContainLinksUnshown *out, const char *command, int *found)
+{
+ size_t at;
+
+ *found = 0;
+ for (command = contain_missed_program(command); *command; command = contain_missed_program(command)) {
+  at = contain_missed_at(out, command, found);
+  if (*found)
+   return at;
+  command += strcspn(command, CONTAIN_COMMAND_ENDS);
+ }
+ return 0;
+}
+
+/** contain_missed_asked - Does the shell line @command itself name the program that is the link @link of @out? */
+static int contain_missed_asked(const ContainLinksUnshown *out, const char *command, size_t link)
+{
+ int found;
+
+ for (command = contain_missed_program(command); *command; command = contain_missed_program(command)) {
+  if (contain_missed_at(out, command, &found) == link && found)
+   return 1;
+  command += strcspn(command, CONTAIN_COMMAND_ENDS);
+ }
+ return 0;
+}
+
 /**
  * contain_missed_in_words - The first link of @out that a sentence of @words calls missing.
- * @any: receives whether any program at all is called so.
+ * @command: NULL, or the line of a command that did its work: a text it printed may hold such a sentence, so
+ * only a program that line names counts.  @any: receives whether any program at all is called missing.
  */
-static size_t contain_missed_in_words(const ContainLinksUnshown *out, const char *words, int *found, int *any)
+static size_t contain_missed_in_words(const ContainLinksUnshown *out, const char *words, const char *command,
+                                      int *found, int *any)
 {
  char line[CONTAIN_MISSED_LINE_MAX], name[CONTAIN_MISSED_LINE_MAX];
  size_t k, at, len;
@@ -17606,6 +17734,7 @@ static size_t contain_missed_in_words(const ContainLinksUnshown *out, const char
     continue;
    *any = 1;
    at = contain_missed_link(out, name, found);
+   *found = *found && (!command || contain_missed_asked(out, command, at));
    if (*found)
     return at;
   }
@@ -17613,28 +17742,117 @@ static size_t contain_missed_in_words(const ContainLinksUnshown *out, const char
  return 0;
 }
 
-/** contain_missed_in_command - The first link of @out that stands where the shell line @command names a program. */
-static size_t contain_missed_in_command(const ContainLinksUnshown *out, const char *command, int *found)
+/** contain_missed_colon - How many bytes of a colon begin @s, as the languages write it; 0 for none. */
+static size_t contain_missed_colon(const char *s)
 {
- char name[WPE_PATH_SIZE];
- size_t at, len;
+ static const char wide[] = "\xef\xbc\x9a";
+
+ if (*s == ':')
+  return 1;
+ return strncmp(s, wide, strlen(wide)) == 0 ? strlen(wide) : 0;
+}
+
+/** contain_missed_marks - How many bytes of blanks and quotation marks begin @s. */
+static size_t contain_missed_marks(const char *s)
+{
+ static const char *const blanks[] = { " ", "\xc2\xa0", "\xe2\x80\xaf" };   /* French has one between a mark and the name */
+ size_t i, step, n = 0;
+
+ do {
+  step = contain_missed_quote(s + n);
+  for (i = 0; !step && i < sizeof blanks / sizeof blanks[0]; i++)
+   if (strncmp(s + n, blanks[i], strlen(blanks[i])) == 0)
+    step = strlen(blanks[i]);
+  n += step;
+ } while (step);
+ return n;
+}
+
+/**
+ * contain_missed_stands - Does @name stand in @line where a shell, env or make puts the program it speaks of?
+ *
+ * That place is the same in every language: behind a colon or a quotation mark, and a colon follows.
+ */
+static int contain_missed_stands(const char *line, const char *name)
+{
+ size_t step, len = strlen(name);
+
+ for (; *line; line++) {
+  const char *at;
+
+  step = contain_missed_colon(line);
+  if (!step)
+   step = contain_missed_quote(line);
+  if (!step)
+   continue;
+  at = line + step + contain_missed_marks(line + step);
+  if (strncmp(at, name, len) == 0 && contain_missed_colon(at + len + contain_missed_marks(at + len)))
+   return 1;
+ }
+ return 0;
+}
+
+/** contain_missed_git_word - Is @line git's own word, in any language, on the command that the program @name is? */
+static int contain_missed_git_word(const char *line, const char *name)
+{
+ size_t step, git = strlen(CONTAIN_MISSED_GIT), lead = strlen(CONTAIN_MISSED_GIT_LEAD);
+
+ if (strncmp(line, CONTAIN_MISSED_GIT, git) != 0 || strncmp(name, CONTAIN_MISSED_GIT_LEAD, lead) != 0)
+  return 0;
+ line += git;
+ line += contain_missed_marks(line);
+ step = contain_missed_colon(line);
+ if (!step)
+  return 0;
+ line += step;
+ line += contain_missed_marks(line);
+ return strncmp(line, name + lead, strlen(name + lead)) == 0 && contain_missed_quote(line + strlen(name + lead));
+}
+
+/**
+ * contain_missed_line_ends - Is the line before @rest the one that says why a command ended with "not found"?
+ * @status: how the command ended.  That is its last line, or the one before make's own with that number.
+ */
+static int contain_missed_line_ends(const char *rest, int status)
+{
+ size_t len, tail = strlen(CONTAIN_MISSED_MAKE_TAIL);
+
+ if (!rest[strspn(rest, " \t\r\n")])
+  return status == CONTAIN_MISSED_STATUS;
+ rest++;
+ len = strcspn(rest, "\n");
+ return strncmp(rest, CONTAIN_MISSED_MAKE, strlen(CONTAIN_MISSED_MAKE)) == 0 && len > tail &&
+        strncmp(rest + len - tail, CONTAIN_MISSED_MAKE_TAIL, tail) == 0;
+}
+
+/**
+ * contain_missed_by_place - The first link of @out that a failed command's @words name where a missing program stands.
+ * @status: how it ended; @every: look at each line, not only at the one that says why it ended.
+ *
+ * What the user gets: the same help where his shell, git and make speak his language.
+ */
+static size_t contain_missed_by_place(const ContainLinksUnshown *out, const char *words, int status, int every, int *found)
+{
+ char line[CONTAIN_MISSED_LINE_MAX];
+ size_t i, len;
 
  *found = 0;
- while (*command) {
-  command += strspn(command, " \t" CONTAIN_COMMAND_ENDS);
-  len = strcspn(command, " \t" CONTAIN_COMMAND_ENDS);
-  if (len < sizeof name) {
-   memcpy(name, command, len);
-   name[len] = '\0';
-   if (strchr(name, '=')) {                /* VAR=value before the program */
-    command += len;
+ for (; *words; words += len + (words[len] == '\n')) {
+  int ends;
+
+  len = strcspn(words, "\n");
+  ends = every || contain_missed_line_ends(words + len, status);
+  (void)WPE_FMT_SHOWN(line, "%.*s", (int)(len < sizeof line ? len : sizeof line - 1), words);
+  for (i = 0; i < out->dirs.n; i++) {
+   const char *from = out->froms.v[i], *name = contain_link_name_of(from);
+
+   if (!contain_missed_git_word(line, name) &&
+       !(ends && (contain_missed_stands(line, name) || contain_missed_stands(line, from))))
     continue;
-   }
-   at = contain_missed_link(out, name, found);
+   *found = !contain_missed_was_told(from);
    if (*found)
-    return at;
+    return i;
   }
-  command += strcspn(command, CONTAIN_COMMAND_ENDS);
  }
  return 0;
 }
@@ -17649,7 +17867,10 @@ int wpe_contain_link_missed(const WpeContainProfile *p, const char *command, con
 
  if (!out->dirs.n)
   return 0;
- at = contain_missed_in_words(out, words ? words : "", &found, &any);
+ words = words ? words : "";
+ at = contain_missed_in_words(out, words, status == 0 ? command : NULL, &found, &any);
+ if (!found && !any && (!command || status != 0))
+  at = contain_missed_by_place(out, words, status, !command, &found);
  if (!found && !any && command && status == CONTAIN_MISSED_STATUS)
   at = contain_missed_in_command(out, command, &found);
  if (!found || wpe_contain_list_add(&contain_links_missed, out->froms.v[at]))

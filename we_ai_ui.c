@@ -27927,14 +27927,14 @@ static char *ai_result_with_net_hint(char *result, int status, int closed)
 static char *ai_result_with_missed_links(ai_async_op *op, char *result, const char *command, int status)
 {
  FENSTER *f = op && e_window_is_open(op->cn, op->f) ? op->f : NULL;
- char line[AI_CONTAIN_NOTICE_MAX];
- int i;
+ char said[WPE_CONTAIN_LINKS_MISSED_MOST][AI_CONTAIN_NOTICE_MAX];
+ int i, n = 0;
 
- for (i = 0; i < WPE_CONTAIN_LINKS_MISSED_MOST; i++) {
-  if (!ai_contain_link_missed(f, &wpe_contain_tool, command, result, status, line))
-   break;
-  result = ai_result_end_with(result, strdup(line));
- }
+ while (n < WPE_CONTAIN_LINKS_MISSED_MOST &&        /* each is asked of the command's own words */
+        ai_contain_link_missed(f, &wpe_contain_tool, command, result, status, said[n]))
+  n++;
+ for (i = 0; i < n; i++)
+  result = ai_result_end_with(result, strdup(said[i]));
  return result;
 }
 
@@ -28028,14 +28028,14 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  g_ai_page.note = NULL;
  ai_page_forget();
  ai_agent_first_line(first, sizeof first, result);   /* the command's words, not a note added below */
- result = ai_result_end_with(result, note);
  if (web_ended)
   status = AI_TOOL_STATUS_OK;            /* the pane has said why it ended: no failure, and no hint, is added to it */
+ result = ai_result_with_missed_links(op, result, arg, status);      /* its last line says what it missed: before any note */
+ result = ai_result_end_with(result, note);
  moved = with_git ? wpe_ai_git_work_ends(result) : NULL;       /* asked of the command's own words */
  result = ai_result_with_git_hint(op, result, status, with_git);
  result = ai_result_with_left_behind(op, result, moved);
  result = ai_result_with_net_hint(result, status, closed);
- result = ai_result_with_missed_links(op, result, arg, status);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
@@ -32785,19 +32785,22 @@ static void host_ev_tool_id(const char *id, void *ud)
  (void)WPE_FMT_SHOWN(g_host_cur_id, "%s", id ? id : "");
 }
 
-/** host_say_missed_links - A command of the engine printed @words: say which folder to list for a program it missed. */
-static void host_say_missed_links(FENSTER *f, const char *command, const char *words)
+/**
+ * host_say_missed_links - A command of the engine printed @words: say which folder to list for a program it missed.
+ * @status: how it ended.
+ */
+static void host_say_missed_links(FENSTER *f, const char *command, const char *words, int status)
 {
  char line[AI_CONTAIN_NOTICE_MAX];
  int i = 0;
 
  while (i < WPE_CONTAIN_LINKS_MISSED_MOST &&
-        ai_contain_link_missed(f, wpe_host_profile_now(), command, words, AI_TOOL_STATUS_OK, line))
+        ai_contain_link_missed(f, wpe_host_profile_now(), command, words, status, line))
   i++;
 }
 
 /** host_ev_tool_result - A call's result came back: when it was a Bash, its output is text the engine read. */
-static void host_ev_tool_result(const char *id, const char *words, void *ud)
+static void host_ev_tool_result(const char *id, const char *words, int status, void *ud)
 {
  int i;
 
@@ -32807,7 +32810,7 @@ static void host_ev_tool_result(const char *id, const char *words, void *ud)
   ai_taint_use_host();
   ai_taint_note_command(g_host_calls[i].command);
   host_talk_note_read();
-  host_say_missed_links(ud, g_host_calls[i].command, words);
+  host_say_missed_links(ud, g_host_calls[i].command, words, status);
   free(g_host_calls[i].command);
   g_host_calls[i] = g_host_calls[--g_host_ncalls];
   return;

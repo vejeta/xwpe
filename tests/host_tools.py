@@ -252,19 +252,28 @@ def needs(*tools):
     return pytest.mark.wpe_needs(*tools)
 
 
-def make_speaks(locale):
-    """The environment in which make prints @locale's words.
+def _speaks(locale, argv, english):
+    """The environment in which the tool @argv starts prints @locale's words, where it says @english without them.
 
-    The row skips where this host has no such locale or make has no catalogue
-    for it."""
+    The row skips where this host has no such locale or the tool has no
+    catalogue for it."""
     import pytest
     env = {"LANG": locale, "LC_ALL": locale, "LANGUAGE": locale.split(".")[0]}
     import gui_owner
-    said = gui_owner.run_tool(["make", "-C", "/", "-n", "-f", "/dev/null"], 20,
-                              extra_env=env).stdout.decode("utf-8", "replace")
-    if not said or "directory '/'" in said:
-        pytest.skip("make does not speak %s here" % locale)
+    said = gui_owner.run_tool(argv, 20, extra_env=env).stdout.decode("utf-8", "replace")
+    if not said or english in said:
+        pytest.skip("%s does not speak %s here" % (argv[0], locale))
     return env
+
+
+def make_speaks(locale):
+    """The environment in which make prints @locale's words, or the row skips."""
+    return _speaks(locale, ["make", "-C", "/", "-n", "-f", "/dev/null"], "directory '/'")
+
+
+def bash_speaks(locale):
+    """The environment in which bash prints @locale's words, or the row skips."""
+    return _speaks(locale, ["bash", "-c", "exec 2>&1; no-such-program-here"], "command not found")
 
 
 def refuse_undeclarable(tools):

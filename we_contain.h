@@ -550,9 +550,11 @@ int wpe_contain_env_refused_note_once(char *buf, size_t n);
 int wpe_contain_link_note_once(char *buf, size_t n);
 /* The same for the one program a command asked for and did not find because it lies behind such a link: its
    folder alone.  @p: what the command ran under (wpe_contain_git for the checkpoint's git); @command: its line, or
-   NULL; @words: what it printed, or NULL; @status: how it ended.  The sign is a sentence of a shell, git or make
-   that names the program, or, when nothing was printed about a missing program, status 127 and the program's name in
-   the line.  1 with the text in @buf, once per program and session; call again for the next one until 0. */
+   NULL; @words: what it printed and nothing else, or NULL; @status: how it ended.  The sign is a sentence of a
+   shell, git or make that names the program; after status 0, when a text it printed may hold one, only for a program
+   its line names.  In another language than English it is the program's place in the line that says why the command
+   ended, and when nothing was printed about a missing program, status 127 and the program's name in the command's
+   line.  1 with the text in @buf, once per program and session; call again for the next one until 0. */
 int wpe_contain_link_missed(const WpeContainProfile *p, const char *command, const char *words, int status,
                             char *buf, size_t n);
 #define WPE_CONTAIN_LINKS_MISSED_MOST 3    /* lines of one command: its output may name more than it asked for */
@@ -815,6 +817,11 @@ void wpe_contain_helper_copy_reset(void);   /* the tests: a new session, with no
 /* Arm the swap of @place at @point: the next start renames @place to "@place.aside" and puts a link to
    @target at its name, once.  @place NULL disarms.  For the unit tests only. */
 void wpe_contain_test_swap_arm(int point, const char *place, const char *target);
+/* The links of the engine's folder @dir over one engine, for the unit tests: its start, its end, and whether the next
+   start refuses the link called @rel.  @most: names a list has memory for, 0 for all. */
+void wpe_contain_test_links_begin(const char *dir);
+void wpe_contain_test_links_end(size_t most);
+int wpe_contain_test_links_refused(const char *dir, const char *rel, size_t most);
 /* Lower the most places a view may have (the helper's word numbers 65536), or restore it with 0. */
 void wpe_contain_test_pins_max(size_t most);
 
