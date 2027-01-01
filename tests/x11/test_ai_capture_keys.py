@@ -193,10 +193,7 @@ def test_k6_a_click_typed_before_the_hooks_box_is_acted_on_where_it_was_made_und
     _let_go(row)
     _commit_ends(row)
     xwpe.key("z", delay=0.6)
-    # The run wrote the file since the window read it, so the Save asks first whether to write over it: yes.
-    xwpe.save(lands=False)
-    wait_for(lambda: SAVE_ASKS in row.ui(), "the question before the Save writes over the file", WAIT_S,
-             state_fn=row.state)
-    xwpe.key("y", delay=0.4)
-    wait_for(lambda: "z" in xwpe.saved_text().replace("int x;", ""), "the key typed in the text to be saved",
-             WAIT_S, state_fn=xwpe.saved_text)
+    # The window took what the run's command wrote, so the Save has nothing to ask.
+    xwpe.save()
+    assert "z" in xwpe.saved_text().replace("int x;", ""), xwpe.saved_text()
+    assert SAVE_ASKS not in row.ui(), row.state()
