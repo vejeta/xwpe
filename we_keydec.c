@@ -72,10 +72,6 @@ enum {
 #define REPLY_MOK_MARK      '>'      /* "CSI > 4 ; level m" */
 #define REPLY_MOK_FINAL     'm'
 #define REPLY_MOK_RESOURCE  4
-#define REPLY_MODE_MARK     '?'      /* "CSI ? mode ; state $ y" */
-#define REPLY_MODE_JOINING  2027     /* the mode that joins emoji sequences */
-#define REPLY_MODE_END      "$y"
-#define REPLY_MODE_END_LENGTH (sizeof REPLY_MODE_END - 1)
 #define PASTE_TAIL_LENGTH   4
 #define FOCUS_IN_FINAL      'I'
 #define FOCUS_OUT_FINAL     'O'
@@ -608,19 +604,18 @@ static WpeKeyDecKind keydec_focus_report(const WpeKeyDec *d)
 
 /**
  * keydec_reply_numbers - Read the one or two numbers of a reply.
- * @d: the machine; @end: how many bytes at the end of the tail are no number;
- * @first, @second: out.
- * Return: non-zero when the tail between its first byte and those is only
+ * @d: the machine; @first, @second: out.
+ * Return: non-zero when the tail between its first and last byte is only
  * digits and one semicolon.
  */
-static int keydec_reply_numbers(const WpeKeyDec *d, size_t end, int *first, int *second)
+static int keydec_reply_numbers(const WpeKeyDec *d, int *first, int *second)
 {
  int *into = first;
  size_t i;
 
  *first = 0;
  *second = 0;
- for (i = 1; i + end < d->tail_n; i++)
+ for (i = 1; i + 1 < d->tail_n; i++)
  {
   if (d->tail[i] >= '0' && d->tail[i] <= '9')
    *into = *into * DECIMAL + (d->tail[i] - '0');
@@ -635,33 +630,11 @@ static int keydec_reply_numbers(const WpeKeyDec *d, size_t end, int *first, int 
 }
 
 /**
- * keydec_joining_reply - Does the tail say whether the terminal joins emoji sequences?
- * @d: the machine; @ev: receives the mode's state.
- *
- * "CSI ? 2027 ; state $ y".  The answer about any other mode was not asked for.
- * Return: non-zero when it was that answer.
- */
-static int keydec_joining_reply(const WpeKeyDec *d, WpeKeyDecEvent *ev)
-{
- int mode, state;
-
- if (d->tail_n <= REPLY_MODE_END_LENGTH || d->tail[0] != REPLY_MODE_MARK ||
-     memcmp(d->tail + d->tail_n - REPLY_MODE_END_LENGTH, REPLY_MODE_END, REPLY_MODE_END_LENGTH) != 0)
-  return(0);
- if (!keydec_reply_numbers(d, REPLY_MODE_END_LENGTH, &mode, &state) || mode != REPLY_MODE_JOINING)
-  return(0);
- ev->kind = WPE_KEYDEC_REPLY;
- ev->reply_kind = WPE_KEYDEC_REPLY_JOINING;
- ev->reply_value = state;
- return(1);
-}
-
-/**
- * keydec_reply - Is the tail the terminal's answer to a question of the editor?
+ * keydec_reply - Is the tail the terminal's answer to a keyboard question?
  * @d: the machine; @ev: receives what the answer says.
  *
- * Kitty's "CSI ? flags u", xterm's "CSI > 4 ; level m" and the state of the
- * mode that joins emoji sequences.  An answer is no key.
+ * Kitty's "CSI ? flags u" and xterm's "CSI > 4 ; level m".  An answer is no
+ * key.
  * Return: non-zero when it was an answer.
  */
 static int keydec_reply(const WpeKeyDec *d, WpeKeyDecEvent *ev)
@@ -670,9 +643,7 @@ static int keydec_reply(const WpeKeyDec *d, WpeKeyDecEvent *ev)
 
  if (d->intro != INTRO_CSI || d->tail_n < 2)
   return(0);
- if (keydec_joining_reply(d, ev))
-  return(1);
- if (!keydec_reply_numbers(d, 1, &first, &second))
+ if (!keydec_reply_numbers(d, &first, &second))
   return(0);
  ev->kind = WPE_KEYDEC_REPLY;
  if (d->tail[0] == REPLY_KITTY_MARK && d->tail[d->tail_n - 1] == REPLY_KITTY_FINAL)

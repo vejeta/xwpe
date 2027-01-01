@@ -92,7 +92,7 @@ we_prog.c e_run_options 81
 we_term.c WpeDllInit 101
 we_term.c e_find_key 96
 we_term.c e_t_initscr 89
-we_term.c e_t_refresh 90
+we_term.c e_t_refresh 82
 we_term.c init_cursor 199
 we_unix.c e_compstr 80
 we_unix.c e_find_files 64

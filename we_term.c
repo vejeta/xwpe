@@ -1848,83 +1848,6 @@ static void e_t_keyboard_protocol_off(void)
  fflush(stdout);
 }
 
-/* The terminal joined emoji sequences when the editor came, and can be told
-   not to: the mode is off while the editor has the terminal and on again
-   whenever somebody else has it.  Read by the signal handlers. */
-static volatile sig_atomic_t s_t_joining_was_on = 0;
-
-/**
- * e_t_joining_ask - Ask the terminal, once, whether it joins emoji sequences.
- *
- * The answer is read as an event (e_t_joining_learned), never waited for; a
- * terminal that does not answer is left as it is.  Asked before the first
- * picture, which wipes the letter a terminal that cannot parse the question
- * may show.
- */
-static void e_t_joining_ask(void)
-{
- static int asked = 0;
-
- if (asked || e_t_is_linux_console())
-  return;
- asked = 1;
- fputs(E_T_JOINING_ASK, stdout);
- fflush(stdout);
-}
-
-/**
- * e_t_joining_set - Have the terminal draw a family as its parts, or as it did before the editor came.
- * @on: non-zero to give the terminal's own way back.
- *
- * What the user gets: the editor counts the cells of the parts, so the cursor
- * and the rest of the row stand where he types.  Nothing is written to a
- * terminal that did not join, or that cannot be told.
- */
-static void e_t_joining_set(int on)
-{
- if (!s_t_joining_was_on)
-  return;
- fputs(on ? E_T_JOINING_ON : E_T_JOINING_OFF, stdout);
- fflush(stdout);
-}
-
-/**
- * e_t_joining_write - e_t_joining_set for a signal handler: one write, no stdio.
- * @on: non-zero to give the terminal's own way back.
- */
-static void e_t_joining_write(int on)
-{
- const char *mode = on ? E_T_JOINING_ON : E_T_JOINING_OFF;
- ssize_t n;
-
- if (!s_t_joining_was_on)
-  return;
- n = write(STDOUT_FILENO, mode, sizeof E_T_JOINING_ON - 1);
- (void)n;
-}
-
-/**
- * e_t_joining_learned - The terminal said whether it joins emoji sequences.
- * @state: the mode's state, WPE_KEYDEC_MODE_ON for on and to be switched.
- *
- * What was drawn until now was drawn joined, so the screen is painted whole
- * once more.  An answer read while a program has the terminal counts from
- * when the editor takes it back.
- */
-static void e_t_joining_learned(int state)
-{
- if (state != WPE_KEYDEC_MODE_ON || s_t_joining_was_on)
-  return;
- s_t_joining_was_on = 1;
-#ifdef NCURSES
- if (!s_t_private_modes_set)
-  return;
- e_t_joining_set(0);
- clearok(stdscr, TRUE);
- e_t_flush();
-#endif
-}
-
 /**
  * e_t_private_modes_on - Switch on what the editor needs from the terminal.
  *
@@ -1945,7 +1868,6 @@ static void e_t_private_modes_on(void)
  e_t_focus_learn();
  e_t_focus_reports(1);
  e_t_keyboard_protocol_on();
- e_t_joining_ask();
 #endif
 }
 
@@ -1953,8 +1875,7 @@ static void e_t_private_modes_on(void)
  * e_t_private_modes_off - Give the terminal back its modes.
  *
  * The reverse of e_t_private_modes_on, run before the editor leaves its
- * screen: the joining of emoji and the keyboard protocol first, then bracketed
- * paste, then the mouse.
+ * screen: the keyboard protocol first, then bracketed paste, then the mouse.
  * A program started from the editor, the shell after a quit and the user's
  * prompt see an ordinary terminal.  What was never switched on is not
  * switched off: a terminal the editor refused at start gets no mode
@@ -1966,7 +1887,6 @@ static void e_t_private_modes_off(void)
  if (!s_t_private_modes_set)
   return;
  s_t_private_modes_set = 0;
- e_t_joining_set(1);
  e_t_keyboard_protocol_off();
  e_t_bracketed_paste_disable();
  e_t_focus_reports(0);
@@ -1979,38 +1899,6 @@ static void e_t_private_modes_off(void)
 #ifdef NCURSES
 static struct sigaction e_t_ncurses_tstp;
 static struct sigaction e_t_our_tstp;
-
-/**
- * e_t_on_continue - The stopped editor goes on: emoji are drawn as their parts again.
- * @sig: SIGCONT.
- *
- * Runs before ncurses' own handler goes on, which paints the whole screen at
- * once.  An editor continued in the background (the shell's bg) writes
- * nothing to the shell's terminal; it is stopped again and comes here once
- * more when it is brought to the front.
- */
-static void e_t_on_continue(int sig)
-{
- (void)sig;
- if (tcgetpgrp(STDIN_FILENO) == getpgrp())
-  e_t_joining_write(0);
-}
-
-/**
- * e_t_stop_as_curses_does - Let ncurses' own handler stop the process, with e_t_on_continue in place meanwhile.
- * @sig: SIGTSTP.
- */
-static void e_t_stop_as_curses_does(int sig)
-{
- struct sigaction ours, before;
-
- memset(&ours, 0, sizeof ours);
- ours.sa_handler = e_t_on_continue;
- sigemptyset(&ours.sa_mask);
- sigaction(SIGCONT, &ours, &before);
- e_t_ncurses_tstp.sa_handler(sig);
- sigaction(SIGCONT, &before, NULL);
-}
 
 /**
  * e_t_stop_and_write_nothing - Stop as a program without a screen does.
@@ -2058,13 +1946,11 @@ static void e_t_on_suspend(int sig)
   e_t_stop_and_write_nothing(sig);
   return;
  }
- e_t_joining_write(1);
  n = write(STDOUT_FILENO, E_T_PRIVATE_MODES_OFF_STR,
            sizeof E_T_PRIVATE_MODES_OFF_STR - 1);
  (void)n;
- e_t_stop_as_curses_does(sig);
+ e_t_ncurses_tstp.sa_handler(sig);
  sigaction(SIGTSTP, &e_t_our_tstp, NULL);   /* ncurses put its own back */
- e_t_joining_write(0);                      /* a stop that was ignored had no SIGCONT */
  n = write(STDOUT_FILENO, E_T_MOUSE_PASTE_ON_STR,
            sizeof E_T_MOUSE_PASTE_ON_STR - 1);
  if (s_t_focus_told)
@@ -2283,9 +2169,8 @@ static void e_t_terminal_release(void)
  * handler that ends the editor at once.
  *
  * Installed as the terminal's WpeDisplayReleaseFromHandler.  Runs only what a
- * signal handler may: a write of the joining of emoji where it was on, one of
- * the string built at start-up, both to stdout where curses paints (so the
- * bytes follow the picture), and tcsetattr.  The
+ * signal handler may: one write of the string built at start-up, to stdout
+ * where curses paints (so the bytes follow the picture), and tcsetattr.  The
  * line settings go back before the write and again after it: a terminal whose
  * output is stopped holds the write for ever, and the shell the user gets back
  * must still echo and read lines.  When the terminal is handed over or already
@@ -2302,7 +2187,6 @@ static void e_t_terminal_release_from_handler(void)
  e_t_term_state = E_T_TERM_RELEASED;   /* a call that comes while this one writes writes nothing */
  if (owned && len > 0)
  {
-  e_t_joining_write(1);
   n = write(STDOUT_FILENO, e_t_release_str, (size_t)len);
   (void)n;
  }
@@ -2625,7 +2509,137 @@ static void e_t_cell_wchars_of(int ch, wchar_t wc[E_T_CELL_WCHARS])
  }
  wc[kept] = 0;
 }
+
+/* The two marks that say how an emoji is drawn, and so how wide. */
+#define E_T_STYLE_TEXT  0xFE0E
+#define E_T_STYLE_EMOJI 0xFE0F
+
+/* The five skin tones, light to dark, as squares of the same two cells: a tone
+   is drawn into whatever stands before it, a square never is. */
+static const int e_t_tone_square[] = { 0x2B1C, 0x1F7E8, 0x1F7E7, 0x1F7EB, 0x2B1B };
+
+/** e_t_row_base - The base of the cell at @at when it is on the row of the cell @of, else 0. */
+static int e_t_row_base(int of, int at)
+{
+ if (at < 0 || at / MAXSCOL != of / MAXSCOL)
+  return(0);
+ return(e_t_cell_base(schirm[at].ch));
+}
+
+/**
+ * e_t_half_a_flag - Is this regional letter without its partner?
+ * @at: the cell's place in the grid, with a regional letter in it.
+ *
+ * The letters pair from the start of their run, as the terminal pairs them.
+ */
+static int e_t_half_a_flag(int at)
+{
+ int before = 0;
+
+ while (e_utf8_is_regional(e_t_row_base(at, at - before - 1)))
+  before++;
+ return(before % 2 == 0 && !e_utf8_is_regional(e_t_row_base(at, at + 1)));
+}
+
+/**
+ * e_t_piece_base - The character that shows a cell's base and joins no neighbour.
+ * @at: the cell's place in the grid; @c: its base.
+ *
+ * A skin tone is its square, and half a flag its letter.  The two letters of a
+ * flag stay: every terminal gives the flag their two cells.
+ */
+static int e_t_piece_base(int at, int c)
+{
+ int square;
+
+ if (e_utf8_is_tone(c))
+ {
+  square = e_t_tone_square[c - E_PLACE_TONE_FIRST];
+  return(e_t_locale_cols(square) == e_t_locale_cols(c) ? square : c);
+ }
+ if (e_utf8_is_regional(c) && e_t_half_a_flag(at))
+  return('A' + (c - E_PLACE_REGIONAL_FIRST));
+ return(c);
+}
+
+/**
+ * e_t_cell_as_piece - Make one cell's characters a picture of their own in every terminal.
+ * @at: the cell's place in the grid; @c: its base; @wc: its characters, changed in place.
+ *
+ * What the user gets: some terminals draw a family, a skin tone or a heart
+ * with its style as one picture and some as the parts, and the cursor and the
+ * rest of the row stand where he types in all of them.  Each cell is sent so
+ * that it takes the width the editor counts: the joiner and the marks that
+ * choose a style are left out, and the base is one that stands alone.  Only
+ * what is drawn changes, the text keeps its bytes.
+ */
+static void e_t_cell_as_piece(int at, int c, wchar_t wc[E_T_CELL_WCHARS])
+{
+ int emoji = e_utf8_is_pictographic(c) || e_utf8_is_extend_emoji(c);
+ int i, kept = 1;
+
+ wc[0] = (wchar_t)e_t_locale_wchar(e_t_piece_base(at, c));
+ for (i = 1; wc[i]; i++)
+ {
+  if (wc[i] == E_T_STYLE_TEXT || wc[i] == E_T_STYLE_EMOJI || (emoji && wc[i] == E_PLACE_ZWJ))
+   continue;
+  wc[kept++] = wc[i];
+ }
+ wc[kept] = 0;
+}
+
+/**
+ * e_t_send_wide - Send a cell as one wide character with its marks.
+ * @at: the cell's place in the grid; @c: the base to show; @cell_ch: SCREENCELL.ch.
+ */
+static void e_t_send_wide(int at, int c, int cell_ch)
+{
+ cchar_t cc;
+ wchar_t wc[E_T_CELL_WCHARS];
+
+ e_t_cell_wchars_of(cell_ch, wc);
+ e_t_cell_as_piece(at, c, wc);
+ setcchar(&cc, wc, A_NORMAL, 0, NULL);
+ add_wch(&cc);
+}
 #endif
+
+/** e_t_cell_changed - Does the cell at @at differ from what the terminal shows? */
+static int e_t_cell_changed(int at)
+{
+ return(schirm[at].ch != altschirm[at].ch || schirm[at].attr != altschirm[at].attr);
+}
+
+/**
+ * e_t_row_sent_whole - Is a row sent with all its cells, also those that did not change?
+ * @row: the row; @cols: how many cells of it the terminal has.
+ *
+ * What the user gets: a flag's second letter, sent alone, is drawn into the
+ * flag that stood there, and half a flag is drawn otherwise when only its
+ * neighbour changed.  So a changed row with a regional letter is written from
+ * its start.
+ */
+static int e_t_row_sent_whole(int row, int cols)
+{
+#ifdef NCURSES
+ int first = row * MAXSCOL, changed = 0, letters = 0;
+ int at;
+
+ for (at = first; at < first + cols; at++)
+ {
+  letters |= e_utf8_is_regional(e_t_cell_base(schirm[at].ch));
+  changed |= e_t_cell_changed(at);
+ }
+ if (!letters || !changed)
+  return(0);
+ wredrawln(stdscr, row, 1);
+ return(1);
+#else
+ (void)row;
+ (void)cols;
+ return(0);
+#endif
+}
 
 /**
  * e_t_shown_cell - Record one cell the terminal was just sent.
@@ -2771,7 +2785,7 @@ static int e_t_cell_left_alone(int i, int j, int rows, int cols)
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c, cell_ch;
- int ref_slns, ref_scol;
+ int ref_slns, ref_scol, whole;
  sigset_t block, prev;
  sigemptyset(&block);
  sigaddset(&block, SIGWINCH);
@@ -2780,11 +2794,10 @@ int e_t_refresh()
  ref_scol = MAXSCOL < COLS  ? MAXSCOL : COLS;
  e_t_showing_begin();
  for(i = 0; i < ref_slns; i++)
-  for(j = 0; j < ref_scol; j++)
+  for(j = 0, whole = e_t_row_sent_whole(i, ref_scol); j < ref_scol; j++)
   {
    if (e_t_cell_left_alone(i, j, ref_slns, ref_scol)) break;
-   if (schirm[i * MAXSCOL + j].ch != altschirm[i * MAXSCOL + j].ch ||
-     schirm[i * MAXSCOL + j].attr != altschirm[i * MAXSCOL + j].attr)
+   if (whole || e_t_cell_changed(i * MAXSCOL + j))
    {
     int at = i * MAXSCOL + j;   /* the cell written, before j moves past it */
     if (cur_x != j || cur_y != i)
@@ -2822,18 +2835,10 @@ int e_t_refresh()
      e_pr_char(j, i, ' ', 0);
     }
 #ifdef NCURSES
-    if (c < NSPCHR)
-     addch(sp_chr[c]);
-    else if (c > 127 || e_t_cell_has_marks(cell_ch))
+    if (c > 127 || e_t_cell_has_marks(cell_ch))
     {
-     /* A character above ASCII, or one with its marks: add_wch positions it */
-     cchar_t cc;
-     wchar_t wc[E_T_CELL_WCHARS];
      int cw = e_t_locale_cols(c);
-     e_t_cell_wchars_of(cell_ch, wc);
-     wc[0] = (wchar_t)e_t_locale_wchar(c);
-     setcchar(&cc, wc, A_NORMAL, 0, NULL);
-     add_wch(&cc);
+     e_t_send_wide(at, c, cell_ch);
      /* Skip placeholder cells for wide chars (emoji, CJK = 2 columns) */
      if (cw > 1)
      {
@@ -2844,9 +2849,10 @@ int e_t_refresh()
       cur_x = j + 1;
      }
     }
-    else if (c >= NSPCHR)
+    else if (c < NSPCHR)
+     addch(sp_chr[c]);
+    else
      addch(c);
-    /* else: c < 0 -- skip uninitialised/invalid cell */
 #else
     if (c < NSPCHR)
      e_putp(sp_chr[c]);
@@ -2921,7 +2927,6 @@ static void e_t_terminal_take_back(void)
  tcsetattr(0, TCSADRAIN, &ttermio);
  fcntl( 0, F_SETFL, svflgs );
 #ifdef NCURSES
- e_t_joining_set(0);        /* before the picture: what is drawn joined stays joined */
  clearok(stdscr, TRUE);
 #endif
  e_abs_refr();
@@ -3476,12 +3481,11 @@ static int e_t_curses_key(int ch, unsigned extra_mods);
 static mmask_t e_t_sgr_bstate(int b, int final);
 
 /**
- * e_t_reply_noted - Remember what the terminal said about its keyboard and its emoji.
+ * e_t_reply_noted - Remember what the terminal said about its keyboard.
  * @ev: a REPLY event.
  *
  * Kitty's flags and modifyOtherKeys' level are what the key-codes view tells
- * the user the terminal answered.  A terminal that joins emoji sequences is
- * told not to.  An answer is no key.
+ * the user the terminal answered.  An answer is no key.
  */
 static void e_t_reply_noted(const WpeKeyDecEvent *ev)
 {
@@ -3489,8 +3493,6 @@ static void e_t_reply_noted(const WpeKeyDecEvent *ev)
   e_t_kitty_flags = ev->reply_value;
  else if (ev->reply_kind == WPE_KEYDEC_REPLY_MOK_LEVEL)
   e_t_mok_level = ev->reply_value;
- else if (ev->reply_kind == WPE_KEYDEC_REPLY_JOINING)
-  e_t_joining_learned(ev->reply_value);
 }
 
 /**

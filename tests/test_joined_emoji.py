@@ -1,8 +1,9 @@
-"""A terminal that draws a joined emoji sequence as one picture (private mode 2027: foot, Ghostty, WezTerm, Contour) is
-told not to while the editor has it: the editor counts the cells of the parts, so the cursor stands where he types.
+"""An emoji sequence (a family, a skin tone, a heart with its style) is sent to the terminal as pieces that stand alone:
+some terminals draw the sequence as one picture and some as its parts, and the cursor and the text behind it stand
+where he types in both.  Nothing is asked of the terminal and nothing is switched.
 
-The stand-in terminal here answers the editor's question as each kind of terminal does, and the rows read the bytes the
-editor writes to it.  The mode is given back wherever the keyboard's modes are.
+Two stand-in terminals read what the editor writes: one joins as kitty, Konsole and tmux do, one draws the parts as
+xterm, VTE and st do.  The last row is of a Ctrl-Z while a program has the terminal.
 
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_joined_emoji.py
 """
@@ -13,119 +14,208 @@ import stat
 import sys
 
 import pytest
+from wcwidth import wcwidth
 
 import wpe_driver
-from wpe_driver import WpeSession, ALT, wait_until
-from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
-from test_terminal_owner import (ALT_SCREEN_OFF, ALT_SCREEN_ON, KEYS_ON, SLEEP_MARK, assert_nothing_reset_after,
-                                 end_the_editor, shell_has_the_terminal, write_sleeping_shell)
+from wpe_driver import WpeSession, wait_until
+from test_terminal_owner import (SLEEP_MARK, assert_nothing_reset_after, shell_has_the_terminal, write_sleeping_shell)
 
-ASK = b"\x1b[?2027$p"
-JOIN, APART = b"\x1b[?2027h", b"\x1b[?2027l"
-JOINS_NOW, APART_NOW, ALWAYS_JOINS, UNKNOWN_MODE = 1, 2, 3, 0
 WORD = "FAMILYROW"
 SEED = WORD + "\n"
 WAIT_S = 8
-ALT_X = "\x1bx"
 STOPPED = b"JOBSTOPPED"
 
+ZWJ, TEXT_STYLE, EMOJI_STYLE = "\u200d", "\ufe0e", "\ufe0f"
+MAN, WOMAN, GIRL, BOY = "\U0001F468", "\U0001F469", "\U0001F467", "\U0001F466"
+THUMB, TONE, LAPTOP, SMILE = "\U0001F44D", "\U0001F3FD", "\U0001F4BB", "\U0001F600"
+TONES = "\U0001F3FB\U0001F3FC\U0001F3FD\U0001F3FE\U0001F3FF"
+SQUARES = "\u2b1c\U0001F7E8\U0001F7E7\U0001F7EB\u2b1b"      # how the five tones are drawn
+FLAG_ES, FLAG_ET = "\U0001F1EA\U0001F1F8", "\U0001F1EA\U0001F1F9"
+BEHIND = "ZED"
+WIDE = 2
+# What stands before BEHIND on a line of its own, how it is drawn, and the cells the editor counts for it.
+KINDS = {
+    "family of three": (ZWJ.join((MAN, WOMAN, GIRL)), MAN + WOMAN + GIRL, 6),
+    "family of four": (ZWJ.join((MAN, WOMAN, GIRL, BOY)), MAN + WOMAN + GIRL + BOY, 8),
+    "skin tone": (THUMB + TONE, THUMB + SQUARES[2], 4),
+    "tone in a family": (WOMAN + TONE + ZWJ + LAPTOP, WOMAN + SQUARES[2] + LAPTOP, 6),
+    "all tones, first on the line": (TONES, SQUARES, 10),
+    "tone after a letter": ("a" + TONE, "a" + SQUARES[2], 3),
+    "tone after a flag": (FLAG_ES + TONE, FLAG_ES + SQUARES[2], 4),
+    "heart": ("\u2764" + EMOJI_STYLE, "\u2764", 1),
+    "smile as text": (SMILE + TEXT_STYLE, SMILE, 2),
+    "flag": (FLAG_ES, FLAG_ES, 2),
+    "two flags": (FLAG_ES + FLAG_ET, FLAG_ES + FLAG_ET, 4),
+    "half a flag": (FLAG_ES[0], "E", 1),
+    "a flag and a half": (FLAG_ES + FLAG_ET[0], FLAG_ES + "E", 3),
+    "keycap": ("1" + EMOJI_STYLE + "\u20e3", "1\u20e3", 1),
+}
+DOWN, END, PAGE_DOWN, PAGE_UP = "\x1b[B", "\x1b[F", "\x1b[6~", "\x1b[5~"
 
-def answer(state):
-    """What a terminal in @state says to the question."""
-    return b"\x1b[?2027;%d$y" % state
+
+def is_regional(ch):
+    return "\U0001F1E6" <= ch <= "\U0001F1FF"
 
 
-class Terminal(WpeSession):
-    """A session on a terminal that answers the question with @says (bytes), or not at all with None."""
+class EmojiScreen(wpe_driver.SafeScreen):
+    """The cells of a real terminal.  With @joins, kitty's, as measured with kitty 0.48.2: what belongs to the picture
+    left of the cursor joins it, also after a cursor move, and changes how wide it is; a regional letter is two cells
+    wide, alone or as a flag.  Without it, xterm's: each character has its own cells, a mark has none."""
+    joins = True
 
-    def __init__(self, workdir, says, **kw):
-        self.says = says
-        super().__init__(workdir, SEED, **kw)
+    def _mend_wide_halves(self, y):
+        """The halves are kept right by _put."""
 
-    def _take_output(self, data):
-        super()._take_output(data)
-        if self.says is not None and ASK in self.raw:
-            said, self.says = self.says, None
-            os.write(self.input_fd, said)
+    @property
+    def display(self):
+        return ["".join(self.buffer[y][x].data for x in range(self.columns)) for y in range(self.lines)]
 
-    def wrote(self, what, after=0):
-        """Wait until the editor wrote @what behind the byte @after; return where it begins."""
-        assert wait_until(self, lambda: bytes(self.raw).find(what, after) >= 0, WAIT_S, what="%r from the editor" % what), \
-            "the editor did not write %r:\n%r" % (what, bytes(self.raw)[after:][-400:])
-        return bytes(self.raw).find(what, after)
+    def draw(self, data):
+        for ch in data:
+            self._draw_one(ch)
+
+    def _head(self):
+        """The column of the picture left of the cursor, None at the start of a row."""
+        x = self.cursor.x - 1
+        if x > 0 and self.buffer[self.cursor.y][x].data == "":
+            x -= 1
+        return x if x >= 0 else None
+
+    def _belongs(self, before, ch):
+        """Does @ch join the picture @before?"""
+        if wcwidth(ch) == 0:
+            return True
+        if not self.joins:
+            return False
+        if ch in TONES:
+            return True
+        if is_regional(ch):
+            return len(before) == 1 and is_regional(before)
+        return before.endswith(ZWJ) and before[0] >= MAN[0] and ch >= MAN[0]
+
+    def _width(self, ch):
+        if is_regional(ch):
+            return WIDE if self.joins else 1
+        if ch in TONES:
+            return WIDE
+        return wcwidth(ch)
+
+    def _draw_one(self, ch):
+        line, head = self.buffer[self.cursor.y], self._head()
+        if head is None or not self._belongs(line[head].data, ch):
+            if self._width(ch) > 0:
+                self._put(ch, self._width(ch))
+            return
+        line[head] = line[head]._replace(data=line[head].data + ch)
+        if not self.joins:
+            return
+        if ch == EMOJI_STYLE and line[head + 1].data != "":
+            line[head + 1] = line[head]._replace(data="")
+            self.cursor.x += 1
+        elif ch == TEXT_STYLE and line[head + 1].data == "":
+            line[head + 1] = line[head]._replace(data=" ")
+            self.cursor.x -= 1
+
+    def _put(self, ch, width):
+        line, x = self.buffer[self.cursor.y], min(self.cursor.x, self.columns - width)
+        if line[x].data == "" and x:
+            line[x - 1] = line[x - 1]._replace(data=" ")
+        if x + width < self.columns and line[x + width].data == "":
+            line[x + width] = line[x + width]._replace(data=" ")
+        line[x] = self.cursor.attrs._replace(data=ch)
+        for half in range(x + 1, x + width):
+            line[half] = self.cursor.attrs._replace(data="")
+        self.cursor.x = min(x + width, self.columns - 1)
+
+    def column_of(self, y, word):
+        """The cell where @word begins in row @y, None when the row does not show it."""
+        cells = [self.buffer[y][x].data for x in range(self.columns)]
+        return next((x for x in range(self.columns) if cells[x:x + len(word)] == list(word)), None)
+
+    def rows_with(self, word):
+        return [y for y in range(self.lines) if self.column_of(y, word) is not None]
+
+    def between(self, y, left, right):
+        return "".join(self.buffer[y][x].data for x in range(left, right))
+
+
+class EmojiTerminal(WpeSession):
+    """A session on a terminal that joins sequences, or draws their parts."""
+
+    def __init__(self, workdir, text, joins=True, **kw):
+        self.joins = joins
+        super().__init__(workdir, text, **kw)
+
+    def _make_screen(self, cols, rows):
+        super()._make_screen(cols, rows)
+        self.screen = EmojiScreen(cols, rows)
+        self.screen.joins = self.joins
+        self.stream = wpe_driver._RepStream(self.screen)
+        self._paint = wpe_driver.gui_owner.screen_feeder(self.stream)
+
+    def first_row(self):
+        """The row and the column of the text's first line, once it is painted."""
+        assert wait_until(self, lambda: self.screen.rows_with(WORD), WAIT_S, what="the text")
+        row = self.screen.rows_with(WORD)[0]
+        return row, self.screen.column_of(row, WORD)
 
 
 # @scenario SC-term-joined-01
-def test_a_terminal_that_joins_is_told_not_to_and_painted_again(tmp_path):
-    """What was drawn before the answer came was drawn joined, so the whole screen is written once more."""
-    with Terminal(str(tmp_path), answer(JOINS_NOW)) as w:
-        told = w.wrote(APART)
-        w.wrote(WORD.encode(), told)
-        raw = bytes(w.raw)
-    assert raw.count(ASK) == 1, "it was asked %d times" % raw.count(ASK)
-    assert raw.find(ASK) > raw.find(ALT_SCREEN_ON) >= 0, "it was asked before the editor's screen"
-    assert JOIN not in raw, "the mode was given back while the editor has the terminal"
+@pytest.mark.parametrize("joins", [True, False], ids=["joins", "parts"])
+def test_the_text_behind_an_emoji_sequence_stands_where_the_editor_counts_it(tmp_path, joins):
+    """Each kind on a line of its own: what follows it and the cursor stand behind the cells of its parts, the same in
+    both terminals, and the file keeps its bytes."""
+    text = SEED + "".join(sequence + BEHIND + "\n" for sequence, _, _ in KINDS.values())
+    stands, cursor = {}, {}
+    with EmojiTerminal(str(tmp_path), text, joins) as w:
+        first, left = w.first_row()
+        for n, kind in enumerate(KINDS, 1):
+            w.key(DOWN, END, delay=0.15)
+            behind = w.screen.column_of(first + n, BEHIND)
+            stands[kind] = None if behind is None else (w.screen.between(first + n, left, behind), behind - left)
+            cursor[kind] = w.screen.cursor.x - left - len(BEHIND)
+        w.key("!", delay=0.3)
+        assert w.saved_text() == text[:-1] + "!\n"
+    assert cursor == {kind: cells for kind, (_, _, cells) in KINDS.items()}, "the editor's own count changed"
+    assert stands == {kind: (drawn, cells) for kind, (_, drawn, cells) in KINDS.items()}
 
 
 # @scenario SC-term-joined-02
-@pytest.mark.parametrize("says", [answer(APART_NOW), answer(ALWAYS_JOINS), answer(UNKNOWN_MODE), None],
-                         ids=["apart", "always", "unknown", "silent"])
-def test_any_other_terminal_is_left_as_it_is(tmp_path, says):
-    """Nothing to switch, or nothing that can be: no mode is written, at the start or at the end, and no key is lost."""
-    with Terminal(str(tmp_path), says) as w:
-        w.key("a", delay=0.3)
-        assert w.saved_text() == "a" + SEED
-        raw = bytes(w.raw)
-        raw += end_the_editor(w, lambda s: s.key(ALT_X, delay=0.3))[0]
-    assert ASK in raw, "the terminal was not asked"
-    assert JOIN not in raw and APART not in raw, "a mode was written that is not the editor's"
+def test_flags_that_change_by_one_letter_are_written_whole(tmp_path):
+    """The first letter stays and the second changes when the text scrolls by one: sent alone, the second would be drawn
+    into the flag that stood there."""
+    lines = [(FLAG_ES, FLAG_ET)[n % 2] + BEHIND for n in range(120)]
+    with EmojiTerminal(str(tmp_path), SEED + "\n".join(lines) + "\n") as w:
+        _, left = w.first_row()
+        for keys in ((PAGE_DOWN,), (DOWN,), (DOWN,), (PAGE_DOWN, DOWN), (PAGE_UP,)):
+            w.key(*keys, delay=0.3)
+            rows = w.screen.rows_with(BEHIND)
+            assert len(rows) > 15, "the text is not shown"
+            shown = [(w.screen.between(y, left, w.screen.column_of(y, BEHIND)), w.screen.column_of(y, BEHIND) - left)
+                     for y in rows]
+            assert set(shown) == {(FLAG_ES, 2), (FLAG_ET, 2)}
+            assert all(a != b for a, b in zip(shown, shown[1:])), "a row kept the flag of the row it showed before"
 
 
 # @scenario SC-term-joined-03
-@pytest.mark.parametrize("parts", [(b"\x1b[?20", b"27;1$y"), (b"\x1b[?2027;1", b"$y"), (b"\x1b[?2027;1$", b"y")])
-def test_an_answer_that_comes_late_and_in_two_is_not_typed(tmp_path, parts):
-    """He types already when the first half comes; the text holds his letters only, and the answer counts."""
-    with Terminal(str(tmp_path), None) as w:
-        w.key("a", delay=0.3)
-        for part in parts:
-            os.write(w.input_fd, part)
-            w._drain(0.6)
-        w.wrote(APART)
-        w.key("b", delay=0.3)
-        assert w.saved_text() == "ab" + SEED
+def test_half_a_flag_whose_partner_is_typed_becomes_the_flag(tmp_path):
+    """The letter that stood there did not change in the text, but it is drawn otherwise: the row is sent whole."""
+    with EmojiTerminal(str(tmp_path), SEED + FLAG_ES[0] + "\n") as w:
+        first, left = w.first_row()
+        assert w.screen.between(first + 1, left, left + 1) == "E"
+        w.key(DOWN, END, FLAG_ES[1], delay=0.3)
+        assert w.screen.between(first + 1, left, left + 2) == FLAG_ES
+        w.key("\x7f", delay=0.3)                      # the flag is one character for the keys
+        assert w.screen.between(first + 1, left, left + 2) == "  "
 
 
 # @scenario SC-term-joined-04
-@pytest.mark.parametrize("how", ["quit", "sigterm", "crash"])
-def test_the_shell_gets_the_mode_back_at_the_end(tmp_path, how):
-    """Given back once, on the editor's own screen, and not taken again."""
-    ends = {"quit": lambda s: s.key(ALT_X, delay=0.3),
-            "sigterm": lambda s: os.kill(s.proc.pid, signal.SIGTERM),
-            "crash": lambda s: os.kill(s.proc.pid, signal.SIGSEGV)}
-    kw = {"expect_crash": signal.SIGSEGV} if how == "crash" else {}
-    with Terminal(str(tmp_path), answer(JOINS_NOW), **kw) as w:
-        w.wrote(APART)
-        raw, _ = end_the_editor(w, ends[how])
-    assert raw.count(JOIN) == 1, "given back %d times:\n%r" % (raw.count(JOIN), raw[-300:])
-    assert APART not in raw, "taken again at the end:\n%r" % raw[-300:]
-    assert raw.find(JOIN) < raw.rfind(ALT_SCREEN_OFF), "given back on the shell's screen:\n%r" % raw[-300:]
-
-
-# @scenario SC-term-joined-05
-def test_a_program_gets_the_mode_back_and_the_editor_takes_it_before_it_paints(tmp_path):
-    """File > Shell: the shell sees his terminal; the text painted after it is painted with the mode off."""
-    workdir = str(tmp_path)
-    shell = write_marker_shell(workdir)
-    with Terminal(workdir, answer(JOINS_NOW), env_extra={"SHELL": shell}) as w:
-        w.wrote(APART)
-        del w.raw[:]
-        w.menu(ALT.FILE, SHELL_ENTRY, delay=1.0)
-        w.wrote(KEYS_ON)
+def test_the_terminal_is_asked_nothing_and_no_mode_is_switched_for_emoji(tmp_path):
+    """No answer can come late into his text, and nothing is left to give back."""
+    with EmojiTerminal(str(tmp_path), SEED + KINDS["family of three"][0] + "\n") as w:
+        w.first_row()
         raw = bytes(w.raw)
-    ran = raw.find(SHELL_MARK)
-    assert 0 <= raw.find(JOIN) < ran, "the shell did not get the mode back:\n%r" % raw[:400]
-    taken = raw.find(APART)
-    assert ran < taken < raw.rfind(WORD.encode()), "the text was painted before the mode was off again:\n%r" % raw[ran:][:400]
+    assert b"2027" not in raw and b"\x1b[6n" not in raw
 
 
 JOB = '''#!%s
@@ -161,37 +251,19 @@ def stop_the_job(tmp_path, monkeypatch):
     return lambda session: os.kill(session.proc.pid, signal.SIGUSR1)
 
 
-# @scenario SC-term-joined-06
-def test_a_stop_gives_the_mode_back_and_the_repaint_after_it_has_it_off(tmp_path, stop_the_job):
-    """Ctrl-Z in a shell with jobs: curses paints the screen as soon as the editor goes on, so the mode is off by then."""
-    with Terminal(str(tmp_path), answer(JOINS_NOW)) as w:
-        w.wrote(APART)
-        w._drain(0.5)
-        del w.raw[:]
-        stop_the_job(w)
-        stopped = w.wrote(STOPPED)
-        w.wrote(KEYS_ON, stopped)
-        raw = bytes(w.raw)
-        w.key("a", delay=0.3)
-        assert w.saved_text() == "a" + SEED
-    assert 0 <= raw.find(JOIN) < stopped, "the shell did not get the mode back:\n%r" % raw
-    painted = raw.find(WORD.encode(), stopped)
-    assert painted > 0, "the screen was not painted again:\n%r" % raw[stopped:]
-    assert stopped < raw.find(APART, stopped) < painted, "painted before the mode was off:\n%r" % raw[stopped:][:300]
-
-
 # @scenario SC-term-joined-07
 def test_a_stop_while_a_program_has_the_terminal_writes_nothing(tmp_path, stop_the_job):
     """Ctrl-Z reaches the editor too when it waits for a program: it stops, twice too, and paints nothing over the
     program when both go on."""
     shell = write_sleeping_shell(str(tmp_path))
-    with Terminal(str(tmp_path), answer(JOINS_NOW), env_extra={"SHELL": shell}) as w:
-        w.wrote(APART)
+    with WpeSession(str(tmp_path), SEED, env_extra={"SHELL": shell}) as w:
         mark = shell_has_the_terminal(w)
         after = mark
         for _ in range(2):
             stop_the_job(w)
-            after = w.wrote(STOPPED, after) + len(STOPPED)
+            assert wait_until(w, lambda: bytes(w.raw).find(STOPPED, after) >= 0, WAIT_S, what="the stop"), \
+                "the editor did not stop:\n%r" % bytes(w.raw)[after:][-400:]
+            after = bytes(w.raw).find(STOPPED, after) + len(STOPPED)
             w._drain(1.0)
         raw = bytes(w.raw)
         assert w.alive(), "the editor died on SIGTSTP"

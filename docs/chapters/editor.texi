@@ -122,13 +122,12 @@ the letter and its accents; the file keeps what was typed.  An emoji
 sequence is one character for the keys: emoji joined by a zero-width joiner
 (a family), a flag (two regional letters, paired from the start of a run of
 them, so four letters are two flags), an emoji with its skin tone, and a
-flag of a region (an emoji with tag characters).  The screen draws each
-piece in the cells the terminal's width gives it, so the cursor stands where
-the terminal draws.  A terminal that draws a sequence as one picture (foot,
-for one) is asked to draw its pieces while xwpe has the screen, and draws
-pictures again for a program you start, after @kbd{Ctrl-Z} and when you quit.
-Kitty has no such switch: there a family is one picture, and the rest of its row
-stands left of where the cursor counts it.  The file keeps the bytes it has.  A click, a block's ends, @kbd{Ctrl-U}, Find's hit, the word
+flag of a region (an emoji with tag characters).  In a terminal the screen
+shows its pieces side by side, each in cells of its own, so the cursor stands
+where you type in every terminal: a family as its members, a skin tone as a
+square of about its colour behind the emoji, and a single regional letter as
+the plain letter.  A flag of two letters stays a flag.  The file keeps the
+bytes it has.  A click, a block's ends, @kbd{Ctrl-U}, Find's hit, the word
 steps and the cut of a row at Max.@: Columns stand between characters in the
 same way.  The cursor
 always stands between characters: @key{Page Up}, @key{Page Down},
