@@ -2834,6 +2834,7 @@ def _returning_waits(source):
 # one that waited (a callback handed to a helper); a function of the tree
 # called by a name that another function shares.
 KEY_METHODS = ("burst", "key", "key_at_his_pace", "paste", "paste_all")
+SEND_READING = "send_reading"   # the driver's write that reads meanwhile: (fd, data, the reader)
 # A question's name may hold spaces ("error box"), so the names are `.+`.
 OPEN_LINE = re.compile(r"changeset n=|box .+? open\b")
 SETTLE_LINE = re.compile(r"changeset review settled|box .+ settled|ask .+ dropped=")
@@ -2883,10 +2884,16 @@ def _names_an_attribute(func, wanted):
                for n in _walked(func))
 
 
+def _is_terminal_write(call):
+    """True for a call of a write method, or of the driver's send_reading."""
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr == "write"
+    return _called_name(call) == SEND_READING
+
+
 def _writes_to_the_editor(func):
     """True when the body of @func calls a write with self.input_fd."""
-    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-               and n.func.attr == "write"
+    return any(isinstance(n, ast.Call) and _is_terminal_write(n)
                and any(isinstance(a, ast.Attribute) and a.attr == "input_fd" for a in n.args)
                for n in _walked(func))
 
@@ -5447,7 +5454,7 @@ def _typing_methods_ok():
 def _reading_methods(source):
     """The private methods of class WpeSession in @source that read the
     editor's terminal: one that selects on self.master_fd, or calls one that
-    does, to a fixed point."""
+    does or hands it on to be called, to a fixed point."""
     reading = set()
     for cls in ast.parse(source).body:
         if not (isinstance(cls, ast.ClassDef) and cls.name == "WpeSession"):
@@ -5470,8 +5477,8 @@ def _reading_methods(source):
                 if f.name in reading:
                     continue
                 if any(isinstance(n, ast.Call)
-                       and isinstance(n.func, ast.Attribute)
-                       and n.func.attr in reading for n in _walked(f)):
+                       and any(isinstance(a, ast.Attribute) and a.attr in reading
+                               for a in [n.func] + n.args) for n in _walked(f)):
                     reading.add(f.name)
                     changed = True
     return tuple(sorted(reading))
