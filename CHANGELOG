@@ -151,7 +151,8 @@ Bugs fixed in 1.6.x:
 * When a file could not be put back, or no commit was made, the assistant's review
   that opened again pushed those words out of Messages. They are the first row of
   the review now. Enter or a double click on a row of the review went to its last
-  change; it goes to the change of that row.
+  change; it goes to the change of that row. A question that fits in Messages is
+  shown to its last row, below the word about keys or a paste it did not take.
 * When the folder for the editor's own records cannot be written, every F9 builds
   everything. The word about it was gone when the build ended; Messages says it
   now beside the count, with the folder.

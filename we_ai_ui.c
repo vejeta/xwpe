@@ -15600,16 +15600,20 @@ void wpe_ai_question_rows_from(int first)
 }
 
 /**
- * ai_question_rows_all_shown - Bring the first row of a question back in view when the window has room for them all.
+ * ai_question_rows_all_shown - Bring every row of a question in view when the window has room for them all.
  *
  * What the user gets: Messages keeps empty rows under its last line, and a question that needs those rows too has
- * them.  Its first row is not out of sight above an empty one.
+ * them.  Its first row is not out of sight above an empty one, nor its last one below an older row.
  */
 static void ai_question_rows_all_shown(void)
 {
  FENSTER *wf = g_ai_net_rows_from == AI_NO_ROWS ? NULL : ai_messages_window(e_window_top(WpeEditor));
+ int top;
 
- if (wf && e_window_screen(wf)->c.y > g_ai_net_rows_from)
+ if (!wf)
+  return;
+ top = e_window_screen(wf)->c.y;
+ if (top > g_ai_net_rows_from || top + ai_window_rows(wf) < e_window_text(wf)->mxlines)
   ai_window_scroll_to(wf, g_ai_net_rows_from);
 }
 
