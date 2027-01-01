@@ -1637,6 +1637,7 @@ class ToolSilent(Unanswerable):
 
 LSOF_NAME_FIELD = "n"       # lsof -F n: the file's name, or "local->remote"
 LSOF_PROTOCOL_FIELD = "P"   # lsof -F P: TCP or UDP
+FSTAT_ROW = re.compile(r"\S+\s+.*?\s(?P<pid>\d+)\s+\S+\s+/")     # user, program, pid, descriptor, mount
 
 
 def _lsof_lines(pid, *options):
@@ -1739,6 +1740,18 @@ def _proc_holders_of(want):
     return found
 
 
+def _fstat_holders_of(path):
+    """The pids the BSDs' fstat(1) lists for @path, as text like the other
+    tools', or None where it is not installed: a heading, then user, program,
+    pid and more.  A program's name may hold blanks, so the pid is the last
+    number before the descriptor's own word."""
+    out = _tool_output(["fstat", str(path)])
+    if out is None:
+        return None
+    rows = (FSTAT_ROW.match(line) for line in out.splitlines())
+    return " ".join(row.group("pid") for row in rows if row)
+
+
 def holders_of(path):
     """The pids of the processes that hold the file at @path open, this one
     excluded (no command line or environment is read).
@@ -1747,7 +1760,7 @@ def holders_of(path):
     holds.  Linux answers from /proc by inode; elsewhere lsof(8) names the
     holders of the path, else fuser(1), which FreeBSD and OpenBSD have in their
     base system: it prints the pids alone on its output and the rest beside it.
-    Unanswerable says so where neither is installed."""
+    NetBSD has fstat(1).  Unanswerable says so where none is installed."""
     if has_procfs():
         found = _proc_holders_of(os.stat(path))
     else:
@@ -1755,7 +1768,9 @@ def holders_of(path):
         if out is None:
             out = _tool_output(["fuser", str(path)])
         if out is None:
-            raise Unanswerable("this system (%s) has no lsof and no fuser to ask "
+            out = _fstat_holders_of(path)
+        if out is None:
+            raise Unanswerable("this system (%s) has no lsof, no fuser and no fstat to ask "
                                "which processes hold %s" % (sys.platform, path))
         found = [int(word) for word in out.split() if word.isdigit()]
     return sorted(set(found) - {os.getpid()})

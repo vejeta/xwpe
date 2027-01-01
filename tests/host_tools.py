@@ -830,13 +830,14 @@ def _ask_make_names_its_line():
 
 def _ask_file_holders():
     """`yes` when the host can say which processes hold a file open: a Linux
-    procfs with the descriptor folders, or lsof(8) or fuser(1) on the path.
-    macOS and the BSDs have no procfs; FreeBSD and OpenBSD have fuser."""
+    procfs with the descriptor folders, or lsof(8), fuser(1) or fstat(1) on the
+    path.  macOS and the BSDs have no procfs; FreeBSD and OpenBSD have fuser,
+    NetBSD has fstat."""
     if sys.platform.startswith("linux") and os.path.isdir(os.path.join(PROC_ROOT, "self", "fd")):
         return YES
-    if shutil.which("lsof") or shutil.which("fuser"):
+    if any(shutil.which(tool) for tool in ("lsof", "fuser", "fstat")):
         return YES
-    return "no procfs, no lsof and no fuser to say which processes hold a file"
+    return "no procfs, no lsof, no fuser and no fstat to say which processes hold a file"
 
 
 def _ask_read_count():
