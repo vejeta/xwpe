@@ -19691,6 +19691,15 @@ void wpe_contain_watch_hook_set(WpeContainWatchHook fn, void *data)
 
 static int contain_journal_seq;                /* makes each run's journal name its own */
 
+/** contain_journal_name_used - Does a record lie at @path, or the folder of one beside it (wpe_journal_side)? */
+static int contain_journal_name_used(const char *path)
+{
+ char beside[WPE_PATH_SIZE];
+ struct stat st;
+
+ return lstat(path, &st) == 0 || (wpe_journal_side(path, beside, sizeof beside) == 0 && lstat(beside, &st) == 0);
+}
+
 /**
  * wpe_contain_journal_path - The name of a record of the editor that is starting something.
  * @prefix: the kind's name for a file ("j-" for a run, "room-" for a room, "apply-" for an apply of
@@ -19699,7 +19708,9 @@ static int contain_journal_seq;                /* makes each run's journal name 
  * missing, private to the user).
  * Return: 0, or -1 when there is no state folder or the name does not fit.
  *
- * The one name maker of the records the next editor replays, so no record is named in two places.
+ * The one name maker of the records the next editor replays, so no record is named in two places.  A name that an
+ * editor with the same number left in use is passed over: its check is still owed, and what its keeper said of an
+ * end is not taken for this run's.
  */
 int wpe_contain_journal_path(const char *prefix, char *out, size_t n)
 {
@@ -19712,9 +19723,12 @@ int wpe_contain_journal_path(const char *prefix, char *out, size_t n)
  wpe_procid_namespace(ns, sizeof ns);
  wpe_procid_pidns_tag(ns, tag, sizeof tag);
  /* two editors of two pid namespaces that share this folder can have one pid: the namespace is in the name */
- if (wpe_journal_name_put(prefix, (long)getpid(), tag, (unsigned)++contain_journal_seq, name, sizeof name) != 0)
-  return -1;
- return wpe_path_join(out, n, dir, name);
+ do
+  if (wpe_journal_name_put(prefix, (long)getpid(), tag, (unsigned)++contain_journal_seq, name, sizeof name) != 0 ||
+      wpe_path_join(out, n, dir, name) != 0)
+   return -1;
+ while (contain_journal_name_used(out));
+ return 0;
 }
 
 /**

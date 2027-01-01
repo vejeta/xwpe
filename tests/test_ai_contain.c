@@ -11120,6 +11120,30 @@ static int room_records(void)
 	return n;
 }
 
+/** record_name_planted - Leave @suffix at the name the next record would get; 1 when the maker then passes it over. */
+static int record_name_planted(const char *suffix)
+{
+	char now[PATH_MAX], next[PATH_MAX], left[PATH_MAX + 8], given[PATH_MAX];
+	char *number;
+
+	if (wpe_contain_journal_path("j-", now, sizeof now) != 0 || !(number = strrchr(now, '-')))
+		return 0;
+	snprintf(next, sizeof next, "%.*s-%d", (int)(number - now), now, atoi(number + 1) + 1);
+	snprintf(left, sizeof left, "%s%s", next, suffix);
+	mk_dir(left);
+	if (wpe_contain_journal_path("j-", given, sizeof given) != 0)
+		given[0] = '\0';
+	rmdir(left);
+	return given[0] && strcmp(given, next) != 0;
+}
+
+/* @scenario SC-ai-contain-record-name-free */
+static void test_a_record_never_gets_the_name_an_older_editor_left_in_use(void)
+{
+	chk_true("the name of a record that is there is passed over", record_name_planted(""));
+	chk_true("and one whose folder alone is left", record_name_planted(".d"));
+}
+
 /* @scenario SC-ai-contain-d185-room */
 static void test_a_room_has_its_three_parts_a_record_and_a_drop(void)
 {
@@ -13727,6 +13751,7 @@ int main(int argc, char **argv)
 	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();
 	test_a_question_about_the_repository_has_no_layer_and_a_read_has_one();
 	test_a_git_view_of_a_folder_shows_the_rules_files_above_it_and_nothing_else();
+	test_a_record_never_gets_the_name_an_older_editor_left_in_use();
 	test_a_room_has_its_three_parts_a_record_and_a_drop();
 	test_a_room_waits_for_no_disk();
 	test_a_sealed_room_is_a_store_and_its_layers_are_gone();
