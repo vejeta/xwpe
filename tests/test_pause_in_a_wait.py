@@ -2544,8 +2544,9 @@ def test_f8_off_the_end_of_his_callback_stands_in_his_code(tmp_path, name, filen
 
 # C under gdb: F8 off the end of the comparator that qsort calls leaves the library and stands in
 # his code (on the line of the qsort call or the next), and does not run the program to its end.
+# The comparator has two returns: clang gives the closing brace a line only where the returns meet there.
 C_QSORT = ("#include <stdlib.h>\n\nstatic int cmp(const void *a, const void *b)\n{\n"
-           "  return *(const int *)a - *(const int *)b;\n}\n\nint main(void)\n{\n"
+           "  if (a == b) return 0; return *(const int *)a - *(const int *)b;\n}\n\nint main(void)\n{\n"
            "  int v[3] = {3, 1, 2};\n  qsort(v, 3, sizeof v[0], cmp);\n  return v[0];\n}\n")
 C_QSORT_CMP_LINE = 5
 
@@ -2577,7 +2578,7 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
         assert "exited" not in _text(w), _text(w)
         seen = [w.mark_line()]
         for _ in range(3):                         # and on: no line of his passes without a stop
-            if seen[-1] == 13:
+            if seen[-1] >= 12:
                 break
             was = seen[-1]
             w.key(F8, delay=1.0)
@@ -2609,6 +2610,39 @@ def test_a_first_stop_in_the_library_marks_the_line_of_his_that_called_it(tmp_pa
         assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
                           what="the first stop"), _text(w)
         assert w.mark_line() == C_EARLY_CALL_LINE, _text(w)
+
+
+# A library that says its lines, and whose source is on no disk of his: OpenBSD's C library, and any with its debug
+# symbols installed.  Its breakpoint is met below a line of his, or with no frame of his at all.
+LIBRARY_WITH_LINES = ("static volatile int ran;\nvoid taken(void)\n{\n  ran++;\n}\n\n"
+                      "__attribute__((constructor)) static void at_load(void)\n{\n  ran = 1;\n}\n")
+C_LOADS_IT_EARLY = ("#include <dlfcn.h>\n#include <stdio.h>\n\n__attribute__((constructor)) static void early(void)\n{\n"
+                    "  ((void (*)(void))dlsym(dlopen(LIB, RTLD_NOW), \"taken\"))();\n}\n\nint main(void)\n{\n"
+                    "  puts(\"in main\");\n  return 0;\n}\n")
+C_MAIN_LINE = 11
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_first_stop_in_a_library_that_says_its_lines_marks_his_call(tmp_path, interface):
+    """The line interface went past his breakpoint and on to main."""
+    require("gcc", "gdb")
+    away, his = tmp_path / "away", tmp_path / "his"
+    away.mkdir()
+    his.mkdir()
+    (away / "lib.c").write_text(LIBRARY_WITH_LINES)
+    gui_owner.run_tool(["gcc", "-g", "-shared", "-fPIC", "-o", str(away / "lib.so"), str(away / "lib.c")], PAUSE_START_S)
+    (away / "lib.c").unlink()
+    (his / ".gdbinit").write_text("set breakpoint pending on\nbreak taken\n")
+    with WpeSession(str(his), C_LOADS_IT_EARLY.replace("LIB", '"../away/lib.so"'), filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S,
+                          what="the first stop"), _text(w)
+        assert w.mark_line() == C_EARLY_CALL_LINE, _text(w)
+        w.key(CTRL_G, "r", delay=1.0)                # the program goes on from there
+        assert wait_until(w, lambda: w.mark_line() == C_MAIN_LINE or "in main" in _text(w), PAUSE_START_S,
+                          what="his program after the library"), _text(w)
 
 
 # A sort so long that the leave out of the library reaches its bound under gdb's line interface:
@@ -3470,8 +3504,8 @@ def test_f8_after_pause_in_a_sleep_stops_on_the_next_line_of_his(tmp_path, inter
 
 # Two statements on the line he paused on: the finish ends where the second one starts.  gcc 12 (NetBSD 11.1) also
 # writes a line twice whose call has its result stored.  The assembler is told of line 6 a second time, so the line has
-# two entries whatever the compiler makes of it.
-SECOND_ENTRY = '__asm__(".loc 1 7 1\\n\\t.loc 1 6 60");'
+# two entries whatever the compiler makes of it; is_stmt, for clang's assembler takes over what the entry before said.
+SECOND_ENTRY = '__asm__(".loc 1 7 1 is_stmt 1\\n\\t.loc 1 6 60 is_stmt 1");'
 C_SLEEP_THEN_MORE = C_SLEEPS.replace(");\n  printf(\"one", "); " + SECOND_ENTRY + " puts(\"zero\");\n  printf(\"one", 1)
 C_SLEEP_THEN_A_BLOCK = C_SLEEPS.replace(
     ");\n  printf(\"one", "); " + SECOND_ENTRY + " { volatile int z = 1; z++; puts(\"zero\"); }\n  printf(\"one", 1)
@@ -4316,7 +4350,7 @@ def test_run_starts_the_topmost_file_that_is_a_source(tmp_path, first, others, e
                           what="the program of the topmost source"), _text(w)
         assert (tmp_path / "ran").read_text() == expected, _text(w)
         if adapter:
-            assert w.running(adapter), "the session of %s should be %s" % (expected, adapter)
+            assert w.running(_called(adapter)), "the session of %s should be %s" % (expected, adapter)
 
 
 SECOND_PY = "import time\nopen('ran_python', 'w').write('x')\ntime.sleep(30)\n"

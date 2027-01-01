@@ -2902,6 +2902,20 @@ static void on_over(const char *line)
 	snprintf(taken_back, sizeof taken_back, "%s", line);
 }
 
+/** A group that is not closed at its leader's end: what the system says of it at that moment. */
+static void on_trace_ask_group(const char *line)
+{
+	const char *id = strstr(line, " id=");
+	int group = id ? atoi(id + strlen(" id=")) : 0;
+	int answer;
+
+	if (strncmp(line, "child rest ", strlen("child rest ")) || strstr(line, "closed") || group <= 1)
+		return;
+	errno = 0;
+	answer = kill(-group, 0);
+	printf("REPORT group sys-says=%d errno=%d: %s\n", answer, errno, line);
+}
+
 static void test_a_slow_capture_is_named_with_its_deadline(void)
 {
 	char out[CAPTURE_MAX];
@@ -2914,10 +2928,12 @@ static void test_a_slow_capture_is_named_with_its_deadline(void)
 	said[0] = '\0';
 	taken_back[0] = '\0';
 	wpe_child_say_over_set(on_over);
+	wpe_child_trace_set(on_trace_ask_group);
 	t0 = now_ms();
 	ran = wpe_child_capture(quick, out, sizeof out, SLOW_DEADLINE_MS,
 				&status, SLOW_WHAT);
 	took = now_ms() - t0;
+	wpe_child_trace_set(NULL);
 	chk("a quick one ends", ran, WPE_CAPTURE_ENDED);
 	/* A loaded machine can need the whole moment to start a program. */
 	if (took >= SAID_AFTER_MS)
