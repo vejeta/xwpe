@@ -65,31 +65,38 @@ def no_procfs(monkeypatch):
 BLOCKS = 64
 BLOCK_BYTES = 1024 * 1024
 BLOCKS_KB = BLOCKS * BLOCK_BYTES // 1024
-# Takes the blocks, writes every page and gives them all back, a word after each step.
+# Takes the blocks, writes every page and gives them all back, a word after each step.  The allocator of macOS keeps
+# large freed blocks for the next ones, since macOS 26 also when it is asked for them, and they count as the
+# program's; no variable changes that.  There the blocks are taken from the system itself and given back to it.
 TAKES_AND_GIVES_BACK = """
-import ctypes, sys
+import ctypes, mmap, sys
+SIZE, COUNT = %d, %d
 libc = ctypes.CDLL(None)
 libc.malloc.restype = ctypes.c_void_p
 libc.malloc.argtypes = [ctypes.c_size_t]
 libc.free.argtypes = [ctypes.c_void_p]
+from_system = hasattr(libc, "malloc_zone_pressure_relief")
 print("before", flush=True)
 sys.stdin.readline()
-blocks = [libc.malloc(%d) for _ in range(%d)]
-for block in blocks:
-    ctypes.memset(block, 1, %d)
+if from_system:
+    blocks = [mmap.mmap(-1, SIZE) for _ in range(COUNT)]
+    for block in blocks:
+        for page in range(0, SIZE, mmap.PAGESIZE):
+            block[page] = 1
+else:
+    blocks = [libc.malloc(SIZE) for _ in range(COUNT)]
+    for block in blocks:
+        ctypes.memset(block, 1, SIZE)
 print("taken", flush=True)
 sys.stdin.readline()
 for block in blocks:
-    libc.free(block)
-# macOS: the allocator keeps large freed blocks for the next ones until it is
-# asked for them, and they count as the program's until then.
-if hasattr(libc, "malloc_zone_pressure_relief"):
-    libc.malloc_zone_pressure_relief.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-    libc.malloc_zone_pressure_relief.restype = ctypes.c_size_t
-    libc.malloc_zone_pressure_relief(None, 0)
+    if from_system:
+        block.close()
+    else:
+        libc.free(block)
 print("given back", flush=True)
 sys.stdin.readline()
-""" % (BLOCK_BYTES, BLOCKS, BLOCK_BYTES)
+""" % (BLOCK_BYTES, BLOCKS)
 
 
 def test_the_memory_a_program_gave_back_is_not_held():
