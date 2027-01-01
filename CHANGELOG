@@ -32,6 +32,8 @@ Bugs fixed in 1.6.x:
   what the assistant had changed, as the system names the machine to root
   alone. It offers it. Run there no longer waits two seconds before the program
   starts.
+* On NetBSD Pause did not stop a Python script whose main thread waits for
+  another one. One Pause stops it.
 * On FreeBSD the euro sign in an ISO-8859-15 terminal was shown as a question
   mark. It is shown as the euro sign.
 * Ten thousand links in the engine's folder (~/.claude) no longer stop the

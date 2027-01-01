@@ -36033,6 +36033,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      Any stop ends that wait (seen).  A repeat that lands in a stop all the
      same says nothing there, nor does the handler once it was itself the
      stop (late).
+   - a system gives the signal to any thread that takes it, and Python acts on
+     it in the main one alone: NetBSD gave it to the script's other thread, and
+     a main one that waits in join was never stopped.  The threads the script
+     starts block it (deaf), so the main one gets it.
    - a script that blocks the signal for a while keeps it pending: a stop that
      comes first takes it (sigwait), or it stopped the script once more after
      his Run.  It takes all there are: FreeBSD keeps one for each time it was
@@ -36046,7 +36050,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - exec with a dictionary of its own leaves no name in the script's module.
    Nothing may be sent behind it before its answer: the old sys.stdin has read
    ahead, and that command would be lost. */
-#define E_D_PDB_HAND_TWICE_S "0.3"     /* seconds a Pause waits for its stop before it asks again */
+#define E_D_PDB_HAND_THREAD  "xwpe_thread"   /* starts a thread of the script's; no stop is shown in it */
+#define E_D_PDB_HAND_TWICE_S "0.3"    /* seconds a Pause waits for its stop before it asks again */
 #define E_D_PDB_HAND_FMT \
  "!exec(\"" \
  "import os,sys\\n" \
@@ -36110,6 +36115,12 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " if not k.acquire(True," E_D_PDB_HAND_TWICE_S ") and k in wait:\\n" \
  "  late[:]=[1]\\n" \
  "  s.pthread_kill(top,n)\\n" \
+ "def deaf(start):\\n" \
+ " def " E_D_PDB_HAND_THREAD "(*a,**k):\\n" \
+ "  w=s.pthread_sigmask(s.SIG_BLOCK,{s.SIGURG})\\n" \
+ "  try: return start(*a,**k)\\n" \
+ "  finally: s.pthread_sigmask(s.SIG_SETMASK,w)\\n" \
+ " return " E_D_PDB_HAND_THREAD "\\n" \
  "def " E_D_PDB_HAND_HANDLER "_now(n,frame):\\n" \
  " if not one.acquire(False): return\\n" \
  " try:\\n" \
@@ -36151,7 +36162,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  return g and not (g is f and late and wait)\\n" \
  " def inside(v):\\n" \
  "  def stop(*a):\\n" \
- "   if ours(a[0]): return\\n" \
+ "   if a[0].f_code.co_name=='" E_D_PDB_HAND_THREAD "' or ours(a[0]): return\\n" \
  "   here[:]=[p,me()]\\n" \
  "   try: return v(*a)\\n" \
  "   finally:\\n" \
@@ -36202,6 +36213,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " os.close(%d)\\n" \
  " s=__import__('signal')\\n" \
  " s.signal(s.SIGURG," E_D_PDB_HAND_HANDLER ")\\n" \
+ " for x in th,sys.modules.get('threading'):\\n" \
+ "  for n in 'start_new_thread','start_joinable_thread':\\n" \
+ "   for n in n,'_'+n:\\n" \
+ "    if hasattr(x,n): setattr(x,n,deaf(getattr(x,n)))\\n" \
  " o.reconfigure(line_buffering=True)\\n" \
  " m.print=say\\n" \
  " ends_crash(d.interaction)\\n" \

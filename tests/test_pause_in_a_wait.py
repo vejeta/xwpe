@@ -200,6 +200,33 @@ def test_one_pause_stops_a_script_inside_the_call_it_waits_in(tmp_path, name, br
         assert "KeyboardInterrupt" not in _text(w) and "Traceback" not in _text(w), _text(w)
 
 
+STARTS_A_THREAD = """import _thread, signal
+def work():
+    print('DEAF', signal.SIGURG in signal.pthread_sigmask(signal.SIG_BLOCK, []), flush=True)
+    done.release()
+done = _thread.allocate_lock(); done.acquire()
+_thread.start_new_thread(work, ())
+done.acquire()
+print('over')
+"""
+
+
+# @scenario SC-debug-172
+def test_a_step_over_the_start_of_a_thread_stays_in_his_script(tmp_path):
+    """The threads of a script leave the signal of Pause to the main one, which is the one Python stops; F7 on the
+    line that starts one shows nothing of how that is done."""
+    require("python3")
+    with WpeSession(str(tmp_path), STARTS_A_THREAD, filename="p.py", wait=2.0) as w:
+        for _ in range(5):
+            w.key("\033OB", delay=0.1)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == 6, PAUSE_START_S, what="the breakpoint"), _text(w)
+        w.key(F7, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == 7, PAUSE_STOP_S, what="the next line of his"), _text(w)
+        assert wait_until(w, lambda: "DEAF True" in _text(w), PAUSE_STOP_S, what="the thread's word"), _text(w)
+
+
 # One call into C that goes back to its wait after the first signal, and is over at the second.  A call of Python's
 # own does so when the signal comes after Python has looked for one and before the call sleeps again.
 WAITS_ON_AFTER_A_SIGNAL = """import ctypes
