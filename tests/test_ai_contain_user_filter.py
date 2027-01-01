@@ -85,8 +85,8 @@ def test_the_checkpoint_runs_the_git_lfs_of_the_users_own_folder(tmp_path, reque
 
 # @scenario SC-ai-contain-user-filter-link
 def test_a_git_lfs_that_is_a_link_to_another_folder_is_named_and_works_once_listed(tmp_path, request):
-    """A link that leaves its folder's tree is not followed: the pane names the folder and the key that
-    shows it, and with the folder listed there the checkpoint is git's."""
+    """A link that leaves its folder's tree is not followed: the pane says which filter failed, the trace
+    names the folder and the key that shows it, and with the folder listed there the checkpoint is git's."""
     home = _home_with_git_lfs(request, LINKED, "opt/git-lfs/git-lfs")
     (tmp_path / "one").mkdir()
     (tmp_path / "two").mkdir()
@@ -94,7 +94,7 @@ def test_a_git_lfs_that_is_a_link_to_another_folder_is_named_and_works_once_list
     assert CHECKPOINT_BY_GIT not in trace, "the premise: the link is followed"
     assert pane_says(pane, "git could not save the workspace"), pane
     assert pane_says(pane, "git said: fatal: a.dat: clean filter '%s' failed" % DRIVER), pane
-    assert pane_says(pane, "(PATH link git-lfs)") and pane_says(pane, "AIContainRead"), pane
+    assert "(PATH link git-lfs)" in trace and "in AIContainRead to show it." in trace, trace[-1500:]
     pane, trace = _run_with_a_changed_file(tmp_path / "two", home, LINKED,
                                            {"XWPE_AI_CONTAIN_READ": str(home / "opt" / "git-lfs")})
     assert CHECKPOINT_BY_GIT in trace, trace[-1500:] + pane

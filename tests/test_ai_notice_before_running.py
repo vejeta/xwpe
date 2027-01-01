@@ -1,9 +1,8 @@
 """A notice about a command stands before the line that says the command runs.
 
 While a command runs the pane's last line is "[agent] running run_command ... (result follows)".
-The note about the PATH links the command was not shown used to be said after it, so the last row
-of the pane was a warning while the run was still going: a user, and a program that reads the pane,
-took it for the end of the run.  The note is said first.
+A note said after it made the last row of the pane a warning while the run was still going: a user, and
+a program that reads the pane, took it for the end of the run.  Such a note is said first.
 """
 import os
 
@@ -15,6 +14,7 @@ from wpe_driver import WpeSession, ALT, wait_trace, pane_text_with_history
 POLL_S = 25
 SEED = "int main(void){return 0;}\n"
 NOTE = "not shown to the command"
+NO_GIT = "No git checkpoint"
 RUNNING = "running run_command"
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
 
@@ -44,10 +44,12 @@ def test_the_path_link_note_is_said_before_the_running_line(tmp_path):
         s.key("run it")
         s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S)
-        text = pane_text_with_history(s, [NOTE, RUNNING, "(PATH link mytool)"])
+        text = pane_text_with_history(s, [NO_GIT, RUNNING])
     joined = "\n".join(text)
-    assert NOTE in joined and RUNNING in joined, joined
-    # The note names this row's own link, not a link of the machine the row runs on.
-    assert "(PATH link mytool)" in joined, joined
-    assert joined.index(NOTE) < joined.index(RUNNING), \
+    assert NO_GIT in joined and RUNNING in joined, joined
+    assert joined.index(NO_GIT) < joined.index(RUNNING), \
         "the warning stands below the line that says the command runs:\n" + joined
+    # The command asked for no program behind a link: the trace has the note, with this row's own link, not the pane.
+    trace = (tmp_path / "ai.trace").read_text(errors="replace")
+    assert NOTE in trace and "(PATH link mytool)" in trace, trace[-1500:]
+    assert NOTE not in joined, joined
