@@ -2645,13 +2645,15 @@ def test_a_first_stop_in_the_library_marks_the_line_of_his_that_called_it(tmp_pa
 
 C_BEFORE_MAIN_LAST_LINE = 8
 C_BEFORE_MAIN_MAIN_LINE = 12
+NO_CALLER_OF_HIS = "not meaningful in the outermost frame"
 
 
 # @scenario SC-debug-172
 @pytest.mark.parametrize("key,presses", [pytest.param((CTRL_G, "f"), 1, id="finish"), pytest.param((F8,), 3, id="over")])
 @pytest.mark.parametrize("interface", ["mi", "cli"])
 def test_the_way_out_of_a_function_that_runs_before_main_ends_at_main(tmp_path, interface, key, presses):
-    """Only the system's own start called it: the program ran to its end, past main."""
+    """Only the system's own start called it: the program ran to its end, past main.  Where gdb lists that start as a
+    library's (OpenBSD), Finish may say instead that no caller is his, and the program stays."""
     require("gcc", "gdb")
     with WpeSession(str(tmp_path), C_BEFORE_MAIN, filename="p.c", wait=2.0,
                     env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
@@ -2663,11 +2665,12 @@ def test_the_way_out_of_a_function_that_runs_before_main_ends_at_main(tmp_path, 
         for _ in range(presses):                     # a compiler may give the closing brace no line
             was = w.mark_line()
             w.key(*key)
-            assert wait_until(w, lambda: w.mark_line() not in (None, was), PAUSE_STOP_S,
+            assert wait_until(w, lambda: w.mark_line() not in (None, was) or NO_CALLER_OF_HIS in _text(w), PAUSE_STOP_S,
                               what="the next stop"), _text(w)
             if w.mark_line() > C_BEFORE_MAIN_LAST_LINE:
                 break
-        assert w.mark_line() == C_BEFORE_MAIN_MAIN_LINE, _text(w)
+        stays = NO_CALLER_OF_HIS in _text(w)
+        assert w.mark_line() == (C_EARLY_CALL_LINE if stays else C_BEFORE_MAIN_MAIN_LINE), _text(w)
 
 
 # Two functions that run before main and two that run after it, the last of which calls main once more.
@@ -2761,13 +2764,29 @@ def test_a_first_stop_in_a_library_marks_his_call_in_a_window_whose_file_is_gone
 
 
 # @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_first_stop_in_a_library_nothing_of_his_called_goes_on_to_main(tmp_path, interface):
+    """The machine interface made a box of it, and the program stood where there is nothing to see."""
+    require("gcc", "gdb")
+    his = _his_folder_beside_a_library(tmp_path)
+    (his / ".gdbinit").write_text("set startup-with-shell off\nset breakpoint pending on\nbreak at_load\n"
+                                  "set environment LD_PRELOAD %s\n" % (tmp_path / "away" / "lib.so"))
+    with WpeSession(str(his), C_THEN_MAIN.replace("int main", "#include <stdio.h>\nint main"), filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="main"), _text(w)
+        assert w.mark_line() == 4, _text(w)
+
+
+# @scenario SC-debug-172
 def test_a_first_stop_below_a_source_of_his_that_is_gone_names_it_and_stands(tmp_path):
     """The line interface ran on to main: his call is in a header that is on the disk no more."""
     require("gcc", "gdb")
     his = _his_folder_beside_a_library(tmp_path)
     (his / "h.h").write_text(C_EARLY_WITH_A_LOCAL % "unlink(\"h.h\");")
-    with WpeSession(str(his), C_EARLY_INCLUDES + "#include \"h.h\"\n" + C_THEN_MAIN, filename="p.c", wait=2.0,
-                    env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
+    # By its whole name: clang hands a name on as it was written, and a relative one could be the library's.
+    with WpeSession(str(his), C_EARLY_INCLUDES + "#include \"%s\"\n" % (his / "h.h") + C_THEN_MAIN, filename="p.c",
+                    wait=2.0, env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None or "Stopped in h.h:4" in _text(w), PAUSE_START_S,
                           what="the first stop"), _text(w)

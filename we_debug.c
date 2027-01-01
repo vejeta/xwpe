@@ -40563,17 +40563,22 @@ static int e_d_gm_frames_cmd(char *cmd, size_t n, void *ctx)
  return(1);
 }
 
+/** e_d_gm_stop_says_its_line - Did gdb name a source and a line for the place the program stands at? */
+static int e_d_gm_stop_says_its_line(void)
+{
+ const E_DS_FRAME *fr = &e_d_session.frames[0];
+
+ return(e_d_session.nframes > 0 && fr->line > 0 && fr->file[0]);
+}
+
 /**
  * e_d_gm_stop_in_his_gone_source - Is the program stopped in a source of the
  * user's that is no longer on the disk?
  */
 static int e_d_gm_stop_in_his_gone_source(void)
 {
- const E_DS_FRAME *fr = &e_d_session.frames[0];
-
- if (e_d_session.nframes < 1 || fr->line <= 0 || !fr->file[0])
-  return(0);
- return(e_d_source_of_his_is_gone(WpeEditor, fr->file));
+ return(e_d_gm_stop_says_its_line() &&
+        e_d_source_of_his_is_gone(WpeEditor, e_d_session.frames[0].file));
 }
 
 /** e_d_gm_frame_is_here - Can the editor show a frame's source: on the disk, or in a window he has open? */
@@ -40598,6 +40603,8 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
 
  st->where_rows = e_d_session.nframes;
  e_d_where_frame = 0;
+ e_d_stop_before_his_code = e_d_gm_stop_says_its_line() &&
+                            e_d_place_is_before_his_code(e_d_session.frames[0].file);
  m = e_ds_frame_to_mark(&e_d_session, e_d_gm_frame_is_here, NULL);
  if (e_d_gm_stop_in_his_gone_source())
  {
