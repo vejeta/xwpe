@@ -195,7 +195,7 @@ typedef struct {
  long keep_pid;                      /* the keeper's number, 0 until it was read: never signalled, only
                                         left out of a look at the group */
  int own_note;                       /* @kept only: the file its keeper speaks in while no run is open, or no descriptor */
- WpeProcidMark mark;                /* NAMED only: which process the number meant when it was heard */
+ WpeProcidMark mark;                 /* NAMED only: which process the number meant when it was heard */
  volatile sig_atomic_t held;         /* NAMED only: what holds that process (wpe_procid_hold_marked) */
  char tag[WPE_CHILD_TAG_MAX];        /* the word the command was started with, "" for none */
  WpeChildOut out[WPE_CHILD_OUT_MAX]; /* what carries it outside the group */
@@ -1746,7 +1746,9 @@ static int wpe_child_note_fd = WPE_CHILD_NO_FD;    /* the file the keepers say t
  */
 static void wpe_child_keeper_note(const WpeChildRest *r)
 {
- unsigned char order = WPE_KEEP_NOTE;
+ const int own = wpe_child_note_fd < 0 && r->own_note >= 0;
+ const int fd = own ? r->own_note : wpe_child_note_fd;
+ unsigned char order = own ? WPE_KEEP_NOTE_OWN : WPE_KEEP_NOTE;
  union {
   struct cmsghdr align;
   char bytes[CMSG_SPACE(sizeof(int))];
@@ -1754,7 +1756,6 @@ static void wpe_child_keeper_note(const WpeChildRest *r)
  struct iovec from;
  struct msghdr m;
  struct cmsghdr *c;
- const int fd = wpe_child_note_fd >= 0 ? wpe_child_note_fd : r->own_note;
 
  if (!r->kept || r->keep_fd < 0)
   return;

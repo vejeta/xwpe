@@ -70,3 +70,15 @@ def test_orders_reach_the_group_and_a_let_go_leaves_it(tmp_path):
 def test_stopped_group_is_ended_when_it_goes_on(tmp_path):
     """A stopped keeper answers nothing and ends nothing; what it was told it does once the group goes on."""
     _walk(tmp_path, "stopped")
+
+
+# @scenario SC-ai-group-keeper-rest
+def test_the_keeper_of_a_command_at_rest_sleeps(tmp_path):
+    """A chat left open for hours wakes nothing, and after a kill the keeper still says when its engine was over."""
+    _walk(tmp_path, "rest")
+
+
+# @scenario SC-ai-group-keeper-rest
+def test_the_words_go_into_the_file_handed_last(tmp_path):
+    """The run's file while a run is open, the command's own before and after it."""
+    _walk(tmp_path, "switch")

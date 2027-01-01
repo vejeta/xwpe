@@ -19,6 +19,8 @@ import gui_owner  # noqa: E402
 import procinfo  # noqa: E402
 
 LET_GO, ASK, MEMBERS, ALONE = b"\0", b"q", b"m", b"a"
+NOTE, NOTE_OWN = b"\xf0", b"\xf1"
+LOOK_S = 0.2           # how often a keeper with a run's file looks for the editor
 KEEP_FD = 3
 BOUND_S = 2            # the bound for what an order or an end of file must do
 WATCH_S = 1.5          # how long a program that must live is watched: past the keeper's own grace
@@ -134,6 +136,11 @@ class Group:
             self.editor.send(byte, socket.MSG_NOSIGNAL)
         except OSError:
             pass
+
+    def hand(self, path, order):
+        """Hand the keeper the emptied file @path to say the editor's end in."""
+        with open(path, "w") as note:
+            socket.send_fds(self.editor, [order], [note.fileno()])
 
     def ask(self):
         """MEMBERS or ALONE, or b"" when the keeper has ended, or None when it did not answer in the bound."""
@@ -317,6 +324,55 @@ def walk_stopped():
     os.killpg(g.group, signal.SIGCONT)
     if not gone_within(g.leader):
         fail("the group that went on was not ended")
+
+
+def _sleeps_in_the_watch(g):
+    """How often the keeper went to sleep again in the watch: nothing is sent to it meanwhile."""
+    if g.ask() != MEMBERS:                        # what was sent before is read
+        fail("a keeper beside a running job did not answer that it has members")
+    before = procinfo.sleeps_begun(g.keeper)
+    if not stays(g.keeper):
+        fail("the keeper ended while the editor was there")
+    return procinfo.sleeps_begun(g.keeper) - before
+
+
+def _letters(path):
+    """What the keeper said in the file: the first letter of each line."""
+    with open(path) as said:
+        return "".join(line[0] for line in said)
+
+
+def walk_rest():
+    """With the file of its own command the keeper sleeps until the editor's end, and says both words there."""
+    g = Group("run")
+    g.hand("run", NOTE)
+    looks = _sleeps_in_the_watch(g)
+    if looks < WATCH_S / LOOK_S / 2:
+        fail("control: a keeper with a run's file looked %d times, so the count shows nothing" % looks)
+    g.hand("own", NOTE_OWN)
+    woke = _sleeps_in_the_watch(g)
+    if woke > 1:                                  # the sleep after the answer may be counted late
+        fail("the keeper of a command at rest woke %d times" % woke)
+    g.editor.close()
+    if not gone_within(g.keeper):
+        fail("the keeper still runs after its group ended")
+    if (_letters("own"), _letters("run")) != ("ge", ""):
+        fail("said in its own file %r, in the closed run's %r" % (_letters("own"), _letters("run")))
+
+
+def walk_switch():
+    """A run opens: the words go into its file and none into the command's own; it closes: into the own one again."""
+    for last, other in (("run", "own"), ("own", "run")):
+        g = Group("run")
+        for name in (other, last, other, last):
+            g.hand(name, NOTE if name == "run" else NOTE_OWN)
+        if _sleeps_in_the_watch(g) is None:       # a run's file is spoken in once the editor was seen
+            fail("the keeper is gone")
+        g.editor.close()
+        if not gone_within(g.keeper):
+            fail("the keeper still runs after its group ended")
+        if (_letters(last), _letters(other)) != ("ge", ""):
+            fail("last handed %s: said there %r, in the other %r" % (last, _letters(last), _letters(other)))
 
 
 def main(helper, name):

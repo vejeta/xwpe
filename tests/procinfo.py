@@ -418,6 +418,22 @@ def reads_made(pid):
     return None
 
 
+def sleeps_begun(pid):
+    """How often pid has gone to sleep since it began, or None once it is gone or where there is no /proc.
+
+    A test samples it twice to show that a process at rest stays asleep: one that looks again and again wakes too
+    shortly to show in its processor time."""
+    try:
+        with open(os.path.join(PROC_ROOT, str(pid), "status")) as f:
+            for line in f:
+                name, _, value = line.partition(":")
+                if name == "voluntary_ctxt_switches":
+                    return int(value)
+    except OSError:
+        return None
+    return None
+
+
 def choose_next_pid(number):
     """Make @number the number the next process of this process namespace gets (Linux, as the root of a namespace of its
     own: a row that needs a number used again, with no waiting for the system to wrap around).  Return True when it was set."""
