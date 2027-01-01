@@ -752,7 +752,9 @@ def test_a_hosted_read_outside_the_workspace_asks_at_every_dial(tmp_path, policy
         tree, "Read", '{"file_path": %r}' % path, policy, ["y"])
     assert screens and BOX_MARK in screens[0], \
         "no read box for a hosted Read outside under %s:\n%s" % (policy, screen)
-    assert _allowed(resp), "the engine was not answered allow after yes:\n" + resp
+    # The running engine does not see the place: the editor read the file, and the answer carries its text.
+    assert "This is not an error: the user allowed the read" in resp and SECRET in resp, \
+        "the engine was not given the text after yes:\n" + resp
 
 
 # @scenario SC-ai-agent-87
@@ -764,6 +766,7 @@ def test_a_hosted_read_outside_refused_reaches_the_engine_as_a_denial(tmp_path):
         tree, "Read", '{"file_path": %r}' % path, "auto", ["n"])
     assert screens, screen
     assert '"behavior":"deny"' in resp.replace(" ", ""), resp
+    assert SECRET not in resp, "the text of a refused file reached the engine:\n" + resp
 
 
 # @scenario SC-ai-agent-87
