@@ -25,6 +25,7 @@ import host_git
 from build_config import requires
 from contain_support import home_outside_emptied, read_text, see_the_review
 from host_tools import needs
+from procinfo import cpu_seconds
 from wpe_driver import WpeSession, ALT, wait_until, wait_screen, pane_text_with_history
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -927,6 +928,29 @@ def test_a_folder_filled_by_the_engine_hides_none_of_its_links(tmp_path, home, k
     assert rep["run"][full][0] == 0, rep["run"]
     rep = once(tmp_path, home, kind, env=state, probes={"read": names})
     assert not [n for n in names if "SECRET" in rep["read"][n]], "a restart opened the engine's link"
+
+
+MANY_LINKS = 10000
+MANY_LINKS_CPU_S = 0.7       # of the whole turn, 0.15 s when measured; comparing each link with all the others took 1.3 s
+
+
+# @scenario SC-ai-contain-engine-home-link-cost
+@pytest.mark.parametrize("kind", ["chat"])
+def test_ten_thousand_links_do_not_hold_the_editor_when_the_engine_ends(tmp_path, home, kind):
+    logged_in(home)
+    talks = home / FOLDER / "projects" / "p"
+    lay = "%s -c %s" % (sh(sys.executable), sh(
+        "import os; os.makedirs(%r); [os.symlink('/etc/no%%d' %% n, %r + '/%%d' %% n) for n in range(%d)]"
+        % (str(talks), str(talks), MANY_LINKS)))
+    with Engine(tmp_path, home, kind, env={"XDG_STATE_HOME": str(tmp_path / "state")}, probes={"run": [lay]}) as e:
+        before = cpu_seconds(e.s.proc.pid)
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert wait_until(e.s, lambda: "more links came in" in read_text(e.trace), WAIT_S, what="the count of the links")
+        spent = cpu_seconds(e.s.proc.pid) - before
+    assert rep["run"][lay][0] == 0 and len(os.listdir(talks)) == MANY_LINKS, rep["run"]
+    assert spent < MANY_LINKS_CPU_S, "the end of the engine cost the editor %.2f s of processor time" % spent
 
 
 # @scenario SC-ai-contain-engine-home-reftable

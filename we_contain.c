@@ -10462,7 +10462,8 @@ typedef struct ContainEngine ContainEngine;
 #define CONTAIN_ENGINE_LINKS_WHAT "the links of the engine's folder"
 #define CONTAIN_LINKS_BYTES_MOST ((size_t)16 << 20)
 #define CONTAIN_LINKS_LOOKS_MOST 200000  /* entries one look goes through: a folder of talks holds some thousands */
-#define CONTAIN_LINKS_DEEP 16            /* folders below one another in what the engine writes */
+#define CONTAIN_LINKS_SLOTS_FIRST 64     /* slots of a list's first index; a power of two */
+#define CONTAIN_LINKS_DEEP 16           /* folders below one another in what the engine writes */
 #define CONTAIN_LINKS_HELD_DEEP 2        /* skills/x, plugins/marketplaces/x */
 #define CONTAIN_LINKS_SAID_MOST 5        /* lines of one look; the rest is counted */
 #define CONTAIN_LINK_THERE 'l'           /* a link that was there at the start */
@@ -10492,6 +10493,9 @@ typedef struct {
  char owner[WPE_JOURNAL_OWNER_MAX];    /* the editor that started it, as wpe_journal_program_put names it */
  ContainEngineLink *v;
  size_t n, cap, looked;
+ size_t *slot, slots;        /* v by name: 1 + the place in v, 0 for a free slot; slots is a power of two */
+ char way[WPE_PATH_SIZE];    /* the folder the last link looked at named as its target's, "" for none */
+ char way_real[WPE_PATH_SIZE];    /* ... and where that folder leads, "" where it is not */
  int cut;                    /* the folders whose links are followed hold more than one look goes through */
 } ContainEngineLinks;
 
@@ -10746,7 +10750,66 @@ static void contain_links_free(ContainEngineLinks *l)
   free(l->v[i].real);
  }
  free(l->v);
+ free(l->slot);
  memset(l, 0, sizeof *l);
+}
+
+/** contain_links_slot - Where the search for the name @rel begins among @slots places (FNV-1a). */
+static size_t contain_links_slot(const char *rel, size_t slots)
+{
+ unsigned long long h = 14695981039346656037ULL;
+
+ for (; *rel; rel++)
+  h = (h ^ (unsigned char)*rel) * 1099511628211ULL;
+ return (size_t)(h ^ (h >> 32)) & (slots - 1);
+}
+
+/** contain_links_index - Make the name at the place @i of @l one that is found by its name. */
+static void contain_links_index(ContainEngineLinks *l, size_t i)
+{
+ size_t at = contain_links_slot(l->v[i].rel, l->slots);
+
+ while (l->slot[at])
+  at = (at + 1) & (l->slots - 1);
+ l->slot[at] = i + 1;
+}
+
+/** contain_links_index_room - Keep at least half of the slots free for one name more.  0, or -1 out of memory. */
+static int contain_links_index_room(ContainEngineLinks *l)
+{
+ size_t i, slots = l->slots ? l->slots * 2 : CONTAIN_LINKS_SLOTS_FIRST;
+ size_t *slot;
+
+ if ((l->n + 1) * 2 <= l->slots)
+  return 0;
+ slot = calloc(slots, sizeof *slot);
+ if (!slot)
+  return -1;
+ free(l->slot);
+ l->slot = slot;
+ l->slots = slots;
+ for (i = 0; i < l->n; i++)
+  contain_links_index(l, i);
+ return 0;
+}
+
+/**
+ * contain_links_next - The next name of @l called @rel, in the order they were kept.
+ * @at: 0 for the first one; where the search goes on after it.  Return: the name, or NULL when there is no more.
+ */
+static const ContainEngineLink *contain_links_next(const ContainEngineLinks *l, const char *rel, size_t *at)
+{
+ size_t first = l->slots ? contain_links_slot(rel, l->slots) : 0;
+
+ while (*at < l->slots) {
+  size_t i = l->slot[(first + (*at)++) & (l->slots - 1)];
+
+  if (!i)
+   return NULL;
+  if (strcmp(l->v[i - 1].rel, rel) == 0)
+   return &l->v[i - 1];
+ }
+ return NULL;
 }
 
 /** contain_links_add - Keep one name.  0, or -1 out of memory. */
@@ -10754,6 +10817,8 @@ static int contain_links_add(ContainEngineLinks *l, const ContainEngineLink *a)
 {
  ContainEngineLink *to;
 
+ if (contain_links_index_room(l) != 0)
+  return -1;
  if (l->n == l->cap) {
   to = realloc(l->v, (l->cap * 2 + CONTAIN_ENGINE_TOLD_MAX) * sizeof *to);
   if (!to)
@@ -10767,13 +10832,64 @@ static int contain_links_add(ContainEngineLinks *l, const ContainEngineLink *a)
  to->text = strdup(a->text);
  to->real = strdup(a->real);
  if (to->rel && to->text && to->real) {
-  l->n++;
+  contain_links_index(l, l->n++);
   return 0;
  }
  free(to->rel);
  free(to->text);
  free(to->real);
  return -1;
+}
+
+/** contain_links_way - Where the folder @folder leads, "" where it is not: asked once for links that follow one another. */
+static const char *contain_links_way(ContainEngineLinks *l, const char *folder)
+{
+ if (strcmp(l->way, folder) != 0) {
+  contain_path_set(l->way, sizeof l->way, folder);
+  if (!realpath(folder, l->way_real))
+   l->way_real[0] = '\0';
+ }
+ return l->way_real;
+}
+
+/**
+ * contain_links_target - The path the words @text of the link @path name, in @at, and the folder of that path in @folder.
+ * @n: the size of each of the two.  Return: 1, or 0 when the path has no plain last name or does not fit.
+ */
+static int contain_links_target(const char *path, const char *text, char *folder, char *at, size_t n)
+{
+ const char *leaf;
+
+ if (!text[0] || (text[0] == '/' ? wpe_path_copy(at, n, text) != 0 :
+                  contain_parent_of(path, folder, n) != 0 || wpe_path_join(at, n, folder, text) != 0))
+  return 0;
+ leaf = strrchr(at, '/');
+ return leaf && leaf[1] && strcmp(leaf, "/.") != 0 && strcmp(leaf, "/..") != 0 && contain_parent_of(at, folder, n) == 0;
+}
+
+/**
+ * contain_links_lead - Where the link @path with the words @text leads in the end, "" where nothing is.
+ * @real: WPE_PATH_SIZE bytes, as realpath would fill them.
+ *
+ * Most links of a folder lead into one other folder, so that one is resolved once and only the last name is
+ * looked at.  A target that is a link itself, or has no plain last name, is resolved whole.
+ */
+static void contain_links_lead(ContainEngineLinks *l, const char *path, const char *text, char *real)
+{
+ char folder[WPE_PATH_SIZE], named[WPE_PATH_SIZE], at[WPE_PATH_SIZE];
+ const char *way;
+ struct stat st;
+ int plain = contain_links_target(path, text, folder, named, sizeof named);
+
+ way = plain ? contain_links_way(l, folder) : "";
+ if (plain && way[0])
+  plain = wpe_path_join(at, sizeof at, way, strrchr(named, '/') + 1) == 0;
+ if (plain && (!way[0] || lstat(at, &st) != 0))
+  real[0] = '\0';
+ else if (plain && !S_ISLNK(st.st_mode))
+  contain_path_set(real, WPE_PATH_SIZE, at);
+ else if (!realpath(path, real))
+  real[0] = '\0';
 }
 
 /** contain_links_take - Look at the link @path, called @rel below the engine's folder, and keep it. */
@@ -10786,8 +10902,7 @@ static void contain_links_take(ContainEngineLinks *l, const char *path, const ch
  wpe_seen_name_look(path, &look);
  if (!look.seen.known || wpe_path_copy(name, sizeof name, rel) != 0)
   return;
- if (!realpath(path, real))
-  real[0] = '\0';
+ contain_links_lead(l, path, look.text, real);
  a.kind = CONTAIN_LINK_THERE;
  a.rel = name;
  a.text = look.text;
@@ -10809,9 +10924,9 @@ static void contain_links_scan_in(ContainEngineLinks *l, const char *path, const
  while (d && (e = readdir(d)) != NULL && l->looked++ < CONTAIN_LINKS_LOOKS_MOST) {
   if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || e->d_type == DT_REG ||
       wpe_path_join(at, sizeof at, path, e->d_name) != 0 || wpe_path_join(name, sizeof name, rel, e->d_name) != 0 ||
-      lstat(at, &st) != 0)
+      (e->d_type != DT_LNK && lstat(at, &st) != 0))
    continue;
-  if (S_ISLNK(st.st_mode))
+  if (e->d_type == DT_LNK || S_ISLNK(st.st_mode))
    contain_links_take(l, at, name);
   else if (S_ISDIR(st.st_mode))
    contain_links_scan_in(l, at, name, deep - 1);
@@ -10910,11 +11025,12 @@ static int contain_link_is(const ContainEngineLink *a, const ContainEngineLink *
 /** contain_links_has - Does @l hold the link @a as one of @kind? */
 static const ContainEngineLink *contain_links_has(const ContainEngineLinks *l, char kind, const ContainEngineLink *a)
 {
- size_t i;
+ const ContainEngineLink *is;
+ size_t at = 0;
 
- for (i = 0; i < l->n; i++)
-  if (l->v[i].kind == kind && contain_link_is(&l->v[i], a))
-   return &l->v[i];
+ while ((is = contain_links_next(l, a->rel, &at)) != NULL)
+  if (is->kind == kind && contain_link_is(is, a))
+   return is;
  return NULL;
 }
 
@@ -10922,19 +11038,18 @@ static const ContainEngineLink *contain_links_has(const ContainEngineLinks *l, c
 static int contain_links_held_there(const ContainEngineLinks *l, const char *rel)
 {
  char path[WPE_PATH_SIZE], top[WPE_PATH_SIZE];
+ const ContainEngineLink *held;
  WpeSeen now;
  dev_t was, is;
- size_t i;
+ size_t at = 0;
 
  if (!strchr(rel, '/') || wpe_path_copy(top, sizeof top, rel) != 0)
   return 0;
  *strchr(top, '/') = '\0';
- if (wpe_path_join(path, sizeof path, l->dir, top) != 0 || wpe_seen_look_name(path, 1, &now) != 0)
-  return 0;
- for (i = 0; i < l->n; i++)
-  if (l->v[i].kind == CONTAIN_LINK_FOLDER && strcmp(l->v[i].rel, top) == 0)
-   return wpe_seen_same_but_disk(&l->v[i].seen, &now, &was, &is);
- return 0;
+ while ((held = contain_links_next(l, top, &at)) != NULL && held->kind != CONTAIN_LINK_FOLDER)
+  ;
+ return held && wpe_path_join(path, sizeof path, l->dir, top) == 0 && wpe_seen_look_name(path, 1, &now) == 0 &&
+        wpe_seen_same_but_disk(&held->seen, &now, &was, &is);
 }
 
 /**
@@ -10973,7 +11088,9 @@ static int contain_links_harmless(const ContainEngineLinks *l, const ContainEngi
      wpe_path_join(real, sizeof real, l->dir, a->rel) != 0 ||
      contain_parent_of(real, folder, sizeof folder) != 0 || wpe_path_join(path, sizeof path, folder, a->text) != 0)
   return 0;
- return contain_engine_dir_real(path, real, sizeof real) == 0 && contain_inside(real, l->dir) && real[n] == '/' &&
+ if (a->real[0] ? wpe_path_copy(real, sizeof real, a->real) != 0 : contain_engine_dir_real(path, real, sizeof real) != 0)
+  return 0;
+ return contain_inside(real, l->dir) && real[n] == '/' &&
         contain_links_shared(real + n + 1);
 }
 
@@ -11143,22 +11260,21 @@ static void contain_links_unseen(const ContainEngineLinks *l)
 /**
  * contain_links_look - Find the links that came since the list was made: written down first, then told.
  *
+ * @now: an empty list, which gets every link seen; the caller frees it.
+ *
  * What the user gets: a link an engine left is not followed at a later start, also when the editor ends here.
  * Return: 1 when every link a later start would follow was seen.
  */
-static int contain_links_look(ContainEngineLinks *l)
+static int contain_links_look(ContainEngineLinks *l, ContainEngineLinks *now)
 {
- ContainEngineLinks now;
  size_t i, first = l->n;
- int whole;
 
- memset(&now, 0, sizeof now);
- contain_path_set(now.dir, sizeof now.dir, l->dir);
- contain_links_scan(&now);
- for (i = 0; i < now.n; i++) {
-  now.v[i].kind = CONTAIN_LINK_CAME;
-  if (contain_links_came(l, &now.v[i]) && !contain_links_has(l, CONTAIN_LINK_CAME, &now.v[i]) &&
-      !contain_links_harmless(l, &now.v[i]) && contain_links_add(l, &now.v[i]) != 0)
+ contain_path_set(now->dir, sizeof now->dir, l->dir);
+ contain_links_scan(now);
+ for (i = 0; i < now->n; i++) {
+  now->v[i].kind = CONTAIN_LINK_CAME;
+  if (contain_links_came(l, &now->v[i]) && !contain_links_has(l, CONTAIN_LINK_CAME, &now->v[i]) &&
+      !contain_links_harmless(l, &now->v[i]) && contain_links_add(l, &now->v[i]) != 0)
    break;
  }
  if (l->n > first) {
@@ -11166,10 +11282,32 @@ static int contain_links_look(ContainEngineLinks *l)
    contain_links_lost = 1;
   contain_links_tell(l, first);
  }
- contain_links_unseen(&now);
- whole = !now.cut;
- contain_links_free(&now);
- return whole;
+ contain_links_unseen(now);
+ return !now->cut;
+}
+
+/**
+ * contain_links_keep_came - Add the link @was, one that came, to @kept when it is there still.
+ * @now: what the look of this moment saw; a link that is not in it is looked at by its name.
+ */
+static void contain_links_keep_came(ContainEngineLinks *kept, const ContainEngineLinks *now, const ContainEngineLink *was)
+{
+ const ContainEngineLink *is = contain_links_has(now, CONTAIN_LINK_CAME, was);
+ ContainEngineLinks one;
+ char path[WPE_PATH_SIZE];
+
+ if (is) {
+  (void)contain_links_add(kept, is);
+  return;
+ }
+ memset(&one, 0, sizeof one);
+ if (wpe_path_join(path, sizeof path, kept->dir, was->rel) == 0)
+  contain_links_take(&one, path, was->rel);
+ if (one.n && contain_link_is(&one.v[0], was)) {
+  one.v[0].kind = CONTAIN_LINK_CAME;
+  (void)contain_links_add(kept, &one.v[0]);
+ }
+ contain_links_free(&one);
 }
 
 /**
@@ -11180,31 +11318,23 @@ static int contain_links_look(ContainEngineLinks *l)
  */
 static void contain_links_settle(ContainEngineLinks *l)
 {
- ContainEngineLinks now;
+ ContainEngineLinks now, kept;
  size_t i;
 
- if (l->running && !contain_links_look(l))
-  return;
  memset(&now, 0, sizeof now);
- for (i = 0; i < l->n; i++) {
-  char path[WPE_PATH_SIZE];
-
-  if (l->v[i].kind == CONTAIN_LINK_CAME && wpe_path_join(path, sizeof path, l->dir, l->v[i].rel) == 0)
-   contain_links_take(&now, path, l->v[i].rel);
+ memset(&kept, 0, sizeof kept);
+ if (l->running && !contain_links_look(l, &now)) {
+  contain_links_free(&now);
+  return;
  }
- for (i = 0; i < now.n; i++)
-  now.v[i].kind = contain_links_has(l, CONTAIN_LINK_CAME, &now.v[i]) ? CONTAIN_LINK_CAME : CONTAIN_LINK_THERE;
- contain_path_set(now.dir, sizeof now.dir, l->dir);
- contain_path_set(now.file, sizeof now.file, l->file);
+ contain_path_set(kept.dir, sizeof kept.dir, l->dir);
+ contain_path_set(kept.file, sizeof kept.file, l->file);
+ for (i = 0; i < l->n; i++)
+  if (l->v[i].kind == CONTAIN_LINK_CAME)
+   contain_links_keep_came(&kept, &now, &l->v[i]);
+ contain_links_free(&now);
  contain_links_free(l);
- *l = now;
- for (i = l->n; i > 0; i--)
-  if (l->v[i - 1].kind != CONTAIN_LINK_CAME) {
-   free(l->v[i - 1].rel);
-   free(l->v[i - 1].text);
-   free(l->v[i - 1].real);
-   l->v[i - 1] = l->v[--l->n];
-  }
+ *l = kept;
  if (l->file[0] && contain_links_store(l) != 0)
   contain_links_lost = 1;
 }
@@ -11635,8 +11765,26 @@ static void contain_engine_walk(ContainEngine *e, int tell)
  }
  if (d)
   closedir(d);
- if (tell && e->links.running)
-  (void)contain_links_look(&e->links); /* the links have words of their own */
+}
+
+/** contain_engine_look - While the engine @e runs: tell what changed in its folder, and which links came. */
+static void contain_engine_look(ContainEngine *e)
+{
+ ContainEngineLinks now;
+
+ contain_engine_walk(e, 1);
+ if (!e->links.running)
+  return;
+ memset(&now, 0, sizeof now);
+ (void)contain_links_look(&e->links, &now);
+ contain_links_free(&now);
+}
+
+/** contain_engine_over - The engine @e ended: the same for the last time, in one look. */
+static void contain_engine_over(ContainEngine *e)
+{
+ contain_engine_walk(e, 1);
+ contain_links_close(&e->links);
 }
 
 /** contain_engine_notes_path - The notes file the engine reads, at its real path when it is there. */
@@ -20567,7 +20715,7 @@ static void contain_run_finish(ContainRun *run)
   return;                               /* a start inside the look asked for the same end again */
  run->finishing = 1;
  if (run->engine)
-  contain_engine_walk(run->engine, 1);
+  contain_engine_over(run->engine);
  if (run->watch) {
   contain_look_begin(contain_look_after_kind());
   contain_token_take();
@@ -21220,7 +21368,7 @@ void wpe_contain_engine_look(void)
 
  for (i = 0; i < CONTAIN_RUNS_MAX; i++)
   if (contain_runs[i] && contain_runs[i]->engine)
-   contain_engine_walk(contain_runs[i]->engine, 1);
+   contain_engine_look(contain_runs[i]->engine);
 }
 
 /** contain_engine_has - Is @path in what the engine @e was started with? */
