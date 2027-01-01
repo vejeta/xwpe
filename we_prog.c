@@ -10413,8 +10413,8 @@ static void e_messages_rows_follow(const WpeRowMap *m)
  * @f: the Messages window; @m: where the rows went; @at_end: the cursor was
  * at the end of the output.
  *
- * At the end he still sees the last rows, with no empty room left under
- * them; scrolled up, the line on top stays on top.
+ * At the end he still sees the last rows; scrolled up, the line on top stays
+ * on top.  In both no empty room is left under the last row.
  */
 static void e_messages_view_follow(FENSTER *f, const WpeRowMap *m, int at_end)
 {
@@ -10422,12 +10422,13 @@ static void e_messages_view_follow(FENSTER *f, const WpeRowMap *m, int at_end)
  int shown = f->e.y - f->a.y - 1, lowest;
 
  s->c.y = e_buffer_row_followed(m, s->c.y);
- if (!at_end)
-  return;
  lowest = e_window_text(f)->mxlines - shown + e_messages_bottom_margin(shown);
+ if (lowest < 0)
+  lowest = 0;
  if (s->c.y > lowest)
   s->c.y = lowest;
- e_messages_scroll_to_bottom(f);
+ if (at_end)
+  e_messages_scroll_to_bottom(f);
 }
 
 /* The text of Messages and the cells its lines were last wrapped for. */
@@ -10445,24 +10446,27 @@ static struct
  * What the user gets: as in a terminal, a line is read whole at the width the
  * window has now, after the assistant's pane was docked or closed, a zoom, or
  * another size of the terminal.  At the same width nothing is done.  Without
- * memory the rows stay as they were.
+ * memory the rows stay as they were until the next picture.
  */
 void e_messages_before_paint(FENSTER *f)
 {
  BUFFER *b;
  WpeRowMap map;
- int cols = NUM_COLS_ON_SCREEN - 1, before, at_end;
+ int cols = NUM_COLS_ON_SCREEN - 1, before, at_end, r;
 
  if (e_window_pane(f) != WPE_PANE_MESSAGES)
   return;
  b = e_window_text(f);
  if (b == g_messages_laid.b && cols == g_messages_laid.cols)
   return;
- g_messages_laid.b = b;
- g_messages_laid.cols = cols;
  before = b->mxlines;
  at_end = b->b.y >= e_view_output_last(b);
- if (e_buffer_view_rewrap(b, cols, &map) != 1)
+ r = e_buffer_view_rewrap(b, cols, &map);
+ if (r == E_BUFFER_NOMEM)
+  return;
+ g_messages_laid.b = b;
+ g_messages_laid.cols = cols;
+ if (r != 1)
   return;
  e_messages_rows_follow(&map);
  e_messages_view_follow(f, &map, at_end);
