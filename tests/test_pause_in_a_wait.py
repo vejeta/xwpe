@@ -2639,6 +2639,35 @@ def test_the_way_out_of_a_function_that_runs_before_main_ends_at_main(tmp_path, 
         assert w.mark_line() == C_BEFORE_MAIN_MAIN_LINE, _text(w)
 
 
+# Two functions that run before main and two that run after it, the last of which calls main once more.
+C_ROUND_MAIN = ("#include <stdio.h>\nstatic volatile int at;\nint main(void);\n"
+                "__attribute__((constructor(201))) static void one(void) {\n  at = 1; }\n"
+                "__attribute__((constructor(202))) static void two(void) {\n  at = 2; }\n"
+                "__attribute__((destructor(202))) static void three(void) {\n  at = 3; }\n"
+                "__attribute__((destructor(201))) static void four(void) {\n  at = 4; main(); }\n"
+                "int main(void) {\n  return puts(\"in main\") < 0; }\n")
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("first,then", [pytest.param(5, 7, id="before"), pytest.param(9, 11, id="after")])
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_way_out_that_met_another_stop_leaves_none_at_main(tmp_path, interface, first, then):
+    """The stop at main belongs to the way out: his own breakpoint ended it, and Continue passes main."""
+    require("gcc", "gdb")
+    with WpeSession(str(tmp_path), C_ROUND_MAIN, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
+        for line in (then, first):
+            _go_to_line(w, line)
+            w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == first, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(CTRL_G, "f", delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == then, PAUSE_STOP_S, what="his next breakpoint"), _text(w)
+        w.key(CTRL_G, "r", delay=0.5)
+        assert wait_until(w, lambda: PY_EXIT_WORDS % 0 in _text(w), PAUSE_STOP_S,
+                          what="the end of the program"), _text(w)
+
+
 # A library that says its lines, and whose source is on no disk of his: OpenBSD's C library, and any with its debug
 # symbols installed.  Its breakpoint is met below a line of his, or with no frame of his at all.
 LIBRARY_WITH_LINES = ("static volatile int ran;\nvoid taken(void)\n{\n  ran++;\n}\n\n"

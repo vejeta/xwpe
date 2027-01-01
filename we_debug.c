@@ -457,6 +457,9 @@ static int e_d_reached_his_code;     /* a stop in his code was shown this sessio
 static int e_d_stop_signalled;
 /* The stop is in a library's source before a stop of this session showed his code: set and cleared as above. */
 static int e_d_stop_before_his_code;
+/* gdb's number of the editor's breakpoint on main, set to run on out of a library no code of his called
+   (e_d_run_on_to_main); 0: gdb holds none.  It is for that way only and is taken out at the next stop. */
+static int e_d_way_to_main_brk;
 /* One state for a step of his (F7, F8): it begins at his key, before the first request is
    sent, and ends where the stop is shown to him, whatever that stop is (his line, the bound
    of the way out, an error, the program's end, a new session).  A Pause pressed while it is
@@ -6242,7 +6245,8 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_reached_his_code = 0;         /* the new program is at its start again */
  e_d_stop_signalled = e_d_stop_before_his_code = 0;   /* gdb's last stop says nothing of another debugger's */
  e_d_leave_steps = 0;
- e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
+ e_d_way_to_main_brk = 0;
+ e_d_dialogue.in_messages = 0;    /* no stop of this session took him from Messages yet */
  e_d_dialogue.put_there = 1;
  e_d_step_close();                 /* a step of the last session ends with it */
  e_told_program_begin(E_TOLD_BY_DEBUGGER);
@@ -27000,7 +27004,8 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_BREAK_FMT   "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GDB_DELETE_FMT  "d %d"
 #define E_D_GDB_CLEAR_FMT   "clear %s"      /* every breakpoint on a line */
-#define E_D_GDB_TBREAK_MAIN "tbreak main"
+#define E_D_GDB_BREAK_MAIN  "b main"
+#define E_D_GDBMI_BREAK_MAIN "-break-insert main"
 #define E_D_GDB_CONTINUE    "c\n"
 #define E_D_GDB_UP_FMT      "up %d"
 #define E_D_GDB_DOWN_FMT    "down %d"
@@ -32100,9 +32105,30 @@ static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  return(E_D_STEP_NEXT);
 }
 
+/* step: the editor's breakpoint on main goes at the next stop, whatever stop
+   that is: left there it would stop his Continue, or a main called again */
+
+static int e_d_gb_main_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (e_d_way_to_main_brk <= 0)
+  return(0);
+ snprintf(cmd, n, E_D_GDB_DELETE_FMT, e_d_way_to_main_brk);
+ return(1);
+}
+
+static int e_d_gb_main_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ans;
+ (void)ctx;
+ e_d_way_to_main_brk = 0;
+ return(E_D_STEP_NEXT);
+}
+
 /* The answers of a stop the user is shown, in the order they were always
-   read; then the breakpoints changed while the program ran, and the start
-   breakpoint, which the next run must not stop on again. */
+   read; then the breakpoints changed while the program ran, and the editor's
+   own at the start and on main, which the next run must not stop on again. */
 static const E_D_STEP e_d_gdb_stop_steps[] =
 {
  { e_d_gs_asleep_cmd, e_d_gs_asleep_answered },
@@ -32120,6 +32146,7 @@ static const E_D_STEP e_d_gdb_stop_steps[] =
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gb_start_cmd,  e_d_gb_start_answered },
+ { e_d_gb_main_cmd,   e_d_gb_main_answered },
  { NULL, NULL }
 };
 
@@ -33169,23 +33196,39 @@ static int e_d_ga_finish_from_frame(ECNT *cn, int below, int sw)
  return(0);
 }
 
-/* step: a temporary breakpoint on main, out of code with no source here */
+/* step: the editor's breakpoint on main, out of code with no source here; the
+   next stop takes it out (e_d_gb_main_cmd) */
 
-static int e_d_gs_tbreak_cmd(char *cmd, size_t n, void *ctx)
+static int e_d_gs_break_main_cmd(char *cmd, size_t n, void *ctx)
 {
+ const char *set = E_D_GDB_BREAK_MAIN;
+
  (void)ctx;
- snprintf(cmd, n, "%s", E_D_GDB_TBREAK_MAIN);
+ if (e_d_way_to_main_brk > 0)
+  return(0);                       /* gdb holds it still */
+ if (e_d_gdbmi_on())
+  set = E_D_GDBMI_BREAK_MAIN;
+ snprintf(cmd, n, "%s", set);
  return(1);
+}
+
+/** e_d_gs_break_main_answered - Keep gdb's number; it gives none in a program without a main. */
+static int e_d_gs_break_main_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ (void)how;
+ (void)ctx;
+ e_d_way_to_main_brk = e_d_ga.be->brk_set_id(ans);
+ return(E_D_STEP_NEXT);
 }
 
 static const E_D_STEP e_d_gdb_leave_steps[] =
 {
- { e_d_gs_tbreak_cmd, e_d_gs_ignore_answer },
+ { e_d_gs_break_main_cmd, e_d_gs_break_main_answered },
  { NULL, NULL }
 };
 
 /**
- * e_d_gs_leave_finished - The temporary breakpoint is set: let the program
+ * e_d_gs_leave_finished - The breakpoint on main is set: let the program
  * run on to it, as a run of its own.
  * @ok: 0 when the answer was given up on; @ctx: the context.
  */
@@ -40770,6 +40813,7 @@ static const E_D_STEP e_d_gdbmi_stop_steps[] =
  { e_d_gb_remove_cmd, e_d_gb_remove_answered },
  { e_d_gb_add_cmd,    e_d_gb_add_answered, e_d_gb_add_failed },
  { e_d_gb_start_cmd,  e_d_gb_start_answered },
+ { e_d_gb_main_cmd,   e_d_gb_main_answered },
  { NULL, NULL }
 };
 
