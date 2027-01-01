@@ -584,6 +584,108 @@ static void test_the_editors_lines_wrap_again_at_another_width(void)
  free_buffer(b);
 }
 
+#define SAID_TIMES 12                 /* rows enough that every array of a wrap has to grow */
+#define REFUSALS_MOST 2000
+
+/* Messages after a build that said much: rows of a program stand between the
+   editor's lines, above them and under them. */
+static BUFFER *view_with_rows_of_both(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT("f.c:1: wide error\n"), WIDTH, &info);
+ int i, said;
+
+ for (i = 0; i < SAID_TIMES; i++)
+ {
+  said = b->mxlines;
+  e_eol_append_text(b, "one two three\n\nfour five six\n", i % 2, E_EOL_MAX_COLUMNS, E_EOL_NORMALIZE);
+  e_buffer_view_reflows(b, said);
+  e_eol_append_rows(b, "nine ten eleven\n", E_EOL_NORMALIZE);
+ }
+ b->b.y = b->mxlines / 2;
+ b->b.x = 1;
+ return(b);
+}
+
+/* The bytes, line breaks and marks of every row of @b and the cursor, as one number. */
+static unsigned view_sum(const BUFFER *b)
+{
+ unsigned sum = (unsigned)(b->b.y * 31 + b->b.x);
+ int y, x;
+
+ for (y = 0; y < b->mxlines; y++)
+ {
+  for (x = 0; x <= b->bf[y].len; x++)
+   sum = sum * 16777619u ^ b->bf[y].s[x];
+  sum = sum * 16777619u ^ (unsigned)b->bf[y].reflows ^ 0x100u;
+ }
+ return(sum);
+}
+
+/* How many marks of @b are neither 0 nor 1. */
+static int marks_that_are_none(const BUFFER *b)
+{
+ int y, n = 0;
+
+ for (y = 0; y < b->mxlines; y++)
+  n += b->bf[y].reflows != 0 && b->bf[y].reflows != 1;
+ return(n);
+}
+
+/* Memory is refused from the nth allocation of a wrap on, for every n: the
+   view is as it was each time, and with memory it wraps. */
+static void test_a_wrap_refused_at_any_allocation_leaves_the_view(void)
+{
+ WpeRowMap map;
+ BUFFER *b = view_with_rows_of_both();
+ unsigned before = view_sum(b);
+ int n, r = E_BUFFER_NOMEM, rows = b->mxlines, kept_as_it_was = 1, maps_empty = 1;
+
+ for (n = 1; n < REFUSALS_MOST && r == E_BUFFER_NOMEM; n++)
+ {
+  e_buffer_test_fail_allocs(n);
+  r = e_buffer_view_rewrap(b, 8, &map);
+  e_buffer_test_fail_allocs(0);
+  if (r != E_BUFFER_NOMEM)
+   break;
+  kept_as_it_was = kept_as_it_was && view_sum(b) == before && b->mxlines == rows;
+  maps_empty = maps_empty && map.to == NULL;
+ }
+ chk("many allocations were refused", n > SAID_TIMES, 1);
+ chk("the view is as it was after each", kept_as_it_was, 1);
+ chk("and no map is left to free", maps_empty, 1);
+ chk("with memory the lines wrap", r, 1);
+ free(map.to);
+ chk("the rows that stand are let go", e_buffer_view_rewrap(b, 8, &map), 0);
+ chk("wide again", e_buffer_view_rewrap(b, WIDTH, &map), 1);
+ free(map.to);
+ chk("the rows are there", b->mxlines, rows);
+ chk("every mark is one", marks_that_are_none(b), 0);
+ free_buffer(b);
+}
+
+/* A said line that is split, joined, copied, written anew or taken out has
+   rows with a mark that is set, and the next wrap frees each row once. */
+static void test_lines_changed_after_they_were_said_wrap_again(void)
+{
+ WpeRowMap map;
+ BUFFER *b = view_with_rows_of_both();
+
+ chk("narrow", e_buffer_view_rewrap(b, 8, &map), 1);
+ free(map.to);
+ chk("a line is split", e_buffer_split_line(b, 2, 3, E_BUFFER_STEP_NEW, E_BUFFER_HEAD_WR), E_BUFFER_OK);
+ chk("a row is written anew", e_buffer_set_line(b, 6, "new", 3), E_BUFFER_OK);
+ chk("a row gets a sign in front", e_buffer_row_prepend(b, 9, "! ", 2), E_BUFFER_OK);
+ chk("rows are taken out", e_buffer_delete_lines(b, 11, 2, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+ chk("an empty row comes", e_buffer_insert_blank(b, 4, E_BUFFER_STEP_NEW), E_BUFFER_OK);
+ chk("every mark is one", marks_that_are_none(b), 0);
+ chk("wide", e_buffer_view_rewrap(b, WIDTH, &map), 1);
+ free(map.to);
+ chk("narrow again", e_buffer_view_rewrap(b, 8, &map), 1);
+ free(map.to);
+ free_buffer(b);
+}
+
 static void test_a_text_the_buffer_made_is_not_normalized(void)
 {
  WpeEolInfo info;
@@ -1007,6 +1109,8 @@ int main(void)
  test_appended_program_output_has_no_carriage_returns();
  test_appended_text_wraps_where_the_window_ends();
  test_the_editors_lines_wrap_again_at_another_width();
+ test_a_wrap_refused_at_any_allocation_leaves_the_view();
+ test_lines_changed_after_they_were_said_wrap_again();
  test_a_text_the_buffer_made_is_not_normalized();
  test_the_manual_page_filter_is_the_readers_own();
  test_a_range_is_written_as_e_write_took_it();

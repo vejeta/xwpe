@@ -29,7 +29,7 @@ FIRST_IN_A_TITLE = " a_source_with_"         # a narrow window cuts the middle o
 CHANGED_LINE = 10
 F6 = "\033[17~"
 LEFT = 0
-HOME, SHIFT_DOWN = "\033[H", "\033[1;2B"
+HOME, SHIFT_DOWN, CTRL_HOME = "\033[H", "\033[1;2B", "\033[1;5H"
 COPY, PASTE = "\x03", "\x16"
 
 
@@ -231,6 +231,30 @@ def test_enter_on_a_row_wrapped_again_goes_to_the_change_of_that_row(tmp_path, n
         screen = s.display()
     assert opened, "\n".join(screen)
     assert _cursor_line(screen) == CHANGED_LINE, "\n".join(screen)
+
+
+def test_what_he_marked_and_the_row_on_top_stay_over_another_width(tmp_path):
+    """He marks a row of a wide Messages from its top, and the terminal gets narrower, wider and narrower: the row on
+    top stays on top each time, and what he copies then is the row he marked, whole and nothing more."""
+    with _wide_review(tmp_path) as s:
+        _run_to_the_review(s, tmp_path)
+        s.key("a", delay=0.8)
+        _bring_messages_to_the_front(s)
+        s.key(CTRL_HOME, delay=0.4)
+        top = _messages(s)[0][:20]
+        _click(s, _row_on_screen(s, LONG_NAMES[0]))
+        s.key(HOME, delay=0.3)
+        s.key(SHIFT_DOWN, delay=0.3)
+        for cols, rows in ((NARROW, 2), (WIDE, 1), (NARROW, 2)):
+            s.resize(cols, 40)
+            assert wait_until(s, lambda: _takes_rows(s, rows), 15, what="the row in %d" % rows), "\n".join(s.display())
+            assert _messages(s)[0].startswith(top), "\n".join(s.display())
+        s.key(COPY, delay=0.5)
+        s.key("\0331", delay=0.8)            # Alt-1: his file
+        s.key(PASTE, delay=0.5)
+        said = s.saved_text()
+    assert re.search(r"^%s:%d: *\[AI\] \+1 -1" % (re.escape(LONG_NAMES[0]), CHANGED_LINE), said, re.M), said
+    assert LONG_NAMES[1] not in said, said
 
 
 def test_a_line_that_takes_two_rows_is_copied_as_one(tmp_path):
