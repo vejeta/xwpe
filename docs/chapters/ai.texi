@@ -4203,7 +4203,10 @@ text until you save or revert it in the changeset review, and the pane says
 @samp{Ctrl-U to undo (buffer only)}.  When the window holds text you have not
 saved, the box of the write says so before your @kbd{y}, and the pane says it
 after the write, and after a revert in the review: Undo in the window brings it
-back.  After an accepted Edit, completion or
+back.  A file you have open that a command of the assistant changed is shown
+anew when the command ends, as one undo step too; a window with text you have
+not saved keeps that text, and Save asks before it writes over the file.
+After an accepted Edit, completion or
 multi-file change the hook runs on a temporary copy of the buffer beside the
 file (same directory and extension, so a formatter finds its configuration),
 the copy's text replaces the buffer within that same single undo step, and

@@ -7170,6 +7170,7 @@ static void ws_window_file_unread(FENSTER *w, const char *path)
  char line[WPE_PATH_SIZE + sizeof WS_RELOAD_GONE_FMT];
  const char *name = e_window_file_name(w);
 
+ if (wpe_seen_is_stale(&w->file_id)) return;         /* said when it happened */
  wpe_write_identity_stale(&w->file_id);
  if (lstat(path, &st) != 0 && errno == ENOENT)
   WPE_FMT_SHOWN(line, WS_RELOAD_GONE_FMT, name);
@@ -8195,6 +8196,43 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
  FENSTER *w = ws_find_window(f, full);
 
  return w && ws_window_reload_undoable(w, full, 0);
+}
+
+/**
+ * ws_window_follows_disk - Show what the window's file holds now, when another program changed it.
+ * @w: a window of the editor.
+ *
+ * Words the user has not saved stay; what an earlier write of the run left in the window is not his.  A folder
+ * that does not answer is not looked into.
+ */
+static void ws_window_follows_disk(FENSTER *w)
+{
+ char path[WPE_PATH_SIZE], *line;
+ WpeSeen now;
+
+ if (!ws_is_real_file_window(w) || !wpe_seen_known(&w->file_id) || ws_window_unsaved(w) ||
+     wpe_path_join(path, sizeof path, w->dirct, w->datnam) != 0 || wpe_read_path_silent(path))
+  return;
+ if (wpe_seen_look_name(path, 1, &now) != 0) {
+  if (errno == ENOENT && !wpe_seen_is_stale(&w->file_id)) {     /* said once, in the pane: it may be back after the next command */
+   wpe_write_identity_stale(&w->file_id);
+   line = wpe_fmt_dup(WS_RELOAD_GONE_FMT, e_window_file_name(w));
+   if (line) wpe_ai_pane_note(w, line);
+   free(line);
+  }
+  return;
+ }
+ if (wpe_seen_judge_untouched(&w->file_id, &now) != WPE_SEEN_SAME)
+  ws_window_reload_undoable(w, path, 1);
+}
+
+/** wpe_ai_windows_follow_disk - See we_ai.h. */
+void wpe_ai_windows_follow_disk(FENSTER *f)
+{
+ int i;
+
+ for (i = f->ed->mxedt; i > 0; i--)
+  ws_window_follows_disk(f->ed->f[i]);
 }
 
 /**

@@ -942,6 +942,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-unsaved-window-command",
+   "requirement": "A window with no unsaved words shows what a command left in its file, one Undo goes back, and unsaved words stay",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_a_window_shows_what_a_command_left_in_its_file",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-unsaved-window-removed",
+   "requirement": "A file a command removed is said once, and its window shows the file again when it is back",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_a_file_a_command_removes_is_said_once_and_the_window_follows_when_it_is_back",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-unsaved-window-revert",
    "requirement": "A revert over words typed since in the file's window says that they went, and one Undo brings them back",
    "layer": "ncurses",

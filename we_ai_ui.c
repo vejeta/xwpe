@@ -28173,8 +28173,10 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_with_left_job(result, left_job);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
- if (op && e_window_is_open(op->cn, op->f))
+ if (op && e_window_is_open(op->cn, op->f)) {
   ai_contain_layer_said(op->f);         /* its start failed with the downloads kept until now: it fetched them again */
+  wpe_ai_windows_follow_disk(op->f);
+ }
  if (timed_out && report && op && e_window_is_open(op->cn, op->f))
   ai_agent_report_timeout(op->f, tool, result);
  else if (report && status != AI_TOOL_STATUS_OK && op && e_window_is_open(op->cn, op->f))
@@ -32936,6 +32938,7 @@ static void host_ev_tool_result(const char *id, const char *words, int status, v
   ai_taint_note_command(g_host_calls[i].command);
   host_talk_note_read();
   host_say_missed_links(ud, g_host_calls[i].command, words, status);
+  wpe_ai_windows_follow_disk(ud);
   free(g_host_calls[i].command);
   g_host_calls[i] = g_host_calls[--g_host_ncalls];
   return;
@@ -33038,7 +33041,8 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_errors_drain();                       /* the turn's error words, a last one with no line break too, stand before its end */
  host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
- wpe_contain_engine_look();                 /* what the turn changed of what the user's next session obeys */
+ wpe_ai_windows_follow_disk(f);             /* also what a command of it wrote after its result was in */
+ wpe_contain_engine_look();                /* what the turn changed of what the user's next session obeys */
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
  host_talk_end_turn(f);                     /* kept now: nothing the key loop does later is waited for */

@@ -1315,6 +1315,10 @@ void  wpe_ai_messages_run_output_begins(struct FNST *f);
  * change is visible immediately, as one undo step.  Returns 1 when a window
  * showed the file, 0 when the path is not open (nothing happens). */
 int   wpe_ai_reload_open_window(struct FNST *f, const char *path);
+/* A command of the assistant's ended: every window with no words of the user's own shows what its file holds
+ * now, as one undo step.  One with words he has not saved keeps them, and his Save asks first, as for any file
+ * changed outside. */
+void  wpe_ai_windows_follow_disk(struct FNST *f);
 /* Does the window showing `path` hold text the user has not saved?  What an
  * earlier write of the assistant's left there is not the user's. */
 int   wpe_ai_window_unsaved(struct FNST *f, const char *path);

@@ -167,6 +167,7 @@ void wpe_seen_name_look(const char *path, WpeSeenName *n);
 void wpe_seen_from_stat(WpeSeen *s, const struct stat *st);
 void wpe_seen_forget(WpeSeen *s);
 void wpe_seen_make_stale(WpeSeen *s);
+int  wpe_seen_is_stale(const WpeSeen *s);      /* 1 from then on, until the window holds a file again */
 int  wpe_seen_known(const WpeSeen *s);
 unsigned long wpe_seen_fold(unsigned long seed, const WpeSeen *s);
 mode_t wpe_seen_kind(const WpeSeen *s);

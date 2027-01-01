@@ -108,6 +108,12 @@ void wpe_seen_make_stale(WpeSeen *s)
  s->seen_ino = 0;
 }
 
+/** wpe_seen_is_stale - Was this record made one that no object will match? */
+int wpe_seen_is_stale(const WpeSeen *s)
+{
+ return(s->known != 0 && s->seen_dev == 0 && s->seen_ino == 0);
+}
+
 /**
  * wpe_seen_known - Does this record describe an object?
  *
