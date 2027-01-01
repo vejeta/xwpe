@@ -40,6 +40,7 @@ KILL_GRACE_S = 1
 KEPT_WATCH_S = GRACE_S + KILL_GRACE_S + 1   # longer than any ladder: a kept job is still there
 EDITOR_END_BOUND_S = 5 + 3        # the editor's bound for the children it ends, and a margin
 START_S = 15
+MORE_THAN_A_PIPE = 48                   # blocks of 64 KiB: also of a pipe made as large as a user may
 GONE_S = 10
 TYPED = "unsaved-words"
 ASKED_AGAIN_AFTER_S = 1.2         # later than the second in which a signal is the same request
@@ -221,6 +222,40 @@ def test_a_background_job_of_a_command_is_kept_until_the_editor_ends(tmp_path, d
                 "the owner did not keep the job:\n" + _text(ui)
             assert _said_count(ui, KEPT_SAID) == 1, \
                 "the status row must say once that the job is kept:\n" + _text(ui)
+            _quit_the_editor(s, tmp_path)
+            assert s.ended_within(GONE_S, "the editor to quit") == 0
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
+                              what="the kept job to end with the editor"), \
+                "the kept job (pid %d) outlived the editor" % pids[0]
+    finally:
+        _end_members(pids)
+
+
+# @scenario SC-child-end-1
+def test_a_job_that_holds_the_commands_output_does_not_hold_the_step(tmp_path):
+    """`server &' with its output sent nowhere else: the step ends with the
+    shell and has what the shell wrote, the job writes more than a pipe holds
+    and is not ended by it, and it ends with the editor."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    wrote = tmp_path / "wrote"
+    standin = tmp_path / "standin"
+    _write_executable(standin, "#!/bin/sh\n( %s dd if=/dev/zero bs=65536 count=%d && echo all > %s; %s ) &\n"
+                               "echo $! >> %s\necho READY\n"
+                      % (gate.line("sh", fixed_pass=1), MORE_THAN_A_PIPE, wrote, gate.stay_line("sh"), pidf))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            assert wait_until(s, lambda: "\\nREADY" in gui_owner.after_command_start(tmp_path / "ai.trace"),
+                              START_S, what="the shell's own output with the model"), \
+                _text(tmp_path / "ai.trace")[-800:]
+            gate.open(1)
+            assert wait_until(s, wrote.exists, START_S, what="the job's own output taken"), \
+                "the job did not write all it had"
+            assert gui_owner.process_running(pids[0])
             _quit_the_editor(s, tmp_path)
             assert s.ended_within(GONE_S, "the editor to quit") == 0
             assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,

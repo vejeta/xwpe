@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <time.h>
 #include <sys/types.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -439,10 +440,9 @@ static void ai_capture_count(struct wpe_ai_capture *c)
  ai_capture_runs_watch(1);
 }
 
-/** What watches a cancelled run's output until the last holder of it is gone. */
+/** What watches the output of a run that is over until the last holder of it is gone. */
 struct ai_gone_watch {
- int    fd;
- void (*fn)(void *ud);
+ void (*fn)(void *ud);     /* NULL: nobody asked */
  void  *ud;
 };
 
@@ -830,6 +830,28 @@ static void ai_capture_close_output(struct wpe_ai_capture *c)
 }
 
 /**
+ * ai_capture_read_chunk - Take one chunk of the output, and close it at its end.
+ * @c: the run.
+ * Return: the bytes taken, 0 when nothing waits or the output is closed.
+ */
+static long ai_capture_read_chunk(struct wpe_ai_capture *c)
+{
+ char buf[AI_CAPTURE_CHUNK];
+ ssize_t n;
+
+ if (!c->out_open) return 0;
+ do n = read(c->child.out_fd, buf, sizeof buf);
+ while (n < 0 && errno == EINTR);
+ if (n > 0) {
+  ai_capture_store(c, buf, (size_t)n);
+  return (long)n;
+ }
+ if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+  ai_capture_close_output(c);          /* end of file, or the pipe failed */
+ return 0;
+}
+
+/**
  * ai_capture_read_ready - Take what the command has written so far.
  * @c: the run, its output open.
  *
@@ -842,23 +864,11 @@ static void ai_capture_close_output(struct wpe_ai_capture *c)
  */
 static void ai_capture_read_ready(struct wpe_ai_capture *c)
 {
- char buf[AI_CAPTURE_CHUNK];
  int reads = 0;
 
- while (c->out_open) {
-  ssize_t n;
-
-  if (reads >= AI_CAPTURE_READS_PER_WAKE) return;
-  n = read(c->child.out_fd, buf, sizeof buf);
-  if (n > 0) {
-   reads++;
-   if (reads > c->most_reads) c->most_reads = reads;
-   ai_capture_store(c, buf, (size_t)n);
-   continue;
-  }
-  if (n < 0 && errno == EINTR) continue;
-  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-  ai_capture_close_output(c);          /* end of file, or the pipe failed */
+ while (reads < AI_CAPTURE_READS_PER_WAKE && ai_capture_read_chunk(c) > 0) {
+  reads++;
+  if (reads > c->most_reads) c->most_reads = reads;
  }
 }
 
@@ -866,9 +876,10 @@ static void ai_capture_read_ready(struct wpe_ai_capture *c)
  * ai_capture_settled - Is there nothing more to wait for?
  * @c: the run.
  *
- * A command is done when its shell has ended and its output has reached end
- * of file.  Once the deadline has passed, the shell's end is enough: whatever
- * still holds the output is ended with the shell's group.
+ * A command is done when its shell has ended and its output is done with: at
+ * end of file, or left to the jobs that run on (ai_capture_leave_to_jobs).
+ * Once the deadline has passed, the shell's end is enough: whatever still
+ * holds the output is ended with the shell's group.
  */
 static int ai_capture_settled(const struct wpe_ai_capture *c)
 {
@@ -896,26 +907,81 @@ static void ai_capture_end_command(struct wpe_ai_capture *c)
  if (c->out_open) wpe_child_rest_end(c->leader, SIGTERM);
 }
 
+/** ai_gone_tell - Nothing holds the output any more: tell whoever asked, and free the watch. */
+static void ai_gone_tell(struct ai_gone_watch *w)
+{
+ if (w->fn) w->fn(w->ud);
+ free(w);
+}
+
 /**
- * ai_gone_on_output - The output of a cancelled run: drain it, and tell when the last holder is gone.
+ * ai_gone_on_output - The output of a run that is over: drain it, and tell when the last holder is gone.
  * @fd: the output; @data: the watch, freed here at end of file.
+ *
+ * As much a wake as a run's own output gets, so a job that floods it never keeps the editor from its keys.
  */
 static void ai_gone_on_output(int fd, void *data)
 {
- struct ai_gone_watch *w = data;
  char buf[AI_CAPTURE_CHUNK];
+ int reads;
 
- for (;;) {
+ for (reads = 0; reads < AI_CAPTURE_READS_PER_WAKE; reads++) {
   ssize_t n = read(fd, buf, sizeof buf);
 
-  if (n > 0) continue;
-  if (n < 0 && errno == EINTR) continue;
+  if (n > 0 || (n < 0 && errno == EINTR)) continue;
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-  break;                                   /* end of file, or the pipe failed */
+  wpe_fd_close(fd);                        /* end of file, or the pipe failed */
+  ai_gone_tell(data);
+  return;
  }
- wpe_fd_close(fd);
- w->fn(w->ud);
- free(w);
+}
+
+/**
+ * ai_capture_hand_output_over - Give a run's open output to a watch that drains it to its end.
+ * @c: the run, its output open; @fn, @ud: called once when nothing holds the output any more; @fn may be NULL.
+ * Return: 1, or 0 when there is no memory for the watch and the output stays the run's.
+ */
+static int ai_capture_hand_output_over(struct wpe_ai_capture *c, void (*fn)(void *ud), void *ud)
+{
+ struct ai_gone_watch *w = malloc(sizeof *w);
+
+ if (!w) return 0;
+ w->fn = fn;
+ w->ud = ud;
+ wpe_fd_del(c->child.out_fd);
+ if (wpe_fd_add(c->child.out_fd, POLLIN, ai_gone_on_output, w) != 0) {
+  wpe_fd_close(c->child.out_fd);
+  ai_gone_tell(w);
+ }
+ c->child.out_fd = WPE_CHILD_NO_FD;      /* the watch owns it now */
+ c->out_open = 0;
+ return 1;
+}
+
+/**
+ * ai_capture_leave_to_jobs - The shell ended by itself: its output is what was written until now.
+ * @c: the run, its end taken.
+ *
+ * What the user gets: `server &' answers the assistant at once, and the server runs on until the editor ends,
+ * as one whose output goes to a file does.  Which shells leave a job a copy of their output, and for how long,
+ * makes no difference.  The job's later output is read and dropped, so a job that writes is not ended by a
+ * closed pipe.  Only where the owner keeps what a command leaves running; the jobs of a hook or of git end
+ * with it, and their output ends by itself.
+ */
+static void ai_capture_leave_to_jobs(struct wpe_ai_capture *c)
+{
+ int waiting = 0;
+ long left, n;
+
+ if (!c->out_open || c->timed_out || c->ended_with) return;
+ if (!c->profile || c->profile->rest != WPE_CHILD_REST_WITH_EDITOR) return;
+ if (ioctl(c->child.out_fd, FIONREAD, &waiting) != 0) return;
+ left = waiting;
+ do {                                    /* one look more than what waited: it finds the end of the output */
+  n = ai_capture_read_chunk(c);
+  left -= n;
+ } while (n > 0 && left >= 0);
+ if (c->out_open) ai_capture_hand_output_over(c, NULL, NULL);
 }
 
 /**
@@ -929,27 +995,10 @@ static void ai_gone_on_output(int fd, void *data)
  */
 static void ai_capture_watch_until_gone(struct wpe_ai_capture *c)
 {
- struct ai_gone_watch *w;
-
  if (!c->gone) return;
  wpe_ai_trace("agent tool output watched until gone open=%d", c->out_open);
- if (!c->out_open) {
+ if (!c->out_open || !ai_capture_hand_output_over(c, c->gone, c->gone_ud))
   c->gone(c->gone_ud);
-  return;
- }
- w = malloc(sizeof *w);
- if (!w) { c->gone(c->gone_ud); return; }
- w->fd = c->child.out_fd;
- w->fn = c->gone;
- w->ud = c->gone_ud;
- wpe_fd_del(w->fd);
- if (wpe_fd_add(w->fd, POLLIN, ai_gone_on_output, w) != 0) {
-  wpe_fd_close(w->fd);
-  c->gone(c->gone_ud);
-  free(w);
- }
- c->child.out_fd = WPE_CHILD_NO_FD;      /* the watch owns it now */
- c->out_open = 0;
 }
 
 /**
@@ -1151,8 +1200,8 @@ static int ai_capture_again(struct wpe_ai_capture *c);
  * ai_capture_pay_deadline - The shell's end is reported: pay a limit that passed while it was waiting to be.
  * @c: the run, its end taken.
  *
- * What the user gets: a command that ended in time is answered with its own status; one whose output a
- * background job still holds is ended at its limit, as it always was.
+ * What the user gets: a command that ended in time is answered with its own status; a hook or a git whose
+ * output something still holds is ended at its limit.
  * Return: 1 when the run was finished and freed.
  */
 static int ai_capture_pay_deadline(struct wpe_ai_capture *c)
@@ -1175,6 +1224,7 @@ static void ai_capture_on_ended(WpeChild *child, int wstatus, int how, void *dat
  (void)child;
  if (wpe_contain_layer_again() && ai_capture_again(c)) return;
  ai_capture_take_end(c, wstatus, how);
+ ai_capture_leave_to_jobs(c);
  if (ai_capture_pay_deadline(c)) return;
  ai_capture_progress(c);
 }

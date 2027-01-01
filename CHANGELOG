@@ -35,6 +35,11 @@ Bugs fixed in 1.6.x:
 * On NetBSD Pause did not stop a Python script whose main thread waits for
   another one. One Pause stops it.
 * On OpenBSD Run no longer waits two seconds before the program starts.
+* Without the sandbox (always so on macOS and the BSDs) a command of the
+  assistant that left a server running with "server &" kept the assistant
+  waiting until the time limit, ten minutes as delivered, and then the server
+  was ended.  The assistant now goes on as soon as the command's shell has
+  ended, and the server runs until you quit the editor.
 * On OpenBSD a review after a kill or a crash listed every file as "by it or by
   you", and r put back none of them. Your edits are now told from the
   assistant's there as on the other systems, and r gives back what a command

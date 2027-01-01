@@ -2767,9 +2767,12 @@ leaves it running: the status row says
 `the tool command left programs running; they end with the editor`, and
 the job lives until you quit the editor, which asks it to end, kills one that
 ignores that after two seconds, and kills it at once when the editor is ended
-by a signal or a closed terminal. Esc and the time limit end the command and
-everything it left in its group, so a job that still holds the command's
-output is ended with it. The post-edit hook and git are the editor's
+by a signal or a closed terminal. The assistant does not wait for such a job,
+also when its output was sent nowhere else (`server &`): it is answered with
+what was written until the shell ended, and what the job writes later is
+dropped, so send it to a file to read it. Esc and the time limit end the
+command and everything it left in its group, as long as the command itself
+runs. The post-edit hook and git are the editor's
 own helpers: what they leave in the background is ended when they end
 (`the edit hook left programs running: ended`). The
 read-only tools (`list_dir`, `grep`, `glob`) run the
