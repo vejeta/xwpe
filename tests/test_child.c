@@ -68,7 +68,7 @@ extern char **environ;  /* the sandbox child's environment; macOS's unistd.h doe
 #define ROWS_FD_TABLE      1024  /* the hard descriptor limit the rows run under */
 #define MANY_WATCHED       16
 #define MANY_UNWATCHED     4     /* ending together with the watched: twenty */
-#define FD_LOOP_FILL_MAX   64    /* more than the loop has room for */
+#define FD_LOOP_FILL_MAX   120  /* more than the loop has room for */
 #define FD_SCAN_MAX        256   /* descriptors counted for a leak */
 #define DID_NOT_END        "did not end"
 #define NOT_STARTED        "not started"

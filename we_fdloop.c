@@ -15,6 +15,7 @@
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
+#include "we_child.h"
 #include "we_fdloop.h"
 
 /* Descriptors watched at once.  Counted for the most the editor holds at
@@ -24,7 +25,11 @@
    transport and pty, eight; the language server, the build, the assistant's
    reply and its host, four; the console mouse and the clipboard pipe, two.
    That is twenty; twice sixteen leaves room for what is added later. */
-#define WPE_FD_MAX 32
+#define WPE_FD_EDITORS 32
+/* And the output of each job a command of the assistant left running
+   (ai_capture_leave_to_jobs), so servers left in the background never take
+   the place of a build, a debugger or the assistant's reply. */
+#define WPE_FD_MAX (WPE_FD_EDITORS + WPE_CHILD_REST_MAX)
 /* Timers live at once: a debugger start, a build, the assistant's spinner and
    the agent host's deadline, with room to spare. */
 #define WPE_TIMER_MAX 16

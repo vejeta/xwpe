@@ -147,7 +147,6 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
  * and a handler never signals anything by a number it cannot check: a
  * record's id is a group number the system keeps while the group has members.
  */
-#define WPE_CHILD_REST_MAX      (2 * WPE_CHILD_MAX)   /* open records: twice the slots */
 #define WPE_CHILD_WHAT_MAX      48                    /* a start's name, kept past its spec */
 #define WPE_CHILD_REST_NO_DUE   0                     /* due_ms: no step is waiting */
 

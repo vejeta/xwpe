@@ -41,6 +41,7 @@ KEPT_WATCH_S = GRACE_S + KILL_GRACE_S + 1   # longer than any ladder: a kept job
 EDITOR_END_BOUND_S = 5 + 3        # the editor's bound for the children it ends, and a margin
 START_S = 15
 MORE_THAN_A_PIPE = 48                   # blocks of 64 KiB: also of a pipe made as large as a user may
+MANY_HOLDERS = 36                       # the editor counts 32 descriptors for itself
 GONE_S = 10
 TYPED = "unsaved-words"
 ASKED_AGAIN_AFTER_S = 1.2         # later than the second in which a signal is the same request
@@ -263,6 +264,37 @@ def test_a_job_that_holds_the_commands_output_does_not_hold_the_step(tmp_path):
                 "the kept job (pid %d) outlived the editor" % pids[0]
     finally:
         _end_members(pids)
+
+
+# @scenario SC-child-end-1
+def test_many_jobs_that_hold_their_output_leave_the_assistant_working(tmp_path):
+    """More jobs than the editor has descriptors of its own, each holding the
+    output of its command: every step runs and the assistant ends its task."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    trace = tmp_path / "ai.trace"
+    standin = tmp_path / "standin"
+    _write_executable(standin, "#!/bin/sh\n( %s ) &\necho $! >> %s\necho READY\n" % (gate.stay_line("sh"), pidf))
+    reply = "@@TURN@@".join("TOOL run_command %s %d" % (standin, i) for i in range(MANY_HOLDERS))
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, reply + "@@TURN@@DONE the last word")) as s:
+            _start_task(s)
+            assert wait_until(s, lambda: "question armed" in _text(trace), START_S,
+                              what="the question about the second command"), _text(trace)[-800:]
+            s.key(ALT.AI)
+            s.key("o", delay=0.5)
+            s.key("a", delay=0.5)
+            assert wait_until(s, lambda: "the last word" in "\n".join(s.display(drain=0)), 4 * START_S,
+                              what="the end of the task"), "\n".join(s.display()) + _text(trace)[-800:]
+            assert len(_pids(pidf)) == MANY_HOLDERS
+            assert all(gui_owner.process_running(pid) for pid in _pids(pidf))
+            _quit_the_editor(s, tmp_path)
+            assert s.ended_within(GONE_S, "the editor to quit") == 0
+            assert wait_until(s, lambda: all(gui_owner.process_gone(pid) for pid in _pids(pidf)), GONE_S,
+                              what="the kept jobs to end with the editor")
+    finally:
+        _end_members(_pids(pidf))
 
 
 # @scenario SC-child-end-2

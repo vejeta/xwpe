@@ -25,6 +25,7 @@ struct WpeStartPlan;
    server and its setup, the AI host, its tool command and the CLI, a Run and
    a short capture.  Twice that, so a start is never refused in practice. */
 #define WPE_CHILD_MAX            32
+#define WPE_CHILD_REST_MAX       (2 * WPE_CHILD_MAX)   /* groups followed at once, the jobs a command left too */
 #define WPE_CHILD_NO_FD          (-1)
 #define WPE_CHILD_END_GRACE_MS   2000    /* after the polite signal, before SIGKILL */
 #define WPE_CHILD_END_KILL_MS    1000    /* after SIGKILL, before "did not end" */
