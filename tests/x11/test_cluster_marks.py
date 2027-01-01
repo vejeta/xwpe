@@ -117,6 +117,7 @@ INKED = ["\u24b6", "\u2460", "\u26a0\ufe0f", "\ufdfa", "e\u0301", "a\u0301\u0323
 INK_SEED = {"XWPE_TEST_SOURCE": "".join("xy%sxy\n" % c for c in INKED) + "end\n",
             "XWPE_TEST_FILE": "t.txt"}
 COLUMNS_BEFORE = 2
+EMOJI_STYLE = "\ufe0f"      # a symbol with it is an emoji, two cells wide
 
 # A machine with one family of fonts, as a small install has: the characters
 # the fixed-width face lacks come from its proportional sister, whose circled
@@ -236,6 +237,8 @@ def test_under_subpixel_smoothing_a_symbol_has_no_ink_beside_its_cells(xwpe):
     spilled = {}
     for row, character in enumerate(INKED):
         width = _cells_of(character[0], COLUMNS_BEFORE)
+        if character.endswith(EMOJI_STYLE):
+            width = 2
         for column in (1, COLUMNS_BEFORE + width):
             blank = 1 if column == 1 else COLUMNS_BEFORE + 1
             box = ImageChops.difference(
