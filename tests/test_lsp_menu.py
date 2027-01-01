@@ -36,7 +36,7 @@ from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: e
 from test_utf8_border import SafeScreen
 from wpe_driver import (SERVER_START_HEADING, SERVER_START_RUN_IT, F2_KEY,
                         SAVE_LANDS_S, file_identity, save_is_done,
-                        server_start_reads_keys, wait_trace, wait_until)
+                        send_reading, server_start_reads_keys, wait_trace, wait_until)
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 COLS, ROWS = 80, 30
@@ -114,7 +114,7 @@ class _Wpe:
         self.drain(seconds)
 
     def key(self, s, delay=0.4):
-        os.write(self.master_fd, s.encode())
+        send_reading(self.master_fd, s.encode(), self.drain)
         self.drain(delay)
 
     def saved_text(self, name, key=F2_KEY, delay=0.4):

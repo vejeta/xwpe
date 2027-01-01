@@ -552,6 +552,33 @@ def typed_bytes(text, codec):
             % (text[fault.start:fault.end], codec))
 
 
+def send_reading(fd, data, drain):
+    """Write all of @data to the terminal @fd; @drain(seconds) reads what the
+    editor writes meanwhile.
+
+    All that is left is written at once, as one write when the terminal takes
+    it (an escape sequence and a character are never cut), and the editor's
+    output is read only when the terminal is full: a blocking write of more
+    than its input queue holds (macOS keeps about 1 KB, Linux about 20) waits
+    for an editor that waits for its own output to be read, and the row hangs
+    past its budget."""
+    done = 0
+    deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
+    os.set_blocking(fd, False)
+    try:
+        while done < len(data) and time.time() < deadline:
+            try:
+                done += os.write(fd, data[done:])
+            except BlockingIOError:
+                select.select([], [fd], [], PASTE_POLL_S)
+                drain(PASTE_POLL_S)
+    finally:
+        os.set_blocking(fd, True)
+    if done < len(data):
+        raise TypedTextError("the terminal took %d of the %d bytes of a key "
+                             "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
+
+
 # The end of the name of a HOME made beside a row's workspace: the
 # workspace's own name and this, so each row's is its own and it goes with
 # the row's folders.
@@ -2792,28 +2819,7 @@ class WpeSession(HisPace, procinfo.ChildAsker):
     def _press_alone(self, k):
         """Send the one key @k and wait for nothing."""
         self._note_pressed(k)
-        data = typed_bytes(k, self.typing_codec)
-        done = 0
-        deadline = time.time() + PASTE_TIMEOUT_S * WAIT_SCALE
-        # All that is left is written at once, as one write when the
-        # terminal takes it (an escape sequence and a character are never
-        # cut), and the editor's output is read only when the terminal is
-        # full: a blocking write of more than its input queue holds (macOS
-        # keeps about 1 KB, Linux about 20) waits for an editor that waits
-        # for its own output to be read, and the row hangs past its budget.
-        os.set_blocking(self.input_fd, False)
-        try:
-            while done < len(data) and time.time() < deadline:
-                try:
-                    done += os.write(self.input_fd, data[done:])
-                except BlockingIOError:
-                    select.select([], [self.input_fd], [], PASTE_POLL_S)
-                    self._drain(PASTE_POLL_S)
-        finally:
-            os.set_blocking(self.input_fd, True)
-        if done < len(data):
-            raise TypedTextError("the terminal took %d of the %d bytes of a key "
-                                 "within %d s" % (done, len(data), PASTE_TIMEOUT_S))
+        send_reading(self.input_fd, typed_bytes(k, self.typing_codec), self._drain)
 
     def _real_time(self, seconds):
         """Read what the editor writes for @seconds, as they are and to their end."""
