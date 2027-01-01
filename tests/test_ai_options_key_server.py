@@ -673,6 +673,37 @@ def test_pick_type_change_the_address_and_go_back(tmp_path, server, other):
 
 
 # @scenario SC-ai-options-key-server
+def test_a_provider_he_comes_back_to_has_the_address_and_the_key_he_typed(tmp_path, server, other):
+    """The key came back beside the provider's old address, and Ok saved it over the one that was good there."""
+    config = Config(tmp_path, active="two", providers=[("one", server.url), ("two", QUIET)], keys=[("one", SAVED)])
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _pick(s, 0)
+        _type_endpoint(s, other.url)
+        _type_key(s, RUB_KEY + KEY)
+        _pick(s, 1)
+        _pick(s, 0)
+        _await(s, lambda t: other.url in t and KEY in t, "the address and the key typed for one")
+        _ok(s)
+        _asked(s, other)
+    assert other.got(KEY) and config.key("one") == KEY, other.sent
+    assert server.sent == [], server.sent
+
+
+# @scenario SC-ai-options-key-server
+def test_a_provider_looked_at_in_between_leaves_the_saved_key_of_the_first(tmp_path, server):
+    config = Config(tmp_path, active="one", endpoint=server.url, providers=[("one", server.url), ("two", QUIET)],
+                    keys=[("one", SAVED)])
+    with _start(tmp_path, _env(config)) as s:
+        _open_dialog(s)
+        _pick(s, 1)
+        _pick(s, 0)
+        _ok(s)
+        _asked(s, server)
+    assert server.got(SAVED) and config.key("one") == SAVED, server.sent
+
+
+# @scenario SC-ai-options-key-server
 def test_a_key_left_for_its_server_is_there_when_the_address_comes_back(tmp_path, server, other):
     config = Config(tmp_path, endpoint=server.url)
     with _start(tmp_path, _env(config)) as s:

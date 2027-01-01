@@ -21813,22 +21813,26 @@ static void ai_opt_key_place(FENSTER *f, WpeWriteAside *a, int saved)
  * then the picked profile's own, or none: the other one's is never sent to its
  * server.  The profile's protocol, endpoint,
  * model, CA file and name are applied, so its model list and its key file are
- * the ones used.
+ * the ones used.  A profile he comes back to shows the key he typed for it at
+ * the address he typed it for, so Ok never saves that key beside the old one.
  */
 static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_typed)
 {
  const ai_opt_held_key *held;
+ const char *address = p->endpoint;
  if (key_typed)
   ai_opt_key_hold(e_ai_provider, e_ai_key_claude, e_ai_key, e_ai_key_for);
  held = ai_opt_key_slot(p->name, 0);
+ if (held && held->at)
+  address = held->at;
  free(e_ai_key);
  free(e_ai_key_for);
  e_ai_key = held ? strdup(held->key) : NULL;
  e_ai_key_for = held && held->at ? strdup(held->at) : NULL;
  e_ai_key_claude = 0;
  e_ai_backend = p->backend;
- free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
- ai_opt_leave_address(p->backend == WPE_AI_OLLAMA ? NULL : p->endpoint);
+ free(e_ai_endpoint); e_ai_endpoint = strdup(address);
+ ai_opt_leave_address(p->backend == WPE_AI_OLLAMA ? NULL : address);
  free(e_ai_model);    e_ai_model    = strdup((p->model && *p->model) ? p->model : "");
  free(e_ai_cafile);   e_ai_cafile   = (p->cafile && *p->cafile) ? strdup(p->cafile) : NULL;
  free(e_ai_provider); e_ai_provider = strdup(p->name);

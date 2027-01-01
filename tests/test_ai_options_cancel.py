@@ -163,7 +163,8 @@ def test_a_provider_picked_after_a_key_was_typed_writes_no_key_until_ok_and_none
 
 # @scenario SC-ai-options-cancel
 def test_ok_writes_the_key_typed_for_the_provider_that_was_left(tmp_path):
-    """Picking alpha and then beta again: alpha's key field still holds what was typed for it."""
+    """Picking alpha and then beta again: alpha's key field still holds what was typed for it, and Endpoint the
+    address it was typed beside (the settings', not the one the file's provider line has)."""
     config = Config(tmp_path, extra=["AIProviderName : alpha"])
     with WpeSession(str(tmp_path), SEED, env_extra=config.env()) as s:
         _open_dialog(s)
@@ -171,7 +172,7 @@ def test_ok_writes_the_key_typed_for_the_provider_that_was_left(tmp_path):
         _pick(s, 1)
         _await(s, lambda t: BETA in t and KEY not in t, "beta's address and no key of alpha's")
         _pick(s, 0)
-        _await(s, lambda t: ALPHA in t and KEY in t, "alpha's typed key in the field")
+        _await(s, lambda t: AT in t and KEY in t, "alpha's typed key beside its address")
         _pick(s, 1)
         _await(s, lambda t: BETA in t, "beta again")
         _ok(s)
