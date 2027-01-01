@@ -5062,12 +5062,15 @@ static void ai_egress_refused_flush(void)
  * connection error to explain it.  An entry of the list that was dropped (a wildcard, a port,
  * a private address) is named with its reason.  The same words are not said twice.
  */
+static void host_say_what_was_set_aside(void);
+
 static void ai_contain_egress_once(FENSTER *f)
 {
  static char said[AI_CONTAIN_NOTICE_MAX];
  char note[AI_CONTAIN_NOTICE_MAX], line[AI_CONTAIN_NOTICE_MAX];
 
  wpe_contain_refused_say_set(ai_egress_refused_say);
+ wpe_contain_told_set(host_say_what_was_set_aside);     /* the engine of a chat is watched like a hosted one */
  if (!wpe_contain_egress_note(ai_egress_profile(), note, sizeof note) || strcmp(note, said) == 0)
   return;
  (void) WPE_FMT_SHOWN(said, "%s", note);
@@ -32014,7 +32017,7 @@ static void host_works_over(void);
  */
 static void host_say_what_was_set_aside(void)
 {
- ECNT *cn = g_host_cn ? g_host_cn : g_host_over_cn;
+ ECNT *hosted = g_host_cn ? g_host_cn : g_host_over_cn, *cn = hosted ? hosted : WpeEditor;     /* a chat has no session */
  char *notes = wpe_contain_notes_take();
 
  if (!notes)
@@ -33002,6 +33005,7 @@ static void host_turn_begins(void)
  wpe_host_errors_turn(g_host);
  git_noes_forget();
  wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
+ wpe_ai_git_work_begins();                 /* the engine commits by itself: the review names what stays after r */
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
  host_live_begin();

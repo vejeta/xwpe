@@ -2508,9 +2508,12 @@ project that leads out counts as outside) and judges where a path really lands:
   still empty; no file is made in a bare repository. A session of the built-in
   hosted engine is held the same way. Nothing you or it wrote in your git
   folders is moved, removed or put back when the session ends, so what you did
-  with your own `git` meanwhile stays. Two things are an exception. A
+  with your own `git` meanwhile stays. Three things are an exception. A
   `commondir` that appears directly in a repository is set aside and said, while
-  the session goes on and at its end, since no `git` of yours makes one. A
+  the session goes on and at its end, since no `git` of yours makes one. So is a
+  link that appears in the folders git writes (a reflog or a ref, for example),
+  because your next commit would write through it; links that were there before
+  the session stay. A
   `.git` folder that became a file or a link is set aside only when the old
   folder was deleted; otherwise it is kept and said. A repository that was not
   there at the start and whose hooks or settings could run a program is named in

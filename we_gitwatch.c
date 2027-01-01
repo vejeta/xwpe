@@ -199,6 +199,13 @@ struct WpeGitWatch {
  int said;                                    /* the lines said since the last look ended */
  unsigned run_more;                           /* the changes that had no line of their own, not said yet */
  int run_more_said;                           /* their number was said while the session went on */
+ WpeGitDirStack links;                        /* hosted: the links in the mains at the start (gw_link_mark), sorted */
+ int links_known;                             /* that list is whole: a link that is not in it came since */
+ WpeGitDirStack link_todo;                    /* hosted: the folders the look for new links has still to read */
+ size_t link_main, link_seen;                 /* the main it takes next; the names it has read */
+ long long link_due_ms;                       /* when the next one may begin */
+ int link_going, link_missed, link_short;     /* one has begun; it did not see everything; that was said */
+ int links_taken;                             /* the links set aside in this session */
  WpeGitWatch *next_hosted;
 };
 
@@ -3050,6 +3057,8 @@ static void gw_host_take_back(WpeGitWatch *w, const char *mark)
  close(pfd);
 }
 
+static void gw_links_note(WpeGitWatch *w);
+
 /** wpe_gitwatch_host - See we_gitwatch.h. */
 int wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n)
 {
@@ -3067,6 +3076,7 @@ int wpe_gitwatch_host(WpeGitWatch *w, const char *const *places, size_t n)
    return -1;
  for (i = 0; i < w->mains.n; i++)
   gw_host_programs(w, w->mains.v[i], 0);
+ gw_links_note(w);
  w->scan_due_ms = gw_now_ms() + GW_FIRST_SCAN_MS;
  gw_made_share(w);
  return 0;
@@ -3292,6 +3302,300 @@ static void gw_host_name_new(WpeGitWatch *w, const WpeGitEntry *e)
   where[0] = '\0';
  gw_tellf(w, "[AI] new repository %s runs programs of its own: %s. It is kept as it is; look at it before you "
              "run git there.", where, what);
+}
+
+/* ---- links that came into git's data -------------------------------------------------------------------
+   Git writes its reflogs, its refs and the message of a commit through a link that lies at their place, and the
+   words of such a line can be the command's.  The engine has to write those folders for its commits, so a link
+   that it lays there is taken away again.  The links of the start stay: they are the user's. */
+
+#define GW_LINK_MARK     (2 * WPE_PATH_SIZE + 4)   /* a link's path, two slashes, where it leads */
+#define GW_LINK_EVERY_MS 5000   /* from the end of one look to the next */
+#define GW_LINK_PART_MS  10     /* how long a part of one may keep the editor from the user's keys */
+#define GW_LINKS_SAID    10     /* the links of a session that get a line of their own */
+#define GW_LINK_EMACS    ".#"   /* the lock Emacs lays beside a file it edits; git takes no ref of such a name */
+#define GW_LINK_KEPT_WHY "git does not work here without that name, so it is kept as it is. Look where it leads " \
+                         "before you run git there."
+
+/** gw_link_mark - The record of one link: two looks give the same one only for the same place and target.  0 or -1. */
+static int gw_link_mark(char out[GW_LINK_MARK], const char *path, const char *target)
+{
+ return wpe_fmt_whole(out, GW_LINK_MARK, "%s//%s", path, target) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** gw_link_cmp - The order of the records. */
+static int gw_link_cmp(const void *a, const void *b)
+{
+ return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/** gw_links_sort - Put the links of the start in the order gw_link_was_there looks them up in. */
+static void gw_links_sort(WpeGitWatch *w)
+{
+ if (w->links.n > 1)
+  qsort(w->links.v, w->links.n, sizeof *w->links.v, gw_link_cmp);
+}
+
+/** gw_link_was_there - Did the link @path lead to @target already when the session began? */
+static int gw_link_was_there(const WpeGitWatch *w, const char *path, const char *target)
+{
+ char mark[GW_LINK_MARK], *key = mark;
+
+ if (gw_link_mark(mark, path, target) != 0)
+  return 0;
+ return w->links.n > 0 && bsearch(&key, w->links.v, w->links.n, sizeof *w->links.v, gw_link_cmp) != NULL;
+}
+
+/** gw_link_is_named_elsewhere - Is @name, at the top of a git folder, one that the look at git's programs names? */
+static int gw_link_is_named_elsewhere(const char *name)
+{
+ return gw_in_list(wpe_git_holdable_folders(), name) || gw_in_list(wpe_git_holdable_files(0), name);
+}
+
+/**
+ * gw_link_is_gits - Is a link of git's own or of an editor's, which leads the user's git nowhere else?
+ * With core.preferSymlinkRefs git makes HEAD a link to refs/heads/NAME: it stays below the folder it lies in.
+ */
+static int gw_link_is_gits(const char *name, const char *target)
+{
+ return strncmp(name, GW_LINK_EMACS, strlen(GW_LINK_EMACS)) == 0 ||
+        (gw_symref_target_ok(target) && !gw_has_dotdot(target, strlen(target)));
+}
+
+/** gw_link_is_his - After a kill: was the link made after the command was over, so by the user? */
+static int gw_link_is_his(const WpeGitWatch *w, const char *path)
+{
+ WpeSeenMoment over;
+ WpeSeen look;
+
+ return gw_over_since(w, &over) && !WPE_PLATFORM_BIRTH_SET_ANY && wpe_seen_look_name(path, 0, &look) == 0 &&
+        wpe_seen_birth_told(&look) && !wpe_seen_made_before(&look, &over) && wpe_seen_disk_stamps_here(path);
+}
+
+/** gw_link_keep - Name once a link that git's folder is no repository without; nothing is moved. */
+static void gw_link_keep(WpeGitWatch *w, const char *path, const char *target)
+{
+ if (gw_stack_has(&w->stuck, path))
+  return;
+ (void)gw_stack_add(&w->stuck, path);
+ gw_tellf(w, "[AI] %s became a link to %s while the engine ran: " GW_LINK_KEPT_WHY, path, target);
+}
+
+/**
+ * gw_link_take - Set aside the link @path, which leads to @target and came while the engine ran.
+ *
+ * What the user gets: his next commit writes no line through it.  The first ones are named, each once; after many
+ * the further ones are removed, so that an engine that lays them for hours fills neither the pane nor the disk.
+ */
+static void gw_link_take(WpeGitWatch *w, const char *path, const char *target)
+{
+ char why[WPE_PATH_SIZE + 96], dir[WPE_PATH_SIZE];
+ WpeGitSayFn say = w->say;
+ int stuck = gw_stack_has(&w->stuck, path), held;
+
+ gw_dirname_of(path, dir);
+ gw_host_open_up(dir);                /* a name moves only out of a folder that can be written */
+ if (stuck || w->links_taken >= GW_LINKS_SAID)
+  w->say = NULL;
+ WPE_FMT_SHOWN(why, "a link to %s that came while the engine ran, and git would follow it", target);
+ held = (w->nheld >= GW_KEPT_MAX && gw_host_drop(w, path)) || gw_host_hold(w, path, why);
+ w->say = say;
+ if (!held)
+  (void)gw_stack_add(&w->stuck, path);
+ else if (++w->links_taken == GW_LINKS_SAID)
+  gw_tell(w, "[AI] more links than these may have come into git's data. Each further one is taken away without "
+             "another line.");
+}
+
+/** gw_link_look - Judge one link found in the main folder @top: @name in @dir. */
+static void gw_link_look(WpeGitWatch *w, const char *top, const char *dir, const char *name, const char *path)
+{
+ char target[WPE_PATH_SIZE];
+ ssize_t n = readlink(path, target, sizeof target - 1);
+ int at_top = strcmp(top, dir) == 0;
+
+ if (n < 0)
+  return;
+ target[n] = '\0';
+ if (gw_link_was_there(w, path, target) || gw_link_is_gits(name, target) ||
+     (at_top && gw_link_is_named_elsewhere(name)) || gw_link_is_his(w, path))
+  return;
+ if (at_top && (strcmp(name, GW_HEAD) == 0 || strcmp(name, GW_REFS) == 0 || strcmp(name, GW_OBJECTS) == 0))
+  gw_link_keep(w, path, target);
+ else
+  gw_link_take(w, path, target);
+}
+
+/** gw_link_note - Keep one link of the start.  0, or -1 when it could not be kept. */
+static int gw_link_note(WpeGitWatch *w, const char *path)
+{
+ char target[WPE_PATH_SIZE], mark[GW_LINK_MARK];
+ ssize_t n = readlink(path, target, sizeof target - 1);
+
+ if (n < 0)
+  return -1;
+ target[n] = '\0';
+ return gw_link_mark(mark, path, target) != 0 ? -1 : wpe_git_dirs_push(&w->links, mark);
+}
+
+/**
+ * gw_link_goes_below - Is the folder @name in @dir one to look through?
+ * A main folder has a look of its own, and what lies in hooks and info is named by the look at git's programs.
+ */
+static int gw_link_goes_below(const WpeGitWatch *w, const char *top, const char *dir, const char *name, const char *path)
+{
+ if (strcmp(top, dir) == 0 && (strcmp(name, "hooks") == 0 || strcmp(name, "info") == 0))
+  return 0;
+ return !gw_stack_has(&w->mains, path);
+}
+
+/** gw_link_list - Open the folder @dir, itself no link, for its names; one the engine shut is opened up first. */
+static DIR *gw_link_list(const char *dir)
+{
+ int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ DIR *d;
+
+ if (fd < 0 && errno == EACCES) {
+  gw_host_open_up(dir);
+  fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ }
+ d = fd < 0 ? NULL : fdopendir(fd);
+ if (!d && fd >= 0)
+  close(fd);
+ return d;
+}
+
+/**
+ * gw_link_folder - Look at the names of one folder below the main folder @top, and put its folders on the list.
+ * @first: the look of the start, which keeps the links; else a new one is judged.
+ * Return: 0, or -1 when something in it was not seen.
+ */
+static int gw_link_folder(WpeGitWatch *w, const char *top, const char *dir, int first)
+{
+ char path[WPE_PATH_SIZE];
+ struct dirent *e;
+ struct stat st;
+ DIR *d = gw_link_list(dir);
+ int rc = 0;
+
+ if (!d)
+  return errno == ENOENT || errno == ENOTDIR || errno == ELOOP ? 0 : -1;     /* it went since its name was read */
+ while ((e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+   continue;
+  w->link_seen++;
+  if (wpe_path_join(path, sizeof path, dir, e->d_name) != 0) {
+   rc = -1;
+   continue;
+  }
+  if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+   continue;
+  if (S_ISLNK(st.st_mode) && first)
+   rc |= gw_link_note(w, path);
+  else if (S_ISLNK(st.st_mode))
+   gw_link_look(w, top, dir, e->d_name, path);
+  else if (S_ISDIR(st.st_mode) && gw_link_goes_below(w, top, dir, e->d_name, path))
+   rc |= wpe_git_dirs_push(&w->link_todo, path);
+ }
+ closedir(d);
+ return rc;
+}
+
+/** gw_links_begin - Begin a look at the main folders from the first one. */
+static void gw_links_begin(WpeGitWatch *w)
+{
+ wpe_git_dirs_free(&w->link_todo);
+ w->link_main = w->link_seen = 0;
+ w->link_missed = 0;
+ w->link_going = 1;
+}
+
+/** gw_links_step - Look at one more folder.  @first: as gw_link_folder takes it.  Return: 1, or 0 when none is left. */
+static int gw_links_step(WpeGitWatch *w, int first)
+{
+ char *dir;
+
+ if (w->link_todo.n == 0 && (w->link_main >= w->mains.n ||
+                             wpe_git_dirs_push(&w->link_todo, w->mains.v[w->link_main++]) != 0))
+  return 0;
+ dir = w->link_todo.v[--w->link_todo.n];
+ if (gw_link_folder(w, w->mains.v[w->link_main - 1], dir, first) != 0)
+  w->link_missed = 1;
+ free(dir);
+ if (w->link_seen <= GW_WALK_ENTRIES)
+  return 1;
+ w->link_missed = 1;
+ return 0;
+}
+
+/**
+ * gw_links_on - Go on with the look for @ms milliseconds (0: to its end).  @first: as gw_link_folder takes it.
+ * Return: 1 when more is left, else 0; w->link_missed then tells whether something was not seen.
+ */
+static int gw_links_on(WpeGitWatch *w, long ms, int first)
+{
+ long long until = gw_now_ms() + ms;
+
+ while (gw_links_step(w, first))
+  if (ms && gw_now_ms() >= until)
+   return 1;
+ return 0;
+}
+
+/** gw_links_short - Say once that not every folder of git's data was looked through for links. */
+static void gw_links_short(WpeGitWatch *w)
+{
+ if (w->link_short)
+  return;
+ w->link_short = 1;
+ gw_tell(w, "[AI] git's data here is too large, or has a folder that cannot be read: a link that the engine leaves "
+            "in it may not be found. Look for links in the .git folder before you run git there.");
+}
+
+/** gw_links_note - Keep the links that are in git's data as the session begins. */
+static void gw_links_note(WpeGitWatch *w)
+{
+ gw_links_begin(w);
+ (void)gw_links_on(w, 0, 1);
+ w->links_known = !w->link_missed;
+ w->link_going = 0;
+ w->link_due_ms = gw_now_ms() + GW_LINK_EVERY_MS;
+ gw_links_sort(w);
+}
+
+/** gw_links_when_due - While the session goes on: a part of the look for links, which begins again after a while. */
+static void gw_links_when_due(WpeGitWatch *w)
+{
+ if (!w->links_known) {
+  gw_links_short(w);
+  return;
+ }
+ if (!w->link_going && gw_now_ms() < w->link_due_ms)
+  return;
+ if (!w->link_going)
+  gw_links_begin(w);
+ if (gw_links_on(w, GW_LINK_PART_MS, 0))
+  return;
+ if (w->link_missed)
+  gw_links_short(w);
+ w->link_going = 0;
+ w->link_due_ms = gw_now_ms() + GW_LINK_EVERY_MS;
+}
+
+/** gw_links_last - The whole look at the session's end, or at the next start after a kill. */
+static void gw_links_last(WpeGitWatch *w)
+{
+ if (!w->links_known) {
+  if (w->began)
+   gw_links_short(w);
+  return;                             /* the record of an older editor names no links: none can be told from his */
+ }
+ gw_links_sort(w);
+ gw_links_begin(w);
+ (void)gw_links_on(w, 0, 0);
+ if (w->link_missed)
+  gw_links_short(w);
+ w->link_going = 0;
 }
 
 /* The look ends at its bound and at each folder of another device, a mounted one: small projects have those too. */
@@ -3915,6 +4219,7 @@ int wpe_gitwatch_peek(WpeGitWatch *w, WpeGitSayFn say, void *data)
  w->say = w->hear = say;
  w->say_data = w->hear_data = data;
  gw_host_sweep(w, 0);
+ gw_links_when_due(w);
  gw_host_new_when_due(w);
  gw_run_look(w, GW_RUN_PART_MS, GW_RUN_LOOK);
  w->say = NULL;
@@ -3943,6 +4248,7 @@ static void gw_host_end(WpeGitWatch *w)
 
  gw_host_identity(w);
  gw_host_sweep(w, 1);
+ gw_links_last(w);
  gw_host_new(w);
  gw_host_inner(w);
  gw_run_look(w, 0, GW_RUN_LAST);
@@ -4044,6 +4350,8 @@ void wpe_gitwatch_free(WpeGitWatch *w)
  wpe_git_dirs_free(&w->places);
  wpe_git_dirs_free(&w->mains);
  wpe_git_dirs_free(&w->bares);
+ wpe_git_dirs_free(&w->links);
+ wpe_git_dirs_free(&w->link_todo);
  wpe_git_scan_free(&w->scan);
  for (i = 0; i < w->nanchors; i++)
   close(w->anchors[i].fd);
@@ -4331,6 +4639,12 @@ static void gwj_build(GwBuf *b, const WpeGitWatch *w, int too_large)
    gwb_line(b, &lines, "M");
    gwb_str(b, w->made.v[i]);
   }
+  if (w->links_known)
+   gwb_line(b, &lines, "J");
+  for (i = 0; i < w->links.n; i++) {
+   gwb_line(b, &lines, "O");
+   gwb_str(b, w->links.v[i]);
+  }
   for (i = 0; i < w->ndirs; i++)
    gwj_put_dir(b, &lines, &w->dirs[i]);
  }
@@ -4524,6 +4838,14 @@ static int gwj_rec_folder(WpeGitDirStack *list, char **f, size_t n)
  char path[WPE_PATH_SIZE];
 
  return n == 2 && gwj_path(f[1], path, sizeof path) == 0 && path[0] == '/' ? gw_stack_add(list, path) : -1;
+}
+
+/** gwj_rec_link - An "O" line of a hosted session: a link that was in git's data at the start. */
+static int gwj_rec_link(WpeGitWatch *w, char **f, size_t n)
+{
+ char mark[GW_LINK_MARK];
+
+ return n == 2 && gwj_path(f[1], mark, sizeof mark) == 0 && mark[0] == '/' ? wpe_git_dirs_push(&w->links, mark) : -1;
 }
 
 /** gwj_rec_dir - A "D" line: a git folder the start tracked; the lines after it are its own. */
@@ -4793,6 +5115,8 @@ static int gwj_record(GwJ *j, char **f, size_t n)
  case 'B': return gwj_rec_folder(&j->w->bares, f, n);
  case 'Y': return gwj_rec_folder(&j->w->progs, f, n);
  case 'M': return gwj_rec_folder(&j->w->made, f, n);
+ case 'O': return gwj_rec_link(j->w, f, n);
+ case 'J': return n == 1 ? (j->w->links_known = 1, 0) : -1;
  case 'T': return n == 1 ? (j->w->dies = 1, 0) : -1;
  default: return -1;
  }

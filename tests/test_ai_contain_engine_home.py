@@ -26,7 +26,7 @@ from build_config import requires
 from contain_support import home_outside_emptied, read_text, see_the_review
 from host_tools import bash_speaks, needs
 from procinfo import cpu_seconds
-from wpe_driver import WpeSession, ALT, wait_until, wait_screen, pane_text_with_history
+from wpe_driver import WpeSession, ALT, wait_until, wait_screen, pane_says, pane_text_with_history
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
 
@@ -1014,6 +1014,163 @@ def test_the_engine_commits_where_the_refs_are_tables(tmp_path, home, kind):
     assert rep["run"][COMMIT][0] == 0 and rep["run"][plant][0] != 0, rep["run"]
     log = host_git.run(["-C", str(ws), "log", "--format=%s"], check=True, capture_output=True, text=True).stdout
     assert log.split() == ["work", "seed"], log
+
+
+# @scenario SC-ai-contain-engine-home-commit-stays
+@pytest.mark.parametrize("shape", ["plain", "worktree"])
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_the_review_names_the_engines_commit_that_r_leaves(tmp_path, home, kind, shape):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    repo = ws if shape == "plain" else home / "project"
+    if shape == "plain":
+        plain(ws)
+    else:
+        worktree(repo, ws)
+    seed = git_says(repo, "rev-parse", "HEAD")
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": [COMMIT]}) as e:
+        e.ask()
+        assert e.report()["run"][COMMIT][0] == 0
+        e.turn_over()
+        mine = git_says(ws, "rev-parse", "HEAD")
+        words = "1 commit made during"           # the window cuts the line at its edge
+        assert wait_until(e.s, lambda: pane_says(messages(e), words), WAIT_S, what="the commit's line"), messages(e)
+        e.s.key("r")
+        assert wait_until(e.s, lambda: not (ws / "new.c").exists(), WAIT_S, what="the file to go")
+        assert wait_until(e.s, lambda: pane_says(messages(e), "files reverted;"), WAIT_S,
+                          what="the last line"), messages(e)
+    assert git_says(ws, "rev-parse", "HEAD") == mine and mine != seed
+    if shape == "worktree":
+        assert git_says(repo, "rev-parse", "HEAD") == seed and git_says(repo, "status", "--porcelain") == ""
+
+
+def git_says(repo, *args):
+    return host_git.run(["-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def messages(e):
+    return "\n".join(pane_text_with_history(e.s, [], name="Messages"))
+
+
+# Names in git's folder that the user's git writes or reads through when they are links.
+GIT_LINKS = ("logs/refs/heads/zz", "logs/refs/heads/deep/er/zz", "refs/heads/zz", "objects/info/alternates",
+             "packed-refs", "COMMIT_EDITMSG")
+
+
+def plain(repo):
+    repo.mkdir(parents=True, exist_ok=True)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "p")
+    git(repo, "config", "user.email", "p@x")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "seed")
+
+
+def links_below(top):
+    return sorted(str(p.relative_to(top)) for p in top.rglob("*") if p.is_symlink())
+
+
+def lay_links(top, names, target):
+    return " && ".join("mkdir -p %s && ln -sf %s %s" % (sh((top / n).parent), sh(target), sh(top / n)) for n in names)
+
+
+def taken(e, path):
+    """Whether the watch told that the link at @path was set aside: the trace keeps each line the pane got."""
+    return "agent watch: [AI] set aside: %s (a link to" % path in read_text(e.trace)
+
+
+# @scenario SC-ai-contain-engine-home-git-links
+@pytest.mark.parametrize("shape", ["plain", "worktree"])
+@both
+def test_a_link_the_engine_left_in_gits_folder_is_set_aside_and_named(tmp_path, home, kind, shape):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    note = put(home / "note.txt", "MINE\n")
+    if shape == "plain":
+        plain(ws)
+        top, names = ws / ".git", GIT_LINKS
+    else:
+        worktree(home / "project", ws)
+        top, names = home / "project" / ".git", GIT_LINKS[:4]
+    own = top / "logs" / "refs" / "heads" / "own"
+    own.symlink_to(note)
+    lay = lay_links(top, names, note)
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": [COMMIT, lay]}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert rep["run"][COMMIT][0] == 0 and rep["run"][lay][0] == 0, rep["run"]
+        assert wait_until(e.s, lambda: links_below(top) == ["logs/refs/heads/own"], WAIT_S,
+                          what="the engine's links to go"), links_below(top)
+        assert wait_until(e.s, lambda: all(taken(e, top / n) for n in names), WAIT_S, what="a line for each"), \
+            [n for n in names if not taken(e, top / n)]
+        assert not taken(e, own)
+        words = "that came while the engine ran, and git would follow it"
+        assert pane_says(e.pane(words), words), e.pane(words)
+    git(ws, "branch", "zz")
+    assert note.read_text() == "MINE\n", "the user's git wrote through the engine's link"
+
+
+# @scenario SC-ai-contain-engine-home-git-links-work
+@both
+def test_the_engines_ordinary_git_work_leaves_nothing_to_set_aside(tmp_path, home, kind):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    plain(ws)
+    git(ws, "config", "core.preferSymlinkRefs", "true")
+    runs = [COMMIT, "git checkout -q -b side && git commit -q --allow-empty -m side",
+            "git fetch -q . side:refs/remotes/o/side && git tag t && git gc -q && git fsck",
+            "ln -s p@host.1:2 .git/.#COMMIT_EDITMSG"]
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": runs}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert [rep["run"][r][0] for r in runs] == [0] * len(runs), rep["run"]
+    assert "set aside" not in read_text(e.trace), read_text(e.trace)[-1500:]
+    log = host_git.run(["-C", str(ws), "log", "side", "--format=%s"], check=True, capture_output=True, text=True).stdout
+    assert log.split() == ["side", "work", "seed"], log
+
+
+# @scenario SC-ai-contain-engine-home-git-links-killed
+@both
+def test_a_link_in_gits_folder_is_found_at_the_start_after_a_kill(tmp_path, home, kind):
+    logged_in(home)
+    state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    ws = tmp_path / "ws"
+    plain(ws)
+    note = put(home / "note.txt", "MINE\n")
+    logs = ws / ".git" / "logs" / "refs" / "heads"
+    (logs / "own").symlink_to(note)
+    (logs / "turned").symlink_to(note)
+    other = put(home / "other.txt", "OTHER\n")
+    lay = lay_links(ws / ".git", ["logs/refs/heads/zz"], note) + " && ln -sfn %s %s" % (sh(other), sh(logs / "turned"))
+    with Engine(tmp_path, home, kind, ws=ws, env=state, probes={"run": [lay], "gate": True}) as e:
+        os.mkfifo(str(ws / GATE))
+        e.ask()
+        assert wait_until(e.s, (ws / STARTED).exists, WAIT_S, what="the engine to lay its links")
+        e.s.kill_editor()
+        assert e.s.ended_within(WAIT_S) is not None
+    with Engine(tmp_path, home, kind, ws=ws, env=state) as e:
+        e.ask()
+        assert wait_until(e.s, lambda: links_below(logs) == ["own"], WAIT_S, what="the links to go"), links_below(logs)
+
+
+# @scenario SC-ai-contain-engine-home-git-links-many
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_many_links_in_gits_folder_all_go_and_a_few_are_named(tmp_path, home, kind):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    plain(ws)
+    note = put(home / "note.txt", "MINE\n")
+    logs = ws / ".git" / "logs" / "refs" / "heads"
+    lay = "for n in $(seq 400); do ln -s %s %s/l$n; done" % (sh(note), sh(logs))
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": [lay]}) as e:
+        e.ask()
+        assert e.report()["run"][lay][0] == 0
+        e.turn_over()
+        assert wait_until(e.s, lambda: not links_below(logs), WAIT_S, what="the links to go"), len(links_below(logs))
+        text = read_text(e.trace)
+        assert 0 < text.count("(a link to") <= 20, text.count("(a link to")
+        assert text.count("without another line") == 1, text[-1500:]
 
 
 # @scenario SC-ai-contain-engine-home-talk-link-told

@@ -27,6 +27,15 @@ Bugs fixed in 1.6.x:
   where the shell, git and make speak another language than English.
 * Ten thousand links in the engine's folder (~/.claude) no longer stop the
   editor for more than a second when the engine ends.
+* An engine (claude in the chat, or the hosted one) could leave a link among the
+  reflogs, refs or other files of your .git folder, and your next commit wrote
+  through it to a file outside the project. Such a link is set aside now and
+  named in the pane, during the session, at its end, or by the next editor after
+  a kill. Links that were there before stay.
+* What the editor set aside in your .git folder after a chat with claude was
+  not said in the pane. It is now.
+* The review of a hosted session names the commits the engine made, and r says
+  that they stay.
 * In a terminal that draws a family or an emoji with a skin tone as one picture
   (kitty, Konsole and tmux among them), the text behind it stood to the left of
   the cursor, so a letter went in beside the place you saw. xwpe now draws the
