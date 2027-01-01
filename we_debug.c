@@ -40593,7 +40593,8 @@ static int e_d_gm_frame_is_here(const char *file, void *ctx)
  * session holds whose source is here, and after Pause make that frame gdb's
  * selected one, so the watches read the user's locals.  At a stop in a source
  * of the user's that has gone the row names it, and with no caller to mark the
- * place itself is taken.
+ * place itself is taken.  At a first stop in a library his frame counts also
+ * when its source has gone: the program is not sent on to main past his call.
  * @st: the stop's context.
  */
 static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
@@ -40605,7 +40606,10 @@ static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
  e_d_where_frame = 0;
  e_d_stop_before_his_code = e_d_gm_stop_says_its_line() &&
                             e_d_place_is_before_his_code(e_d_session.frames[0].file);
- m = e_ds_frame_to_mark(&e_d_session, e_d_gm_frame_is_here, NULL);
+ if (e_d_stop_before_his_code)
+  m = e_ds_frame_to_mark(&e_d_session, e_d_frame_is_his, NULL);
+ else
+  m = e_ds_frame_to_mark(&e_d_session, e_d_gm_frame_is_here, NULL);
  if (e_d_gm_stop_in_his_gone_source())
  {
   e_d_no_source_note(e_d_session.frames[0].file, e_d_session.frames[0].line);

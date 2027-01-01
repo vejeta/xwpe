@@ -2780,21 +2780,22 @@ def test_a_first_stop_in_a_library_nothing_of_his_called_goes_on_to_main(tmp_pat
 
 
 # @scenario SC-debug-172
-def test_a_first_stop_below_a_source_of_his_that_is_gone_names_it_and_stands(tmp_path):
-    """The line interface ran on to main: his call is in a header that is on the disk no more.  Where gdb names the
-    header without its folder (clang) it could be the library's own, and the program goes on to main."""
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_first_stop_below_a_source_of_his_that_is_gone_names_it_and_stands(tmp_path, interface):
+    """The program ran on to main: his call is in a header that is on the disk no more.  Where the line interface names
+    the header without its folder (clang) it could be the library's own, and the program goes on to main."""
     require("gcc", "gdb")
     his = _his_folder_beside_a_library(tmp_path)
     (his / "h.h").write_text(C_EARLY_WITH_A_LOCAL % "unlink(\"h.h\");")
     with WpeSession(str(his), C_EARLY_INCLUDES + "#include \"%s\"\n" % (his / "h.h") + C_THEN_MAIN, filename="p.c",
-                    wait=2.0, env_extra={"XWPE_GDB_INTERFACE": "cli"}) as w:
+                    wait=2.0, env_extra={"XWPE_GDB_INTERFACE": interface}) as w:
         w.key(CTRL_G, "r", delay=1.0)
         assert wait_until(w, lambda: w.mark_line() is not None or "Stopped in h.h:4" in _text(w), PAUSE_START_S,
                           what="the first stop"), _text(w)
         told = gui_owner.run_tool([gdb_program(), "-q", "-batch", "-ex", "info line early", str(his / "p.e")],
                                   PAUSE_STOP_S).stdout
         assert b"h.h\"" in told, told
-        if b"/h.h\"" in told:
+        if interface == "mi" or b"/h.h\"" in told:
             assert "Stopped in h.h:4" in _text(w), _text(w)
             assert w.mark_line() is None, _text(w)
         else:
