@@ -95,6 +95,12 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 #define HOST_DENIED_BY_USER    1
 #define HOST_DENIED_BY_EDITOR  2
 
+/* What is known of a file an edit tool named this turn: every edit of it was refused or failed, one was
+   announced and has no end yet, one came back done. */
+#define HOST_EDITED_NOT        0
+#define HOST_EDITED_ANNOUNCED  1
+#define HOST_EDITED_DONE       2
+
 struct wpe_host {
  WpeChild       child;                 /* the CLI, on the children's owner   */
  int             in_fd;                 /* child stdin  (we write user turns) */
@@ -103,7 +109,10 @@ struct wpe_host {
  char            session_id[128];
  /* Files an edit tool touched this turn; reloaded into open buffers at the
     turn boundary, once the writes are surely on disk. */
- char            edited[HOST_MAX_EDITS][WPE_PATH_SIZE];
+ struct host_edited {
+  char path[WPE_PATH_SIZE];
+  int state;       /* HOST_EDITED_*: what is known of the edits of that file */
+ } edited[HOST_MAX_EDITS];
  int             nedited;
  /* Edit tools announced and not yet answered: the tool_use id (NULL when the
     tool gave none) and the file, until the CLI's tool_result for that id says
@@ -151,16 +160,42 @@ struct wpe_host {
 
 /* ------------------------------------------------------------------ helpers */
 
+/** host_edited_find - The entry of @path among the files of this turn's edits, or NULL. */
+static struct host_edited *host_edited_find(wpe_host *h, const char *path)
+{
+ int i;
+ for (i = 0; path && i < h->nedited; i++)
+  if (!strcmp(h->edited[i].path, path)) return &h->edited[i];
+ return NULL;
+}
+
 /* Remember a path an edit tool wrote, de-duplicated, for reload at turn end. */
 static void host_note_edit(wpe_host *h, const char *path)
 {
- int i;
- if (!path || !path[0] || h->nedited >= HOST_MAX_EDITS) return;
- for (i = 0; i < h->nedited; i++)
-  if (!strcmp(h->edited[i], path)) return;
- if (wpe_path_copy(h->edited[h->nedited], sizeof h->edited[h->nedited], path))
-  return;                  /* a path the system cannot hold names no file to reload */
- h->nedited++;
+ struct host_edited *e = host_edited_find(h, path);
+ if (!e) {
+  if (!path || !path[0] || h->nedited >= HOST_MAX_EDITS) return;
+  e = &h->edited[h->nedited];
+  if (wpe_path_copy(e->path, sizeof e->path, path))
+   return;                 /* a path the system cannot hold names no file to reload */
+  e->state = HOST_EDITED_NOT;
+  h->nedited++;
+ }
+ if (e->state == HOST_EDITED_NOT) e->state = HOST_EDITED_ANNOUNCED;
+}
+
+/**
+ * host_edit_ended - An announced edit of @path ended: @done 1 when it was written, 0 when it was refused or failed.
+ *
+ * What the user gets: "edited" at the turn's end only for a file that was written.  An edit the engine
+ * never gave an end for stays as it was announced, and a later no takes nothing from an earlier write.
+ */
+static void host_edit_ended(wpe_host *h, const char *path, int done)
+{
+ struct host_edited *e = host_edited_find(h, path);
+ if (!e) return;
+ if (done) e->state = HOST_EDITED_DONE;
+ else if (e->state != HOST_EDITED_DONE) e->state = HOST_EDITED_NOT;
 }
 
 /* The keys under which a tool's input names its file, in the order they are looked up. */
@@ -1531,6 +1566,7 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path, co
 {
  if (!path || !path[0]) return;
  if (host_meet_denial(h, id, path)) return;
+ host_note_edit(h, path);
  host_hold(h, id, path, sha, HOST_DENIED_NOT, 1);
 }
 
@@ -1727,6 +1763,7 @@ static void host_announced_denied(wpe_host *h, const char *id, const char *path,
   if (id && id[0]) host_hold(h, id, path ? path : "", NULL, by, 0);
   return;
  }
+ host_edit_ended(h, h->announced[at].path, 0);
  if (!h->announced[at].id) {
   host_announced_drop(h, at);
   return;
@@ -1773,6 +1810,7 @@ static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
  for (i = 0; id && i < h->nannounced; i++) {
   struct host_announced *e = &h->announced[i];
   if (!e->id || strcmp(e->id, id)) continue;
+  host_edit_ended(h, e->path, !is_error && !e->denied);
   if (e->denied) {
    if (!is_error && ev->on_denied_written) ev->on_denied_written(e->path, e->denied == HOST_DENIED_BY_USER, ud);
   } else if (!is_error && ev->on_file_written) {
@@ -2351,6 +2389,10 @@ int wpe_host_interrupt(wpe_host *h)
  return rc;
 }
 
+/* What the engine reads for a no with no reason, and when there was no memory to ask. */
+#define HOST_ANSWER_USERS_NO "Denied by the user"
+#define HOST_ANSWER_NO_MEMORY "the editor is short of memory; nothing was done"
+
 /* Answer a can_use_tool permission request on stdin, in the CLI's control-response
    envelope (verified against claude 2.1.278):
    {"type":"control_response","response":{"subtype":"success","request_id":R,
@@ -2362,12 +2404,13 @@ static void host_answer_permission(wpe_host *h, const char *request_id,
  struct json_object *o, *outer, *inner;
 
  if (!h || h->in_fd < 0 || !request_id) return;
+ if (!why) why = HOST_ANSWER_NO_MEMORY;
  inner = json_object_new_object();
  json_object_object_add(inner, "behavior", json_object_new_string(allow ? "allow" : "deny"));
  if (allow) {
   if (input) json_object_object_add(inner, "updatedInput", json_object_get(input));
  } else {
-  json_object_object_add(inner, "message", json_object_new_string(why && why[0] ? why : "Denied by the user"));
+  json_object_object_add(inner, "message", json_object_new_string(why && why[0] ? why : HOST_ANSWER_USERS_NO));
  }
  outer = json_object_new_object();
  json_object_object_add(outer, "subtype", json_object_new_string("success"));
@@ -2444,7 +2487,6 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk, const cha
   free(identity);
  }
  if (!host_is_edit_tool(tool)) return;
- host_note_edit(h, host_tool_path(in));
  memset(&cx, 0, sizeof cx);
  host_act_read(tool, in, &cx);
  host_write_digest(&cx.act, sha);
@@ -2564,6 +2606,30 @@ static int host_init_refused(wpe_host *h, struct json_object *o, const wpe_host_
  return 1;
 }
 
+/**
+ * host_ask_permission - Ask the editor about a gated tool, and keep the answer on the edit it is about.
+ * @h: the session; @tool/@inp: the tool and its input; @act: the request read whole; @why: HOST_ANSWER_ROOM
+ * bytes, empty, for the editor's reason, or NULL without memory; @ev/@ud: the editor's callbacks.
+ * Return: 1 allowed, 0 not (also without memory).
+ *
+ * What the user gets: his answer, or the editor's reason, which may carry the text of a file the engine's
+ * sandbox does not show; an edit answered no is never told as written.
+ */
+static int host_ask_permission(wpe_host *h, const char *tool, struct json_object *inp, const wpe_host_act *act,
+                               char *why, const wpe_host_events *ev, void *ud)
+{
+ int allow = 0, by_user;
+
+ if (why && h->letting_go != HOST_GO_DENY && ev->on_permission)
+  allow = ev->on_permission(tool, host_tool_arg(tool, inp), act, why, HOST_ANSWER_ROOM, ud);
+ by_user = why && !why[0];
+ if (!allow && host_is_edit_tool(tool))
+  host_announced_denied(h, act->tool_use_id, host_tool_path(inp), by_user ? HOST_DENIED_BY_USER : HOST_DENIED_BY_EDITOR);
+ else if (allow && host_is_edit_tool(tool))
+  host_announced_allowed(h, act->tool_use_id, host_tool_path(inp));
+ return allow;
+}
+
 /* Parse and dispatch one complete stream-json line. */
 static void host_handle_line(wpe_host *h, const char *line,
                              const wpe_host_events *ev, void *ud, int *turn_done)
@@ -2626,7 +2692,7 @@ static void host_handle_line(wpe_host *h, const char *line,
   if (json_object_object_get_ex(o, "result", &x)) summary = json_object_get_string(x);
   else if (json_object_object_get_ex(o, "subtype", &x)) summary = json_object_get_string(x);
   { int i; for (i = 0; i < h->nedited; i++)                 /* writes are on disk now */
-     if (ev->on_file_edit) ev->on_file_edit(h->edited[i], ud); }
+     if (ev->on_file_edit && h->edited[i].state != HOST_EDITED_NOT) ev->on_file_edit(h->edited[i].path, ud); }
   h->nedited = 0;
   host_announced_end_turn(h, ev, ud);   /* an id that never got a result writes nothing the editor can name */
   /* Normally the answer streamed via on_text; only if the turn produced NO text
@@ -2650,9 +2716,9 @@ static void host_handle_line(wpe_host *h, const char *line,
    json_object_object_get_ex(req, "input", &inp);
   }
   if (!strcmp(subt, "can_use_tool")) {
-   char why[HOST_DENY_WHY_MAX] = "";
    host_act_cx cx;
-   int allow = 0;
+   char *why;
+   int allow;
    memset(&cx, 0, sizeof cx);
    host_act_read(tool, inp, &cx);
    cx.act.tool_use_id = useid;
@@ -2662,14 +2728,11 @@ static void host_handle_line(wpe_host *h, const char *line,
     json_object_put(o);
     return;
    }
-   if (h->letting_go != HOST_GO_DENY && ev->on_permission)
-    allow = ev->on_permission(tool, host_tool_arg(tool, inp), &cx.act, why, sizeof why, ud);
+   why = calloc(1, HOST_ANSWER_ROOM);
+   allow = host_ask_permission(h, tool, inp, &cx.act, why, ev, ud);
    host_act_free(&cx);
-   if (!allow && host_is_edit_tool(tool))
-    host_announced_denied(h, useid, host_tool_path(inp), why[0] ? HOST_DENIED_BY_EDITOR : HOST_DENIED_BY_USER);
-   else if (allow && host_is_edit_tool(tool))
-    host_announced_allowed(h, useid, host_tool_path(inp));
    host_answer_permission(h, reqid, allow, inp, why);
+   free(why);
   }
  }
  /* "stream_event" (partials) is ignored; full assistant messages carry the

@@ -767,9 +767,8 @@ ctx: <window> | policy: <dial>]} (the @samp{ctx:} field, for instance
 @samp{ctx: 32k}, names the window every request is sized for; it is shown for
 Ollama, and for another backend once @code{AIContextTokens} is set; @samp{| web} is appended while web access is on, and
 ending with @samp{| contained} while the commands run in a sandbox,
-@samp{| contained (engine: network held)} while the engine in use sees your files
-but has only the network the editor gives it, @samp{| contained (engine: as in
-your terminal)} where it has your network too, @samp{| contained (no helper)}
+@samp{| contained (engine: as in your terminal)} while the engine in use cannot
+be held and has your files and your network, @samp{| contained (no helper)}
 when the helper that ends the commands as they should is missing, and
 @samp{| UNCONTAINED}, in the error colour, while the commands are not held or
 @code{AIContain} is @code{off}, and @samp{| not sandboxed}, in plain colour,
@@ -2312,7 +2311,7 @@ started and the pane says so.  A link that leads anywhere else
 into a settings folder or a place your credentials are kept in, is not
 followed: the program is not found and the folder it leads to is not shown.
 The pane says once which folder to add to @code{AIContainRead} (the assistant's
-commands) or @code{AIHostRead} (your hosted command); listing your home instead
+commands) or @code{AIHostRead} (a hosted program); listing your home instead
 shows it read-only with its credential places hidden.  A folder that holds
 your configuration, data, state or cache folder is never shown.  The edit hook
 sees only the folder of your configuration named like its program (and
@@ -2531,13 +2530,72 @@ for that start: the command is not run and the row says
 kernel older than 6.12 can still have bubblewrap and user namespaces, which
 hold the floor in another way; install bubblewrap or allow user namespaces.
 
-@strong{The engines are held by their network only, for now.}  The
+@strong{The engines start in an empty home with their own folder.}  The
 @command{claude} backend and the built-in hosted engine run in a network of
-their own, in processes of their own, and see your files as they are (their
-login is among them): the system is read-only, and your home folder (shell
-files, @file{~/.config/xwpe} and the state folder included) and the workspace
-are the only places they can write (your own hosted command has an empty home
-instead, see below).  @file{/run}, @file{/tmp} and
+their own, in processes of their own.  The system is read-only, and of your
+home they see what your own hosted command sees (below: the toolchains, the
+folders of @env{PATH}, what you list) plus your git settings (read-only) and
+the folder the engine keeps its login in, @file{~/.claude}, or
+@env{CLAUDE_CONFIG_DIR}.  Git commits in a repository kept inside the
+workspace; a linked worktree's repository elsewhere is read-only to the engines,
+as to your own command.  Of that folder:
+
+@itemize @bullet
+@item
+its login, lock files, talks and their memory (@file{projects}), plans,
+history, caches and logs are written and kept;
+@item
+what a session you have open runs (@file{shell-snapshots},
+@file{session-env}, @file{jobs}, @file{daemon}, @file{ide}, @file{rm-guard},
+@file{remote}, @file{backups}) is an empty folder of the engine's own;
+@item
+everything else (@file{settings.json}, hooks, @file{CLAUDE.md}, commands,
+plugins, a local install) is read-only.
+@end itemize
+
+@file{~/.claude.json} is a private copy, dropped when the engine ends.  A
+@file{settings.json} or an engine folder that is not there is made empty before
+the start.  @env{CLAUDE_CONFIG_DIR} naming @file{/}, your home,
+@file{~/.config} or a credential place is refused.  A grant of a credential
+place or of the engine folder is not passed to an engine; a folder you allow
+while it runs is answered with @samp{the engine cannot see @var{folder} until
+it is started again: type /clear, or list it in Host reads}.  @strong{The
+engine cannot use your ssh keys or logins: @code{git push}, @code{gh} and
+@code{npm publish} do not work from inside it.  Run them in a terminal, or set
+@code{AIContain : off} in your own config file.}  The pane says this once a
+session.
+
+A file the sandbox does not reach can still be changed when the engine asks
+with Write or Edit: the box shows the change at every dial, and after your
+@kbd{y} the editor writes that text itself, the way its own agent's writes are
+made (the old text is kept).  The pane says @samp{[agent] the editor wrote it
+for the engine: @var{file}}, and the engine is told that the file is on disk
+and that its own tools do not see it.  A Read you allow is answered with the
+text, at most its first 64 KiB.  A file in a place of credentials
+(@file{~/.ssh}) is refused without a question, and so is a notebook cell: the
+engine is told to send the whole notebook.  In a folder of
+@code{AIHostWrite}, and with @code{AIContain} off, the engine writes the file
+itself.
+
+Three things are told, not prevented: a @file{settings.json} that is a link can
+be replaced, a file you save by renaming while the engine runs becomes writable
+to it, and it can make new names in its folder, links among them.  A link that
+came this way is not followed for the next engine of the session.  Each gets
+one line, such as
+@samp{[agent] ~/.claude/settings.json changed while the engine ran: your next
+claude session obeys it. Look at it if you did not change it.}
+
+What else follows from the empty home: caches (@file{~/.cache},
+those of Go and ccache) start empty and lie in memory, and @file{~/.cargo} and
+the downloads of npm, Maven, Gradle, sbt, Ivy and coursier are read-only (list one in Host writes to keep it); a login through @file{~/.aws}
+or gcloud (Bedrock, Vertex) and git over https with a stored password do not
+work inside; hooks and helpers your settings name outside @file{~/.claude} need
+Host reads; what the engine learns into @file{~/.claude.json} (trust, tips) is
+dropped.  The talks and memory of all your projects in
+@file{~/.claude/projects} stay readable and writable, your next session obeys
+that memory, and the engine can read and replace its own login.
+
+@file{/run}, @file{/tmp} and
 @file{/var/tmp} are empty folders of their own (apart from a folder there that
 holds the engine's program or is on its @env{PATH}, shown read-only; for the
 hosted command of your own (@code{AIHostCommand}) also every folder its command
@@ -2653,10 +2711,8 @@ change it in a terminal.
 It can add a linked worktree, commit in it and remove it; the worktrees that
 were there when the session started stay read-only to it (one inside your
 workspace takes its commits).  Those that were missing are made empty first and taken away at the end if still empty; no file is made in a bare
-repository.  A session of the built-in hosted engine is held the same way; that
-engine may write your whole home, and the holding covers your workspace's
-repository and those in @code{AIHostWrite} folders, no other repository in your
-home.  Nothing you or it wrote in your git folders is moved, removed or put back
+repository.  A session of the built-in hosted engine is held the same way.
+Nothing you or it wrote in your git folders is moved, removed or put back
 when the session ends, so what you did with your own @command{git} meanwhile
 stays.  Two things are an exception.  A
 @file{commondir} that appears directly in a repository is set aside and said,
@@ -2702,9 +2758,8 @@ hidden, over any folder you list.  The folders on the way from a writable folder
 down to a hidden place cannot be renamed or removed by a command (the rename
 ends with ``Device or resource busy''), so the place cannot reappear at another
 name; a file moved into or out of such a folder is copied instead of renamed.  A path on the command line that lies in your
-home is not shown by naming it: list its folder in @code{AIHostRead}.  A socket inside your home folder (an ssh ControlMaster
-socket, say) stays reachable until the engines get views of their own.  What
-they can reach is
+home is not shown by naming it: list its folder in @code{AIHostRead}.  Both
+keys hold for the built-in engines too.  What the engines can reach is
 the @emph{endpoint}: one port of your machine's loopback that the editor
 forwards to a small proxy it runs itself.  The proxy tunnels
 @code{CONNECT @var{host}:443} and nothing else, only for the hosts it lists
@@ -2729,10 +2784,9 @@ reachable, @env{NO_PROXY} is empty, and
 make no call besides their provider's (telemetry, update checks).  While the web switch is on the
 engine's own web tools need the web, so it gets the open network (the machine
 and your LAN stay refused) and no proxy.  Where pasta is missing the engine
-runs as it did before and the report says @samp{net=uncontrolled}.  This does
-not yet hide your credentials from the engine (its login files are where they
-were), so the header says @samp{contained (engine: network held)} while one of
-them is in use, and @code{AIContain : strict} still refuses them.  Your own hosted
+runs as it did before and the report says @samp{net=uncontrolled}; it then has
+your files as in a terminal.  Held, the header says @samp{contained} and
+@code{AIContain : strict} starts them.  Your own hosted
 command (@code{AIHostCommand}) has the network it has in your terminal: the
 internet, your LAN and this machine, so an @command{aider} that talks to a model
 server on @samp{localhost} works, with your own proxy variables.  Its files are
@@ -2864,9 +2918,10 @@ and variables like it, with the rest of that installation
 can.  Other folders and files are writable as in any project.  When such a file
 has a second name (a hard link), or your home has more than 1024 entries at its
 top, a command can write nothing there, and the pane says why.  An edit of one
-of those files is put to you at every dial.  Claude Code (@kbd{Alt-A g}) keeps
-its login at the top of your home, so its commands cannot be held there: each
-is asked about, at every dial, and the question says so.  The editor reads your
+of those files is put to you at every dial.  Claude Code (@kbd{Alt-A g}) is
+held the same way; where it cannot be contained (no bubblewrap or passt, or
+@code{AIContain : off}), each of its commands is asked about there, at every
+dial, and the question says so.  The editor reads your
 start files and the small files below @file{~/.config} and @file{~/.ssh} to find
 what they name.  It cannot follow a name that a script puts together
 (@code{D=~/dots; . $D/x.sh}) or a line of your crontab: keep those in a dot
@@ -4063,10 +4118,11 @@ Names of environment variables the hosted command of your own
 other profile keeps them.  Only your own file may set it;
 @env{XWPE_AI_HOST_ENV} overrides it for one session.
 @item AIHostRead
-Folders, colon separated, the hosted command of your own
-(@code{AIHostCommand}) may read, shown read-only beside the workspace.  The
-command starts with an empty home when it is contained (Linux with bwrap and
-passt), so this is where a script or a data folder it needs is named.  A folder the place check refuses (@file{/}, the folder
+Folders, colon separated, a hosted program (your @code{AIHostCommand}, the
+@command{claude} backend, the hosted Claude Code) may read, shown read-only
+beside the workspace.  It starts with an empty home when it is contained (Linux
+with bwrap and passt), so this is where a script or a data folder it needs is
+named.  A folder the place check refuses (@file{/}, the folder
 that holds your home and other homes, a credential
 place or a folder inside one, the folders the sandbox keeps empty, your runtime
 folder) stops the start and the pane says which and why.  Only your own file may set it;

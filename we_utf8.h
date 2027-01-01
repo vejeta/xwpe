@@ -99,6 +99,40 @@ static inline int e_utf8_is_continuation(unsigned char c)
 }
 
 /**
+ * e_utf8_head_bytes - How many of the first @room bytes of @text to keep, so
+ * that no character is cut.
+ * @text: the bytes; @len: how many there are; @room: the most to keep.
+ */
+static inline size_t e_utf8_head_bytes(const char *text, size_t len, size_t room)
+{
+ if (len <= room)
+  return(len);
+ while (room > 0 && e_utf8_is_continuation((unsigned char)text[room]))
+  room--;
+ return(room);
+}
+
+/**
+ * e_utf8_is_text - Are the @len bytes at @text whole characters with no NUL,
+ * so that another program can be handed them as text?
+ */
+static inline int e_utf8_is_text(const char *text, size_t len)
+{
+ const unsigned char *s = (const unsigned char *)text;
+ size_t i = 0;
+ int n;
+
+ while (i < len)
+ {
+  n = e_utf8_seq_len(s + i, len - i < 4 ? (int)(len - i) : 4);
+  if (!s[i] || (n == 1 && s[i] >= 0x80))
+   return(0);
+  i += (size_t)n;
+ }
+ return(1);
+}
+
+/**
  * e_utf8_is_lead - Is @c the first byte of a sequence of two bytes or more?
  * @c: a byte of a row.
  *

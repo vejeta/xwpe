@@ -7235,11 +7235,14 @@ int wpe_ai_output_room_after_cut(int current)
  * the rest of the reply.  A CLI still running is ended on the children's
  * owner, SIGTERM then SIGKILL after the grace, with nobody called back, so
  * the free returns at once and no `claude -p` is left answering a request
- * nobody reads.  One that already ended needs nothing.
+ * nobody reads.  One that already ended needs nothing.  Its sandbox's run is let
+ * go with it, so the editor's copy of the engine's notes goes when the CLI does.
  */
 static void ai_stream_end_child(struct wpe_ai_stream *st)
 {
  if (!st->is_subproc) return;
+ if (st->child.pid > 0)
+  wpe_contain_engine_let_go(st->child.pid);
  wpe_child_end_detached(&st->child, SIGTERM);
 }
 

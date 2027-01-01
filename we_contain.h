@@ -418,6 +418,8 @@ void wpe_contain_look_waiter_set(const WpeContainLookWaiter *w);
    nobody called back, so the look at what it left runs from the loop as soon
    as its session is gone, not at the next start, review or exit. */
 void  wpe_contain_run_let_go(pid_t pid);
+/* As above for an engine's child: the run ends from the loop, never inside the call. */
+void  wpe_contain_engine_let_go(pid_t pid);
 /* The editor's own end (a quit, SIGTERM, SIGHUP): end the whole session of
    every command still running, wait on the loop with the editor's other
    children until wpe_contain_sessions_gone, then look at what each left. */
@@ -478,7 +480,6 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
 #define WPE_CONTAIN_WORD_BARE        "not sandboxed"
 #define WPE_CONTAIN_WORD_NOT         "UNCONTAINED"
 #define WPE_CONTAIN_WORD_NO_HELPER   "contained (no helper)"
-#define WPE_CONTAIN_WORD_ENGINE_NET  "contained (engine: network held)"
 #define WPE_CONTAIN_WORD_ENGINE_FREE "contained (engine: as in your terminal)"
 #define WPE_CONTAIN_WORD_FILES       "contained (files; your network)"
 #define WPE_CONTAIN_IN_USE_HOSTED  3
@@ -651,6 +652,9 @@ typedef struct WpeContainView {
  size_t others_n, others_cap;
  int hidden_made;
  char reach_failed[WPE_CONTAIN_NOTE_MAX]; /* the words when the mount table could not be read or understood ("" for none) */
+ char engine_dir[WPE_PATH_SIZE];  /* an engine: its own folder, shown in the empty home ("" for none) */
+ char notes_spot[WPE_PATH_SIZE];  /* ... the name of its notes file, linked ... */
+ char notes_copy[WPE_PATH_SIZE];  /* ... to its copy of it ("" for no link) */
  WpeContainList credential_listed; /* credential places the user named themself in a place list: shown, and said in the pane */
  WpeContainList links;           /* names recreated as links after the masks ... */
  WpeContainList link_targets;    /* ... to these places, in the same order */
@@ -1011,6 +1015,23 @@ void wpe_contain_facts_file_also(const char *file);
 int  wpe_contain_facts_file_shown(const char *file);
 /* The editor's own state folder (saved conversations), which no profile shows. */
 void wpe_contain_state_set(const char *dir);
+
+/* The built-in engine runs in an empty home with its own folder (~/.claude, or CLAUDE_CONFIG_DIR).
+   _look: say, once a name, what of that folder the user's next session obeys and changed while an engine
+   ran; called at the end of a turn (and by the owner at the engine's end).
+   _sees: 1 when every running engine can see @path, 0 when one was started without it.
+   _writes: 1 when what a running engine writes at @path (a real path, the file may be new) lands in the
+   user's file, also when no engine is held; 0 when it would stay in the sandbox's memory or be refused there.
+   _may_show: 0 for a folder an engine is not shown even when granted (a credential place, its own). */
+void wpe_contain_engine_look(void);
+/* Is an engine of profile @p held here: does it get the empty home? */
+int wpe_contain_engine_is_held(const WpeContainProfile *p);
+int wpe_contain_engine_sees(const char *path);
+int wpe_contain_engine_writes(const char *path);
+int wpe_contain_engine_may_show(const char *dir);
+/* The note for what an engine held this way cannot do (ssh keys, logins): 1 with the line in @buf, once per
+   session, when the profile @p is an engine's and it is held. */
+int wpe_contain_engine_cannot_note_once(const WpeContainProfile *p, char *buf, size_t n);
 
 /* The attributes of the editor's own git.  Normally the editor's git uses the
    attributes and filters the user set up, so what it shows is what the user's

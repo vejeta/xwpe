@@ -4781,6 +4781,7 @@ static void ai_chat_reply_done(ai_chat_session *s)
   return;
  ai_chat_show_sources(s);
  ai_chat_session_save(s->ref);
+ wpe_contain_engine_look();                 /* what the turn changed of what the user's next session obeys */
  wpe_ai_trace("chat done");
  ai_chat_turn_over(s);
 }
@@ -4851,9 +4852,8 @@ static void ai_identity_text(char *buf, size_t n)
  * ai_engine_in_use - Does the assistant, as configured, start an engine of its
  * own (the claude CLI, or the hosted engine) besides running commands?
  *
- * The engines are held by the environment and the limits only until their
- * profiles come, so the header says what they have ("engine: network held")
- * while the commands themselves are held.
+ * An engine this system cannot hold has the user's files and network, and the
+ * header says so ("engine: as in your terminal") while the commands are held.
  * Return: WPE_CONTAIN_IN_USE_ENGINE for the claude CLI backend, WPE_CONTAIN_IN_USE_HOSTED for the hosted
  * claude, WPE_CONTAIN_IN_USE_COMMAND for the user's own hosted command, 0 otherwise.
  */
@@ -5030,6 +5030,7 @@ static void ai_egress_refused_say(const char *line)
 {
  char *grown;
 
+ wpe_ai_trace("agent containment line: %s", line);
  if (!g_ai_chat) {
   ai_egress_refused_write(line);
   return;
@@ -5091,6 +5092,23 @@ static void ai_contain_hosted_once(FENSTER *f)
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
  wpe_ai_trace("agent containment hosted note said");
+}
+
+/**
+ * ai_contain_engine_once - Say once per session what the engine cannot do from inside its sandbox.
+ * @f: the window whose pane shows it.
+ *
+ * The engine has no ssh keys and no logins of the user's there, so he reads it before a push of the
+ * engine's fails, and what he can do instead.
+ */
+static void ai_contain_engine_once(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (!wpe_contain_engine_cannot_note_once(ai_egress_profile(), line, sizeof line))
+  return;
+ ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment engine note said");
 }
 
 /**
@@ -5203,6 +5221,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_dns_once(f);
  ai_contain_egress_once(f);
  ai_contain_hosted_once(f);
+ ai_contain_engine_once(f);
  ai_contain_home_once(f);
  ai_contain_credential_once(f);
  ai_contain_link_once(f);
@@ -32684,6 +32703,7 @@ static void host_ev_result(const char *summary, int is_error, void *ud)
  host_errors_drain();                       /* the turn's error words, a last one with no line break too, stand before its end */
  host_calls_forget();                       /* a call with no result by the turn's end ran no more */
  host_turn_end_notice(f, summary, is_error);
+ wpe_contain_engine_look();                 /* what the turn changed of what the user's next session obeys */
  wpe_ai_trace("host result is_error=%d interrupted=%d", is_error, g_host_interrupting);
  host_turn_finish();
  host_talk_end_turn(f);                     /* kept now: nothing the key loop does later is waited for */
@@ -32927,6 +32947,14 @@ static void host_say_refusal(FENSTER *f, const char *why)
 #define HOST_NOTHING_WRITTEN "nothing was written"
 #define HOST_NOTHING_READ "nothing was read"
 #define HOST_NOTHING_RUN "nothing was run"
+/* Room for the words that say a file's text was cut. */
+#define HOST_CUT_NOTE_ROOM 64
+/* How a file the engine was handed is changed.  Its own Edit looks for the file in its sandbox first, finds none
+   and asks nobody; a Write reaches the editor.  A part of a file must not replace the whole. */
+#define HOST_READ_CHANGE_WHOLE "To change it, do not use Edit, which would say that the file does not exist: use " \
+                               "Write with the whole new text, and the editor asks the user and writes it."
+#define HOST_READ_CHANGE_PART "You have only a part, so do not send it back with Write, which would lose the rest: " \
+                              "to have it changed, the user lists its folder in Host writes."
 
 /**
  * host_outcome_of - What did not happen when a hosted request of this class is refused.
@@ -32972,6 +33000,73 @@ static void host_no_place_refusal(FENSTER *f, enum host_tool_class cls, const ch
 }
 
 /**
+ * host_engine_unseen_refusal - The user allowed a folder the running engine was started without: tell it,
+ * and him, what brings it into its sandbox.
+ */
+static void host_engine_unseen_refusal(FENSTER *f, const char *folder, char *why, size_t whysz)
+{
+ (void)wpe_fmt_shown(why, whysz, "the engine cannot see %s until it is started again: type /clear, "
+                     "or list it in Host reads", folder);
+ wpe_ai_trace("host allowed folder the engine cannot see: %s", folder);
+ host_say_refusal(f, why);
+}
+
+/**
+ * host_editor_reads - Hand the engine the text of a file its sandbox does not show and the user let it read.
+ * @f: the window the pane belongs to; @real: the file as it was resolved before the question; @folder: its
+ * folder; @why/@whysz: receive the answer.
+ *
+ * What the user gets: his yes to a read gives the engine the text, up to HOST_ANSWER_TEXT_MAX bytes and
+ * with the cut said, not "no such file".  The read follows no link put there after the question, and the
+ * text counts as read for the question a later web request owes.
+ * Return: 1 when the answer holds the text, 0 when this is no text the editor can pass on.
+ */
+static int host_editor_reads(FENSTER *f, const char *real, const char *folder, char *why, size_t whysz)
+{
+ WpeReadOutcome o;
+ size_t len = 0, sent;
+ char *text, cut[HOST_CUT_NOTE_ROOM] = "";
+ const char *change = HOST_READ_CHANGE_WHOLE;
+
+ wpe_ai_test_swap_at(AI_TEST_SWAP_BEFORE_OPEN);
+ text = wpe_path_read_place(real, WPE_AI_READ_SCAN_MAX, WPE_READ_CUT, &len, &o);
+ sent = text ? e_utf8_head_bytes(text, len, HOST_ANSWER_TEXT_MAX) : 0;
+ if (!text || !e_utf8_is_text(text, sent)) {
+  free(text);
+  return 0;
+ }
+ if (sent < len || o.cut) {
+  (void)WPE_FMT_SHOWN(cut, " (only its first %zu bytes)", sent);
+  change = HOST_READ_CHANGE_PART;
+ }
+ (void)wpe_fmt_shown(why, whysz, "This is not an error: the user allowed the read, and the editor read %s for you%s, "
+                     "because the engine cannot see %s until it is started again: type /clear, or list it in "
+                     "Host reads. %s The text of the file:\n%.*s", real, cut, folder, change, (int)sent, text);
+ free(text);
+ ai_pane_record(f, AI_ROLE_MACHINERY, real, "[agent] the editor read it for the engine: ");
+ wpe_ai_trace("host read by the editor %s bytes=%zu", real, sent);
+ host_taint_note_tool(HOST_TOOL_READ, real);
+ return 1;
+}
+
+/**
+ * host_place_kept_hidden - Refuse a file in a place of credentials that the engine's sandbox hides on purpose.
+ * @f: the window the pane belongs to; @cls: the tool's class; @real: the file; @why/@whysz: receive the sentence.
+ * Return: 1 when it was refused.  Nobody is asked: a yes could not be kept.
+ */
+static int host_place_kept_hidden(FENSTER *f, enum host_tool_class cls, const char *real, char *why, size_t whysz)
+{
+ struct stat st;
+
+ if (stat(real, &st) == 0 && S_ISDIR(st.st_mode)) return 0;     /* a folder that holds one is judged as before */
+ if (!wpe_contain_holds_credentials(real)) return 0;
+ (void)wpe_fmt_shown(why, whysz, "%s is in a place your credentials are kept in, which the engine's sandbox hides "
+                     "on purpose; %s", real, host_outcome_of(cls));
+ host_say_refusal(f, why);
+ return 1;
+}
+
+/**
  * host_scope_decide_place - Judge one place a hosted read names by the workspace scope.
  * @f: the window the pane belongs to; @name: the CLI's tool; @cls: its class;
  * @path: the place, or NULL; @why/@whysz: receive the sentence when the
@@ -32980,22 +33075,33 @@ static void host_no_place_refusal(FENSTER *f, enum host_tool_class cls, const ch
  * The scope is the same one the editor's own tools answer to: inside it, the
  * dial decides as it always did; beyond it the user is asked at every dial,
  * auto included, with the read box.  A read of `~`, or with no path, is
- * refused with its reason (@why), never with the user's "no".
+ * refused with its reason (@why), never with the user's "no".  A file the
+ * engine's sandbox does not show is resolved before the question, and a yes to
+ * a Read of it is answered with its text (host_editor_reads).
  * Return: HOST_SCOPE_DIAL, HOST_SCOPE_ALLOW or HOST_SCOPE_DENY.
  */
 static enum host_scope_answer host_scope_decide_place(FENSTER *f, const char *name, enum host_tool_class cls,
                                                       const char *path, char *why, size_t whysz)
 {
- char folder[AI_LANDING_PLACE_MAX], abs[WPE_PATH_RESOLVED_MAX];
+ char folder[AI_LANDING_PLACE_MAX], abs[WPE_PATH_RESOLVED_MAX], real[WPE_PATH_SIZE];
  const char *target;
  enum ai_scope_verdict verdict;
+ int unseen;
  target = ai_host_scope_path(name, path, abs, sizeof abs);
  if (!target) {
   host_no_place_refusal(f, cls, name, path, why, whysz);
   return HOST_SCOPE_DENY;
  }
+ unseen = !wpe_contain_engine_sees(target);
+ if (unseen) target = ai_read_place(target, real, sizeof real);
+ if (unseen && host_place_kept_hidden(f, cls, target, why, whysz)) return HOST_SCOPE_DENY;
  verdict = ai_scope_ask_read(f, name, target, folder, sizeof folder);
  if (verdict == AI_SCOPE_INSIDE_SCOPE) return HOST_SCOPE_DIAL;
+ if (verdict == AI_SCOPE_USER_ALLOWED && unseen) {
+  if (!strcmp(name, HOST_TOOL_READ) && host_editor_reads(f, target, folder, why, whysz)) return HOST_SCOPE_DENY;
+  host_engine_unseen_refusal(f, folder, why, whysz);   /* never yes and then "no such file" */
+  return HOST_SCOPE_DENY;
+ }
  if (verdict == AI_SCOPE_USER_ALLOWED) return HOST_SCOPE_ALLOW;
  return HOST_SCOPE_DENY;
 }
@@ -33055,12 +33161,13 @@ static void host_refusal_to_why(const char *sentence, char *why, size_t whysz)
  *
  * Claude Code keeps its login and settings at the top of the home, so the top cannot be held from it.  Its commands
  * are asked about one by one there, at every dial, and the question says that they are not held.  The user's own
- * hosted command is held as the assistant's commands are.
+ * hosted command is held as the assistant's commands are, and so is the engine wherever it has the empty home.
  * Return: 1 when it is.
  */
 static int host_home_unheld(const char *name)
 {
- return !strcmp(name, HOST_TOOL_BASH) && !wpe_host_command() && ai_workspace_home(1) == AI_WORKSPACE_HOME;
+ return !strcmp(name, HOST_TOOL_BASH) && !wpe_host_command() && ai_workspace_home(1) == AI_WORKSPACE_HOME &&
+        !wpe_contain_engine_is_held(ai_egress_profile());
 }
 
 /* What the box shows for a request that carries no field at all. */
@@ -33616,12 +33723,22 @@ static char *host_cell_verb(const char *name, const wpe_host_act *act)
  return words;
 }
 
+/* A hosted write the editor makes itself, because the engine's sandbox does not reach the file. */
+struct host_own_write {
+ int needed;                          /* the engine's own write would not land in the user's file */
+ int replaced;                        /* the box says the file was replaced under its window */
+ char real[WPE_PATH_RESOLVED_MAX];    /* the file as it was looked at before the question ... */
+ WpeWriteExpect look;                 /* ... and what was there */
+ char *text;                          /* the text the box showed, once the user said yes; malloc'd */
+};
+
 /**
  * host_write_confirm - Ask about a hosted write in the editor's own diff box.
  * @f: the window the pane belongs to; @name: the CLI's tool; @act: the request read whole;
  * @target: the file as judged; @mark: the box's mark (AI_WRITE_MARK_*); @warn/@links: the box's
  * warnings about the file itself (AI_WRITE_WARN_*) and how many names it has; @why/@whysz: receive
- * the sentence when nobody was asked.
+ * the sentence when nobody was asked; @own: the write the editor makes itself, which takes the text
+ * the box showed when the user says yes.
  *
  * What the user gets: the diff of what the engine will write, in the box the editor's own write_file
  * gives (its marks, its warnings, its paging, `y` only after the last row), and no yes to a write the
@@ -33630,7 +33747,8 @@ static char *host_cell_verb(const char *name, const wpe_host_act *act)
  */
 static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe_host_act *act,
                                          const char *target, int mark, unsigned warn,
-                                         unsigned long links, char *why, size_t whysz)
+                                         unsigned long links, struct host_own_write *own,
+                                         char *why, size_t whysz)
 {
  char *old_text, *new_text, *cell_verb = NULL;
  const char *verb = name;
@@ -33646,9 +33764,13 @@ static enum ai_answer host_write_confirm(FENSTER *f, const char *name, const wpe
   verb = cell_verb;
  answer = ai_diff_confirm_write(f, verb, target, old_text, new_text, mark, warn, links, creates);
  free(cell_verb);
- if (answer == AI_ANSWER_YES) host_note_edit_landing(act, new_text);
  free(old_text);
- free(new_text);
+ if (answer == AI_ANSWER_YES && own->needed) {
+  own->text = new_text;
+ } else {
+  if (answer == AI_ANSWER_YES) host_note_edit_landing(act, new_text);
+  free(new_text);
+ }
  if (answer == AI_ANSWER_LOST) {
   host_say_not_shown(ai_host_tool_class(name), why, whysz);
   host_write_trace(name, target, mark, "refused");
@@ -33813,13 +33935,110 @@ static const char *host_act_deciding_path(FENSTER *f, const char *name, const wp
 }
 
 /**
+ * host_own_write_look - Must the editor make this write itself, and can it?  Asked before the question.
+ * @f: the window the pane belongs to; @cls/@name/@act: the request; @target: the file as judged;
+ * @own: receives the file and what is there; @mark: the box's mark, judged again on the file looked at;
+ * @why/@whysz: receive the sentence of a refusal, said here.
+ *
+ * What the user gets: a yes that will land on disk.  What cannot land is refused before he is asked: a
+ * place of credentials the sandbox hides, a folder that is not there, a notebook cell (the engine is told
+ * to send the whole file).  A tool the editor does not know is left to the engine: what it would write is
+ * not known.
+ * Return: 1 to go on (@own->needed says who writes), 0 when refused.
+ */
+static int host_own_write_look(FENSTER *f, enum host_tool_class cls, const char *name, const wpe_host_act *act,
+                               const char *target, struct host_own_write *own, int *mark, char *why, size_t whysz)
+{
+ int where;
+
+ memset(own, 0, sizeof *own);
+ if (act->kind != WPE_HOST_ACT_WRITE && act->kind != WPE_HOST_ACT_EDIT && act->kind != WPE_HOST_ACT_CELL) return 1;
+ if (!host_write_place(f, name, target, own->real, sizeof own->real) || wpe_contain_engine_writes(own->real)) return 1;
+ if (host_place_kept_hidden(f, cls, own->real, why, whysz)) return 0;
+ if (act->kind == WPE_HOST_ACT_CELL)
+  (void)wpe_fmt_shown(why, whysz, "the engine's sandbox does not reach %s: send the whole notebook with Write and "
+                      "the editor writes it; %s", target, host_outcome_of(cls));
+ else if (wpe_path_look_write(target, own->real, sizeof own->real, &own->look) != 0)
+  (void)wpe_fmt_shown(why, whysz, "Cannot write %s: %s; %s", target, strerror(errno), host_outcome_of(cls));
+ else if (!ai_agent_judge_look(f, own->real, &where))
+  (void)wpe_fmt_shown(why, whysz, "Cannot write %s: a link was put on its way while it was checked; %s", target,
+                      host_outcome_of(cls));
+ else {
+  *mark = ai_agent_where_mark(where);
+  own->replaced = wpe_ai_window_file_state(f, own->real, &own->look) != WPE_AI_WINDOW_FILE_UNCHANGED;
+  own->needed = 1;
+  return 1;
+ }
+ host_say_refusal(f, why);
+ return 0;
+}
+
+/**
+ * host_own_write_failed - The sentence of a write of the editor's that did not land, in the pane and for the engine.
+ * @put: how it ended (AI_WRITE_*); @o: the write's outcome.  A no to a second question stays the user's no.
+ */
+static void host_own_write_failed(FENSTER *f, const char *real, int put, const WpeWriteOutcome *o,
+                                  char *why, size_t whysz)
+{
+ char sentence[WPE_WRITE_SENTENCE_MAX];
+
+ wpe_ai_trace("host write by the editor failed %s", real);
+ if (put == AI_WRITE_DECLINED) return;
+ if (put == AI_WRITE_STOPPED)
+  (void)WPE_FMT_SHOWN(sentence, "Cannot write %s: the run was stopped while the file was checked against the "
+                      "checkpoint; %s", real, host_outcome_of(HOST_TOOL_CLASS_WRITE));
+ else if (wpe_ai_write_refused_words(real, o, sentence, sizeof sentence) <= 0)
+  ai_agent_write_failed_sentence(o, sentence, sizeof sentence);
+ (void)wpe_fmt_shown(why, whysz, "%s", sentence[0] ? sentence : host_outcome_of(HOST_TOOL_CLASS_WRITE));
+ host_say_refusal(f, why);
+}
+
+/**
+ * host_editor_writes - Write the text the user said yes to, in the file the engine's sandbox does not reach.
+ * @f: the window the pane belongs to; @act: the request; @own: the file, what the look saw and the text;
+ * @why/@whysz: receive what the engine is told.
+ *
+ * What the user gets: his yes lands on disk, by the same write as the editor's own agent makes: the old
+ * text is kept, the review and `r` know the file, and a link or another file put there after the question
+ * is refused.  The engine is told that the file holds its text and that its own tools do not see it.
+ */
+static void host_editor_writes(FENSTER *f, const wpe_host_act *act, const struct host_own_write *own,
+                               char *why, size_t whysz)
+{
+ WpeWriteOutcome o;
+ const char *what = act->kind == WPE_HOST_ACT_EDIT ? "the file with your edit made" : "the text you sent";
+ char *result;
+ int put;
+
+ memset(&o, 0, sizeof o);
+ put = ai_agent_write_asking(f, own->real, own->real, own->text, &own->look, own->replaced, 0, &o);
+ if (put != AI_WRITE_PUT) {
+  host_own_write_failed(f, own->real, put, &o, why, whysz);
+  return;
+ }
+ result = ai_agent_written_result(f, &o);
+ wpe_ai_loop_note_write(&g_host_loop);
+ wpe_ai_reload_open_window(f, own->real);
+ ai_pane_record(f, AI_ROLE_MACHINERY, own->real, "[agent] the editor wrote it for the engine: ");
+ wpe_ai_trace("host write by the editor %s bytes=%zu", own->real, strlen(own->text));
+ (void)wpe_fmt_shown(why, whysz, "This is not an error, do not send it again: the user allowed the change and the editor "
+                     "has written it. %s is on disk with %s, %zu bytes %s. It is outside what your sandbox reaches, "
+                     "so your own tools may say it does not exist or show an older text. To change it "
+                     "again, use Write with the whole new text.",
+                     own->real, what, strlen(own->text), result ? result : "");
+ free(result);
+}
+
+/**
  * host_write_decides - Answer a hosted request judged as a write: the scope, then the dial or the box.
  * @f: the window the pane belongs to; @cls: the tool's class; @name: the CLI's tool; @act: the request
  * read whole; @why/@whysz: receive the sentence when the request was refused and not asked.
  *
  * What the user gets: where the file lies and what the file is decide who asks, as for the editor's
  * own write (host_write_file_judge, host_write_needs_box), and what is asked is always the diff of
- * what will be written, never a field of the request.
+ * what will be written, never a field of the request.  A file the engine's sandbox does not reach
+ * always asks, and after the yes the editor writes it (host_editor_writes): the engine's own request
+ * is then answered no, with what was done as the reason.
  * Return: 1 to allow, 0 to deny.
  */
 static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *name,
@@ -33827,15 +34046,22 @@ static int host_write_decides(FENSTER *f, enum host_tool_class cls, const char *
 {
  char abs[WPE_PATH_RESOLVED_MAX];
  const char *target = ai_host_scope_path(name, act->path, abs, sizeof abs);
+ struct host_own_write own;
+ enum ai_answer answer;
  unsigned long links;
  unsigned warn;
  int mark;
  if (!target) return host_write_no_place(f, cls, name, act->path, why, whysz);
  mark = ai_agent_where_mark(wpe_ai_scope_judge(f, target, WPE_SCOPE_WRITE, NULL, 0));
  if (!host_write_file_judge(f, target, &warn, &links, why, whysz)) return host_write_file_refused(f, why);
- if (host_write_needs_box(cls, mark, warn))
-  return host_write_confirm(f, name, act, target, mark, warn, links, why, whysz) == AI_ANSWER_YES;
- return host_write_passes(f, name, act, why, whysz);
+ if (!host_own_write_look(f, cls, name, act, target, &own, &mark, why, whysz)) return 0;
+ if (!own.needed && !host_write_needs_box(cls, mark, warn)) return host_write_passes(f, name, act, why, whysz);
+ answer = host_write_confirm(f, name, act, target, mark, warn, links, &own, why, whysz);
+ if (answer != AI_ANSWER_YES) return 0;
+ if (!own.needed) return 1;
+ host_editor_writes(f, act, &own, why, whysz);
+ free(own.text);
+ return 0;
 }
 
 /**
@@ -34299,6 +34525,19 @@ static int host_instructions_file(FENSTER *f, char *path, size_t n)
 }
 
 /**
+ * host_add_dirs - Fill @dirs with the granted folders the engine is told of, NULL-ended: those it is shown.
+ */
+static void host_add_dirs(char *const *list, int n, const char **dirs)
+{
+ int i, kept = 0;
+
+ for (i = 0; i < n && kept < WPE_HOST_ADD_DIR_MAX; i++)
+  if (!wpe_contain_engine_is_held(ai_egress_profile()) || wpe_contain_engine_may_show(list[i]))
+   dirs[kept++] = list[i];
+ dirs[kept] = NULL;
+}
+
+/**
  * host_start_session - Start the hosted engine, told which folders it may already read.
  * @resume: the engine's own session word to go on with (the user typed /resume), "" for a new session.
  * @instructions: the file host_instructions_file wrote, "" when there is none.
@@ -34306,7 +34545,8 @@ static int host_instructions_file(FENSTER *f, char *path, size_t n)
  *
  * The folders the user allowed (the include directories of his own options,
  * never a folder's IncludePath; the roots in xwperc, the folders granted so far) go to the engine as --add-dir, so it
- * does not ask the editor about a read the editor would let through.  A folder
+ * does not ask the editor about a read the editor would let through; a folder the
+ * engine's sandbox does not show is not named to it.  A folder
  * granted after the session started is not known to the engine, which then
  * asks, and the editor answers from the same list.  The engine starts in the
  * workspace's folder (g_host_root), so what it reads without asking is the
@@ -34318,10 +34558,9 @@ static wpe_host *host_start_session(FENSTER *f, const char *resume, const char *
 {
  const char *dirs[WPE_HOST_ADD_DIR_MAX + 1];
  char **list;
- int n = wpe_ai_scope_read_dirs(&list), i;
+ int n = wpe_ai_scope_read_dirs(&list);
  wpe_host *h;
- for (i = 0; i < n && i < WPE_HOST_ADD_DIR_MAX; i++) dirs[i] = list[i];
- dirs[i] = NULL;
+ host_add_dirs(list, n, dirs);
  free(g_host_root);
  g_host_root = wpe_ai_workspace_dir(f);
  h =wpe_host_start(e_ai_model, resume, e_ai_policy, g_host_root, dirs, instructions, err, errsz);

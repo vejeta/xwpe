@@ -18,6 +18,8 @@ we_contain.c|walker|contain_git_deny_unknown|the editor's private git folder, to
 we_contain.c|walker|contain_git_worktrees_hold|the folders of a repository's linked worktrees, each held read-only
 we_contain.c|walker|contain_mask_in_installs|a version manager's installs below the home, to hide the login each keeps
 we_contain.c|walker|contain_mask_virtualenvs|the versions pyenv keeps below the home, to hide the login each virtualenv of one keeps
+we_contain.c|walker|contain_engine_entries|an engine's own folder, to give each entry its class: every name, dot names too
+we_contain.c|walker|contain_engine_walk|an engine's own folder, to tell of the held names that changed: every name, dot names too
 we_contain.c|walker|contain_hook_make|the hook's private copy, to prepare its files
 we_contain.c|walker|contain_additive_dir|a folder of the workspace with a place to protect below it, to give each of its other entries to the helper by identity: it hides nothing and lists no name to a user
 we_treedrop.c|walker|tree_has_entries|a folder of the editor's own run folder: is a folder of it empty

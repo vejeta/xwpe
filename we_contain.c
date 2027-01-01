@@ -189,11 +189,10 @@ static int contain_hook_cache_host(const ContainHookCache *c, char *out, size_t 
    engines it works through, keep a background job until the editor ends (and
    an asked end ends it); the editor's own helpers (the hook, git, the probe)
    leave nothing behind.
-   The engines (the claude CLI, the hosted engine) are held by their network and
-   their processes only: the host's own files are shown as they are (their login
-   and settings are among them and need views of their own, which come with their
-   profiles), and the network is the endpoint, one forwarded port to the editor's
-   egress proxy, or the open network while the web switch is on. */
+   The engines (the claude CLI, the hosted engine) see the system read-only and an
+   empty home with the folder they keep their login in (contain_view_engine), and
+   the network is the endpoint, one forwarded port to the editor's egress proxy,
+   or the open network while the web switch is on. */
 const WpeContainProfile wpe_contain_tool = {
  .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
  .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
@@ -3629,8 +3628,8 @@ static int contain_argv_files(ContainVec *a, const WpeContainView *v)
  * still hides what the table hides.  With the network open, or the endpoint (one
  * forwarded port to the editor's proxy), the vector starts with pasta and its
  * route script; with it off, bwrap's own network namespace leaves only
- * loopback.  A view of the host's own files (an engine) has the files read-only
- * with its writable places over them, and no masks.
+ * loopback.  A view of the host's own files (an engine, the user's own command)
+ * has the system read-only, an empty home, its places over them and the masks last.
  * Return: the NULL-terminated vector of malloc'd strings (contain_env_free's
  * kind), NULL on failure with errno ENOMEM (out of memory), E2BIG (the machine
  * has more networks than the refused table holds), EADDRINUSE (a network of the
@@ -5023,8 +5022,8 @@ static int contain_mask_add(WpeContainView *v, const char *path)
   return 0;
  if (!realpath(path, real))
   contain_path_set(real, sizeof real, path);
- if (!contain_bound_under(v, real) || contain_bound_holds(v, real))
-  return 0;
+ if (!contain_bound_under(v, real) || contain_bound_holds(v, real) || strcmp(real, v->engine_dir) == 0)
+  return 0;                       /* the engine's own folder is its login: what of it is held, its view says */
  if (S_ISDIR(st.st_mode) || (S_ISLNK(st.st_mode) && contain_is_folder(path)))
   return wpe_contain_list_add(&v->mask_dirs, real);
  return wpe_contain_list_add(&v->mask_files, real);
@@ -6965,8 +6964,8 @@ void wpe_contain_git_door_set(const char *path)
   contain_git_door[0] = '\0';
 }
 
-/** contain_git_hold_places - contain_git_entry for every repository @places hold; @held: all a session may write. */
-static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places, const WpeContainList *held)
+/** contain_git_hold_places - contain_git_entry for every repository @places, all a session may write, hold. */
+static int contain_git_hold_places(WpeContainView *v, const WpeContainList *places)
 {
  size_t i, k;
  int rc = 0;
@@ -6977,7 +6976,7 @@ static int contain_git_hold_places(WpeContainView *v, const WpeContainList *plac
   if (wpe_git_scan(places->v[i], &s) != 0)
    return -1;
   for (k = 0; k < s.n && rc == 0; k++)
-   rc = contain_git_entry(v, &s.v[k], 1, held) || contain_git_held_keep(v, &s.v[k], held) ? -1 : 0;
+   rc = contain_git_entry(v, &s.v[k], 1, places) || contain_git_held_keep(v, &s.v[k], places) ? -1 : 0;
   for (k = 0; k < s.n && rc == 0; k++)
    rc = contain_git_worktrees_hold(v, s.v[k].common);
   wpe_git_scan_free(&s);
@@ -6999,7 +6998,7 @@ static int contain_git_hold_writable(WpeContainView *v)
  for (i = 0; i < v->rw.n && rc == 0; i++)
   rc = wpe_contain_list_add(&places, v->rw.v[i]);
  if (rc == 0)
-  rc = contain_git_hold_places(v, &places, &places);
+  rc = contain_git_hold_places(v, &places);
  wpe_contain_list_free(&places);
  return rc ? -1 : 0;
 }
@@ -7015,41 +7014,6 @@ static int contain_host_write_list(WpeContainList *out)
   if (rc == CONTAIN_WORD_READ && realpath(tok, real) && contain_is_folder(real) && wpe_contain_list_add(out, real))
    return -1;
  return 0;
-}
-
-/**
- * contain_git_hold_engine - The holding for the built-in hosted engine, which may write the whole home.
- * @v: the view; @home: that home.  Return: 0, or -1 out of memory.
- *
- * What the user gets: the repository of the workspace and those of the AIHostWrite folders inside the home
- * are held as for his own command: the engine commits there and plants nothing.
- */
-static int contain_git_hold_engine(WpeContainView *v, const char *home)
-{
- WpeContainList places, held, listed;
- char real[WPE_PATH_SIZE];
- size_t i;
- int rc = 0;
-
- memset(&places, 0, sizeof places);
- memset(&held, 0, sizeof held);
- memset(&listed, 0, sizeof listed);
- wpe_contain_list_free(&contain_git_made);
- for (i = 0; i < v->roots.n && rc == 0; i++)
-  rc = wpe_contain_list_add(&places, v->roots.v[i]) || wpe_contain_list_add(&held, v->roots.v[i]);
- if (rc == 0 && home[0] && realpath(home, real))
-  rc = wpe_contain_list_add(&held, real);
- if (rc == 0)
-  rc = contain_host_write_list(&listed);
- for (i = 0; i < listed.n && rc == 0; i++)
-  if (contain_under_any(&held, listed.v[i]))       /* one outside is read-only for the engine as it is */
-   rc = wpe_contain_list_add(&places, listed.v[i]);
- if (rc == 0)
-  rc = contain_git_hold_places(v, &places, &held);
- wpe_contain_list_free(&places);
- wpe_contain_list_free(&held);
- wpe_contain_list_free(&listed);
- return rc ? -1 : 0;
 }
 
 /** contain_git_user_config - The user's own git settings, read-only (the identity a commit needs). */
@@ -9394,6 +9358,25 @@ static int contain_name_spot_unsafe(WpeContainView *v, const char *spot)
  return contain_credential_inside(v, spot) || contain_runtime_touches(spot);
 }
 
+/**
+ * contain_name_pair_allowed - Is the link one the engine's view lays itself: the name of its folder
+ * to that folder, or its notes file to its own copy?  Asked of the pair, never of one end alone.
+ */
+static int contain_name_pair_allowed(const WpeContainView *v, const char *spot, const char *target)
+{
+ if (v->engine_dir[0] && strcmp(target, v->engine_dir) == 0)
+  return 1;
+ return v->notes_spot[0] && strcmp(spot, v->notes_spot) == 0 && strcmp(target, v->notes_copy) == 0;
+}
+
+/** contain_name_link_unsafe - May the link @spot -> @target not be laid? */
+static int contain_name_link_unsafe(WpeContainView *v, const char *spot, const char *target)
+{
+ if (contain_name_pair_allowed(v, spot, target))
+  return 0;
+ return contain_name_spot_unsafe(v, spot) || contain_name_spot_unsafe(v, target);
+}
+
 /** contain_name_spot_clash - Would a link or folder at @spot overlap one already laid?  1 when it would. */
 static int contain_name_spot_clash(const WpeContainView *v, const char *spot, int is_link)
 {
@@ -9422,7 +9405,7 @@ static int contain_name_spot_state(WpeContainView *v, const char *spot, const ch
  int is_link = target != NULL;
  size_t i;
 
- if (v->host_files && (contain_name_spot_unsafe(v, spot) || (is_link && contain_name_spot_unsafe(v, target))))
+ if (v->host_files && (is_link ? contain_name_link_unsafe(v, spot, target) : contain_name_spot_unsafe(v, spot)))
   return CONTAIN_SPOT_REFUSED;
  if (contain_name_spot_clash(v, spot, is_link))
   return CONTAIN_SPOT_REFUSED;
@@ -9539,8 +9522,7 @@ static int contain_check_name_spots(WpeContainView *v)
  size_t i, k;
 
  for (i = 0; i < v->links.n && i < v->link_targets.n; i++) {
-  if (!contain_view_hides(v, v->links.v[i]) || contain_name_spot_unsafe(v, v->links.v[i]) ||
-      contain_name_spot_unsafe(v, v->link_targets.v[i]))
+  if (!contain_view_hides(v, v->links.v[i]) || contain_name_link_unsafe(v, v->links.v[i], v->link_targets.v[i]))
    return -1;
   for (k = 0; k < v->links.n; k++)
    if (k != i && contain_inside(v->links.v[k], v->links.v[i]))
@@ -10257,21 +10239,34 @@ static int contain_view_git_below(WpeContainView *v, const WpeContainProfile *p,
 }
 
 /**
+ * contain_path_entry_shown - Is @dir a folder of the home that another place of the view shows already
+ * (~/.local/bin, whose programs are links elsewhere)?  @real receives its real path.
+ */
+static int contain_path_entry_shown(const WpeContainView *v, const char *dir, char *real)
+{
+ return realpath(dir, real) && contain_is_folder(real) && v->home[0] && contain_inside(real, v->home) &&
+        !contain_view_hides(v, real);
+}
+
+/**
  * contain_view_show_path - Ask for every folder of the PATH the child is given.
  * @v: the view; @path: the PATH (or NULL).  Return: 0, or -1 out of memory.
  */
 static int contain_view_show_path(WpeContainView *v, const char *path)
 {
- char dir[WPE_PATH_SIZE];
+ char dir[WPE_PATH_SIZE], shown[WPE_PATH_SIZE];
  const char *p = path;
  size_t n;
+ int already;
 
  while (p && *p) {
   n = strcspn(p, ":");
   if (n && n < sizeof dir) {
    memcpy(dir, p, n);
    dir[n] = '\0';
-   if (contain_name_ask(v, dir, WPE_CONTAIN_NAME_PATH, NULL))
+   already = contain_path_entry_shown(v, dir, shown);       /* asked first: asking shows it */
+   if (contain_name_ask(v, dir, WPE_CONTAIN_NAME_PATH, NULL) ||
+       (already && contain_path_links_add(v, shown)))
     return -1;
   }
   p += n;
@@ -10358,6 +10353,751 @@ static int contain_view_cover(WpeContainView *v, const WpeContainProfile *p)
  return 0;
 }
 
+/* ---- the built-in engine's home ----------------------------------------------------------------
+   The engine gets the empty home of the user's own command, and in it the folder it keeps its login
+   in (~/.claude, or CLAUDE_CONFIG_DIR).  What of that folder it may write is decided by three tables:
+   what it shares with the user's own sessions, what is its own for one start, and everything else,
+   which stays as it is.  A name nobody listed is in the third. */
+
+/* Written by the engine and kept: the login, the talks and what they need. */
+static const char *const contain_engine_shared[] = {
+ ".credentials.json", "projects", "todos", "tasks", "plans", "file-history", "history.jsonl", "sessions", "cache",
+ "paste-cache", "image-cache", "statsig", "stats-cache.json", "debug", "telemetry", NULL
+};
+#define CONTAIN_ENGINE_LOCK_SUFFIX ".lock"
+/* What another session of the user runs or obeys while it is open: the engine gets an empty one. */
+static const char *const contain_engine_private[] = {
+ "shell-snapshots", "session-env", "jobs", "daemon", "ide", "rm-guard", "remote", "backups", NULL
+};
+/* The private ones the program makes by itself: given also where there is none, or it would be kept. */
+static const char *const contain_engine_private_made[] = {
+ "shell-snapshots", "session-env", "rm-guard", "backups", NULL
+};
+
+#define CONTAIN_ENGINE_ENV "CLAUDE_CONFIG_DIR"
+#define CONTAIN_ENGINE_FOLDER ".claude"
+#define CONTAIN_ENGINE_NOTES ".claude.json"
+#define CONTAIN_ENGINE_SETTINGS "settings.json"
+#define CONTAIN_ENGINE_SETTINGS_EMPTY "{}\n"
+#define CONTAIN_ENGINE_SETTINGS_MODE 0600
+#define CONTAIN_ENGINE_NOTES_MOST ((size_t)16 << 20)
+#define CONTAIN_ENGINE_READ_WHAT "the engine's folder"
+#define CONTAIN_ENGINE_TOLD_MAX 32
+#define CONTAIN_ENGINE_SAY_NAMES \
+ "[AI] not started: " CONTAIN_ENGINE_ENV " names %s, which the engine would get whole: name a folder of its own."
+#define CONTAIN_ENGINE_SAY_CHANGED \
+ "[agent] %s/%s changed while the engine ran: your next claude session obeys it. " \
+ "Look at it if you did not change it."
+#define CONTAIN_TRACE_ENGINE_NOTES "contain engine notes not copied: "
+#define CONTAIN_TRACE_ENGINE_FOLDER "contain engine folder not shown: "
+#define CONTAIN_TRACE_ENGINE_GRANT "contain engine grant not shown: "
+#define CONTAIN_TRACE_ENGINE_LINK "contain engine link not followed: "
+
+static void contain_engine_say(const char *line);
+
+/* One name of the engine's folder that stays as it is, as it was when the engine started. */
+typedef struct {
+ char *name, *link;          /* link: the link's text, "" for any other kind */
+ WpeSeen seen;               /* the object at the name itself */
+} ContainEngineSeen;
+
+/* What one engine was given, kept while it runs. */
+typedef struct ContainEngine {
+ char dir[WPE_PATH_SIZE];    /* its folder, at the real path; "" when it has none */
+ char home[WPE_PATH_SIZE];
+ WpeContainRoom room;        /* where its copy of the notes lies */
+ WpeContainList bound;       /* the places its view shows */
+ WpeContainList lands;       /* ... those where what it writes lands in the user's files */
+ WpeContainList stays;       /* ... and those, also inside one of them, where it does not */
+ ContainEngineSeen *seen;
+ size_t n, cap;
+} ContainEngine;
+
+static ContainEngine *contain_engine_next;    /* built with a view, taken by the run of its start */
+static WpeContainList contain_engine_told;    /* the changed names already said in this session */
+
+/** contain_engine_free - Forget what one engine was given; its copy of the notes is removed. */
+static void contain_engine_free(ContainEngine *e)
+{
+ size_t i;
+
+ if (!e)
+  return;
+ wpe_contain_room_drop(&e->room);
+ for (i = 0; i < e->n; i++) {
+  free(e->seen[i].name);
+  free(e->seen[i].link);
+ }
+ free(e->seen);
+ wpe_contain_list_free(&e->bound);
+ wpe_contain_list_free(&e->lands);
+ wpe_contain_list_free(&e->stays);
+ free(e);
+}
+
+/**
+ * contain_engine_take - What the view of an engine's start gave it, handed to that start's run.
+ * @p: the profile of the start.  Return: the record, the caller's to free; NULL for any other start, so a
+ * git the editor runs while the run is being made never takes the engine's.  The user's own hosted command
+ * has one too: what it can write and read is asked for it the same way.
+ */
+static ContainEngine *contain_engine_take(const WpeContainProfile *p)
+{
+ ContainEngine *e;
+
+ if (!p || p->view != WPE_CONTAIN_VIEW_HOST)
+  return NULL;
+ e = contain_engine_next;
+ contain_engine_next = NULL;
+ return e;
+}
+
+/** contain_engine_trace - Say in the trace what an engine was not given, and why. */
+static void contain_engine_trace(const char *what, const char *name)
+{
+ char line[WPE_PATH_SIZE + 128];
+
+ if (WPE_FMT_SHOWN(line, "%s%s", what, name) == WPE_FMT_OK)
+  wpe_child_trace_note(line);
+}
+
+/** contain_name_in - Is @name one of the NULL-ended @table? */
+static int contain_name_in(const char *const *table, const char *name)
+{
+ int i;
+
+ for (i = 0; table[i]; i++)
+  if (strcmp(table[i], name) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_engine_shares - Does the engine write @name and keep it? */
+static int contain_engine_shares(const char *name)
+{
+ size_t n = strlen(name), s = strlen(CONTAIN_ENGINE_LOCK_SUFFIX);
+
+ return contain_name_in(contain_engine_shared, name) ||
+        (n > s && strcmp(name + n - s, CONTAIN_ENGINE_LOCK_SUFFIX) == 0);
+}
+
+/**
+ * contain_engine_looks_at - Is @name of the folder @dir one whose change the user is told?
+ *
+ * Every name that stays as it is.  Of the names the engine writes or has for itself: a link, through which his
+ * next session would write or run another file, and a folder of an open session that is not covered because it
+ * was not there at the start.
+ */
+static int contain_engine_looks_at(const char *dir, const char *name)
+{
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, CONTAIN_ENGINE_NOTES) == 0)
+  return 0;
+ if (wpe_path_join(path, sizeof path, dir, name) == 0 && lstat(path, &st) == 0 && S_ISLNK(st.st_mode))
+  return 1;
+ return !contain_engine_shares(name) && !contain_name_in(contain_engine_private_made, name);
+}
+
+/** contain_engine_dir_named - The engine's folder as it is named: the variable (from the start folder), else ~/.claude. */
+static int contain_engine_dir_named(const WpeContainView *v, const WpeChildSpec *spec, char *out, size_t n)
+{
+ const char *env = getenv(CONTAIN_ENGINE_ENV);
+ char here[WPE_PATH_SIZE];
+ const char *start;
+
+ if (!env || !env[0])
+  return v->home[0] ? wpe_path_join(out, n, v->home, CONTAIN_ENGINE_FOLDER) : -1;
+ if (env[0] == '/')
+  return wpe_path_copy(out, n, env);
+ start = contain_workspace_of(spec, here, sizeof here);
+ return start ? wpe_path_join(out, n, start, env) : -1;
+}
+
+/** contain_engine_dir_real - Where @named leads, also when its last part is not there yet. */
+static int contain_engine_dir_real(const char *named, char *real, size_t n)
+{
+ char parent[WPE_PATH_SIZE], at[WPE_PATH_SIZE], found[WPE_PATH_SIZE];
+ const char *leaf = strrchr(named, '/');
+
+ if (realpath(named, found))
+  return wpe_path_copy(real, n, found);
+ if (!leaf || !leaf[1] || contain_parent_of(named, parent, sizeof parent) != 0 || !realpath(parent, at))
+  return -1;
+ return wpe_path_join(real, n, at, leaf + 1);
+}
+
+/** contain_engine_own_place - Is the folder one of the engine's own names in the home (~/.claude*)? */
+static int contain_engine_own_place(const WpeContainView *v, const char *named, const char *real)
+{
+ char usual[WPE_PATH_SIZE], at[WPE_PATH_SIZE];
+ size_t n = strlen(v->home);
+
+ if (n && contain_inside(real, v->home) && strlen(real) > n &&
+     strncmp(real + n + 1, CONTAIN_ENGINE_FOLDER, strlen(CONTAIN_ENGINE_FOLDER)) == 0)
+  return 1;
+ if (wpe_path_join(usual, sizeof usual, v->home, CONTAIN_ENGINE_FOLDER) != 0)
+  return 0;
+ return strcmp(named, usual) == 0 || (realpath(usual, at) && strcmp(at, real) == 0);
+}
+
+/** contain_engine_dir_too_wide - Would showing @real whole give the engine what is not its own? */
+static int contain_engine_dir_too_wide(WpeContainView *v, const char *named, const char *real)
+{
+ char cfg[WPE_PATH_SIZE];
+
+ if (contain_components(real) < 1 || (v->home[0] && contain_inside(v->home, real)))
+  return 1;
+ if (contain_config_home(cfg, sizeof cfg) && strcmp(cfg, real) == 0)
+  return 1;
+ return contain_credential_inside(v, real) && !contain_engine_own_place(v, named, real);
+}
+
+/** contain_engine_dir_refuse - Refuse the start: the variable names a folder the engine must not get whole. */
+static void contain_engine_dir_refuse(WpeContainView *v, const char *real)
+{
+ const char *env = getenv(CONTAIN_ENGINE_ENV);
+
+ contain_host_refuse(v, real, CONTAIN_WHY_PLACE_GATE, CONTAIN_ENGINE_ENV);
+ WPE_FMT_SHOWN(v->refused_say, CONTAIN_ENGINE_SAY_NAMES, env ? env : real);
+ contain_engine_say(v->refused_say);    /* also in the pane: an engine's start shows only how it ended */
+}
+
+/** contain_engine_settings_make - Make the settings file the program obeys, empty, where there is none. */
+static void contain_engine_settings_make(const char *dir)
+{
+ WpeWriteExpect free_name;
+ WpeWriteOutcome o;
+ char path[WPE_PATH_SIZE];
+ int fd;
+
+ if (wpe_path_join(path, sizeof path, dir, CONTAIN_ENGINE_SETTINGS) != 0 || contain_exists(path))
+  return;
+ fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (fd < 0)
+  return;
+ memset(&free_name, 0, sizeof free_name);
+ free_name.judged = 1;
+ if (wpe_write_restore_text_at(fd, CONTAIN_ENGINE_SETTINGS, CONTAIN_ENGINE_SETTINGS_EMPTY,
+                               strlen(CONTAIN_ENGINE_SETTINGS_EMPTY), CONTAIN_ENGINE_SETTINGS_MODE, NULL,
+                               &free_name, &o) != 0)
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_FOLDER, path);
+ close(fd);
+}
+
+/**
+ * contain_engine_dir_find - The folder the engine is given: gated, and made where there is none.
+ * Return: 1 with @named and @real set; 0 when it gets none (the view is refused, or nothing could be made).
+ */
+static int contain_engine_dir_find(WpeContainView *v, const WpeChildSpec *spec, char *named, char *real, size_t n)
+{
+ if (contain_engine_dir_named(v, spec, named, n) != 0 || contain_engine_dir_real(named, real, n) != 0)
+  return 0;
+ if (contain_engine_dir_too_wide(v, named, real)) {
+  contain_engine_dir_refuse(v, real);
+  return 0;
+ }
+ if ((!contain_exists(real) && wpe_write_record_folder(real) != 0) || !contain_is_folder(real)) {
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_FOLDER, named);
+  return 0;
+ }
+ return 1;
+}
+
+/** contain_engine_was_told - Did this session say that @path, a name of the engine's folder, changed under an engine? */
+static int contain_engine_was_told(const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < contain_engine_told.n; i++)
+  if (strcmp(contain_engine_told.v[i], path) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_engine_link_show - The target of a held link is shown read-only, never a credential place or a wide one.
+ *
+ * A link that came while an engine ran may be the engine's own work: following it would show the next one any
+ * file of the user's it cares to name.
+ */
+static int contain_engine_link_show(WpeContainView *v, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (contain_engine_was_told(path)) {
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
+  return 0;
+ }
+ if (!realpath(path, real) || contain_inside(real, v->engine_dir) || contain_under_any(&v->roots, real) ||
+     !contain_view_hides(v, real))
+  return 0;
+ if (contain_credential_inside(v, real) ||
+     (contain_is_folder(real) && contain_name_why_not(v, real, WPE_CONTAIN_NAME_PATH))) {
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
+  return 0;
+ }
+ return contain_list_add_existing(&v->ro, real) ? -1 : 0;
+}
+
+/** contain_engine_inside_root - Is @path an entry inside a workspace that itself lies in the engine's folder? */
+static int contain_engine_inside_root(const WpeContainView *v, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++)
+  if (contain_inside(v->roots.v[i], v->engine_dir) && contain_inside(path, v->roots.v[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_private_add - Give the command an empty folder of its own at @path, which it may write and
+ * which is gone with it: what it writes there never reaches the disk.
+ */
+static int contain_private_add(WpeContainView *v, const char *path)
+{
+ return wpe_contain_list_add(&v->mask_dirs, path);
+}
+
+/** contain_engine_entry - Give one entry of the engine's folder its class. */
+static int contain_engine_entry(WpeContainView *v, const char *name)
+{
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (wpe_path_join(path, sizeof path, v->engine_dir, name) != 0 || lstat(path, &st) != 0)
+  return 0;
+ if (contain_name_in(contain_engine_private, name))
+  return S_ISDIR(st.st_mode) ? contain_private_add(v, path) : contain_mask_add(v, path);
+ if (S_ISSOCK(st.st_mode))
+  return contain_mask_add(v, path);
+ if (contain_engine_shares(name) || contain_engine_inside_root(v, path))
+  return 0;
+ if (S_ISLNK(st.st_mode))
+  return contain_engine_link_show(v, path);
+ return contain_list_add_existing(&v->ro, path) ? -1 : 0;
+}
+
+/** contain_engine_entries - Read the engine's folder once and give every entry its class. */
+static int contain_engine_entries(WpeContainView *v)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CONTAIN_ENGINE_READ_WHAT);
+ WpeReadOutcome o;
+ DIR *d = wpe_read_folder(v->engine_dir, &ask, &o);
+ struct dirent *e;
+ char path[WPE_PATH_SIZE];
+ int i, rc = 0;
+
+ if (!d)
+  return -1;                     /* a folder that cannot be listed cannot be held */
+ while (rc == 0 && (e = readdir(d)) != NULL)
+  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+   rc = contain_engine_entry(v, e->d_name);
+ closedir(d);
+ for (i = 0; contain_engine_private_made[i] && rc == 0; i++)
+  if (wpe_path_join(path, sizeof path, v->engine_dir, contain_engine_private_made[i]) == 0 &&
+      !contain_exists(path))
+   rc = contain_private_add(v, path);
+ return rc;
+}
+
+/** contain_list_drop - Take @path out of @l. */
+static void contain_list_drop(WpeContainList *l, const char *path)
+{
+ size_t i, kept = 0;
+
+ for (i = 0; i < l->n; i++)
+  if (strcmp(l->v[i], path) != 0)
+   l->v[kept++] = l->v[i];
+  else
+   free(l->v[i]);
+ l->n = kept;
+}
+
+/**
+ * contain_view_engine_folder - Show the engine its own folder: the login and the talks writable, what
+ * the user's next session obeys as it is, what an open session runs not at all.
+ */
+static int contain_view_engine_folder(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec)
+{
+ char named[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (p->engine != WPE_CONTAIN_ENGINE_CLAUDE || !contain_engine_dir_find(v, spec, named, real, sizeof real))
+  return 0;
+ if (!contain_under_any(&v->roots, real))
+  contain_engine_settings_make(real);     /* inside the workspace it would be a change of the run's to review */
+ contain_path_set(v->engine_dir, sizeof v->engine_dir, real);
+ contain_list_drop(&v->ro, real);                  /* a folder listed to read must not hold the login */
+ if (contain_list_add_existing(&v->rw, real) || contain_name_remember(v, named, real))
+  return -1;
+ return contain_engine_entries(v);
+}
+
+/** contain_engine_seen_take - Look at one held name itself, with the text of a link. */
+static int contain_engine_seen_take(const char *dir, const char *name, ContainEngineSeen *s)
+{
+ char path[WPE_PATH_SIZE];
+ WpeSeenName look;
+
+ if (wpe_path_join(path, sizeof path, dir, name) != 0)
+  return -1;
+ wpe_seen_name_look(path, &look);
+ if (!look.seen.known)
+  return -1;
+ memset(s, 0, sizeof *s);
+ s->seen = look.seen;
+ s->name = strdup(name);
+ s->link = strdup(look.text);
+ return s->name && s->link ? 0 : -1;
+}
+
+/**
+ * contain_engine_differs - Would the user find the name other than it was?
+ *
+ * Another object or another link text always.  A file also when its size or
+ * time of writing moved; a folder's own move with what is saved in it, so
+ * they say nothing.
+ */
+static int contain_engine_differs(const ContainEngineSeen *was, const ContainEngineSeen *now)
+{
+ if (wpe_seen_judge(&was->seen, &now->seen) == WPE_SEEN_OTHER || strcmp(was->link, now->link) != 0)
+  return 1;
+ if (S_ISDIR(wpe_seen_kind(&now->seen)))
+  return 0;
+ return wpe_seen_size(&was->seen) != wpe_seen_size(&now->seen) ||
+        wpe_seen_mtime(&was->seen) != wpe_seen_mtime(&now->seen);
+}
+
+/** contain_engine_seen_add - Keep one look of the snapshot. */
+static void contain_engine_seen_add(ContainEngine *e, const char *name)
+{
+ ContainEngineSeen *bigger;
+
+ if (e->n == e->cap) {
+  bigger = realloc(e->seen, (e->cap + CONTAIN_ENGINE_TOLD_MAX) * sizeof *bigger);
+  if (!bigger)
+   return;
+  e->seen = bigger;
+  e->cap += CONTAIN_ENGINE_TOLD_MAX;
+ }
+ if (contain_engine_seen_take(e->dir, name, &e->seen[e->n]) == 0)
+  e->n++;
+}
+
+/** contain_engine_kept - Was @name looked at when the engine started? */
+static int contain_engine_kept(const ContainEngine *e, const char *name)
+{
+ size_t i;
+
+ for (i = 0; i < e->n; i++)
+  if (strcmp(e->seen[i].name, name) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_engine_changed - Is @name new, or not what it was when the engine started? */
+static int contain_engine_changed(const ContainEngine *e, const char *name)
+{
+ ContainEngineSeen now;
+ size_t i;
+ int changed = 1;
+
+ if (contain_engine_seen_take(e->dir, name, &now) != 0)
+  return 0;
+ for (i = 0; i < e->n; i++)
+  if (strcmp(e->seen[i].name, name) == 0) {
+   changed = contain_engine_differs(&e->seen[i], &now);
+   break;
+  }
+ free(now.name);
+ free(now.link);
+ return changed;
+}
+
+/** contain_engine_folder_shown - The folder as the user writes it: below the home with "~". */
+static void contain_engine_folder_shown(const ContainEngine *e, char *out, size_t n)
+{
+ size_t h = strlen(e->home);
+
+ if (h && strlen(e->dir) > h && contain_inside(e->dir, e->home))
+  wpe_fmt_shown(out, n, "~%s", e->dir + h);
+ else
+  wpe_fmt_shown(out, n, "%s", e->dir);
+}
+
+/* Declared here, defined with the proxy and with the watch: where a line for the pane goes. */
+static void (*contain_refused_say)(const char *line);
+static void contain_notes_add(const char *line, void *data);
+
+/** contain_engine_say - One line for the pane about the engine's sandbox. */
+static void contain_engine_say(const char *line)
+{
+ wpe_child_trace_note(line);
+ if (contain_refused_say)
+  contain_refused_say(line);
+ else
+  contain_notes_add(line, NULL);
+}
+
+/** contain_engine_tell - Say once a session that @name of the engine's folder changed. */
+static void contain_engine_tell(const ContainEngine *e, const char *name)
+{
+ char folder[WPE_PATH_SIZE], line[WPE_CONTAIN_NOTE_MAX], path[WPE_PATH_SIZE];
+
+ if (wpe_path_join(path, sizeof path, e->dir, name) != 0 || contain_engine_was_told(path))
+  return;
+ if (wpe_contain_list_add(&contain_engine_told, path))
+  return;
+ contain_engine_folder_shown(e, folder, sizeof folder);
+ WPE_FMT_SHOWN(line, CONTAIN_ENGINE_SAY_CHANGED, folder, name);
+ contain_engine_say(line);
+}
+
+/**
+ * contain_engine_walk - Over the held names of the engine's folder: keep them (@tell 0), or tell of
+ * those that are new or changed since they were kept (@tell 1).
+ */
+static void contain_engine_walk(ContainEngine *e, int tell)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CONTAIN_ENGINE_READ_WHAT);
+ WpeReadOutcome o;
+ DIR *d = e->dir[0] ? wpe_read_folder(e->dir, &ask, &o) : NULL;
+ struct dirent *entry;
+
+ while (d && (entry = readdir(d)) != NULL) {
+  const char *name = entry->d_name;
+
+  if (!contain_engine_looks_at(e->dir, name) && !contain_engine_kept(e, name))
+   continue;
+  if (!tell)
+   contain_engine_seen_add(e, name);
+  else if (contain_engine_changed(e, name))
+   contain_engine_tell(e, name);
+ }
+ if (d)
+  closedir(d);
+}
+
+/** contain_engine_notes_path - The notes file the engine reads, at its real path when it is there. */
+static int contain_engine_notes_path(const WpeContainView *v, char *out, size_t n)
+{
+ const char *env = getenv(CONTAIN_ENGINE_ENV);
+ const char *folder = env && env[0] ? v->engine_dir : v->home;
+
+ return folder[0] ? wpe_path_join(out, n, folder, CONTAIN_ENGINE_NOTES) : -1;
+}
+
+/** contain_engine_notes_copy - A private copy of the notes @from for this start, in a room of its own. */
+static int contain_engine_notes_copy(ContainEngine *e, const char *from, char *copy, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED("the engine's notes", CONTAIN_ENGINE_NOTES_MOST);
+ WpeReadOutcome in;
+ size_t len = 0;
+ char *bytes = wpe_read_text(from, &ask, &len, &in);
+ int rc = -1;
+
+ if (bytes && wpe_contain_room_make(&e->room, WPE_ROOM_START) == 0 &&
+     wpe_contain_room_out(&e->room, CONTAIN_ENGINE_NOTES, copy, n) == 0)
+  rc = wpe_journal_write_whole(copy, bytes, len);
+ free(bytes);
+ if (rc != 0)
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_NOTES, from);
+ return rc;
+}
+
+/**
+ * contain_engine_notes_place - Give the engine its own copy of the notes file, after every place and
+ * name is laid: a link to it where the view does not show the file, else the copy over the file.
+ */
+static int contain_engine_notes_place(WpeContainView *v, ContainEngine *e)
+{
+ char notes[WPE_PATH_SIZE], real[WPE_PATH_SIZE], copy[WPE_PATH_SIZE], folder[WPE_PATH_SIZE];
+ int hidden;
+
+ if (!v->engine_dir[0] || contain_engine_notes_path(v, notes, sizeof notes) != 0 || !realpath(notes, real))
+  return 0;
+ hidden = contain_view_hides(v, notes);
+ if (contain_engine_notes_copy(e, real, copy, sizeof copy) != 0)
+  return 0;
+ if (!hidden) {
+  contain_list_drop(&v->ro, real);      /* the copy lies over it: the file itself is bound nowhere */
+  return wpe_contain_list_add(&v->swap_src, copy) || wpe_contain_list_add(&v->swap_dst, real) ? -1 : 0;
+ }
+ if (contain_runtime_touches(copy)) {
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_NOTES, copy);
+  return 0;
+ }
+ contain_path_set(v->notes_spot, sizeof v->notes_spot, notes);
+ contain_path_set(v->notes_copy, sizeof v->notes_copy, copy);
+ if (contain_parent_of(copy, folder, sizeof folder) != 0 || contain_list_add_existing(&v->rw, folder))
+  return -1;
+ return contain_name_lay_link(v, notes, copy) < 0 ? -1 : 0;
+}
+
+/** contain_engine_next_make - A new, empty record for the start whose view is being built.  0, or -1 out of memory. */
+static int contain_engine_next_make(void)
+{
+ contain_engine_free(contain_engine_next);
+ contain_engine_next = calloc(1, sizeof *contain_engine_next);
+ return contain_engine_next ? 0 : -1;
+}
+
+/** contain_engine_keep_lists - Add every place of the @n lists @from to @to.  Return: 0, or -1 out of memory. */
+static int contain_engine_keep_lists(WpeContainList *to, const WpeContainList *const *from, size_t n)
+{
+ size_t i, k;
+
+ for (k = 0; k < n; k++)
+  for (i = 0; i < from[k]->n; i++)
+   if (wpe_contain_list_add(to, from[k]->v[i]))
+    return -1;
+ return 0;
+}
+
+/** contain_engine_keep - What one engine was given, to look at while it runs. */
+static int contain_engine_keep(const WpeContainView *v)
+{
+ const WpeContainList *const bound[] = { &v->roots, &v->ro, &v->rw, &v->grants };
+ const WpeContainList *const lands[] = { &v->roots, &v->rw };
+ const WpeContainList *const stays[] = { &v->ro, &v->grants, &v->overlays, &v->caches, &v->mask_dirs, &v->mask_files };
+ ContainEngine *e = contain_engine_next;
+
+ contain_path_set(e->dir, sizeof e->dir, v->engine_dir);
+ contain_path_set(e->home, sizeof e->home, v->home);
+ if (contain_engine_keep_lists(&e->bound, bound, sizeof bound / sizeof bound[0]) ||
+     contain_engine_keep_lists(&e->lands, lands, sizeof lands / sizeof lands[0]) ||
+     contain_engine_keep_lists(&e->stays, stays, sizeof stays / sizeof stays[0]))
+  return -1;
+ contain_engine_walk(e, 0);
+ return 0;
+}
+
+/** contain_engine_keeps_out - Is @real a folder an engine is not shown, whoever granted it? */
+static int contain_engine_keeps_out(WpeContainView *v, const char *real)
+{
+ char own[WPE_PATH_SIZE], at[WPE_PATH_SIZE];
+ const char *env = getenv(CONTAIN_ENGINE_ENV);
+
+ if (contain_credential_inside(v, real))
+  return 1;
+ if (!env || env[0] != '/' || wpe_path_copy(own, sizeof own, env) != 0 || !realpath(own, at))
+  return 0;
+ return contain_inside(real, at);
+}
+
+/** wpe_contain_engine_may_show - See we_contain.h. */
+int wpe_contain_engine_may_show(const char *dir)
+{
+ WpeContainView v;
+ char real[WPE_PATH_SIZE];
+ int may;
+
+ memset(&v, 0, sizeof v);
+ if (wpe_user_home(v.home, sizeof v.home) != 0)
+  v.home[0] = '\0';
+ contain_home_resolve(&v);
+ may = !realpath(dir, real) || !contain_engine_keeps_out(&v, real);
+ wpe_contain_view_free(&v);
+ return may;
+}
+
+/** contain_engine_grants_make - The granted folders an engine sees: never a credential place or its own folder. */
+static int contain_engine_grants_make(WpeContainView *v)
+{
+ char **dirs = NULL;
+ char real[WPE_PATH_SIZE];
+ int n, i, rc = 0;
+
+ if (!contain_grants_fn)
+  return 0;
+ n = contain_grants_fn(&dirs);
+ for (i = 0; i < n && rc == 0; i++) {
+  if (contain_under_any(&v->roots, dirs[i]) || !realpath(dirs[i], real))
+   continue;
+  if (contain_engine_keeps_out(v, real))
+   contain_engine_trace(CONTAIN_TRACE_ENGINE_GRANT, dirs[i]);
+  else
+   rc = contain_read_folder_add(v, &v->grants, dirs[i], CONTAIN_KEY_GRANT);
+ }
+ for (i = 0; i < n; i++)
+  free(dirs[i]);
+ free(dirs);
+ return rc;
+}
+
+/** contain_engine_identity - The user's git settings, read-only, so the engine's commit has its author. */
+static int contain_engine_identity(WpeContainView *v)
+{
+ char path[WPE_PATH_SIZE], cfg[WPE_PATH_SIZE];
+
+ if (v->home[0] && wpe_path_join(path, sizeof path, v->home, CONTAIN_GITCONFIG_NAME) == 0 &&
+     contain_view_show_file(v, path))
+  return -1;
+ if (contain_config_home(cfg, sizeof cfg) && wpe_path_join(path, sizeof path, cfg, "git") == 0 &&
+     contain_name_ask(v, path, WPE_CONTAIN_NAME_TOOLCHAIN, NULL))
+  return -1;
+ return 0;
+}
+
+/** contain_engine_home_layer - The first layer of an engine's home: empty.  The one place to choose otherwise. */
+static int contain_engine_home_layer(WpeContainView *v)
+{
+ return contain_view_home(v);
+}
+
+/**
+ * contain_engine_program - The engine itself is found: the file its name leads to, when that lies in
+ * the emptied home outside every folder shown (the native installer's ~/.local/share/claude/versions).
+ */
+static int contain_engine_program(WpeContainView *v, const WpeContainNamesIn *in)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!in || !in->prog || !realpath(in->prog, real) || !contain_view_hides(v, real))
+  return 0;
+ return contain_view_show_file(v, in->prog);
+}
+
+/** contain_view_engine_places - Every place of an engine's view, in the order the later ones need. */
+static int contain_view_engine_places(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec,
+                                      const WpeContainNamesIn *in)
+{
+ if (contain_engine_home_layer(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
+     (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)))
+  return -1;
+ if (spec->give_file && contain_list_add_existing(&v->ro, spec->give_file))
+  return -1;                      /* the text the editor gives the engine, read-only: one file of its run folder */
+ if (contain_engine_grants_make(v) || contain_host_grants_make(v) || contain_engine_identity(v) ||
+     contain_view_git_elsewhere(v, in ? in->path : NULL) || contain_git_hold_writable(v) || contain_home_hold(v, p))
+  return -1;
+ /* after the hold, which takes back writable dot folders of a held home; before the programs, one of
+    which may lie inside the engine's folder, and before the masks */
+ return contain_view_engine_folder(v, p, spec) || contain_view_show_programs(v, in) ||
+        contain_engine_program(v, in) ? -1 : 0;
+}
+
+/**
+ * contain_view_engine - The files of the engine the editor starts: an empty home with its own folder.
+ * @v: the view, begun; @p: the profile; @spec: the start; @in: the program and PATH, or NULL.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: what a command of the engine runs cannot read his keys, nor write what his next
+ * shell or his next session runs, while the login, its renewal and the talks go on, and the commits
+ * of a repository kept in the workspace.
+ */
+static int contain_view_engine(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec,
+                               const WpeContainNamesIn *in)
+{
+ if (contain_engine_next_make() || contain_view_engine_places(v, p, spec, in) || contain_view_cover(v, p) ||
+     wpe_contain_view_host_runtime(v) || contain_names_lay(v) ||
+     contain_engine_notes_place(v, contain_engine_next) || contain_engine_keep(v))
+  return -1;
+ contain_view_host_verify(v, 0);
+ return 0;
+}
+
 /**
  * contain_view_host_command - The files of the user's own hosted command: an empty home.
  * @v: the view, begun; @p: the profile; @spec: the start; @in: the program and PATH, or NULL.
@@ -10379,43 +11119,25 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
      contain_git_hold_writable(v) ||
      contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
-     wpe_contain_view_host_runtime(v) || contain_names_lay(v))
+     wpe_contain_view_host_runtime(v) || contain_names_lay(v) || contain_engine_next_make() || contain_engine_keep(v))
   return -1;
  contain_view_host_verify(v, 1);
  return 0;
 }
 
 /**
- * contain_view_host_files - Show the command the host's own files, writable where an engine works.
+ * contain_view_host_files - Show the command the host's own files: the system read-only, the home
+ * empty, /run, /tmp and /var/tmp folders of its own.
  * @v: the view, begun; @p: the profile; @spec: the start; @in: the program and PATH, or NULL.
  * Return: 0, or -1 out of memory.
- *
- * The workspace and the user's home (the engine's login, settings, caches and shell files live
- * there) are the writable places; /run, /tmp and /var/tmp are empty folders of its own and the
- * runtime folder is hidden.  The command starts where the start asks.  The user's own hosted
- * command gets an empty home instead (contain_view_host_command).
  */
 static int contain_view_host_files(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec,
                                    const WpeContainNamesIn *in)
 {
- char home[WPE_PATH_SIZE];
-
  v->host_files = 1;
  if (p->engine == WPE_CONTAIN_ENGINE_COMMAND)
   return contain_view_host_command(v, p, spec, in);
- if (contain_hidden_make(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec))
-  return -1;
- if (spec->give_file && contain_list_add_existing(&v->ro, spec->give_file))
-  return -1;                      /* the text the editor gives the engine, read-only: one file of its run folder */
- if (wpe_user_home(home, sizeof home) != 0)
-  home[0] = '\0';
- else if (contain_list_add_existing(&v->rw, home))
-  return -1;
- if (contain_git_hold_engine(v, home) || contain_view_show_programs(v, in) || wpe_contain_view_host_runtime(v) ||
-     contain_cover_reach(v) || contain_names_lay(v))
-  return -1;
- contain_view_host_verify(v, 0);
- return 0;
+ return contain_view_engine(v, p, spec, in);
 }
 
 /* ---- the pin: a place of the sandbox is the folder that was planned ------------------------
@@ -14633,7 +15355,9 @@ static void contain_report_host_files(const WpeContainProfile *p, const WpeConta
  WpeContainDns d;
  int net;
 
- r->fs = p->engine == WPE_CONTAIN_ENGINE_COMMAND ? "namespaces" : "none";
+ r->fs = "namespaces";
+ if (p->engine == WPE_CONTAIN_ENGINE_CLAUDE)
+  r->credentials = "inside(login)";          /* its own login; the user's keys and logins are not there */
  net = contain_network_in_force(p, sys, &d);
  if (net == WPE_CONTAIN_NET_OPEN)
   r->net = "open";
@@ -14650,7 +15374,7 @@ static void contain_report_host_files(const WpeContainProfile *p, const WpeConta
  r->signal = "ns";
  r->dev = "own";
  r->pid = WPE_CONTAIN_PID_UNSUPERVISED;      /* no helper: bubblewrap's own first process */
- r->held = p->engine == WPE_CONTAIN_ENGINE_COMMAND;
+ r->held = 1;                               /* every program the editor hosts starts in an empty home */
 }
 
 /**
@@ -14908,19 +15632,13 @@ static const char *contain_engine_net_said(const WpeContainReport *cli, int engi
  return cli->net;
 }
 
-/** contain_net_word_is_held - Is the network a report names the editor's to give (its provider's, or the open one behind the sandbox)? */
-static int contain_net_word_is_held(const char *net)
-{
- return strcmp(net, "endpoint") == 0 || strcmp(net, "open") == 0;
-}
-
 /**
  * contain_hosted_bare - Does the hosted agent in use run with no sandbox here?
  * @engine: as for wpe_contain_word.
  *
  * What the user gets: a hosted agent that runs as it does in his terminal is said so in a plain word; the
  * alarm is for the commands xwpe itself runs, which it promised to hold.  The user's own command is judged by
- * its profile; the built-in one is bare where neither his files nor his network are kept from it.
+ * its profile, as the built-in one is.
  * Return: 1 when the hosted agent is not held.
  */
 static int contain_hosted_bare(int engine)
@@ -14929,7 +15647,7 @@ static int contain_hosted_bare(int engine)
 
  if (engine == WPE_CONTAIN_IN_USE_HOSTED) {
   wpe_contain_report(contain_engine_profile(engine), &r);
-  return !r.held && !contain_net_word_is_held(r.net);
+  return !r.held;
  }
  if (engine != WPE_CONTAIN_IN_USE_COMMAND)
   return 0;
@@ -14949,9 +15667,8 @@ static int contain_hosted_bare(int engine)
  * commands the assistant runs can still read the user's files and use the
  * network (and under the mode Off); "contained (no helper)" when they are held
  * but the helper that ends them as they should is missing; "contained (engine:
- * network held)" when they are held and the engine in use has the user's files
- * but only the network the editor gives it, "contained (engine: as in your
- * terminal)" when it has both; "contained" when everything in use is held.
+ * as in your terminal)" when they are held and this system cannot hold the
+ * engine in use; "contained" when everything in use is held.
  */
 const char *wpe_contain_word(int engine)
 {
@@ -14969,8 +15686,6 @@ const char *wpe_contain_word(int engine)
  wpe_contain_report(contain_engine_profile(engine), &r);
  if (r.held)
   return strcmp(r.net, "yours") == 0 ? WPE_CONTAIN_WORD_FILES : "contained";
- if (contain_net_word_is_held(r.net))
-  return WPE_CONTAIN_WORD_ENGINE_NET;
  return WPE_CONTAIN_WORD_ENGINE_FREE;
 }
 
@@ -15255,19 +15970,22 @@ int wpe_contain_info_line(int index, char *buf, size_t n)
  "; held today: the environment and the limits; NOT held: the files you can read, the network, " \
  "other processes, the desktop"
 #define CONTAIN_NOTICE_WHY " (%s)"
-/* The sentence for an engine on a system whose commands are held. */
-#define CONTAIN_NOTICE_ENGINE \
+/* The sentences for an engine on a system whose commands are held: the engine in a sandbox of its own, or
+   one this system cannot hold. */
+#define CONTAIN_NOTICE_ENGINE_LEAD \
  "[AI] containment on this system: your commands run in a sandbox (%s); the engine itself " \
- "(the claude CLI or the hosted engine) is NOT held yet: it runs with the files you can read%s"
+ "(the claude CLI or the hosted engine) "
+#define CONTAIN_NOTICE_ENGINE_HELD  CONTAIN_NOTICE_ENGINE_LEAD "starts in an empty home with its own folder%s"
+#define CONTAIN_NOTICE_ENGINE_FREE  CONTAIN_NOTICE_ENGINE_LEAD "is NOT held here: it runs with the files you can read%s"
 /* What the engine's network is, said after that. */
 #define CONTAIN_NOTICE_ENGINE_NET_FREE     " and your network"
-#define CONTAIN_NOTICE_ENGINE_NET_ENDPOINT ", but its network reaches only its provider, through the editor's proxy"
+#define CONTAIN_NOTICE_ENGINE_NET_ENDPOINT ", and its network reaches only its provider, through the editor's proxy"
 #define CONTAIN_NOTICE_ENGINE_NET_OPEN     ", and the web (the web switch is on; your machine and LAN stay blocked)"
 
 /**
  * contain_notice_engine_net - How the engine's network is said in the notice.
  * @net: the engine's net word (contain_engine_net_said).
- * Return: the words that follow "the files you can read".
+ * Return: the words that end the engine's sentence.
  */
 static const char *contain_notice_engine_net(const char *net)
 {
@@ -15299,14 +16017,14 @@ static void contain_notice_for_commands(char *buf, size_t n)
 }
 
 /**
- * contain_notice_engine_said - Does the notice say the engine that is not held yet?
- * @tool: the report of the assistant's commands; @cli: the report of the engine in use; @engine: as for
- * wpe_contain_word.
- * Return: 1 when the engine's own line is the one to say.
+ * contain_notice_engine_said - Does the notice say what the built-in engine in use has?
+ * @tool: the report of the assistant's commands; @engine: as for wpe_contain_word.
+ * Return: 1 when the engine's own line is the one to say: it tells the user what the program that answers
+ * them reaches, its network above all, which the web switch turns.
  */
-static int contain_notice_engine_said(const WpeContainReport *tool, const WpeContainReport *cli, int engine)
+static int contain_notice_engine_said(const WpeContainReport *tool, int engine)
 {
- return tool->held && (engine == WPE_CONTAIN_IN_USE_ENGINE || engine == WPE_CONTAIN_IN_USE_HOSTED) && !cli->held;
+ return tool->held && (engine == WPE_CONTAIN_IN_USE_ENGINE || engine == WPE_CONTAIN_IN_USE_HOSTED);
 }
 
 /**
@@ -15356,19 +16074,20 @@ const char *wpe_contain_notice_web_once(char *buf, size_t n, int engine, int web
  /* Said once, and again only when the network the next engine gets is not the one last said: a switch turned
     between two questions changes it, and the sentence of the first start would be untrue of the second. */
  if (contain_notice_said &&
-     !(tool.held && contain_notice_engine_said(&tool, &cli, engine) && strcmp(net, contain_notice_net) != 0))
+     !(contain_notice_engine_said(&tool, engine) && strcmp(net, contain_notice_net) != 0))
   return NULL;
- if (tool.held && !tool.unchecked[0] && !contain_notice_engine_said(&tool, &cli, engine))
+ if (tool.held && !tool.unchecked[0] && !contain_notice_engine_said(&tool, engine))
   return NULL;                 /* the user's own command not held is said by the note for a hosted program */
  contain_notice_said = 1;
  if (!tool.held) {
   contain_notice_for_commands(buf, n);
   return buf;
  }
- if (contain_notice_engine_said(&tool, &cli, engine)) {
+ if (contain_notice_engine_said(&tool, engine)) {
   WPE_FMT_SHOWN(contain_notice_net, "%s", net);
   wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
-  snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line, contain_notice_engine_net(net));
+  snprintf(buf, n, cli.held ? CONTAIN_NOTICE_ENGINE_HELD : CONTAIN_NOTICE_ENGINE_FREE, line,
+           contain_notice_engine_net(net));
   return buf;
  }
  contain_notice_unchecked(&tool, buf, n);
@@ -15443,6 +16162,33 @@ int wpe_contain_hosted_note_text(const WpeContainSystem *sys, const char *os, ch
   wpe_fmt_shown(buf, n, CONTAIN_HOSTED_INSTALL, CONTAIN_HOSTED_NOTE, missing);
  else
   wpe_fmt_shown(buf, n, "%s", CONTAIN_HOSTED_NOTE);
+ return 1;
+}
+
+#define CONTAIN_CANNOT_NOTE \
+ "[AI] The engine cannot use your ssh keys or logins: git push, gh and npm publish do not work from inside it. " \
+ "Run them in a terminal, or set AIContain : off in your own config file."
+static int contain_cannot_said;       /* the note was said in this session */
+
+/** wpe_contain_engine_is_held - See we_contain.h. */
+int wpe_contain_engine_is_held(const WpeContainProfile *p)
+{
+ WpeContainSystem sys;
+
+ if (!p || p->view != WPE_CONTAIN_VIEW_HOST || p->engine != WPE_CONTAIN_ENGINE_CLAUDE ||
+     contain_mode_of(p) == WPE_CONTAIN_MODE_OFF)
+  return 0;
+ contain_system_for(p, &sys);
+ return contain_in_namespaces(p, &sys);
+}
+
+/** wpe_contain_engine_cannot_note_once - See we_contain.h. */
+int wpe_contain_engine_cannot_note_once(const WpeContainProfile *p, char *buf, size_t n)
+{
+ if (contain_cannot_said || !wpe_contain_engine_is_held(p))
+  return 0;                             /* not held: it has what a terminal gives it */
+ wpe_fmt_shown(buf, n, "%s", CONTAIN_CANNOT_NOTE);
+ contain_cannot_said = 1;
  return 1;
 }
 
@@ -17212,6 +17958,7 @@ typedef struct ContainRun {
  int detached;              /* let go: nobody is called back, the watch is the run's own to finish */
  int64_t let_go_ms;         /* when it was let go (wpe_clock_ms), for the span a start waits for it */
  int timer;                 /* the loop's timer that looks again at a let-go run whose session is not gone yet */
+ struct ContainEngine *engine;   /* what an engine was given: its folder as it was, its copy of the notes */
  int own_end;               /* the user's hosted command: its owner ends it, with the time to save, not the editor's end */
  int hosted;                /* a session of a hosted engine or own command: what it leaves is told as soon as seen */
 } ContainRun;
@@ -17439,6 +18186,13 @@ static void contain_on_relook(void *data)
  contain_run_settle(run);
 }
 
+/** contain_run_look_later - Look at @run again from the editor's loop, a little later. */
+static void contain_run_look_later(ContainRun *run)
+{
+ if (run->timer == WPE_TIMER_NONE)
+  run->timer = wpe_timer_add(CONTAIN_RELOOK_MS, 0, contain_on_relook, run);
+}
+
 /**
  * contain_run_settle - A let-go run's shell has exited: look at what it left, or wait for the rest of its group.
  * @run: the run.  Everything it started in its sandbox is gone when the group is,
@@ -17450,8 +18204,24 @@ static void contain_run_settle(ContainRun *run)
   contain_run_finish(run);          /* a report still owed to the caller is the owner's to deliver: look again after it */
   return;
  }
- if (run->timer == WPE_TIMER_NONE)
-  run->timer = wpe_timer_add(CONTAIN_RELOOK_MS, 0, contain_on_relook, run);
+ contain_run_look_later(run);
+}
+
+/** contain_run_mark_let_go - Record that the run of @pid was let go.  Return: the run, or NULL for none. */
+static ContainRun *contain_run_mark_let_go(pid_t pid)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+
+  if (!run || !run->armed || run->pgid != pid)
+   continue;
+  run->detached = 1;
+  run->let_go_ms = wpe_clock_ms();
+  return run;
+ }
+ return NULL;
 }
 
 /**
@@ -17465,18 +18235,25 @@ static void contain_run_settle(ContainRun *run)
  */
 void wpe_contain_run_let_go(pid_t pid)
 {
- size_t i;
+ ContainRun *run = contain_run_mark_let_go(pid);
 
- for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
-  ContainRun *run = contain_runs[i];
-
-  if (!run || !run->armed || run->pgid != pid)
-   continue;
-  run->detached = 1;
-  run->let_go_ms = wpe_clock_ms();
+ if (run)
   contain_run_settle(run);       /* the session is gone already: look now; else look again on the loop's timer */
-  return;
- }
+}
+
+/**
+ * wpe_contain_engine_let_go - An engine's child was let go: its run ends from the editor's loop.
+ * @pid: the engine's process (the one the caller started).
+ *
+ * What the user gets: the editor's copy of the engine's notes goes when the engine does, and what
+ * changed in its folder is told, without the caller waiting for anything.
+ */
+void wpe_contain_engine_let_go(pid_t pid)
+{
+ ContainRun *run = contain_run_mark_let_go(pid);
+
+ if (run)
+  contain_run_look_later(run);
 }
 
 /* ---- the lease token: only the watch holds it ------------------------------------- */
@@ -18974,6 +19751,7 @@ static void contain_run_drop(ContainRun *run)
 
  contain_run_unwatch(run);
  contain_room_run_over(run);
+ contain_engine_free(run->engine);      /* its copy of the notes goes with it */
  if (run->journal[0])
   wpe_gitwatch_journal_remove(run->journal);      /* the check is over, or the command never started */
  wpe_gitwatch_free(run->watch);
@@ -19028,6 +19806,8 @@ static void contain_run_finish(ContainRun *run)
  if (run->finishing)
   return;                               /* a start inside the look asked for the same end again */
  run->finishing = 1;
+ if (run->engine)
+  contain_engine_walk(run->engine, 1);
  if (run->watch) {
   contain_look_begin(contain_look_after_kind());
   contain_token_take();
@@ -19467,13 +20247,14 @@ static int contain_has_writable_view(const WpeContainProfile *p)
         wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
 }
 
-#define CONTAIN_HOSTED_CLAUDE_NAME "host-claude"   /* the profile name of the built-in hosted engine */
-
-/** contain_is_hosted_session - Is this a session of a hosted engine, or of the user's own command, in its sandbox? */
+/**
+ * contain_is_hosted_session - Is this an engine, for one chat question or as the hosted agent, or the user's own
+ * command, in its sandbox?  Each may write the workspace, so each has the watch that takes the empty git names away.
+ */
 static int contain_is_hosted_session(const WpeContainProfile *p)
 {
  return p && p->view == WPE_CONTAIN_VIEW_HOST &&
-        (p->engine == WPE_CONTAIN_ENGINE_COMMAND || strcmp(p->name, CONTAIN_HOSTED_CLAUDE_NAME) == 0) &&
+        (p->engine == WPE_CONTAIN_ENGINE_COMMAND || p->engine == WPE_CONTAIN_ENGINE_CLAUDE) &&
         wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
 }
 
@@ -19621,16 +20402,17 @@ static int contain_watch_host(WpeGitWatch *watch)
  */
 static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSpec *spec, int *refused, int given_room)
 {
+ ContainEngine *engine = contain_engine_take(p);
  ContainRun *run;
  char held[WPE_PATH_SIZE], here[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
  const char *start = contain_workspace_of(spec, here, sizeof here);
  int slot, views = contain_has_writable_view(p), watched = views || contain_is_hosted_session(p);
 
- if ((!watched && !given_room) || !start || contain_run_slot() < 0)
+ if ((!watched && !given_room && !engine) || !start || contain_run_slot() < 0 || !(run = calloc(1, sizeof *run))) {
+  contain_engine_free(engine);
   return NULL;
- run = calloc(1, sizeof *run);
- if (!run)
-  return NULL;
+ }
+ run->engine = engine;        /* from here the run owns it */
  run->timer = WPE_TIMER_NONE;
  run->own_end = contain_is_hosted_command(p);
  if (!contain_state[0] || wpe_path_join(held, sizeof held, contain_state, CONTAIN_HELD_SUB) != 0)
@@ -19669,6 +20451,78 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
   atexit(contain_at_exit);
  }
  return run;
+}
+
+/** wpe_contain_engine_look - See we_contain.h. */
+void wpe_contain_engine_look(void)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->engine)
+   contain_engine_walk(contain_runs[i]->engine, 1);
+}
+
+/** contain_engine_has - Is @path in what the engine @e was started with? */
+static int contain_engine_has(const ContainEngine *e, const char *path)
+{
+ size_t i;
+ int hidden = e->home[0] && contain_inside(path, e->home);
+
+ for (i = 0; contain_host_private[i]; i++)
+  hidden = hidden || contain_inside(path, contain_host_private[i]);
+ return !hidden || contain_under_any(&e->bound, path);
+}
+
+/** contain_deepest - The length of the longest folder of @l that @path is or lies in, 0 for none. */
+static size_t contain_deepest(const WpeContainList *l, const char *path)
+{
+ size_t i, n, most = 0;
+
+ for (i = 0; i < l->n; i++) {
+  n = strlen(l->v[i]);
+  if (n > most && contain_inside(path, l->v[i]))
+   most = n;
+ }
+ return most;
+}
+
+/**
+ * contain_engine_lands - Does what the engine @e writes at @path land in the user's file?
+ * The places are laid parents first and the read-only one wins a tie (contain_argv_binds), so the
+ * deepest place that holds the path decides.
+ */
+static int contain_engine_lands(const ContainEngine *e, const char *path)
+{
+ return contain_deepest(&e->lands, path) > contain_deepest(&e->stays, path);
+}
+
+/** contain_engines_all - Does every running engine answer yes to @asks about the real path @real? */
+static int contain_engines_all(int (*asks)(const ContainEngine *, const char *), const char *real)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->engine && !contain_run_group_gone(contain_runs[i]) &&
+      !asks(contain_runs[i]->engine, real))
+   return 0;
+ return 1;
+}
+
+/** wpe_contain_engine_sees - See we_contain.h. */
+int wpe_contain_engine_sees(const char *path)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!realpath(path, real))
+  return 1;
+ return contain_engines_all(contain_engine_has, real);
+}
+
+/** wpe_contain_engine_writes - See we_contain.h. */
+int wpe_contain_engine_writes(const char *path)
+{
+ return contain_engines_all(contain_engine_lands, path);
 }
 
 /**

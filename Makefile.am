@@ -2879,6 +2879,8 @@ EXTRA_DIST = \
   tests/test_ai_contain_lookups.py \
   tests/test_ai_contain_identity.py \
   tests/test_ai_contain_user_filter.py \
+  tests/test_ai_contain_engine_home.py \
+  tests/test_ai_host_outside_write.py \
   tests/test_ai_contain_host_home.py \
   tests/test_ai_contain_host_git_held.py \
   tests/test_ai_git_asked.py \
@@ -4453,6 +4455,7 @@ tests/stubs/slowbuild/gcc \
   tests/wayland/test_ai_git_settings_box.py \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_contain_lookups.py \
+  tests/wayland/test_ai_contain_engine_keys.py \
   tests/wayland/test_ai_contain_taint.py \
   tests/wayland/test_ai_find_servers.py \
   tests/wayland/test_ai_options.py \
@@ -4616,6 +4619,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/test_ai_stall_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \
+  tests/x11/test_ai_contain_engine_keys.py \
   tests/x11/test_ai_contain_d185_commit_fixes.py \
   tests/x11/test_ai_contain_d185_hooks.py \
   tests/x11/test_ai_contain_display.py \

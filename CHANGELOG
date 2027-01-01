@@ -27,6 +27,11 @@ Bugs fixed in 1.6.x:
   after Ctrl-Z and at the end. Kitty cannot be asked: there it is as it was.
 * Ctrl-Z in a program started from the editor, then fg, no longer paints the
   editor's screen over that program or switches its mouse reports on.
+* When you allow the hosted engine to change a file outside the opened folder,
+  the change is made.  Its sandbox does not show such a file, so the change was
+  lost while the pane said "edited".  The editor now writes the text you were
+  shown, and tells the engine so.  A file outside that you let it read is
+  handed to it, and the pane no longer says "edited" of an edit you refused.
 * With a subfolder of a repository open, the assistant is no longer told that
   the rest of the repository is hidden from its commands when you have allowed
   it already, or when the sandbox is off: it was told so whenever git ran in a
@@ -1051,6 +1056,14 @@ Bugs fixed in 1.6.x:
   was not found by that command.
 * ~/.config/git/credentials, the passwords git stores, is hidden like
   ~/.git-credentials, also when you list your home.
+* The built-in assistant engines (the claude backend and the hosted Claude
+  Code) could read your ssh keys and logins and write the files your next
+  shell or session runs.  They now start in an empty home with their own
+  folder.  Your login, its renewal, your talks and git in the project's own
+  repository go on (a linked worktree's repository elsewhere is read-only).  git
+  push over ssh, gh and npm publish do not work from inside them: run them in a
+  terminal, or set AIContain : off in your own config file.  A change to what
+  your next session obeys is told in the assistant pane.
 * A session of a hosted engine or of a command of your own could leave hooks
   and settings in your workspace's repository, or one in AIHostWrite, for your
   next git to run.  Those names are now read-only for it from its start.  Its own

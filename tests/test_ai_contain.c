@@ -6100,6 +6100,84 @@ static void test_logins_kept_inside_a_toolchain_or_beside_another_configuration_
 	hv_restore(root);
 }
 
+/* @scenario SC-ai-contain-engine-home-profiles */
+static void test_the_view_of_every_engine_profile_empties_the_home(void)
+{
+	const WpeContainProfile *profiles[] = { &wpe_contain_cli_text, &wpe_contain_host_claude,
+		&wpe_contain_cli_text_web, &wpe_contain_host_claude_web, &wpe_contain_local_model };
+	WpeContainView v;
+	WpeChildSpec spec;
+	WpeContainSystem sys;
+	char root[PATH_MAX], cwd[PATH_MAX], home[PATH_MAX], ssh[PATH_MAX], *argv[] = { "/bin/true", NULL };
+	size_t i;
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	memset(&spec, 0, sizeof spec);
+	memset(&sys, 0, sizeof sys);
+	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
+	hv_path(cwd, sizeof cwd, root, "ws");
+	hv_path(home, sizeof home, root, "home");
+	hv_path(ssh, sizeof ssh, root, "home/.ssh");
+	spec.cwd = cwd;
+	spec.argv = argv;
+	for (i = 0; i < sizeof profiles / sizeof profiles[0]; i++) {
+		chk("an engine's view is made",
+		    wpe_contain_test_view_make(&v, profiles[i], &sys, &spec, NULL), 0);
+		chk_true("and not refused", v.refused_why == NULL);
+		chk_true("it has the home, which the sandbox empties", strcmp(v.home, home) == 0);
+		chk_true("the home is in no list of what is shown",
+		         !list_has(&v.rw, home) && !list_has(&v.ro, home) && !list_has(&v.roots, home));
+		chk_true("nor are the user's keys",
+		         !list_has(&v.rw, ssh) && !list_has(&v.ro, ssh) && !list_has(&v.grants, ssh));
+		wpe_contain_view_free(&v);
+	}
+	hv_restore(root);
+}
+
+/** spot_check - What the names' check says of one link alone, in an engine's view of the tree. */
+static int spot_check(const char *root, const char *spot, const char *target)
+{
+	WpeContainView v;
+	char engine[PATH_MAX], notes[PATH_MAX], copy[PATH_MAX], s[PATH_MAX], t[PATH_MAX];
+	int rc;
+
+	hv_view(&v, root);
+	hv_path(engine, sizeof engine, root, "home/.claude");
+	hv_path(notes, sizeof notes, root, "home/.claude.json");
+	hv_path(copy, sizeof copy, root, "home/.local/state/xwpe/copy");
+	snprintf(v.engine_dir, sizeof v.engine_dir, "%s", engine);
+	snprintf(v.notes_spot, sizeof v.notes_spot, "%s", notes);
+	snprintf(v.notes_copy, sizeof v.notes_copy, "%s", copy);
+	hv_path(s, sizeof s, root, spot);
+	hv_path(t, sizeof t, root, target);
+	wpe_contain_list_add(&v.links, s);
+	wpe_contain_list_add(&v.link_targets, t);
+	rc = wpe_contain_test_check_names(&v);
+	wpe_contain_view_free(&v);
+	return rc;
+}
+
+/* @scenario SC-ai-contain-engine-home-pair */
+static void test_a_spot_is_let_through_only_with_its_own_target(void)
+{
+	char root[PATH_MAX], netrc[PATH_MAX];
+
+	if (hv_tree(root, sizeof root))
+		return;
+	hv_environment(root);
+	hv_path(netrc, sizeof netrc, root, "home/.netrc");
+	mk_file(netrc, "NETRC");
+	chk("the notes name linked to the engine's copy of them",
+	    spot_check(root, "home/.claude.json", "home/.local/state/xwpe/copy"), 0);
+	chk("the notes name linked to another file is refused",
+	    spot_check(root, "home/.claude.json", "home/.netrc"), -1);
+	chk("another credential name linked to the copy is refused",
+	    spot_check(root, "home/.netrc", "home/.local/state/xwpe/copy"), -1);
+	hv_restore(root);
+}
+
 /* @scenario SC-ai-contain-mise-versions */
 static void test_the_version_managers_settings_are_shown_only_when_they_name_versions(void)
 {
@@ -8180,24 +8258,25 @@ static void test_the_engine_notice_is_true_for_each_engine_where_the_program_is_
 	wpe_contain_report(&wpe_contain_host_command, &command);
 	wpe_contain_report(&wpe_contain_cli_text, &claude);
 	chk("the user's own hosted command is held where it is sandboxed", command.held, 1);
-	chk("an engine with its login in the home is not", claude.held, 0);
+	chk("and so is an engine with its login in the home", claude.held, 1);
 	wpe_contain_egress_hosts_set("a.example.test");
 	chk_true("the header says contained for the first, its network narrowed by a list",
 	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained") == 0);
 	wpe_contain_egress_hosts_set(NULL);
 	chk_true("and that its files are, when the network is the user's own",
 	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_COMMAND), "contained (files; your network)") == 0);
-	chk_true("and that its network is held for the second",
-	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained (engine: network held)") == 0);
+	chk_true("and that everything is held for the second",
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_ENGINE), "contained") == 0);
 	chk_true("the same for that engine as the hosted agent",
-	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), "contained (engine: network held)") == 0);
+	         strcmp(wpe_contain_word(WPE_CONTAIN_IN_USE_HOSTED), "contained") == 0);
 	wpe_contain_notice_reset();
-	chk_true("a held hosted command gets no 'not held yet' notice",
+	chk_true("a held hosted command gets no notice",
 	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_COMMAND) == NULL);
 	wpe_contain_notice_reset();
-	chk_true("an engine with its login in the home still does, and it is true",
+	chk_true("a built-in engine's line says what it starts in and its network, and no longer that it is not held",
 	         wpe_contain_notice_once(notice, sizeof notice, WPE_CONTAIN_IN_USE_ENGINE) != NULL &&
-	         strstr(notice, "NOT held yet") != NULL);
+	         strstr(notice, "empty home") != NULL && strstr(notice, "editor's proxy") != NULL &&
+	         strstr(notice, "NOT held") == NULL);
 	wpe_contain_notice_reset();
 	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap", 1);
 	wpe_contain_report(&wpe_contain_host_command, &command);
@@ -8687,8 +8766,8 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 		return;
 	}
 	chk_true("the commands are held: contained", strcmp(wpe_contain_word(0), "contained") == 0);
-	chk_true("with an engine in use that is not held: what it has",
-	         strcmp(wpe_contain_word(1), sys.pasta ? "contained (engine: network held)" : "contained (engine: as in your terminal)") == 0);
+	chk_true("with an engine in use: contained where it is held, else what it has",
+	         strcmp(wpe_contain_word(1), sys.pasta ? "contained" : "contained (engine: as in your terminal)") == 0);
 	chk_true("the bar says the namespaces and the network",
 	         wpe_contain_flash_line(line, sizeof line, 0, WPE_CONTAIN_IN_USE_NONE) &&
 	         strcmp(line, "contained: namespaces, net off") == 0);
@@ -8703,9 +8782,10 @@ static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
 	wpe_contain_notice_reset();
 	chk_true("a held system says no honesty line for commands",
 	         wpe_contain_notice_once(notice, sizeof notice, 0) == NULL);
-	chk_true("but names the engine that is not held yet",
+	chk_true("but says what the engine in use has",
 	         wpe_contain_notice_once(notice, sizeof notice, 1) != NULL &&
-	         strstr(notice, "engine itself") && strstr(notice, "NOT held yet"));
+	         strstr(notice, "engine itself") &&
+	         strstr(notice, sys.pasta ? "empty home with its own folder" : "NOT held here"));
 	if (sys.pasta)
 		chk_true("and says its network is the editor's proxy, not yours",
 		         strstr(notice, "through the editor's proxy") != NULL && strstr(notice, "and your network") == NULL);
@@ -13544,6 +13624,8 @@ int main(int argc, char **argv)
 	test_a_cache_behind_a_link_is_judged_by_where_it_leads();
 	test_each_toolchain_folder_and_the_version_file_are_shown_as_they_should();
 	test_logins_kept_inside_a_toolchain_or_beside_another_configuration_folder_are_masked();
+	test_the_view_of_every_engine_profile_empties_the_home();
+	test_a_spot_is_let_through_only_with_its_own_target();
 	test_the_version_managers_settings_are_shown_only_when_they_name_versions();
 	test_an_entry_inside_the_workspace_opens_no_repository_that_does_not_claim_it();
 	test_a_hook_the_settings_name_is_switched_off();

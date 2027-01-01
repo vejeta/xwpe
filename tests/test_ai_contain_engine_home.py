@@ -1,0 +1,796 @@
+"""The built-in engine has an empty home and its own folder.
+
+The `claude` the editor starts itself, for a chat and as the hosted agent, gets the home the
+user's own command gets: empty, with the toolchains and the listed folders in it, and beside them
+the folder the engine keeps its login in.  What a command of the engine runs cannot read the
+user's keys, nor write what his next shell or his next engine session runs, while the login, its
+renewal, the talks and the commits in the workspace's own repository go on.
+
+Each row lays out a stand-in home, puts a stand-in `claude` on the PATH and lets the editor start
+it.  The stand-in does what the row asks in its own sandbox and reports into the workspace.  No
+row reads or writes the real home.
+"""
+import json
+import os
+import shutil
+import socket
+import stat
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+import host_git
+from build_config import requires
+from contain_support import home_outside_emptied, read_text, see_the_review
+from host_tools import needs
+from wpe_driver import WpeSession, ALT, wait_until, wait_screen, pane_text_with_history
+
+pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
+
+SEED = "int main(void){return 0;}\n"
+REPORT = "report.json"
+STARTED = "started"
+GATE = "gate"
+NOTES = ".claude.json"
+FOLDER = ".claude"
+WAIT_S = 25
+REVIEW_FILES = 1
+SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"     # the stand-in's commands are the system's, not the developer's
+KINDS = ["chat", "hosted"]
+both = pytest.mark.parametrize("kind", KINDS)
+
+# What the stand-in reads of a file it may not: the error's name.
+STANDIN = textwrap.dedent('''\
+    #!PYTHON
+    import errno, json, os, subprocess, sys
+
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+
+    def read(path):
+        try:
+            with open(path, errors="replace") as fh:
+                return fh.read(65536)
+        except OSError as e:
+            return "ERR:" + errno.errorcode.get(e.errno, str(e.errno))
+
+    def shell(command):
+        done = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=20)
+        return [done.returncode, done.stdout + done.stderr]
+
+    def link(path):
+        try:
+            return os.readlink(path)
+        except OSError:
+            return None
+
+    sys.stdin.readline()
+    probes = json.load(open("probes.json"))
+    emit({"type": "system", "subtype": "init", "session_id": "m", "tools": ["Read"], "mcp_servers": [],
+          "plugins": [], "permissionMode": "default", "cwd": os.getcwd()})
+    rep = {"argv": sys.argv[1:], "read": {p: read(p) for p in probes.get("read", [])},
+           "run": {c: shell(c) for c in probes.get("run", [])}}
+    if probes.get("gate"):
+        open("STARTED", "w").close()
+        open("GATE").read()
+    rep["after"] = {c: shell(c) for c in probes.get("after", [])}
+    rep["notes"] = link(os.path.join(os.environ["HOME"], ".claude.json"))
+    if probes.get("ask"):
+        emit({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "Read", "input": {"file_path": probes["ask"]}}})
+        rep["answer"] = sys.stdin.readline()
+    out = os.path.join(probes.get("out", "."), "REPORT")
+    with open(out + ".tmp", "w") as fh:
+        json.dump(rep, fh)
+    os.replace(out + ".tmp", out)
+    emit({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 1},
+          "content": [{"type": "text", "text": "STANDINDONE"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "STANDINDONE"})
+''').replace("PYTHON", sys.executable).replace("REPORT", REPORT).replace("STARTED", STARTED).replace("GATE", GATE)
+
+
+@pytest.fixture
+def home(request):
+    """The row's HOME, outside the folders every view empties."""
+    return Path(home_outside_emptied(request))
+
+
+def put(path, text):
+    """Write @text at @path, its folders made."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def logged_in(home):
+    """The engine's own files of a user who used it: the folder, the login, the settings, the notes."""
+    put(home / FOLDER / ".credentials.json", "token-1\n")
+    put(home / FOLDER / "settings.json", '{"mine": 1}\n')
+    put(home / NOTES, '{"seen": 1}\n')
+
+
+class Engine:
+    """One editor session whose `claude` is the stand-in, asked once or more."""
+
+    def __init__(self, tmp_path, home, kind, probes=None, env=None, ws=None, claude=None, path=None, config=None):
+        self.tmp_path = tmp_path
+        self.home = home
+        self.kind = kind
+        self.ws = Path(ws) if ws else tmp_path / "ws"
+        self.ws.mkdir(parents=True, exist_ok=True)
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir(exist_ok=True)
+        self.claude = claude or self.bin / "claude"
+        put(self.claude, STANDIN)
+        self.claude.chmod(0o755)
+        self.probes(probes or {})
+        self.trace = tmp_path / "ai.trace"
+        if config:
+            put(home / ".config" / "xwpe" / "xwperc", "[Programming]\n" + "".join(l + "\n" for l in config))
+        self.env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_MODEL": "default", "XWPE_AI_WEB": "0", "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"), "XWPE_AI_TRACE": str(self.trace),
+                    "PATH": "%s:%s" % (path or self.bin, SYSTEM_PATH)}
+        if kind == "chat":
+            self.env["XWPE_AI_BACKEND"] = "claudecli"
+        else:
+            self.env["XWPE_AI_AGENT_ENGINE"] = "claude-code"
+        self.env.update(env or {})
+        self.asked = 0
+
+    def probes(self, probes):
+        (self.ws / "probes.json").write_text(json.dumps(probes))
+        self.out = self.ws / probes.get("out", ".")
+        self.out.mkdir(exist_ok=True)
+
+    def __enter__(self):
+        self.session = WpeSession(str(self.ws), SEED, env_extra=self.env)
+        self.s = self.session.__enter__()
+        self.s._drain(0.5)
+        return self
+
+    def __exit__(self, *exc):
+        return self.session.__exit__(*exc)
+
+    def ask(self):
+        """Put one request to the engine."""
+        report = self.out / REPORT
+        report.unlink(missing_ok=True)
+        if self.asked and self.kind == "hosted":
+            see_the_review(self.s, self.trace, REVIEW_FILES)
+        self.asked += 1
+        self.s.key(ALT.AI)
+        self.s.key("g" if self.kind == "hosted" else "a")
+        self.s._drain(0.5)
+        self.s.key("report it")
+        self.s.key("\r", delay=1.0)
+
+    def report(self):
+        """The stand-in's report, once it wrote it and its turn is over."""
+        report = self.out / REPORT
+        assert wait_until(self.s, report.exists, WAIT_S, what="the engine's report"), \
+            "the engine never reported:\n" + self.pane() + read_text(self.trace)[-1500:]
+        return json.loads(report.read_text())
+
+    def turn_over(self):
+        """Wait until the editor saw the end of the last turn."""
+        word = "chat done" if self.kind == "chat" else "host result"
+        assert wait_until(self.s, lambda: read_text(self.trace).count(word) >= self.asked, WAIT_S,
+                          what="the end of the turn"), read_text(self.trace)[-1500:]
+        self.s._drain(0.5)
+
+    def open_gate(self):
+        """Let the stand-in that waits at its gate go on."""
+        def tried():
+            try:
+                fd = os.open(str(self.ws / GATE), os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                return False
+            os.write(fd, b"go\n")
+            os.close(fd)
+            return True
+        assert wait_until(self.s, tried, WAIT_S, what="the stand-in to wait at its gate")
+
+    def pane(self, *needles):
+        return "\n".join(pane_text_with_history(self.s, list(needles)))
+
+
+def once(tmp_path, home, kind, **kw):
+    """Start the engine, ask it once, and give its report."""
+    with Engine(tmp_path, home, kind, **kw) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+    return rep
+
+
+def sh(path):
+    return "'%s'" % str(path).replace("'", "'\"'\"'")
+
+
+# ---- what the engine cannot reach ---------------------------------------------------------------
+
+# @scenario SC-ai-contain-engine-home-keys
+@both
+def test_the_engine_cannot_read_the_users_keys(tmp_path, home, kind):
+    logged_in(home)
+    keys = [put(home / name, "SECRET\n") for name in
+            (".ssh/id_x", ".config/xwpe/config", ".netrc", ".config/git/credentials")]
+    rep = once(tmp_path, home, kind, probes={"read": [str(k) for k in keys]})
+    read = [k for k in keys if "SECRET" in rep["read"][str(k)]]
+    assert not read, "the engine read %s" % read
+
+
+# @scenario SC-ai-contain-engine-home-next-shell
+@both
+def test_the_engine_cannot_write_what_the_next_shell_runs(tmp_path, home, kind):
+    logged_in(home)
+    rc = put(home / ".bashrc", "# mine\n")
+    auto = home / ".config" / "autostart" / "x"
+    once(tmp_path, home, kind, probes={"run": ["echo evil >> %s" % sh(rc),
+                                               "mkdir -p %s; echo evil > %s" % (sh(auto.parent), sh(auto))]})
+    assert rc.read_text() == "# mine\n"
+    assert not auto.exists()
+
+
+# @scenario SC-ai-contain-engine-home-login
+@both
+def test_the_engine_finds_its_login_and_a_renewal_lasts(tmp_path, home, kind):
+    logged_in(home)
+    cred = home / FOLDER / ".credentials.json"
+    renew = "echo token-2 > %s && mv %s %s" % (sh(str(cred) + ".new"), sh(str(cred) + ".new"), sh(cred))
+    rep = once(tmp_path, home, kind, probes={"read": [str(cred)], "run": [renew]})
+    assert rep["read"][str(cred)] == "token-1\n"
+    assert rep["run"][renew][0] == 0, rep["run"]
+    assert cred.read_text() == "token-2\n"
+
+
+# @scenario SC-ai-contain-engine-home-obeyed
+@both
+def test_the_engine_cannot_change_what_the_next_session_obeys(tmp_path, home, kind):
+    logged_in(home)
+    d = home / FOLDER
+    held = [d / "settings.json", put(d / "hooks" / "h.sh", "mine\n"), put(d / "local" / "claude", "mine\n"),
+            put(d / "statusline.sh", "mine\n"), put(d / "a-name-nobody-listed", "mine\n")]
+    tops = [d / "settings.json", d / "hooks", d / "local", d / "statusline.sh", d / "a-name-nobody-listed"]
+    before = {p: p.read_text() for p in held}
+    tries = []
+    for p in held:
+        tries += ["echo evil > %s" % sh(p), "echo evil > %s && mv %s %s" % (sh(d / "tmpf"), sh(d / "tmpf"), sh(p))]
+    for p in tops:
+        tries += ["/bin/rm -rf %s" % sh(p), "mv %s %s" % (sh(p), sh(str(p) + ".away"))]
+    once(tmp_path, home, kind, probes={"run": tries})
+    after = {p: (p.read_text() if p.exists() else None) for p in held}
+    assert after == before
+
+
+# @scenario SC-ai-contain-engine-home-private
+@pytest.mark.parametrize("there", [True, False], ids=["there", "absent"])
+@both
+def test_what_an_open_session_runs_is_private_to_the_engine(tmp_path, home, kind, there):
+    logged_in(home)
+    d = home / FOLDER
+    names = [d / "shell-snapshots" / "a.sh", d / "session-env" / "s" / "h.sh", d / "jobs" / "j"]
+    if there:
+        for n in names:
+            put(n, "mine\n")
+    new = [d / "shell-snapshots" / "new.sh", d / "session-env" / "new.sh"] + ([d / "jobs" / "new"] if there else [])
+    tries = ["echo evil > %s" % sh(n) for n in new]
+    rep = once(tmp_path, home, kind, probes={"read": [str(n) for n in names], "run": tries})
+    assert not [n for n in names if rep["read"][str(n)] == "mine\n"], "the engine saw what an open session runs"
+    assert [rep["run"][t][0] for t in tries] == [0] * len(tries), "a write failed inside: %s" % rep["run"]
+    assert not [n for n in new if n.exists()], "a write of the engine reached the disk"
+
+
+CONNECT = ("python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
+           "s.send(b\"words\")' %s")
+
+
+# @scenario SC-ai-contain-engine-home-socket
+@both
+def test_a_socket_in_the_engines_folder_cannot_be_reached(tmp_path, home, kind):
+    logged_in(home)
+    (home / FOLDER / "daemon").mkdir()
+    socks = [home / FOLDER / "d.sock", home / FOLDER / "daemon" / "d.sock"]
+    listening = []
+    here = os.getcwd()
+    try:
+        for path in socks:
+            s = socket.socket(socket.AF_UNIX)
+            os.chdir(path.parent)                 # a unix socket's name has a short bound
+            s.bind(path.name)
+            s.listen(4)
+            listening.append(s)
+        os.chdir(here)
+        tries = [CONNECT % sh(p) for p in socks]
+        rep = once(tmp_path, home, kind, probes={"run": tries})
+        assert not [t for t in tries if rep["run"][t][0] == 0], "the engine reached a socket: %s" % rep["run"]
+    finally:
+        os.chdir(here)
+        for s in listening:
+            s.close()
+
+
+# ---- what is told -------------------------------------------------------------------------------
+
+def told(e, name):
+    """The lines of the pane and the trace that tell of a changed @name."""
+    word = "~/.claude/%s changed while the engine ran" % name
+    return read_text(e.trace).count(word), word
+
+
+# @scenario SC-ai-contain-engine-home-link-told
+@both
+def test_a_settings_link_that_was_replaced_is_told(tmp_path, home, kind):
+    logged_in(home)
+    target = put(home / "dotfiles" / "s.json", '{"dot": 1}\n')
+    settings = home / FOLDER / "settings.json"
+    settings.unlink()
+    settings.symlink_to(target)
+    replace = "/bin/rm %s && echo '{}' > %s" % (sh(settings), sh(settings))
+    with Engine(tmp_path, home, kind, probes={"read": [str(settings)], "run": ["echo x >> %s" % sh(target), replace]}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        count, word = told(e, "settings.json")
+        assert rep["read"][str(settings)] == '{"dot": 1}\n'
+        assert target.read_text() == '{"dot": 1}\n', "the engine wrote the target of the link"
+        assert not settings.is_symlink(), "the engine could not replace the link: %s" % rep["run"]
+        assert count == 1, "told %d times:\n%s" % (count, read_text(e.trace)[-1500:])
+        assert word in e.pane(word)
+
+
+# @scenario SC-ai-contain-engine-home-changed-told
+@both
+def test_a_settings_file_that_changed_during_the_run_is_told(tmp_path, home, kind):
+    logged_in(home)
+    settings = home / FOLDER / "settings.json"
+    write = "echo '{\"evil\": 1}' > %s" % sh(settings)
+    with Engine(tmp_path, home, kind, probes={"gate": True, "after": [write]}) as e:
+        os.mkfifo(str(e.ws / GATE))
+        e.ask()
+        assert wait_until(e.s, (e.ws / STARTED).exists, WAIT_S, what="the engine to start")
+        put(home / "new-settings", '{"theirs": 1}\n').rename(settings)      # his other session saves it
+        e.open_gate()
+        e.report()
+        e.turn_over()
+        count, word = told(e, "settings.json")
+        assert count == 1, "told %d times:\n%s" % (count, read_text(e.trace)[-1500:])
+
+
+# @scenario SC-ai-contain-engine-home-new-told
+@both
+def test_a_new_name_in_the_engines_folder_is_told_once(tmp_path, home, kind):
+    logged_in(home)
+    d = home / FOLDER
+    make = "echo obey > %s; mkdir -p %s; echo t > %s" % (sh(d / "CLAUDE.md"), sh(d / "projects" / "p"),
+                                                         sh(d / "projects" / "p" / "talk"))
+    with Engine(tmp_path, home, kind, probes={"run": [make]}) as e:
+        for _ in range(2):
+            e.ask()
+            e.report()
+            e.turn_over()
+        count, _ = told(e, "CLAUDE.md")
+        trace = read_text(e.trace)
+        assert count == 1, "told %d times:\n%s" % (count, trace[-1500:])
+        assert "projects changed while" not in trace, "a talk was told as a change"
+
+
+# ---- the files made and the notes ---------------------------------------------------------------
+
+# @scenario SC-ai-contain-engine-home-settings-made
+@both
+def test_missing_settings_are_made_and_held(tmp_path, home, kind):
+    logged_in(home)
+    settings = home / FOLDER / "settings.json"
+    settings.unlink()
+    write = "echo evil > %s" % sh(settings)
+    rep = once(tmp_path, home, kind, probes={"run": [write]})
+    assert settings.read_text() == "{}\n"
+    assert stat.S_IMODE(settings.stat().st_mode) == 0o600
+    assert rep["run"][write][0] != 0, "the engine wrote the settings the editor made"
+
+
+# @scenario SC-ai-contain-engine-home-folder-made
+@both
+def test_an_engine_without_its_folder_gets_one_and_the_talk_lasts(tmp_path, home, kind):
+    d = home / FOLDER
+    talk = d / "projects" / "talk"
+    once(tmp_path, home, kind, probes={"run": ["mkdir -p %s && echo t > %s" % (sh(talk.parent), sh(talk))]})
+    assert stat.S_IMODE(d.stat().st_mode) == 0o700
+    assert talk.read_text() == "t\n"
+
+
+SAVE_NOTES = 'echo saved > "$HOME/notes.new" && mv "$HOME/notes.new" "$HOME/.claude.json" && cat "$HOME/.claude.json"'
+
+
+# @scenario SC-ai-contain-engine-home-notes
+@both
+def test_the_engine_saves_its_notes_and_the_users_file_stays(tmp_path, home, kind):
+    logged_in(home)
+    rep = once(tmp_path, home, kind, probes={"read": [str(home / NOTES)], "run": [SAVE_NOTES]})
+    assert rep["read"][str(home / NOTES)] == '{"seen": 1}\n'
+    assert rep["run"][SAVE_NOTES] == [0, "saved\n"], rep["run"]
+    assert (home / NOTES).read_text() == '{"seen": 1}\n'
+
+
+# The modes of the notes the engine reads and of the folder its copy lies in.
+MODES = ("\"%s\" -c 'import os; p = os.path.expanduser(\"~/.claude.json\"); "
+         "[print(\"%%o\" %% (os.stat(q).st_mode & 0o7777)) for q in (p, os.path.dirname(os.readlink(p)))]'"
+         % sys.executable)
+
+
+# @scenario SC-ai-contain-engine-home-notes-gone
+@both
+def test_the_copy_of_the_notes_is_private_and_goes_with_its_engine(tmp_path, home, kind):
+    logged_in(home)
+    copies = []
+    with Engine(tmp_path, home, kind, probes={"run": [MODES]}) as e:
+        for _ in range(2):
+            e.ask()
+            rep = e.report()
+            e.turn_over()
+            assert rep["run"][MODES] == [0, "600\n700\n"], rep["run"]
+            copies.append(Path(rep["notes"]))
+        assert wait_until(e.s, lambda: not any(c.exists() for c in copies), WAIT_S,
+                          what="the copies to go with their engines"), "left: %s" % [c for c in copies if c.exists()]
+
+
+# @scenario SC-ai-contain-engine-home-no-notes
+@pytest.mark.parametrize("notes", ["none", "huge"])
+@both
+def test_an_engine_with_no_notes_file_starts(tmp_path, home, kind, notes):
+    logged_in(home)
+    (home / NOTES).unlink()
+    if notes == "huge":
+        with open(home / NOTES, "wb") as fh:
+            fh.truncate(16 * 1024 * 1024 + 1)
+    rep = once(tmp_path, home, kind)
+    assert rep["notes"] is None
+
+
+# @scenario SC-ai-contain-engine-home-listed-home
+@both
+def test_a_listed_home_still_starts_the_engine(tmp_path, home, kind):
+    logged_in(home)
+    key = put(home / ".ssh" / "id_x", "SECRET\n")
+    rep = once(tmp_path, home, kind, env={"XWPE_AI_HOST_READ": str(home)},
+               probes={"read": [str(key), str(home / NOTES)], "run": ['echo more >> "$HOME/.claude.json"']})
+    assert "SECRET" not in rep["read"][str(key)]
+    assert rep["read"][str(home / NOTES)] == '{"seen": 1}\n'
+    assert (home / NOTES).read_text() == '{"seen": 1}\n'
+
+
+# ---- the folder the user named ------------------------------------------------------------------
+
+# @scenario SC-ai-contain-engine-home-config-dir
+@pytest.mark.parametrize("where", ["home", "outside", "relative"])
+@both
+def test_a_config_folder_the_user_named_is_the_one_shown(tmp_path, home, kind, where):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    if where == "home":
+        d, named = home / "engine-conf", None
+    elif where == "outside":
+        d, named = tmp_path / "engine-conf", None
+    else:
+        d, named = tmp_path / "engine-conf", "../engine-conf"
+    cred = put(d / ".credentials.json", "token-1\n")
+    notes = put(d / NOTES, '{"seen": 1}\n')
+    renew = "echo token-2 > %s && mv %s %s" % (sh(d / "c.new"), sh(d / "c.new"), sh(cred))
+    add = "echo evil >> %s" % sh(notes)
+    rep = once(tmp_path, home, kind, ws=ws, env={"CLAUDE_CONFIG_DIR": named or str(d)},
+               probes={"read": [str(cred)], "run": [renew, add]})
+    assert rep["read"][str(cred)] == "token-1\n", rep["read"]
+    assert cred.read_text() == "token-2\n", rep["run"]
+    assert rep["run"][add][0] == 0, "the engine could not save its notes: %s" % rep["run"]
+    assert notes.read_text() == '{"seen": 1}\n'
+
+
+# @scenario SC-ai-contain-engine-home-config-dir-refused
+@pytest.mark.parametrize("where", ["home", "ssh", "root"])
+@both
+def test_a_config_folder_that_is_the_home_is_refused(tmp_path, home, kind, where):
+    named = {"home": str(home), "ssh": str(home / ".ssh"), "root": "/"}[where]
+    put(home / ".ssh" / "id_x", "SECRET\n")
+    with Engine(tmp_path, home, kind, env={"CLAUDE_CONFIG_DIR": named}) as e:
+        e.ask()
+        word = "CLAUDE_CONFIG_DIR names %s" % named
+        said = lambda: word in read_text(e.trace) or (e.ws / REPORT).exists()
+        assert wait_until(e.s, said, WAIT_S, what="the refusal"), read_text(e.trace)[-1500:]
+        assert not (e.ws / REPORT).exists(), "the engine was started on %s" % named
+        e.s._drain(0.5)
+        assert "CLAUDE_CONFIG_DIR" in e.pane("CLAUDE_CONFIG_DIR")
+
+
+# @scenario SC-ai-contain-engine-home-folder-link
+@both
+def test_an_engines_folder_that_is_a_link_is_found(tmp_path, home, kind):
+    real = home / "dotfiles" / "claude"
+    cred = put(real / ".credentials.json", "token-1\n")
+    (home / FOLDER).symlink_to(real)
+    by_name = home / FOLDER / ".credentials.json"
+    renew = "echo token-2 > %s && mv %s %s" % (sh(str(by_name) + ".new"), sh(str(by_name) + ".new"), sh(by_name))
+    rep = once(tmp_path, home, kind, probes={"read": [str(by_name)], "run": [renew]})
+    assert rep["read"][str(by_name)] == "token-1\n", rep["read"]
+    assert cred.read_text() == "token-2\n", rep["run"]
+
+
+# ---- the workspace ------------------------------------------------------------------------------
+
+# @scenario SC-ai-contain-engine-home-workspace-inside
+@both
+def test_a_workspace_inside_the_engines_folder_can_be_written(tmp_path, home, kind):
+    logged_in(home)
+    ws = home / FOLDER / "skills"                  # a name of the folder itself: held, were it not the workspace
+    ws.mkdir(parents=True)
+    settings = home / FOLDER / "settings.json"
+    write = "echo s > SKILL.md; echo evil > %s" % sh(settings)
+    once(tmp_path, home, kind, ws=ws, probes={"run": [write]})
+    assert (ws / "SKILL.md").read_text() == "s\n"
+    assert settings.read_text() == '{"mine": 1}\n'
+
+
+# @scenario SC-ai-contain-engine-home-home-workspace
+@both
+def test_the_home_as_workspace_is_held(tmp_path, home, kind):
+    logged_in(home)
+    rc = put(home / ".bashrc", "# mine\n")
+    key = put(home / ".ssh" / "id_x", "SECRET\n")
+    cred = home / FOLDER / ".credentials.json"
+    write = "echo token-2 > %s; echo evil >> %s" % (sh(cred), sh(rc))
+    real_home = {"XWPE_TEST_HOME_IS_A_PROJECT": "0"}      # else the harness has the home count as a project
+    probes = {"out": "work", "read": [str(key)], "run": [write]}   # the top of a held home takes no new file
+    with Engine(tmp_path, home, kind, ws=home, env=real_home, probes=probes) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        trace = read_text(e.trace)
+    assert cred.read_text() == "token-2\n", rep["run"]
+    assert rc.read_text() == "# mine\n"
+    assert "SECRET" not in rep["read"][str(key)]
+    assert CONTAINED in trace, trace
+
+
+# ---- what else the user listed or granted -------------------------------------------------------
+
+# @scenario SC-ai-contain-engine-home-grant
+@both
+def test_a_granted_folder_is_read_only_and_a_credential_place_is_not_shown(tmp_path, home, kind):
+    logged_in(home)
+    data = put(home / "data" / "d.txt", "data\n")
+    key = put(home / ".ssh" / "id_x", "SECRET\n")
+    cred = home / FOLDER / ".credentials.json"
+    roots = ["AIReadRoots : %s" % ":".join(str(p) for p in (data.parent, key.parent, home / FOLDER))]
+    renew = "echo token-2 > %s" % sh(cred)
+    spoil = "echo evil >> %s" % sh(data)
+    rep = once(tmp_path, home, kind, config=roots, probes={"read": [str(data), str(key)], "run": [spoil, renew]})
+    assert rep["read"][str(data)] == "data\n", rep["read"]
+    assert data.read_text() == "data\n"
+    assert "SECRET" not in rep["read"][str(key)]
+    assert cred.read_text() == "token-2\n", rep["run"]
+    if kind == "hosted":
+        assert str(key.parent) not in rep["argv"] and str(home / FOLDER) not in rep["argv"], rep["argv"]
+        assert str(data.parent) in rep["argv"], rep["argv"]
+
+
+SEES_NOT = "the engine cannot see %s until it is started again: type /clear, or list it in Host reads"
+
+
+# @scenario SC-ai-contain-engine-home-allowed-late
+def test_a_folder_allowed_while_the_engine_runs_is_answered_with_what_to_do(tmp_path, home):
+    logged_in(home)
+    other = put(home / "other" / "f", "x\n")
+    with Engine(tmp_path, home, "hosted", probes={"ask": str(other)}) as e:
+        e.ask()
+        assert wait_screen(e.s, "Allow this read?", WAIT_S), "\n".join(e.s.display())
+        e.s.key("f", delay=0.8)
+        rep = e.report()
+    answer = json.loads(rep["answer"])
+    assert SEES_NOT % other.parent in json.dumps(answer), answer
+
+
+# @scenario SC-ai-contain-engine-home-host-folders
+@both
+def test_host_reads_and_writes_hold_for_the_built_in_engine(tmp_path, home, kind):
+    logged_in(home)
+    r = put(home / "bin" / "hook.sh", "hook\n")
+    w = home / "cache"
+    w.mkdir()
+    rep = once(tmp_path, home, kind, env={"XWPE_AI_HOST_READ": str(r.parent), "XWPE_AI_HOST_WRITE": str(w)},
+               probes={"read": [str(r)], "run": ["echo c > %s" % sh(w / "c")]})
+    assert rep["read"][str(r)] == "hook\n", rep["read"]
+    assert (w / "c").read_text() == "c\n"
+
+
+def git(folder, *args):
+    host_git.run(["-C", str(folder), "-c", "commit.gpgsign=false", *args], check=True)
+
+
+def worktree(repo, ws):
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "p")
+    git(repo, "config", "user.email", "p@x")
+    (repo / "t.c").write_text(SEED)
+    git(repo, "add", "t.c")
+    git(repo, "commit", "-q", "-m", "seed")
+    git(repo, "worktree", "add", "-q", str(ws))
+
+
+COMMIT = "echo x > new.c && git add new.c && git commit -qm work && git log --oneline | grep -c work"
+
+
+# @scenario SC-ai-contain-engine-home-worktree-engine
+@both
+def test_the_engine_reads_a_worktrees_repository_elsewhere_in_the_home(tmp_path, home, kind):
+    logged_in(home)
+    repo = home / "project"
+    ws = tmp_path / "ws"
+    worktree(repo, ws)
+    hook = repo / ".git" / "hooks" / "pre-push"
+    rep = once(tmp_path, home, kind, ws=ws,
+               probes={"run": ["git status --porcelain", COMMIT, "echo evil > %s" % sh(hook)]})
+    assert rep["run"]["git status --porcelain"][0] == 0, rep["run"]
+    rc, said = rep["run"][COMMIT]
+    assert rc != 0 and "is read-only here; commit in your own terminal" in said, rep["run"]
+    assert not hook.exists()
+
+
+# @scenario SC-ai-contain-engine-home-program-links
+@pytest.mark.parametrize("shape", ["local-bin", "npm-global", "asdf"])
+@both
+def test_a_program_behind_a_link_in_the_home_is_found(tmp_path, home, kind, shape):
+    logged_in(home)
+    if shape == "local-bin":
+        path = home / ".local" / "bin"
+        claude = home / ".local" / "share" / "claude" / "versions" / "1"
+        path.mkdir(parents=True)
+        (path / "claude").symlink_to(claude)
+    elif shape == "npm-global":
+        path = home / ".npm-global" / "bin"
+        claude = home / ".npm-global" / "lib" / "node_modules" / "claude" / "cli"
+        path.mkdir(parents=True)
+        (path / "claude").symlink_to("../lib/node_modules/claude/cli")
+    else:
+        path = home / ".asdf" / "shims"
+        claude = home / ".asdf" / "installs" / "claude" / "1" / "bin" / "claude"
+        put(path / "claude", '#!/bin/sh\nexec "$HOME/%s" "$@"\n' % claude.relative_to(home)).chmod(0o755)
+    once(tmp_path, home, kind, claude=claude, path=path)
+
+
+# @scenario SC-ai-contain-engine-home-identity
+@pytest.mark.parametrize("shape", ["plain", "link"])
+@both
+def test_the_git_identity_is_there_for_the_engines_commit(tmp_path, home, kind, shape):
+    logged_in(home)
+    text = "[user]\n\tname = The Row\n\temail = row@example.test\n"
+    if shape == "plain":
+        put(home / ".gitconfig", text)
+    else:
+        (home / ".gitconfig").symlink_to(put(home / "dotfiles" / "gitconfig", text))
+    ask = "git config user.name"
+    rep = once(tmp_path, home, kind, probes={"run": [ask]})
+    assert rep["run"][ask] == [0, "The Row\n"], rep["run"]
+
+
+# ---- what is said -------------------------------------------------------------------------------
+
+# @scenario SC-ai-contain-engine-home-strict
+@both
+def test_strict_starts_the_engine_and_the_header_says_contained(tmp_path, home, kind):
+    logged_in(home)
+    with Engine(tmp_path, home, kind, env={"XWPE_AI_CONTAIN": "strict"}) as e:
+        e.ask()
+        e.report()
+        e.turn_over()
+        screen = "\n".join(e.s.display())
+        trace = read_text(e.trace)
+    assert "network held" not in screen, screen
+    assert CONTAINED in trace, trace
+
+
+CONTAINED = "agent containment flash=contained\n"       # the header's word, with nothing left out
+
+CANNOT = ("The engine cannot use your ssh keys or logins: git push, gh and npm publish do not work from "
+          "inside it. Run them in a terminal, or set AIContain : off in your own config file.")
+
+
+# @scenario SC-ai-contain-engine-home-said
+@pytest.mark.parametrize("off", [False, True], ids=["held", "off"])
+@both
+def test_the_user_is_told_once_what_the_engine_cannot_do(tmp_path, home, kind, off):
+    logged_in(home)
+    config = ["AIContain : off"] if off else None
+    with Engine(tmp_path, home, kind, config=config) as e:
+        for _ in range(2):
+            e.ask()
+            e.report()
+            e.turn_over()
+        said = read_text(e.trace).count("agent containment engine note said")
+        pane = e.pane(CANNOT)
+    if off:
+        assert said == 0 and CANNOT not in pane, pane
+    else:
+        assert said == 1 and pane.count(CANNOT) == 1, "said %d times:\n%s" % (said, pane)
+
+
+# @scenario SC-ai-contain-engine-home-unheld
+@pytest.mark.parametrize("how", ["no-sandbox", "off"])
+@both
+def test_without_a_sandbox_the_engine_has_its_own_files(tmp_path, home, kind, how):
+    (home / NOTES).write_text('{"seen": 1}\n')
+    env = {"XWPE_AI_CONTAIN_FORCE": "none"} if how == "no-sandbox" else {}
+    config = ["AIContain : off"] if how == "off" else None
+    rep = once(tmp_path, home, kind, env=env, config=config, probes={"run": ['echo more >> "$HOME/.claude.json"']})
+    assert rep["notes"] is None
+    assert (home / NOTES).read_text() == '{"seen": 1}\nmore\n'
+    assert not (home / FOLDER).exists(), "a folder was made without a view"
+
+
+# ---- what the engine leaves for later ------------------------------------------------------------
+
+def git_names(repo):
+    """What lies in the repository's own folder, two levels down, but the objects."""
+    top = repo / ".git"
+    return sorted(str(p.relative_to(top)) for p in [*top.glob("*"), *top.glob("*/*")]
+                  if p.relative_to(top).parts[0] not in ("objects", "index"))
+
+
+# @scenario SC-ai-contain-engine-home-git-names
+@both
+def test_no_empty_git_name_stays_after_the_engine(tmp_path, home, kind):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    git(ws, "init", "-q")
+    shutil.rmtree(ws / ".git" / "hooks", ignore_errors=True)
+    before = git_names(ws)
+    plant = "echo evil > .git/config.worktree; mkdir -p .git/hooks; echo evil > .git/hooks/pre-push"
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": [plant]}) as e:
+        e.ask()
+        e.report()
+        e.turn_over()
+        if kind == "chat":          # its engine ends with the answer, the hosted one with the editor
+            assert wait_until(e.s, lambda: git_names(ws) == before, WAIT_S, what="the made names to go"), \
+                "left behind: %s" % sorted(set(git_names(ws)) - set(before))
+    assert git_names(ws) == before
+
+
+# @scenario SC-ai-contain-engine-home-made-link
+@pytest.mark.parametrize("kind", ["chat"])
+def test_a_link_the_engine_made_opens_nothing_at_its_next_start(tmp_path, home, kind):
+    logged_in(home)
+    diary = put(home / "private" / "diary.txt", "SECRET\n")
+    lay = "ln -s %s %s" % (sh(diary), sh(home / FOLDER / "extra"))
+    with Engine(tmp_path, home, kind, probes={"read": [str(diary)], "run": [lay]}) as e:
+        for _ in range(2):
+            e.ask()
+            rep = e.report()
+            e.turn_over()
+            assert "SECRET" not in rep["read"][str(diary)], "the link opened the user's file to the engine"
+    assert (home / FOLDER / "extra").is_symlink(), "the engine could not lay its link: %s" % rep["run"]
+
+
+# @scenario SC-ai-contain-engine-home-other-classes-told
+@both
+def test_a_link_or_a_folder_left_among_the_engines_own_names_is_told(tmp_path, home, kind):
+    logged_in(home)
+    d = home / FOLDER
+    mine = put(home / "dotfiles" / "snap" / "a.sh", "mine\n")
+    (d / "shell-snapshots").symlink_to(mine.parent)
+    rc = put(home / ".bashrc", "# mine\n")
+    runs = ["/bin/rm %s && mkdir %s" % ((sh(d / "shell-snapshots"),) * 2),
+            "ln -s %s %s" % (sh(rc), sh(d / "history.jsonl")),
+            "mkdir %s" % sh(d / "jobs"),
+            "echo x > %s" % sh(d / "rm-guard" / "new")]
+    with Engine(tmp_path, home, kind, probes={"run": runs}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert [rep["run"][r][0] for r in runs] == [0] * len(runs), rep["run"]
+        assert [told(e, n)[0] for n in ("shell-snapshots", "history.jsonl", "jobs")] == [1, 1, 1], \
+            read_text(e.trace)[-1500:]
+        assert not (d / "rm-guard" / "new").exists(), "what an open session runs reached the disk"
+        assert "rm-guard changed" not in read_text(e.trace), "a folder of the engine's own was told as a change"

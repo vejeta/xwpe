@@ -449,10 +449,9 @@ first lines are a header,
 names the window every request is sized for; it shows for Ollama, and for
 another backend once `AIContextTokens` is set; `| web` is appended
 while web access is on, and the line ends with `| contained` while the
-commands run in a sandbox, `| contained (engine: network held)` while the engine
-in use (the `claude` backend, a hosted engine) sees your files but has only the
-network the editor gives it, `| contained (engine: as in your terminal)` where it
-has your network too, `| contained (no helper)` when the helper that ends
+commands run in a sandbox, `| contained (engine: as in your terminal)` while the
+engine in use (the `claude` backend, a hosted engine) cannot be held and has your
+files and your network, `| contained (no helper)` when the helper that ends
 the commands as they should is missing, `| UNCONTAINED`, in the error
 colour, while the commands are not held or `AIContain` is `off`, and
 `| not sandboxed`, in plain colour, for a hosted engine on a system
@@ -2139,7 +2138,7 @@ project that leads out counts as outside) and judges where a path really lands:
   home), or into a settings folder or a place your credentials are kept in,
   is not followed: the program is not found and the folder it leads to is
   not shown. The pane says once which folder to add to `AIContainRead` (the
-  assistant's commands) or `AIHostRead` (your hosted command); listing your
+  assistant's commands) or `AIHostRead` (a hosted program); listing your
   home instead shows it read-only with its credential places hidden. A
   folder that holds your configuration, data, state or cache folder is never
   shown. The edit hook sees only the
@@ -2323,13 +2322,63 @@ project that leads out counts as outside) and judges where a path really lands:
   command is not run and the row says `[AI] not started: without bubblewrap
   this system cannot hold ...`. A kernel older than 6.12 can still have
   bubblewrap and user namespaces, which hold the floor another way.
-- **The engines are held by their network only, for now.** The `claude`
+- **The engines start in an empty home with their own folder.** The `claude`
   backend and the built-in hosted engine run in a network of their own, in
-  processes of their own, and see your files as they are (their login is among
-  them): the system is read-only, and your home folder (shell files,
-  `~/.config/xwpe` and the state folder included) and the workspace are the
-  only places they can write (your own hosted command has an empty home
-  instead, see below). `/run`, `/tmp` and `/var/tmp` are empty folders
+  processes of their own. The system is read-only, and of your home they see
+  what your own hosted command sees (below: the toolchains, the folders of
+  `PATH`, what you list) plus your git settings (read-only) and the folder the
+  engine keeps its login in, `~/.claude`, or `CLAUDE_CONFIG_DIR`. Git commits
+  in a repository kept inside the workspace; a linked worktree's repository
+  elsewhere is read-only to the engines, as to your own command. Of that
+  folder:
+  - its login, lock files, talks and their memory (`projects`), plans, history,
+    caches and logs are written and kept;
+  - what a session you have open runs (`shell-snapshots`, `session-env`,
+    `jobs`, `daemon`, `ide`, `rm-guard`, `remote`, `backups`) is an empty folder
+    of the engine's own;
+  - everything else (`settings.json`, hooks, `CLAUDE.md`, commands, plugins, a
+    local install) is read-only.
+
+  `~/.claude.json` is a private copy, dropped when the engine ends. A
+  `settings.json` or an engine folder that is not there is made empty before
+  the start. `CLAUDE_CONFIG_DIR` naming `/`, your home, `~/.config` or a
+  credential place is refused. A grant of a credential place or of the engine
+  folder is not passed to an engine; a folder you allow while it runs is
+  answered with `the engine cannot see <folder> until it is started again: type
+  /clear, or list it in Host reads`. **The engine cannot use your ssh keys or
+  logins: `git push`, `gh` and `npm publish` do not work from inside it. Run
+  them in a terminal, or set `AIContain : off` in your own config file.** The
+  pane says this once a session.
+
+  A file the sandbox does not reach can still be changed when the engine asks
+  with Write or Edit: the box shows the change at every dial, and after your
+  `y` the editor writes that text itself, the way its own agent's writes are
+  made (the old text is kept). The pane says `[agent] the editor wrote it for
+  the engine: <file>`, and the engine is told that the file is on disk and that
+  its own tools do not see it. A Read you allow is answered with the text, at
+  most its first 64 KiB. A file in a place of credentials (`~/.ssh`) is refused
+  without a question, and so is a notebook cell: the engine is told to send
+  the whole notebook. In a folder of `AIHostWrite`, and with `AIContain` off,
+  the engine writes the file itself.
+
+  Three things are told, not prevented: a `settings.json` that is a link can be
+  replaced, a file you save by renaming while the engine runs becomes writable
+  to it, and it can make new names in its folder, links among them. A link that
+  came this way is not followed for the next engine of the session. Each gets
+  one line, such as `[agent] ~/.claude/settings.json changed while the engine ran: your next
+  claude session obeys it. Look at it if you did not change it.` What else
+  follows from the empty home: caches (`~/.cache`, those of Go and
+  ccache) start empty and lie in memory, and `~/.cargo` and the downloads of
+  npm, Maven, Gradle, sbt, Ivy and coursier are read-only (list one
+  in Host writes to keep it); a login through `~/.aws` or gcloud (Bedrock,
+  Vertex) and git over https with a stored password do not work inside; hooks
+  and helpers your settings name outside `~/.claude` need Host reads; what the
+  engine learns into `~/.claude.json` (trust, tips) is dropped. The talks and
+  memory of all your projects in `~/.claude/projects` stay readable and
+  writable, your next session obeys that memory, and the engine can read and
+  replace its own login.
+
+  `/run`, `/tmp` and `/var/tmp` are empty folders
   of their own (apart from a folder there that holds the engine's program or
   is on its `PATH`, shown read-only; for the hosted command of your own
   (`AIHostCommand`) also every folder its command line names by an absolute
@@ -2428,9 +2477,7 @@ project that leads out counts as outside) and judges where a path really lands:
   workspace takes its commits).
   Those that were missing are made empty first and taken away at the end if
   still empty; no file is made in a bare repository. A session of the built-in
-  hosted engine is held the same way; that engine may write your whole home, and
-  the holding covers your workspace's repository and those in `AIHostWrite`
-  folders, no other repository in your home. Nothing you or it wrote in your git
+  hosted engine is held the same way. Nothing you or it wrote in your git
   folders is moved, removed or put back when the session ends, so what you did
   with your own `git` meanwhile stays. Two things are an exception. A
   `commondir` that appears directly in a repository is set aside and said, while
@@ -2470,9 +2517,8 @@ project that leads out counts as outside) and judges where a path really lands:
   folder that holds one is shown with that place hidden: what your credential
   places hold stays hidden, over any folder you list. A path on the command
   line that lies in your home is not shown by naming it: list its folder in
-  `AIHostRead`. A start folder's `xwperc` cannot set either key. A socket
-  inside your home folder (an ssh ControlMaster socket, say) stays reachable
-  until the engines get views of their own. What they can reach is the
+  `AIHostRead`. Both keys hold for the built-in engines too. A start folder's
+  `xwperc` cannot set either key. What the engines can reach is the
   *endpoint*: one port of your machine's loopback that the editor forwards to
   a small proxy it runs itself. The proxy tunnels `CONNECT <host>:443` and
   nothing else, only for the hosts it lists (`api.anthropic.com`, the model host, and
@@ -2498,10 +2544,9 @@ project that leads out counts as outside) and judges where a path really lands:
   the web switch is on the engine's own web tools need the web, so it gets the
   open network (the machine and your LAN stay refused) and no proxy. Where
   pasta is missing the engine runs as it did before and the report says
-  `net=uncontrolled`. This does not yet hide your credentials from the engine
-  (its login files are where they were), so the header says
-  `contained (engine: network held)` while one of them is in use, and `AIContain : strict`
-  still refuses them. **Your own hosted command (`AIHostCommand`)
+  `net=uncontrolled`; it then has your files as in a terminal. Held, the header
+  says `contained` and `AIContain : strict` starts them. **Your own hosted
+  command (`AIHostCommand`)
   has the network it has in your terminal**: the internet, your LAN and this
   machine, so an `aider` that talks to a model server on `localhost` works, with
   your own proxy variables. Its files are held as before, and the header says
@@ -2617,9 +2662,9 @@ project that leads out counts as outside) and judges where a path really lands:
   project. When such a file has a second name (a hard link), or your home has
   more than 1024 entries at its top, a command can write nothing there, and the
   pane says why. An edit of one of those files is put to you at every dial.
-  Claude Code (`Alt-A g`) keeps its login at the top of your home, so its
-  commands cannot be held there: each is asked about, at every dial, and the
-  question says so. The editor reads your start files and the small files below
+  Claude Code (`Alt-A g`) is held the same way. Where it cannot be contained
+  (no bubblewrap or passt, or `AIContain : off`), each of its commands is asked
+  about there, at every dial, and the question says so. The editor reads your start files and the small files below
   `~/.config` and `~/.ssh` to find what they name. It cannot follow a name that
   a script puts together (`D=~/dots; . $D/x.sh`) or a line of your crontab: keep
   those in a dot folder, or look at them in the review.
@@ -2759,8 +2804,8 @@ fixed setup:
 | `XWPE_AI_CONTAIN_ENV` | names of environment variables every assistant command keeps (`AIContainEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_PATH_ALLOW` | folders (colon separated) an engine's `PATH` may keep although they lie inside the workspace (`AIContainPathAllow`) |
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |
-| `XWPE_AI_HOST_READ` | folders (colon separated) the hosted command of your own may read (`AIHostRead`) |
-| `XWPE_AI_HOST_WRITE` | folders (colon separated) the hosted command of your own may read and change (`AIHostWrite`) |
+| `XWPE_AI_HOST_READ` | folders (colon separated) a hosted program, yours or a built-in engine, may read (`AIHostRead`) |
+| `XWPE_AI_HOST_WRITE` | folders (colon separated) a hosted program, yours or a built-in engine, may read and change (`AIHostWrite`) |
 | `XWPE_AI_EGRESS_HOSTS` | host names added to what the engines' proxy tunnels to (`AIEgressHosts`, comma or space separated; for the hosted command of your own it is the whole list) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
 | `XWPE_AI_TIMEOUT` | whole seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600, at most 86400; a value that is not all digits, is 0, or is above that keeps the default). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
@@ -2916,8 +2961,8 @@ connections") does not make the model refuse the editor's own web search.
   provider keys, agent sockets or desktop variables. The pane header says
   `contained`. The `claude` backend and the built-in hosted engine run in a
   network of their own that reaches only their provider through the editor's
-  proxy (see Containment below), but still see your files, so the header says
-  `contained (engine: network held)` while one of them is in use. Without
+  proxy, in an empty home with their own folder (see Containment below), so they
+  cannot use your ssh keys or logins. Without
   bubblewrap, a kernel with Landlock still holds a tool's command and the
   hook (files, network, sockets, signals; not the git of the checkpoint), and
   where neither can be had the commands have your files and your network and

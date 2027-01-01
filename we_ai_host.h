@@ -27,6 +27,11 @@ typedef struct wpe_host wpe_host;
 
 /* The most bytes of the reason a refused permission carries back to the engine. */
 #define HOST_DENY_WHY_MAX 1200
+/* The most bytes of a file the editor hands the engine in such an answer (a file its sandbox does not
+   show, whose read the user allowed), and the room of the whole answer: that text and the words round it,
+   which name a path three times at most. */
+#define HOST_ANSWER_TEXT_MAX 65536
+#define HOST_ANSWER_ROOM (HOST_ANSWER_TEXT_MAX + 3 * WPE_PATH_SIZE + HOST_DENY_WHY_MAX)
 /* The bytes of that reason kept for the words that say what did not happen ("; nothing was
    written"), which the editor adds after the reader's sentence so a long place never cuts them off. */
 #define HOST_DENY_OUTCOME_ROOM 32

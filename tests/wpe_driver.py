@@ -671,7 +671,7 @@ def contain_word(engine=False):
     word = _CONTAIN_WORD[0]
     if engine and word == "contained":
         import host_tools
-        return ("contained (engine: network held)" if host_tools.fact_holds("open-network")
+        return ("contained" if host_tools.fact_holds("open-network")
                 else "contained (engine: as in your terminal)")
     return word
 
