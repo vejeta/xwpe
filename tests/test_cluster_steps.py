@@ -422,7 +422,7 @@ def test_a_click_on_an_emoji_sequence_lands_at_its_edge(tmp_path, style, name, c
     assert row == nfd("ab" + (seq + "X" if cell == 2 else "X" + seq) + "y"), row
 
 
-# @scenario SC-cluster-steps-20
+# @scenario SC-cluster-steps-26
 @pytest.mark.parametrize("style", STYLES)
 def test_down_into_an_emoji_sequence_lands_behind_it(tmp_path, style):
     """Down to a column that falls inside a flag puts the cursor behind it."""

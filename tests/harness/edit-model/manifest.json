@@ -1517,8 +1517,8 @@
    "status": "new"
   },
   {
-   "id": "SC-cluster-steps-20",
-   "requirement": "A click, Up or Down to a column inside an emoji sequence puts the cursor behind the whole sequence",
+   "id": "SC-cluster-steps-26",
+   "requirement": "Up or Down to a column inside an emoji sequence puts the cursor behind the whole sequence",
    "layer": "ncurses",
    "test": "tests/test_cluster_steps.py::test_down_into_an_emoji_sequence_lands_behind_it",
    "status": "new"
