@@ -26,7 +26,7 @@ we_prog.c|e_build_stat|1|keep|the only stat of a build output, taken in the buil
 we_prog.c|e_make_library|1|keep|ar -cr when the library is absent; a library this editor did not build is removed first
 we_prog.c|e_make_multifile_hint|2|keep|looks for the folder's Makefile: names no output
 we_prog.c|e_create_project|1|keep|is the project file there: a source, not an output
-we_prog.c|e_prj_file_there|2|keep|is there a source of the name typed in Add Item: a source, not an output
+we_prog.c|e_prj_file_there|1|keep|is there a source of the name typed in Add Item: a source, not an output
 we_prog.c|e_p_file_exists|1|keep|is a file there: asked of a source by name
 we_prog.c|e_prj_same_file|2|keep|are two paths one project file: sources, not outputs
 we_prog.c|e_java_tool_path|1|keep|is the tool the java sits beside there: no output named

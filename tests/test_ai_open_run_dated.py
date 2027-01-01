@@ -22,7 +22,7 @@ import host_git
 import procinfo
 from build_config import requires
 from host_tools import mount_program, needs
-from seen_premise import BIRTHS, reports_birth_time
+from seen_premise import BIRTHS
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import says_to_each, wait_command_at_work
 from test_ai_open_run_after import _another
@@ -464,12 +464,11 @@ def test_his_save_of_a_file_the_run_left_alone_is_not_listed(tmp_path, git):
 @pytest.mark.parametrize("then", ["writes-again", "sets-its-bits"])
 def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, git, then, births):
     """He saves a file while a command works.  When that command then writes into it, the file is the run's again
-    and has its rows; when it only sets the file's bits, the text is still his and r leaves it.  On a system that
-    keeps no time of making, a file of his window that was written since may be another one: r says so and leaves it."""
+    and has its rows; when it only sets the file's bits, the text is still his and r leaves it.  The same on a
+    system that keeps no time of making: his window read the file again when the command ended."""
     ws = _ws(tmp_path, git, HOLD + "; " + ("echo run >> t.c" if then == "writes-again" else "chmod 600 t.c"),
              **BIRTHS[births])
     mine = ws.dir / "t.c"
-    left = then == "writes-again" and not reports_birth_time(tmp_path, BIRTHS[births])
     with ws.start() as s:
         ws.ask()
         wait_answering_asks(s, ws.ai, (ws.dir / "began").exists, 90, what="the command")
@@ -484,13 +483,10 @@ def test_what_the_run_does_to_a_file_after_he_saved_it_is_told_apart(tmp_path, g
         if then == "writes-again":
             assert wait_screen(s, "t.c", 20) and "[AI]" in shown(s), shown(s)
         ws.answer("r")
-        reverted = "changeset revert all failed=%d kept=0 " % left
-        assert wait_until(s, lambda: reverted in ws.trace(), 90, what="the revert"), ws.trace()[-1500:] + shown(s)
-        assert not left or wait_pane_words(s, "changed or replaced since the window showed it"), shown(s)
+        assert wait_until(s, lambda: "changeset revert all failed=0 kept=0 " in ws.trace(), 90,
+                          what="the revert"), ws.trace()[-1500:] + shown(s)
         screen = shown(s)
-    if left:
-        assert mine.read_text() == text + "run\n", screen
-    elif then == "writes-again":
+    if then == "writes-again":
         assert "run\n" not in mine.read_text(), "the run's line stayed\n" + screen
     else:
         assert mine.read_text() == text, "his save is gone\n" + screen
