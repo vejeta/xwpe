@@ -26,7 +26,7 @@ FEW = "TOOL run_command echo x > many101.txt@@TURN@@DONE ok"
 PGUP, PGDN, UP, DOWN, HOME, END = "\033[5~", "\033[6~", "\033[A", "\033[B", "\033[1~", "\033[4~"
 CTRL_T = "\x14"                    # says nothing to the review
 SIZES = [(80, 24), (40, 12)]
-PAGES = {80: 12, 40: FILES + 12}   # more than the list has; on the low screen a page is a row
+PAGES = {80: 12, 40: 2 * FILES + 12}   # more than the list has; on the low screen a page is a row, a file's row two
 NAMES_ITS_KEYS = {80: "a = keep all, r = REVERT all", 40: "a keep, r revert"}
 
 

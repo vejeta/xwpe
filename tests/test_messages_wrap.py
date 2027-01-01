@@ -190,6 +190,5 @@ def test_a_line_that_takes_two_rows_is_copied_as_one(tmp_path):
         s.key(COPY, delay=0.5)
         s.key("\0331", delay=0.8)            # Alt-1: his file
         s.key(PASTE, delay=0.5)
-        s.key("\033OQ", delay=1.0)
-        said = (tmp_path / "t.c").read_text()
+        said = s.saved_text()
     assert re.search(r"^%s:%d: *\[AI\] \+1 -1" % (re.escape(LONG_NAMES[0]), CHANGED_LINE), said, re.M), said

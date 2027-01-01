@@ -98,6 +98,7 @@ we_paint.c:wpe_paint_key_answers_at_once:WPE_RESIZE 1 the screen owner reads for
 we_paint.c:wpe_paint_keys_next:WPE_RESIZE 1 the screen owner reads for a loop
 we_ai_ui.c:wpe_ai_pane_browse_key:* 4 AI pane text keys
 we_ai_ui.c:ai_browse_top:* 6 AI pane text keys
+we_ai_ui.c:ai_question_rows_end_this_way:* 4 AI pane text keys
 we_ai_ui.c:ai_question_browse_key:* 3 AI pane text keys
 we_ai_ui.c:ai_key_writes:* 4 dialog field editing
 we_ai_ckrec.c:wpe_ckrec_header:* 2 AI pane text keys

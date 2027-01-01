@@ -1040,7 +1040,7 @@ static void ws_back_forget(void);
 
 static void ck_clear(void)
 {
- ws_owed_line[0] = '\0';
+ WPE_FMT_SHOWN(ws_owed_line, "%s", "");
  WPE_FMT_SHOWN(ws_commit_msg, "%s", WS_COMMIT_MSG_DEFAULT);
  wpe_ckrec_free(ck_rec);
  ck_rec = NULL;
@@ -22720,7 +22720,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    wpe_ai_trace("changeset keep all");
    return ws_ck_settle_kept(f) ? WS_REVIEW_DONE : ws_review_leaves_unsettled(f, c, n);
   }
-  if (k == 'R' || k == 'F') ws_owed_line[0] = '\0';        /* this answer says what it came to */
+  if (k == 'R' || k == 'F') WPE_FMT_SHOWN(ws_owed_line, "%s", "");       /* this answer says what it came to */
   if (k == 'R') {
    int not_reverted = 0;
 
