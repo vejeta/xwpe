@@ -935,6 +935,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-unsaved-window-box",
+   "requirement": "The box of a write says that the window's unsaved text goes, and says nothing when what goes is the run's own text",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_the_box_says_that_his_unsaved_words_go",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-unsaved-window-dial",
+   "requirement": "Where the dial passes a write the pane says that the window's unsaved text went, and Undo brings it back",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_at_the_edits_dial_the_pane_says_it_and_undo_brings_the_words_back",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-agent-48",
    "requirement": "Processes never touch the terminal",
    "layer": "ncurses",

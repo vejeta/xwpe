@@ -11631,8 +11631,9 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
 #define AI_WRITE_WARN_REPLACED  2u  /* the open window's file was replaced   */
 #define AI_WRITE_WARN_CHANGED   4u  /* the open window's file was changed, or
                                        replaced: the judge cannot tell which */
-/* The most rows the warnings of one box take: each has three. */
-#define AI_WRITE_WARN_ROWS      6
+#define AI_WRITE_WARN_UNSAVED   8u  /* the open window holds text not saved  */
+/* The most rows the warnings of one box take: three each, two for the unsaved text. */
+#define AI_WRITE_WARN_ROWS      8
 
 /* The Multi-file edit (Alt-A f) has one name wherever the user meets it: the
    menu row, the prompt, every pane line and the approval box's title all say
@@ -11989,6 +11990,25 @@ static void ai_diff_add_replaced_rows(ai_diff_rows *rows, const char *path, int 
 }
 
 /**
+ * ai_diff_add_unsaved_rows - The warning for a file whose window holds text not saved.
+ *
+ * What the user gets: he learns before the yes that the words he typed leave the window, and how they come back.
+ */
+static void ai_diff_add_unsaved_rows(ai_diff_rows *rows, int attr)
+{
+ ai_diff_add_row(rows, wpe_fmt_dup("%s Its window has text you have not saved: this write replaces it.",
+                                   AI_PLAN_OUTSIDE_MARK), attr);
+ ai_diff_add_row(rows, wpe_fmt_dup("  Undo in that window brings it back. Allow? (y/n)"), attr);
+}
+
+/** ai_write_warn_unsaved - The box warning for the user's unsaved text in the window of @path, or 0. */
+static unsigned ai_write_warn_unsaved(FENSTER *f, const char *path)
+{
+ if (path && wpe_ai_window_unsaved(f, path)) return AI_WRITE_WARN_UNSAVED;
+ return 0;
+}
+
+/**
  * ai_diff_add_marks - Put the box's mark and warnings at the top of a write box.
  * @f: the window; @rows: the box rows; @path: the file; @attr:
  * the deletion colour; @mark: the box's mark; @warn: its warnings
@@ -12007,6 +12027,8 @@ static void ai_diff_add_marks(FENSTER *f, ai_diff_rows *rows, const char *path,
   ai_diff_add_replaced_rows(rows, path, attr, 0);
  if (warn & AI_WRITE_WARN_CHANGED)
   ai_diff_add_replaced_rows(rows, path, attr, 1);
+ if (warn & AI_WRITE_WARN_UNSAVED)
+  ai_diff_add_unsaved_rows(rows, attr);
 }
 
 /**
@@ -12080,7 +12102,8 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
                                             const char *oldtext, const char *newtext,
                                             int mark, unsigned warn, unsigned long links, int old_unknown)
 {
- int marked = (mark != AI_WRITE_MARK_NONE || warn != 0);
+ unsigned warns = warn | ai_write_warn_unsaved(f, path);
+ int marked = (mark != AI_WRITE_MARK_NONE || warns != 0);
  int red = f->fb->db.fb, green = f->fb->dy.fb, ctx = f->fb->nt.fb;
  wpe_ai_seg *segs;
  const char *old_text = oldtext ? oldtext : "", *new_text = newtext ? newtext : "";
@@ -12110,11 +12133,10 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
  if (!place) place = strdup(name);
 
  rows.text = rt; rows.attr = ra; rows.n = 0; rows.cap = cap; rows.lost = 0;
- if (marked) ai_diff_add_marks(f, &rows, place ? place : name, red, mark, warn, links);
+ if (marked) ai_diff_add_marks(f, &rows, place ? place : name, red, mark, warns, links);
  else ai_diff_add_path_row(&rows, place ? place : name, ctx);   /* the title is only as wide as the box: the whole path is a row */
 
- nrows = rows.n;
- nl = 1;                                         /* running new-file line number */
+ nl = 1;                                        /* running new-file line number */
  for (i = 0; i < nseg; i++) {
   if (segs[i].is_change) {
    ai_diff_emit_change(&rows, &segs[i], &nl, red, green);
@@ -12152,7 +12174,7 @@ static enum ai_answer ai_diff_confirm_write(FENSTER *f, const char *verb, const 
   wpe_ai_trace("agent write box not shown %s", path ? path : "file");
   return AI_ANSWER_LOST;
  }
- if (ai_write_box_allows(warn, key)) return AI_ANSWER_YES;
+ if (ai_write_box_allows(warns, key)) return AI_ANSWER_YES;
  return AI_ANSWER_NO;
 }
 

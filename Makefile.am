@@ -3866,6 +3866,7 @@ tests/stubs/slowbuild/gcc \
   tests/test_ai_commit_family_esc.py \
   tests/test_ai_chat_opens_first.py \
   tests/test_ai_typed_through.py \
+  tests/test_ai_unsaved_window.py \
   tests/test_run_end_keyboard.py \
   tests/x11/test_ai_run_end_keyboard.py \
   tests/wayland/test_ai_run_end_keyboard.py \

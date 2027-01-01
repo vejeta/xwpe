@@ -1315,6 +1315,9 @@ void  wpe_ai_messages_run_output_begins(struct FNST *f);
  * change is visible immediately, as one undo step.  Returns 1 when a window
  * showed the file, 0 when the path is not open (nothing happens). */
 int   wpe_ai_reload_open_window(struct FNST *f, const char *path);
+/* Does the window showing `path` hold text the user has not saved?  What an
+ * earlier write of the assistant's left there is not the user's. */
+int   wpe_ai_window_unsaved(struct FNST *f, const char *path);
 /* The window's buffer written to a temporary copy beside its file (same
  * directory and extension), for a hook that must not touch the file itself
  * before the user saves.  Fills `tmp` with the copy's path; 1 on success. */

@@ -339,7 +339,8 @@ typedef struct BFF {
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */
  unsigned text_serial; /* counts every change of the text, recorded or not, and every
                           record linked or taken off: what a step token compares */
- int key_held;         /* a key of the user is being handled: key_at is the cursor as it began */
+ unsigned run_serial;  /* one more than text_serial as the assistant's text last took the window; 0: never */
+ int key_held;        /* a key of the user is being handled: key_at is the cursor as it began */
  POINT key_at;
  int typed_inside;     /* the letter the last key put in stands inside a place, and ends at this column of the
                           cursor's row; 0: it does not */

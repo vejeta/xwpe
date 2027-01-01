@@ -137,6 +137,26 @@ def test_a_new_file_outside_is_made(tmp_path, home):
     assert note.read_text() == NEW
 
 
+# @scenario SC-ai-host-outside-write-unsaved
+def test_a_change_outside_under_unsaved_text_is_warned_about(tmp_path, home):
+    """The file is open beside the project with words typed in it: the box says they go, Undo has them."""
+    note = put(home / "outside" / "note.txt", OLD)
+    with engine(tmp_path, home, [write(note)]) as e:
+        for key in ("\033OR", str(note), "\r", "\r"):
+            e.s.key(key, delay=0.8)
+        e.s.key("mine ", delay=0.5)
+        e.s.key("\0331", delay=0.8)
+        e.ask()
+        assert wait_screen(e.s, "text you have not saved", WAIT_S), "\n".join(e.s.display())
+        asked(e, OUTSIDE, "y")
+        ended(e)
+        e.s.key("\0333", delay=0.8)
+        e.s.key("\x15", delay=0.8)
+        window = "\n".join(e.s.display())
+    assert note.read_text() == NEW
+    assert "mine one" in window, window
+
+
 # @scenario SC-ai-host-outside-write-folder
 def test_a_new_file_in_a_folder_that_is_not_there_gets_its_folder(tmp_path, home):
     put(home / "outside" / "other", "x\n")

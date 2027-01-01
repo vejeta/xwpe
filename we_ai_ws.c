@@ -8130,6 +8130,46 @@ int wpe_ai_path_outside_workspace(FENSTER *f, const char *path)
  return wpe_ai_path_landing(f, path, NULL, 0);
 }
 
+/** ws_window_unsaved - Does this window hold text of the user's that is on no disk? */
+static int ws_window_unsaved(FENSTER *w)
+{
+ const BUFFER *b = e_window_text(w);
+
+ return w->save != 0 && wpe_write_window_asks_at_close(w) && b->run_serial != b->text_serial + 1;
+}
+
+/**
+ * wpe_ai_window_unsaved - Does the window showing a file hold text the user has not saved?
+ * @f: any window of the editor; @path: the file, as the tool named it.
+ *
+ * What the user gets: he is told before the assistant writes over words he has only in a window.  The
+ * text an earlier write of the run's left there is on the disk and is not his.
+ * Return: 1 when it does, 0 when it does not or the file is not open.
+ */
+int wpe_ai_window_unsaved(FENSTER *f, const char *path)
+{
+ FENSTER *w = wpe_ai_open_window(f, path);
+
+ return w && ws_window_unsaved(w);
+}
+
+/**
+ * ws_window_holds_runs_text - The window shows what the run wrote: remember it, and tell what became of his text.
+ * @w: the window; @his: it held unsaved text of the user's before.
+ */
+static void ws_window_holds_runs_text(FENSTER *w, int his)
+{
+ BUFFER *b = e_window_text(w);
+ char *line;
+
+ b->run_serial = b->text_serial + 1;
+ if (!his) return;
+ line = wpe_fmt_dup("[AI] the text you had not saved in %s gave way to it: Undo in its window brings it back",
+                    e_window_file_name(w));
+ if (line) wpe_ai_pane_note(w, line);
+ free(line);
+}
+
 /**
  * wpe_ai_reload_open_window - Show a file a tool just wrote, as one undo step.
  * @f: any window of the editor; @path: the file, as the tool named it.
@@ -8144,8 +8184,12 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
  char abs[WPE_PATH_SIZE];
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
+ int his;
  if (!w) return 0;
- return ws_window_reload_undoable(w, full, 0);
+ his = ws_window_unsaved(w);
+ if (!ws_window_reload_undoable(w, full, 0)) return 0;
+ ws_window_holds_runs_text(w, his);
+ return 1;
 }
 
 /**
@@ -8201,8 +8245,11 @@ int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
 
+ int his = w && ws_window_unsaved(w);
+
  if (!w || !ws_window_take_text(w, text, 0)) return 0;
  e_window_show_replaced_text(w);
+ ws_window_holds_runs_text(w, his);
  return 1;
 }
 
