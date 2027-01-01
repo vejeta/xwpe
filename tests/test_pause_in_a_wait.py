@@ -4578,6 +4578,50 @@ def test_a_step_from_a_call_gos_interrupt_hides_comes_back_to_the_line_that_made
         assert wait_until(w, lambda: w.mark_line() == GO_TOLD_CALL + 1, PAUSE_STOP_S, what="the next line"), _text(w)
 
 
+GO_TILL_TOLD = "\t\tif _, err := os.Stat(\"go\"); err == nil {\n\t\t\tbreak\n\t\t}\n\t}\n"
+# wait() gives nothing back, so it returns to the first instruction of the next line.
+GO_GIVES_NOTHING = ("package main\nimport \"os\"\nvar x int\nfunc main() {\n\twait()\n\tx++\n\tprintln(x)\n}\n"
+                    "func wait() {\n\tfor {\n" + GO_TILL_TOLD + "}\n")
+# The call that waits is the second of four, and the two inside it return to the same place first.
+GO_CALLS_ITSELF = ("package main\nimport \"os\"\nfunc main() {\n\tn := rec(3)\n\tprintln(n)\n}\n"
+                   "func rec(n int) (m int) {\n\tfor n == 2 {\n" + GO_TILL_TOLD +
+                   "\tif n > 0 {\n\t\tm = rec(n - 1)\n\t}\n\treturn m + 1\n}\n")
+GO_BY_A_LIBRARY = ("package main\nimport \"os\"\nimport \"sort\"\nfunc main() {\n\tsort.Slice([]int{2, 1}, less)\n"
+                   "\tprintln(\"alive\")\n}\nfunc less(i, j int) bool {\n\tfor {\n" + GO_TILL_TOLD + "\treturn i < j\n}\n")
+# the source, the line stepped over, the one marked at the Pause, his breakpoint, where the keys end, and two F8 later
+GO_HIDDEN_CALLS = [pytest.param(GO_GIVES_NOTHING, 5, 5, 6, 6, None, id="his-breakpoint-where-it-returns"),
+                   pytest.param(GO_CALLS_ITSELF, 4, 14, None, 14, (16, 4), id="a-deeper-call-returns-first"),
+                   pytest.param(GO_BY_A_LIBRARY, 5, 5, None, 6, None, id="a-library-made-the-call")]
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("keys", [pytest.param(k, id=i) for i, k in
+                                  (("f7", ("\033[18~",)), ("f8", (F8,)), ("finish", (CTRL_G, "f")))])
+@pytest.mark.parametrize("source,call,paused,stop,ends,then", GO_HIDDEN_CALLS)
+def test_a_step_from_a_hidden_call_ends_where_that_very_call_returns(tmp_path, source, call, paused, stop, ends, then,
+                                                                     keys):
+    """Also where dlv refuses a second breakpoint beside his own, where the function calls itself, and where a library
+    called it."""
+    session, asked = _go_session(tmp_path, source, 1, XWPE_STUB_LOST_FUNCTION="1",
+                                 XWPE_STUB_PREEMPTED="runtime.sigtramp,runtime.sigreturn__sigaction")
+    with session as w:
+        _pause_in_the_step_over_spin(w, call)
+        assert wait_until(w, lambda: HIDDEN_CALL_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        assert w.mark_line() == paused, _text(w)
+        if stop:
+            _go_to_line(w, stop)
+            w.key(CTRL_G, "b", delay=0.5)
+        w.key(*keys, delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_STOP_S, what="the function runs on"), _text(w)
+        (tmp_path / "go").write_text("")
+        assert wait_until(w, lambda: w.mark_line() == ends and "Pause" not in w.display()[-1],
+                          PAUSE_STOP_S, what="the end of the call"), _text(w)
+        assert asked("stepOut") == 0 or then, _text(w)
+        for line in then or ():
+            w.key(F8, delay=0.5)
+            assert wait_until(w, lambda: w.mark_line() == line, PAUSE_STOP_S, what="the line after"), _text(w)
+
+
 # work() computes for good beside goroutines that do the same elsewhere, so a Pause stops whichever.
 GO_BESIDE = ("package main\n\nimport \"fmt\"\n\nfunc work() int {\n\tn := 0\n\tfor i := 0; i < 1<<62; i++ {\n"
              "\t\tn += i % 7\n\t\tn ^= i\n\t}\n\treturn n\n}\n\nfunc spin() {\n\tm := 0\n\tfor {\n\t\tm++\n\t}\n}\n\n"

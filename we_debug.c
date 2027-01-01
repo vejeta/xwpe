@@ -16462,9 +16462,10 @@ static int e_d_dap_stands_below_his_code(void);   /* (below) */
 static int e_d_dap_stands_on_no_line(void);       /* (below) */
 static int e_d_dap_stands_in_hidden_call(void);   /* (below) */
 static int e_d_dap_first_his_frame(void);         /* (below) */
+static void e_d_dap_finish_note_depth(int from);  /* (below) */
 
 /**
- * e_d_dap_step - F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
+ * e_d_dap_step- F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
  * @f: the source window.
  *
  * The first step of a session shows the stop it starts at without
@@ -16472,8 +16473,10 @@ static int e_d_dap_first_his_frame(void);         /* (below) */
  * After a Pause in a library call both keys come back to his code: there is
  * nothing of his to step into there.  A library without debug symbols has no
  * line to step over either, and gdb's adapter then drops the request without
- * a word, so the call is stepped out of.  So is one that Go's own interrupt
- * hides: a step there goes through the handler's end, and the program dies.
+ * a word, so the call is stepped out of.  One that Go's own interrupt hides is
+ * finished: a step there goes through the handler's end, and the program dies.
+ * Finish counts the frames, so a deeper call of the same function that returns
+ * first does not end the step.
  * Return: 0, or the end of the session.
  */
 static int e_d_dap_step(FENSTER *f, int sw)
@@ -16482,7 +16485,12 @@ static int e_d_dap_step(FENSTER *f, int sw)
   return(-1);
  if (g_dap_first)
   return(e_d_dap_take_first_run(f, E_D_DAP_ON_STOP_SHOW));
- if (e_d_dap_stands_on_no_line() || e_d_dap_stands_in_hidden_call())
+ if (e_d_dap_stands_in_hidden_call())
+ {
+  e_d_dap_finish_note_depth(e_d_dap_first_his_frame() - 1);
+  return(e_d_dap_resume_run(f, "stepOut", E_D_DAP_ON_STOP_OUT));
+ }
+ if (e_d_dap_stands_on_no_line())
   return(e_d_dap_resume_run(f, "stepOut", E_D_DAP_ON_STOP_OVER));
  if (sw || e_d_dap_stands_below_his_code())
   return(e_d_dap_resume_run(f, "next", E_D_DAP_ON_STOP_OVER));
@@ -29502,16 +29510,21 @@ static int e_d_dap_pause_met_preemption(void)
  * e_d_dap_pause_hides_call - Did dlv lose the function Go's interrupt met?
  *
  * On the way into the handler dlv reads a wrong address for it, so the first
- * frame of his is the one that called it.
+ * frame of his is the one that called it, itself or through a library (the
+ * function he gave to sort.Slice).
  * What the user gets: the row says the program is inside a call of the line
  * marked, not past it.
- * Return: 1 when a frame without a function lies right above his.
+ * Return: 1 when a frame without a function lies above his.
  */
 static int e_d_dap_pause_hides_call(void)
 {
  int own = e_d_dap_first_his_frame();
+ int i;
 
- return(own > 0 && !strcmp(e_d_frames[own - 1].func, E_D_DAP_DLV_NO_FUNC));
+ for (i = 0; i < own; i++)
+  if (!strcmp(e_d_frames[i].func, E_D_DAP_DLV_NO_FUNC))
+   return(1);
+ return(0);
 }
 
 /**

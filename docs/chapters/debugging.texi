@@ -252,7 +252,7 @@ past the line marked}.  Now and then dlv does not know which function was
 interrupted; the bar is then on the line that called it, and the row says
 @samp{Paused in a call of the line marked: Go's own interrupt hides where}.
 F7, F8 and Finish function then run to the end of that call and come back to the
-line marked.
+line marked, or to the next one where the call gives nothing back.
 An adapter that answers a Pause and does not stop the
 program is asked again twice a second; when it has not stopped after two seconds
 the row says so, and @kbd{^F2} ends the session.  lldb-dap has no time for a

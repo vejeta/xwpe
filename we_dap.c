@@ -1609,11 +1609,35 @@ static void dap_pause_refused(e_dap_session *s)
   (void)dap_send(s, "setInstructionBreakpoints", dap_out_break(s->out_at, when));
 }
 
+/* How dlv refuses a second breakpoint at one instruction. */
+#define DAP_DLV_PLACE_TAKEN "Breakpoint exists"
+
+/**
+ * dap_out_place_is_taken - Did dlv refuse the way out's breakpoint because one
+ * of his stands at that instruction?
+ * @s: the session; @list: the breakpoints of the answer, or NULL.
+ *
+ * A call that gives nothing back returns to the first instruction of the next
+ * line, where a breakpoint on that line stands.
+ * Return: 1 when it did.
+ */
+static int dap_out_place_is_taken(const e_dap_session *s, struct json_object *list)
+{
+ const char *why;
+
+ if (s->out_sp[0] || !list || !json_object_is_type(list, json_type_array) ||
+     json_object_array_length(list) == 0)
+  return 0;
+ why = obj_str(json_object_array_get_idx(list, 0), "message");
+ return why && strstr(why, DAP_DLV_PLACE_TAKEN) != NULL;
+}
+
 /**
  * dap_out_answered - The way out's breakpoint was answered: run to it.
  * @s: the session; @m: the response.
  *
- * Where the adapter could not set it, its own step out is the way.
+ * Where the adapter could not set it, its own step out is the way, but where
+ * a breakpoint of his stands there already the program runs to that one.
  */
 static void dap_out_answered(e_dap_session *s, struct json_object *m)
 {
@@ -1632,6 +1656,8 @@ static void dap_out_answered(e_dap_session *s, struct json_object *m)
      json_object_array_length(list) > 0 &&
      json_object_object_get_ex(json_object_array_get_idx(list, 0), "verified", &verified) &&
      json_object_get_boolean(verified))
+  verb = "continue";
+ else if (dap_out_place_is_taken(s, list))
   verb = "continue";
  if (dap_send_resume(s, verb) == DAP_NO_SEQ)
   dap_locate(s);
