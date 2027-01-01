@@ -18341,7 +18341,7 @@ def test_mi_selector_falls_back_to_the_line_interface_for_an_old_gdb(
                          START_TIMEOUT_S), \
             "the session should go on and stop on line %d (mark on %s):\n%s" \
             % (C_BREAK_LINE, _mark_line(w), _screen(w))
-        assert OLD_GDB_SAYS in _bottom_row(w), \
+        assert _wait_for(w, lambda: OLD_GDB_SAYS in _bottom_row(w), STEP_TIMEOUT_S), \
             "the status row should say why gdb keeps its line interface:\n%s" \
             % _screen(w)
 
