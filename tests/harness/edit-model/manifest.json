@@ -1511,9 +1511,9 @@
   },
   {
    "id": "SC-cluster-steps-20",
-   "requirement": "A click, Up or Down to a column inside an emoji sequence puts the cursor behind the whole sequence",
+   "requirement": "A click on an emoji sequence puts the cursor at its edge, as one on a Chinese letter does, and never inside it",
    "layer": "ncurses",
-   "test": "tests/test_cluster_steps.py::test_a_click_inside_an_emoji_sequence_lands_behind_it",
+   "test": "tests/test_cluster_steps.py::test_a_click_on_an_emoji_sequence_lands_at_its_edge",
    "status": "new"
   },
   {

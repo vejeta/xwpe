@@ -405,11 +405,11 @@ def _row_of_file(tmp_path):
 
 # @scenario SC-cluster-steps-20
 @pytest.mark.parametrize("style", STYLES)
-@pytest.mark.parametrize("name,cell", [("flag", 1), ("skin_tone", 2)])
-def test_a_click_inside_an_emoji_sequence_lands_behind_it(tmp_path, style, name, cell):
-    """The cell of the second piece of a flag or of a thumb with its tone
-    puts the cursor behind the whole sequence, never between its pieces."""
-    seq = SEQUENCES[name]
+@pytest.mark.parametrize("name,cell", [("wide", 1), ("flag", 1), ("skin_tone", 1), ("flag", 2), ("skin_tone", 2)])
+def test_a_click_on_an_emoji_sequence_lands_at_its_edge(tmp_path, style, name, cell):
+    """Its second cell puts the cursor before the whole sequence, as that of
+    a Chinese letter does, and the cell after it behind the sequence."""
+    seq = "\u4e2d" if name == "wide" else SEQUENCES[name]
     with WpeSession(str(tmp_path), "ab" + seq + "y",
                     env_extra={"XWPE_KEYS": style, "TERM": "vt220"}) as w:
         rows = w.display()
@@ -419,7 +419,7 @@ def test_a_click_inside_an_emoji_sequence_lands_behind_it(tmp_path, style, name,
         w.key("X", delay=0.3)
         w.save()
         row = _row_of_file(tmp_path)[0]
-    assert row == nfd("ab" + seq + "Xy"), row
+    assert row == nfd("ab" + (seq + "X" if cell == 2 else "X" + seq) + "y"), row
 
 
 # @scenario SC-cluster-steps-20
