@@ -12943,9 +12943,49 @@ int wpe_contain_test_path_folder_add(WpeContainView *v, const char *folder)
  return contain_path_folder_add(v, folder);
 }
 
+/** contain_inside_named - Does @path lie at or in a place of @names below the folder @base, there or not? */
+static int contain_inside_named(const char *path, const char *base, const char *const *names)
+{
+ char real[WPE_PATH_SIZE], place[WPE_PATH_SIZE];
+ int i;
+
+ if (!base[0] || !realpath(base, real))
+  return 0;
+ for (i = 0; names[i]; i++)
+  if (wpe_path_join(place, sizeof place, real, names[i]) == 0 && contain_inside(path, place))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_credentials_to_be - Would @path, once it is made, lie in a place credentials are kept in?
+ * @home: the home at its real path, or "".
+ *
+ * What the user gets: a first key or login file is judged as the second one is, also while its folder
+ * (~/.ssh, ~/.aws) is not there yet.  Only a path inside such a place counts, never a folder above one.
+ */
+static int contain_credentials_to_be(const char *home, const char *path)
+{
+ char cfg[WPE_PATH_SIZE], name[WPE_PATH_SIZE], *end;
+
+ if (contain_inside_named(path, home, contain_mask_home))
+  return 1;
+ if (contain_config_home(cfg, sizeof cfg) && contain_inside_named(path, cfg, contain_mask_config))
+  return 1;
+ if (contain_config_default(home, cfg, sizeof cfg) && contain_inside_named(path, cfg, contain_mask_config))
+  return 1;
+ if (!home[0] || strcmp(path, home) == 0 || !contain_inside(path, home) ||
+     wpe_path_copy(name, sizeof name, path + strlen(home) + 1) != 0)
+  return 0;
+ end = strchr(name, '/');
+ if (end)
+  *end = '\0';
+ return contain_mask_by_name(name);
+}
+
 /**
  * wpe_contain_holds_credentials - Is @path a place the sandbox hides as a credential, inside one, or a folder that holds one?
- * @path: a real path.
+ * @path: a real path; what it names need not be there.
  * Return: 1 when it is.  The same list as the masks, so what a command never sees is never opened for good to a read.
  */
 int wpe_contain_holds_credentials(const char *path)
@@ -12958,7 +12998,7 @@ int wpe_contain_holds_credentials(const char *path)
  contain_home_real(home, sizeof home);
  hit = contain_mask_hit(&v, home, path, NULL);
  wpe_contain_view_free(&v);
- return hit;
+ return hit || contain_credentials_to_be(home, path);
 }
 
 /** wpe_contain_test_mask_home - The credential places below a home, as the masks hide them (NULL ended). */

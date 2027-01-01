@@ -215,6 +215,20 @@ def test_a_folder_is_made_behind_one_that_may_only_be_gone_through(tmp_path, hom
     assert note.is_file() and note.read_text() == NEW, answers
 
 
+# @scenario SC-ai-host-outside-write-first-credential
+@pytest.mark.parametrize("place", [".ssh/id_new", ".aws/credentials", ".config/gh/hosts.yml", ".claude-other/login"])
+def test_a_first_file_in_a_place_of_credentials_is_refused_like_the_second(tmp_path, home, place):
+    """The place is not there yet: it is known by its name, and nobody is asked."""
+    note = home / place
+    assert not note.parent.exists()
+    with engine(tmp_path, home, [write(note)]) as e:
+        e.ask()
+        answers = e.report()
+        shown = "\n".join(e.s.display())
+    assert "your credentials are kept in" in answers[0]["message"], answers
+    assert OUTSIDE not in shown and not note.parent.exists(), shown
+
+
 # @scenario SC-ai-host-outside-write-no
 def test_a_no_changes_nothing_and_nothing_is_called_edited(tmp_path, home):
     note = put(home / "outside" / "note.txt", OLD)
