@@ -29,6 +29,9 @@ Bugs fixed in 1.6.x:
   whole path left you in the folder above it. One Return on a name typed with
   its folder (src/main.c) opens it, and Save As saves there: the first Return
   only changed the folder.
+* A removed link to a folder no longer leads out of the wastebasket's window
+  when its name is typed with a doubled slash or a dot (link//notes.txt), and
+  the box says which link it is. Nothing was said before.
 * When the disk filled while `c` in the assistant's review committed, the
   commit could be made and git's index left behind, so that the files just
   committed showed as staged changes back to the old text. Now either both are

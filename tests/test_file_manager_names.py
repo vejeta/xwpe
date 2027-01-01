@@ -19,7 +19,7 @@ import unicodedata
 import pytest
 
 from mode_premise import name_is_taken, names_may_be_any_bytes
-from wpe_driver import WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, wait_until
 
 DROP_WAIT_S = 10
 SEED = "int main(void){return 0;}\n"
@@ -350,6 +350,42 @@ def test_one_return_on_a_name_with_its_folder_opens_it(tmp_path, typed):
         w.key(RETURN, delay=1.0)
         opened = "\n".join(w.display())
     assert "text of %s" % os.path.basename(typed) in opened, opened
+
+
+def _typed_in_the_wastebasket(tmp_path, typed):
+    """What the screen shows after @typed and Return in the wastebasket's window.  A removed link there leads
+    to one of his folders, and a removed folder holds a file."""
+    his = tmp_path / "his"
+    (his / "sub").mkdir(parents=True)
+    for path in (his / "mine.txt", his / "sub" / "mine.txt"):
+        path.write_text("HIS OWN FILE\n")
+    basket = tmp_path / ".wastebasket"
+    basket.mkdir(mode=0o700)
+    (basket / "gone").mkdir()
+    (basket / "gone" / "old.txt").write_text("A REMOVED FILE\n")
+    os.symlink(str(his), str(basket / "link"))
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.menu(ALT.SYSTEM, "w")
+        w.key(typed.format(basket=basket), delay=0.6)
+        w.key(RETURN, delay=1.0)
+        return "\n".join(w.display())
+
+
+# @scenario SC-fm-names-14
+@pytest.mark.parametrize("typed", ["link/mine.txt", "link//mine.txt", "link/./mine.txt", "./link/mine.txt",
+                                   "link/sub/mine.txt", "gone/../link/mine.txt", "{basket}/link/mine.txt"])
+def test_a_link_in_the_wastebasket_does_not_lead_out_of_it(tmp_path, typed):
+    """However the way through the link is written, his file is not opened and the box names the link."""
+    shown = _typed_in_the_wastebasket(tmp_path, typed)
+    assert "HIS OWN FILE" not in shown, shown
+    assert "a link out of the wastebasket" in shown, shown
+
+
+# @scenario SC-fm-names-14
+@pytest.mark.parametrize("typed", ["gone/old.txt", "gone//old.txt", "{basket}/gone/old.txt"])
+def test_a_removed_folder_is_entered_in_the_wastebasket(tmp_path, typed):
+    shown = _typed_in_the_wastebasket(tmp_path, typed)
+    assert "A REMOVED FILE" in shown, shown
 
 
 # @scenario SC-fm-names-13

@@ -2030,6 +2030,78 @@ static int fm_key_after_folder(const FLBFFR *b, int typed)
   return(key);
 }
 
+/** fm_lies_in - Is the folder @dir, followed to its place, the folder @root (a real path) or one below it? */
+static int fm_lies_in(const char *root, const char *dir)
+{
+  char   real[WPE_PATH_SIZE];
+  size_t len = strlen(root);
+
+  return(realpath(dir, real) != NULL && strncmp(real, root, len) == 0 && (real[len] == '\0' || real[len] == DIRC));
+}
+
+/**
+ * fm_link_in_basket - The first soft link of the wastebasket that the way to a folder goes through.
+ * @basket: the wastebasket; @dir: the folder, as typed or chosen; @link/@n: receive the way down to the link.
+ *
+ * A link above the wastebasket (a home that is one) is none of its own.  No link of the wastebasket is followed.
+ * Return: 1 with the link in @link, 0 when there is none, -1 with errno when a part of the way cannot be looked at.
+ */
+static int fm_link_in_basket(const char *basket, const char *dir, char *link, size_t n)
+{
+  char        root[WPE_PATH_SIZE], above[WPE_PATH_SIZE];
+  const char *start = dir[0] == DIRC ? DIRS : ".";
+  const char *end = dir;
+  struct stat st;
+
+  if(realpath(basket, root) == NULL || wpe_path_copy(above, sizeof above, start) != 0)
+    return(-1);
+  while(*(end += strspn(end, DIRS)) != '\0')
+  {
+    end += strcspn(end, DIRS);
+    if(wpe_path_copy(link, n, dir) != 0)
+      return(-1);
+    link[end - dir] = '\0';
+    if(lstat(link, &st) != 0)
+      return(-1);
+    if(S_ISLNK(st.st_mode) && fm_lies_in(root, above))
+      return(1);
+    if(wpe_path_copy(above, sizeof above, link) != 0)
+      return(-1);
+  }
+  return(0);
+}
+
+/**
+ * fm_basket_keeps - Does the wastebasket's window stay where it is instead of entering a folder?
+ * @cn: the desktop; @f: the window; @dir: the folder.
+ *
+ * What the user gets: a removed link that leads to one of his folders does not take him there while he
+ * believes he is among the removed files, however the way through it is written.  The box names the link.
+ * A folder that gives no answer is left to fm_change_folder, which says so.
+ */
+static int fm_basket_keeps(ECNT *cn, FENSTER *f, const char *dir)
+{
+  char        link[WPE_PATH_SIZE], text[WPE_PATH_SIZE + 128];
+  const char *slash, *name;
+  char       *basket;
+  int         found;
+
+  if(!wpe_far_answers_asked(dir, WPE_FAR_ANSWER_MS) || (basket = WpeWastebasketDir(cn)) == NULL)
+    return(0);
+  found = fm_link_in_basket(basket, dir, link, sizeof link);
+  if(found < 0)
+    e_say_path_refused(f, "folder", dir, errno);
+  FREE(basket);
+  if(found > 0)
+  {
+    slash = strrchr(link, DIRC);           /* its name alone, so that a long way to it never cuts the reason */
+    name = slash != NULL ? slash + 1 : link;
+    (void)wpe_path_say_refused_because(text, sizeof text, "folder", name, "it is a link out of the wastebasket");
+    e_error(text, 0, f->fb);
+  }
+  return(found != 0);
+}
+
 int WpeHandleFileManager(ECNT * cn)
 {
   FENSTER        *f = cn->f[cn->mxedt], *fe = NULL;
@@ -2322,24 +2394,11 @@ int WpeHandleFileManager(ECNT * cn)
           break;
         }
 
-        /* in wastebasket mode, we do not allow to go out of it through
-           a soft link */
-        if((b->sw == 0) && (f->save == 1))
+        if((b->sw == 0) && (f->save == 1) && fm_basket_keeps(cn, f, f->dirct))
         {
-          if(lstat(f->dirct, &buf))
-          {
-            e_say_path_refused(f, "folder", f->dirct, errno);
-            break;
-          }
-          if(S_ISLNK(buf.st_mode))
-          {
-            /* cannot go out through a softlink, restore dir name */
-            if((f->dirct = REALLOC(f->dirct, strlen(f->ed->dirct) + 1)) == NULL)
-              e_error(e_msg[ERR_LOWMEM], 1, f->fb);
-            else
-              strcpy(f->dirct, f->ed->dirct);
-            break;
-          }
+          FREE(f->dirct);
+          f->dirct = WpeStrdup(f->ed->dirct);
+          break;
         }
 
         /* change to the desired dir with system error checking */
