@@ -4,11 +4,13 @@ The write replaces the window's text, so the user is told: in the box before his
 is done, with how his words come back.  What an earlier write of the run left in the window is not his text
 and is never called so.  The words typed here stand in the window only; the file on disk never had them.
 """
+import os
+
 import pytest
 from build_config import requires
 from test_ai_host_dial_and_interrupt import _host_env
 from wpe_driver import (ALT, WpeSession, box_text_if_drawn, pane_logical_lines, pane_says, pane_text_with_history,
-                        read_box, wait_pane_words, wait_review_answerable, wait_screen, wait_until)
+                        read_box, release_fifo_hold, wait_pane_words, wait_review_answerable, wait_screen, wait_until)
 
 pytestmark = requires("enable-ai")
 
@@ -209,7 +211,7 @@ def test_a_revert_over_words_typed_since_says_it_and_one_undo_brings_them_back(t
 
 # @scenario SC-ai-unsaved-window-line-ends
 @pytest.mark.parametrize("was,command", [
-    (b"one\r\ntwo\r\n", "sed -i s/one/uno/ t.c"), (b"one\r\ntwo\r\n", "printf 'uno\\ntwo\\n' > t.c"),
+    (b"one\r\ntwo\r\n", "printf 'uno\\r\\ntwo\\r\\n' > t.c"), (b"one\r\ntwo\r\n", "printf 'uno\\ntwo\\n' > t.c"),
     (b"one\ntwo\n", "printf 'one\\r\\ntwo\\r\\n' > t.c")], ids=["crlf_stays", "crlf_to_lf", "lf_to_crlf"])
 def test_a_window_a_command_changed_is_saved_with_its_files_line_ends(tmp_path, was, command):
     path = tmp_path / "t.c"
@@ -230,8 +232,9 @@ def test_a_window_a_command_changed_is_saved_with_its_files_line_ends(tmp_path, 
 def test_a_window_shows_what_a_command_that_was_cut_off_wrote(tmp_path, engine):
     """He ends the task in the middle of a command, or the engine dies with no word of its command's end."""
     path, dies = tmp_path / "t.c", engine == "engine_dies"
-    command = "echo '%s' > t.c" % FIRST
-    env = _with_command(tmp_path, "hosted" if dies else "built-in", command + (" ; kill $PPID" if dies else "; sleep 60"))
+    os.mkfifo(str(tmp_path / "hold"))                  # nobody writes into it: the command does not end by itself
+    command = "echo '%s' > t.c; %s" % (FIRST, "kill $PPID" if dies else "cat hold")
+    env = _with_command(tmp_path, "hosted" if dies else "built-in", command)
     with WpeSession(str(tmp_path), SEED, env_extra=env, rows=40, cols=100) as s:
         _started(s)
         assert wait_until(s, lambda: FIRST in path.read_text(), WAIT_S, what="the command's text"), _file_window(s)
@@ -245,7 +248,8 @@ def test_a_window_shows_what_a_command_that_was_cut_off_wrote(tmp_path, engine):
 def test_a_yes_to_replace_never_changes_other_text_than_the_words_asked_for(tmp_path):
     """Replace asks about an occurrence, and meanwhile a command puts other text in its place."""
     path = tmp_path / "t.c"
-    env = _with_command(tmp_path, "built-in", "sleep 5; sed -i 's/line one word/int main(void);/' t.c")
+    os.mkfifo(str(tmp_path / "hold"))
+    env = _with_command(tmp_path, "built-in", "cat hold; printf 'int main(void);\\nline two word\\n' > t.c")
     with WpeSession(str(tmp_path), "line one word\nline two word\n", env_extra=env, rows=40, cols=100) as s:
         _started(s)
         assert wait_pane_words(s, "running run_command", WAIT_S), "\n".join(s.display())
@@ -254,6 +258,7 @@ def test_a_yes_to_replace_never_changes_other_text_than_the_words_asked_for(tmp_
         s.key("r", delay=0.4)
         s.key("word", "\t", "WWWW", "\r", delay=0.3)
         assert wait_screen(s, "Replace this occurrence", WAIT_S), "\n".join(s.display())
+        release_fifo_hold(str(tmp_path / "hold"))
         assert wait_until(s, lambda: "main" in path.read_text(), WAIT_S, what="the command's text")
         s.display(drain=1.5)
         for _ in range(2):
