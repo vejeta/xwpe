@@ -502,16 +502,15 @@ def test_c_on_a_full_disk_commits_whole_or_not_at_all(disk_of, blocks):
             s.key("\r", delay=1.2)
             assert wait_until(s, lambda: ws.trace().count(COMMIT_ENDS) + ws.trace().count(NOT_COMMITTED) > ends, 60,
                               what="the end of the commit"), ws.trace()[-1500:] + shown(s)
-            s._drain(0.8)
             if _git_says(ws, "rev-parse", "HEAD") != head:
                 break
             assert room == "none", shown(s) + ws.trace()[-1500:]
             assert _git_says(ws, "diff", "--cached", "--name-only") == staged, shown(s)
             assert not (ws.dir / ".git" / "index.lock").exists(), shown(s)
+            ws.opens(count=2)                 # the review is shown again by itself
             pane = " ".join("\n".join(pane_text_with_history(s, ["No space left on device"])).split())
             assert "No space left on device" in pane, shown(s)
             disk.free()
-            ws.opens(count=2)                 # the review is shown again by itself
         assert _git_says(ws, "show", "--name-only", "--format=", "HEAD").split() == ["made.txt"], shown(s)
         assert _git_says(ws, "diff", "--cached", "--name-only") == staged, shown(s)
         _git_says(ws, "fsck", "--strict")

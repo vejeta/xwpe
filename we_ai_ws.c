@@ -18706,7 +18706,7 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
  }
  ws_commit_verify(f, &made, where);
  if (made.index_lost)
-  ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. In your shell, git reset -- NAME for each file of the commit does it, and what you have staged stays.");
+  ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. Bring each file of the commit to it in your shell (a reset that names the file): the rest of what you staged stays.");
  wpe_ai_message("[AI] committed", f);
  ws_hook_touched_forget();
  ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
