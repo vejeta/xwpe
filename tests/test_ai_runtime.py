@@ -245,13 +245,13 @@ def test_ollama_refused_names_the_endpoint_and_editor_stays_usable(tmp_path):
            "XWPE_AI_ENDPOINT": REFUSED_ENDPOINT, "XWPE_AI_MODEL": "m"}
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         open_chat_and_send(s, "hi")
-        expect_screen(s, "not reachable", 6)
+        expect_screen(s, "No model server answers", 6)
         disp = screen(s)
         s.key("\033", delay=0.5)
         s.key(ALT.AI, delay=0.8)
         menu = screen(s)
         alive = s.alive()
-    assert "Ollama not reachable at %s" % REFUSED_ENDPOINT in disp, \
+    assert "No model server answers at %s" % REFUSED_ENDPOINT in disp, \
         "the refusal does not name the endpoint:\n" + disp
     assert "ollama serve" in disp, "the refusal does not say what to do:\n" + disp
     assert alive and "Ask (chat)" in menu, \

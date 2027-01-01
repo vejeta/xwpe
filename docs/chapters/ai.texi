@@ -269,6 +269,14 @@ link at its name is not written through.
 The backend is chosen with @code{AIBackend} (or @env{XWPE_AI_BACKEND}); the same
 chat / edit / multi-file / agent interface works with all of them.
 
+In @samp{Options}, @samp{AI} a model server is chosen by where it is:
+@samp{Local server} (Ollama, llama.cpp, LM Studio, vLLM, Strata, OmniRoute on
+this computer) or @samp{Other server (URL)} (OpenAI, Groq, one of your own).
+Which of the two protocols below it speaks, the editor sees when it lists the
+models (@key{Alt-M}).  A gateway such as OmniRoute lists its models once its key
+is in the @samp{API key} field (@key{Alt-K}).  In the settings file and in
+@env{XWPE_AI_BACKEND} the protocols keep their names:
+
 @table @asis
 @item @code{ollama} (default)
 Ollama's HTTP API on @code{http://localhost:11434}.  Local, free, no key.  The
@@ -296,7 +304,7 @@ address: press @key{Alt-M} with the endpoint as it came
 (@code{http://localhost:11434}) or empty.  With the default address, an Ollama
 that answers there is listed as it is; when nothing answers, and at once for an
 empty field, the editor asks ports 8080 (llama.cpp), 1234 (LM Studio), 8000
-(vLLM) and 11434 (Ollama) at @code{127.0.0.1} and @code{::1} only, all
+(vLLM), 11434 (Ollama) and 20128 (OmniRoute) at @code{127.0.0.1} and @code{::1} only, all
 together, each for at most a second, and lists what answers as rows such as
 @samp{llama.cpp at http://127.0.0.1:8080/v1 (qwen4-35b-a3b)}.  An address you
 typed is never searched past: the editor says that nothing answered there.  A
@@ -3762,7 +3770,7 @@ llama-server -m model.gguf -c 65536 --port 8080
 @item
 Open @samp{Options}, @samp{AI} and tick @samp{Enable AI assistant}.
 @item
-Under @samp{Backend} choose @samp{OpenAI-compatible}.
+Under @samp{Backend} choose @samp{Local server}.
 @item
 Write @code{http://localhost:8080/v1} in the @samp{Endpoint} field
 (@kbd{Alt-U}).
@@ -4060,10 +4068,11 @@ value that is not a positive number means the default.  Also settable with
 @item AIProvider
 A saved OpenAI-compatible provider profile, as
 @code{name|endpoint|model|cafile} (model and cafile optional); repeat the key for
-several.  Pick one, or save the current settings as a new one, with the
-@samp{Provider} button (@key{Alt-V}) in @samp{Options}, @samp{AI}: it switches the
-backend to OpenAI-compatible and applies the profile's endpoint, model and CA
-file.  Each profile's API key lives in
+several.  A fifth value, @code{ollama}, marks a server that speaks Ollama's
+protocol; without it the profile speaks OpenAI's.  An older xwpe leaves that
+value unread.  Pick one, or save the current settings as a new one, with the
+@samp{Provider} button (@key{Alt-V}) in @samp{Options}, @samp{AI}: it applies the
+profile's protocol, endpoint, model and CA file.  Each profile's API key lives in
 @file{~/.config/xwpe/openai-api-key-@var{name}}, so Groq, a Proton Lumo bridge
 and so on can each carry their own key.  A named provider never uses the
 generic @file{openai-api-key} or @env{OPENAI_API_KEY}: those serve the settings

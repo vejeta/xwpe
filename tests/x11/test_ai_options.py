@@ -2,7 +2,7 @@
 
 The checkbox and radio widgets of the dialog engine used to answer a mouse
 click only on their three-cell "( )" glyph; a click on the words next to it
-("Ollama (local)", "Auto-accept edits", "Claude Code") did nothing, although
+("Local server", "Auto-accept edits", "Claude Code") did nothing, although
 that is where a user aims.  e_opt_glyph_hit_width (we_opt.c) now extends the
 clickable strip over the whole label.
 
@@ -49,10 +49,10 @@ DIALOG_ROWS_WITH_AGENT = 22
 GLYPH_WIDTH = 4
 
 BACKEND_GLYPH_X, BACKEND_FIRST_ROW = 5, 5        # 4 items, one per row
-BACKEND_LABELS = ["Claude CLI (login)", "Ollama (local)",
-                  "OpenAI-compatible", "Claude API (key)"]
-# AIBackend numbers in the order the dialog lists them (g_ai_bk_order ->
-# the enum in we_ai.h): Claude CLI=4, Ollama=0, OpenAI-compatible=1, Claude API=2.
+BACKEND_LABELS = ["Claude CLI (login)", "Local server",
+                  "Other server (URL)", "Claude API (key)"]
+# AIBackend numbers the rows stand for with no address typed (the enum in we_ai.h): Claude CLI=4, a local
+# server=0 (Ollama's protocol until its list says otherwise), another server=1 (OpenAI's), Claude API=2.
 BACKEND_NUMBERS = [4, 0, 1, 2]
 
 POLICY_GLYPH_X, POLICY_FIRST_ROW = 38, 5          # 3 items, one per row
@@ -254,11 +254,11 @@ def assert_xwperc_has(xwpe, key, value, clicked_at, geometry):
 @needs_ai_build
 @ai_session
 def test_backend_label_click_applies_on_ok(xwpe):
-    """Click the end of the "OpenAI-compatible" label (not its glyph), Ok:
+    """Click the end of the "Other server (URL)" label (not its glyph), Ok:
     xwperc says AIBackend : 1.  The session starts on the mock backend, so the
     dialog marks Claude CLI; a missed click would persist 4 (Claude CLI)."""
     geometry = open_ai_options(xwpe)
-    index = BACKEND_LABELS.index("OpenAI-compatible")
+    index = BACKEND_LABELS.index("Other server (URL)")
     clicked_at = click_label_end(xwpe, geometry, BACKEND_GLYPH_X,
                                  BACKEND_FIRST_ROW + index, BACKEND_LABELS[index])
     press_ok(xwpe)

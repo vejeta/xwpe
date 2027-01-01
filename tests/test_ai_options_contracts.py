@@ -34,7 +34,7 @@ ENABLE_LABEL = "Enable AI assistant"
 MODEL_ROW = "Model (Alt-M)"
 NO_MODEL = "(backend default)"
 PICKER_HINT = "Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel"
-BACKEND_LABELS = ("Claude CLI", "Ollama", "OpenAI-compatible", "Claude API")
+BACKEND_LABELS = ("Claude CLI", "Local server", "Other server (URL)", "Claude API")
 PERMISSION_LABELS = ("Ask each action", "Auto-accept edits", "Auto (skip asks)")
 OPTIONS2_AI_ENABLE = 0x0200          # the Enable box's bit in [General] Options2
 OPTIONS2_BASE = 152                  # a saved Options2 with the Enable bit clear
@@ -184,8 +184,8 @@ def test_env_backend_and_model_override_file(tmp_path):
     joined = "\n".join(disp)
     assert radio_marked(disp, "Claude CLI"), \
         "XWPE_AI_BACKEND=claudecli did not win over AIBackend : 0:\n" + joined
-    assert not radio_marked(disp, "Ollama"), \
-        "the file's backend (Ollama) is still the marked radio:\n" + joined
+    assert not radio_marked(disp, "Local server"), \
+        "the file's backend (a local server) is still the marked radio:\n" + joined
     assert "sonnet" in model_row, \
         "XWPE_AI_MODEL=sonnet is not on the Model button: %r" % model_row
     assert "qwen3:8b" not in joined, \
@@ -287,7 +287,7 @@ def test_picker_leaves_dialog_where_it_was(tmp_path):
         picked = row_with(s, MODEL_ROW)
         press_cancel(s)
     assert before is not None, "no dialog title before the picker"
-    assert "Connection" in under and "Cancel" in under, \
+    assert "Containment:" in under and "Cancel" in under, \
         "the dialog was erased under the picker:\n" + under
     assert after_esc == before, \
         "the dialog moved after Esc closed the picker: %r -> %r" % (before, after_esc)
@@ -435,12 +435,15 @@ def test_a_field_of_the_ai_settings_takes_more_whatever_is_set(tmp_path, name, k
 
 
 HIS = "http://127.0.0.1:1"
+FAR = "http://model-host.invalid:1"
+BACKEND_CLI = 4                      # AIBackend of the Claude CLI, which leaves the Endpoint as it was
 BEHIND_A_PROXY = "http://127.0.0.1:1/models-here"
 ASKED_AT = ": Ollama is asked at "
 
 
-def _address_after_ok(tmp_path, backend, address, choose_ollama=False, typed=""):
+def _address_after_ok(tmp_path, backend, address, choose_local=False, typed=""):
     """Ok on a dialog that opens with @address: (the saved address, the bottom row)."""
+    local = "( ) Local server"
     home = str(tmp_path / "home")
     write_xwperc(home, ["AIBackend : %d" % backend, "AIEndpoint : " + address, "AIPolicy : ask"])
     with session(tmp_path, home) as s:
@@ -449,10 +452,10 @@ def _address_after_ok(tmp_path, backend, address, choose_ollama=False, typed="")
             s.key(alt("u"), delay=0.4)
             s.key(typed, delay=0.4)                     # the first letter takes the place of what is there
             s.key("\033[Z", delay=0.4)
-        if choose_ollama:
-            row, col = next((y, r.index("( ) Ollama")) for y, r in enumerate(s.display()) if "( ) Ollama" in r)
+        if choose_local:
+            row, col = next((y, r.index(local)) for y, r in enumerate(s.display()) if local in r)
             s.key("\033[<0;%d;%dM\033[<0;%d;%dm" % (col + 2, row + 1, col + 2, row + 1), delay=0.5)
-            assert radio_marked(s.display(), "Ollama"), "\n".join(s.display())
+            assert radio_marked(s.display(), "Local server"), "\n".join(s.display())
         press_ok(s)
         said = s.display()[-1]
     return xwperc_value(read_xwperc(home), "AIEndpoint"), said
@@ -473,11 +476,11 @@ def test_ok_keeps_the_address_of_his_ollama(tmp_path, address):
 
 # @scenario SC-ai-options-ollama-root
 @pytest.mark.parametrize("tail,left", [("/v1", ""), ("/v1/", ""), ("/v1?team=7", "/?team=7")])
-@pytest.mark.parametrize("his,switches", [(HIS, False), ("http://127.0.0.2:11434", True)],
+@pytest.mark.parametrize("his,backend", [(HIS, 0), ("http://127.0.0.2:11434", BACKEND_CLI)],
                          ids=["was-ollama", "ollamas-port"])
-def test_the_root_of_another_kind_of_server_is_taken_off_and_said(tmp_path, tail, left, his, switches):
+def test_the_root_of_another_kind_of_server_is_taken_off_and_said(tmp_path, tail, left, his, backend):
     """/v1 is what another kind of server has at its root: his host stays, and the bottom row says what is asked."""
-    saved, said = _address_after_ok(tmp_path, int(switches), his + tail, choose_ollama=switches)
+    saved, said = _address_after_ok(tmp_path, backend, his + tail, choose_local=backend != 0)
     assert saved == his + left, saved
     assert "/v1 is taken off" + ASKED_AT + (his + left)[:20] in said, said
 
@@ -511,19 +514,53 @@ def test_an_address_the_model_list_changed_is_said_after_ok(tmp_path):
 
 
 # @scenario SC-ai-options-ollama-chosen
-@pytest.mark.parametrize("address", [HIS + "/openai/v1", HIS + "/v1", "https://api.other.invalid/v1"],
-                         ids=["longer-path", "root", "root-far-host"])
+@pytest.mark.parametrize("address", [FAR + "/openai/v1", FAR + "/v1", "https://api.other.invalid/v1",
+                                     "https://api.other.invalid"],
+                         ids=["longer-path", "root", "root-far-host", "bare-far-host"])
 def test_choosing_ollama_leaves_another_providers_address_and_says_so(tmp_path, address):
-    """What he asks Ollama never goes to the provider he had before."""
-    saved, said = _address_after_ok(tmp_path, 1, address, choose_ollama=True)
+    """What he asks the local server never goes to the provider he had before."""
+    saved, said = _address_after_ok(tmp_path, 1, address, choose_local=True)
     assert saved == "http://localhost:11434", saved
     assert "The address was another server's" + ASKED_AT + saved in said, said
 
 
 # @scenario SC-ai-options-ollama-query
 def test_an_address_he_writes_while_he_chooses_ollama_is_his(tmp_path):
-    saved, said = _address_after_ok(tmp_path, 1, HIS + "/openai/v1", choose_ollama=True, typed=BEHIND_A_PROXY)
+    saved, said = _address_after_ok(tmp_path, 1, FAR + "/openai/v1", choose_local=True, typed=BEHIND_A_PROXY)
     assert saved == BEHIND_A_PROXY and ASKED_AT not in said, (saved, said)
+
+
+# @scenario SC-ai-options-where
+@pytest.mark.parametrize("backend,address,row", [
+    (0, "http://localhost:11434", "Local server"), (1, "http://127.0.0.1:8080/v1", "Local server"),
+    (1, "http://[::1]:20128/v1", "Local server"), (0, "http://box.invalid:11434", "Other server (URL)"),
+    (1, "https://api.groq.com/openai/v1", "Other server (URL)")],
+    ids=["ollama", "llama.cpp", "ipv6", "ollama-elsewhere", "groq"])
+def test_saved_settings_open_on_where_the_server_is_and_ok_keeps_them(tmp_path, backend, address, row):
+    """The file of an earlier editor means what it meant: the mark tells the place, Ok changes neither number."""
+    home = str(tmp_path / "home")
+    write_xwperc(home, ["AIBackend : %d" % backend, "AIEndpoint : " + address, "AIModel : m", "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        shown = open_dialog(s)
+        press_ok(s)
+    saved = read_xwperc(home)
+    assert radio_marked(shown, row), "\n".join(shown)
+    assert [xwperc_value(saved, k) for k in ("AIBackend", "AIEndpoint", "AIModel")] == [str(backend), address, "m"]
+
+
+# @scenario SC-ai-options-where
+@pytest.mark.parametrize("typed", ["http://127.0.0.1:8080/v1", "http://127.0.0.1:8080", "http://localhost:20128"])
+def test_the_address_of_a_local_server_that_is_no_ollama_is_kept_and_asked_in_its_protocol(tmp_path, typed):
+    """Local server marked, llama.cpp's or OmniRoute's address typed, Ok: nothing is taken off it."""
+    home = str(tmp_path / "home")
+    write_xwperc(home, ["AIBackend : 0", "AIEndpoint : http://localhost:11434", "AIPolicy : ask"])
+    with session(tmp_path, home) as s:
+        open_dialog(s)
+        s.key(alt("u"), delay=0.4)
+        s.key(typed, delay=0.4)
+        press_ok(s)
+    saved = read_xwperc(home)
+    assert (xwperc_value(saved, "AIBackend"), xwperc_value(saved, "AIEndpoint")) == ("1", typed), saved
 
 
 # @scenario SC-ai-options-33
@@ -548,7 +585,7 @@ def test_key_file_written_with_mode_0600(tmp_path):
 # @scenario SC-ai-options-36
 def test_provider_pick_switches_backend_radio_and_fields(tmp_path):
     # Seeded on Ollama, picking a profile moves the Backend radio to
-    # OpenAI-compatible and fills Endpoint, Model and CA file from the profile;
+    # Other server and fills Endpoint, Model and CA file from the profile;
     # Ok then saves AIBackend : 1.
     home = str(tmp_path / "home")
     endpoint = "https://api.groq.com/openai/v1"
@@ -559,7 +596,7 @@ def test_provider_pick_switches_backend_radio_and_fields(tmp_path):
                         "AIPolicy : ask"])
     with session(tmp_path, home) as s:
         disp = open_dialog(s)
-        assert radio_marked(disp, "Ollama"), "the seeded backend is not Ollama:\n" + "\n".join(disp)
+        assert radio_marked(disp, "Local server"), "the seeded backend is not marked:\n" + "\n".join(disp)
         s.key(alt("v"), delay=1.0)
         s.key(ENTER, delay=0.8)                      # the first entry: groq
         picked = s.display()
@@ -569,8 +606,8 @@ def test_provider_pick_switches_backend_radio_and_fields(tmp_path):
                   "Provider": row_with(s, "Provider (Alt-V)")}
         press_ok(s)
     joined = "\n".join(picked)
-    assert radio_marked(picked, "OpenAI-compatible") and not radio_marked(picked, "Ollama"), \
-        "picking a profile did not move the Backend radio to OpenAI-compatible:\n" + joined
+    assert radio_marked(picked, "Other server (URL)") and not radio_marked(picked, "Local server"), \
+        "picking a profile did not move the Backend radio to Other server:\n" + joined
     assert "groq" in fields["Provider"], "the Provider button does not name groq: %r" % fields["Provider"]
     assert endpoint in fields["Endpoint"], "the profile's endpoint is not shown: %r" % fields["Endpoint"]
     assert model in fields["Model"], "the profile's model is not shown: %r" % fields["Model"]

@@ -271,13 +271,13 @@ def test_backend_switch_clears_model(tmp_path):
     write_xwperc(home, ["AIBackend : 0", "AIModel : qwen3:8b", "AIPolicy : ask"])
     with session(tmp_path, home) as s:
         disp = open_dialog(s)
-        assert radio_marked(disp, "Ollama"), "the seeded backend is not marked:\n" + "\n".join(disp)
+        assert radio_marked(disp, "Local server"), "the seeded backend is not marked:\n" + "\n".join(disp)
         assert "qwen3:8b" in row_with(disp, "Model (Alt-M)"), \
             "the seeded model is not on the Model button:\n" + "\n".join(disp)
         select_backend_radio(s, downs=2)             # Claude CLI -> Ollama -> OpenAI
         moved = s.display()
-        assert radio_marked(moved, "OpenAI-compatible"), \
-            "the Backend radio did not move to OpenAI-compatible:\n" + "\n".join(moved)
+        assert radio_marked(moved, "Other server (URL)"), \
+            "the Backend radio did not move to Other server:\n" + "\n".join(moved)
         press_ok(s)
     saved = read_xwperc(home)
     assert xwperc_value(saved, "AIBackend") == "1", \
@@ -682,14 +682,14 @@ def test_ok_keeps_a_number_the_editor_refused_as_the_file_had_it(tmp_path):
 
 # @scenario SC-ai-agent-150
 def test_the_connection_line_names_the_servers_the_openai_backend_serves(tmp_path):
-    """The Backend choice has no room for more than its name beside the Permission radio, so the
-    Connection line says which servers speak that shape: a user of llama.cpp or LM Studio finds it."""
+    """The Backend choice has no room for more than its name beside the Permission radio, so the line over
+    the connection fields says which servers each of the two takes: a user of llama.cpp or Groq finds his."""
     home = os.path.join(str(tmp_path), "home")
     os.makedirs(home)
     with session(tmp_path, home) as s:
         s._drain(0.5)
         disp = open_dialog(s)
     text = "\n".join(disp)
-    assert "OpenAI-compatible (llama.cpp, LM Studio, vLLM)" in text, text
-    width = max(len(row.rstrip()) for row in disp if "OpenAI-compatible (llama.cpp" in row)
+    assert "Local: Ollama, llama.cpp, LM Studio, vLLM...  Other: OpenAI, Groq..." in text, text
+    width = max(len(row.rstrip()) for row in disp if "Local: Ollama" in row)
     assert width <= 80, "the line is wider than the screen: %d" % width

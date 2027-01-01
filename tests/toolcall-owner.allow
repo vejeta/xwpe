@@ -27,7 +27,7 @@ T3|we_ai.c|ai_headers|hdrs|4|checked|pointers to headers made whole, each only w
 T2|we_ai.c|ai_listing_got|why|1|fixed|no reason yet is a NUL at 0
 T2|we_ai.c|ai_stream_advance_open|why|1|fixed|no reason yet is a NUL at 0
 T3|we_ai.c|wpe_ai_ensure_model_now|errbuf|1|fixed|no reason yet is a NUL at 0
-T3|we_ai.c|wpe_ai_list_models_start|errbuf|1|fixed|no reason yet is a NUL at 0
+T3|we_ai.c|ai_listing_ask|errbuf|1|fixed|no reason yet is a NUL at 0
 T3|we_ai.c|wpe_ai_web_fetch_start|errbuf|1|fixed|no reason yet is a NUL at 0
 T3|we_ai_ckrec.c|ckrec_spell|out|2|checked|a path that does not fit the room is refused (w + 1 >= sz), never cut
 T3|we_ai_ckrec.c|ck_say|out|1|fixed|a sentence that could not be made is a NUL at 0

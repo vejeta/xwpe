@@ -16491,8 +16491,11 @@ void wpe_ai_cancel(void)
 /* Where the check before a task stands, as it ends. */
 enum { AI_READY_STEP_READY = 0, AI_READY_STEP_WAITS, AI_READY_STEP_FAILED };
 
+#define AI_READY_NO_GUESS (-1)
+
 typedef struct {
- wpe_ai_reach         *reach;      /* the reachability connect still out, or NULL */
+ int                   guessed;    /* the protocol being checked by the listing, or AI_READY_NO_GUESS */
+ wpe_ai_reach         *reach;     /* the reachability connect still out, or NULL */
  wpe_ai_listing       *listing;    /* the model listing still out, or NULL        */
  wpe_ai_profile_get   *profile;    /* the model's window being read, or NULL      */
  int                   profile_inline;  /* the profile callback runs inside its start */
@@ -16760,6 +16763,27 @@ static int ai_ready_profile_step(ai_async_op *op)
  return AI_READY_STEP_WAITS;
 }
 
+static int ai_opt_dialog_open(void);
+
+/**
+ * ai_ready_protocol_settled - The list of a server confirmed with a guessed protocol was asked for.
+ * @op: the check's task.
+ *
+ * What the user gains: the protocol his server answered in is kept in the settings he has just confirmed, so
+ * the next start speaks it too.  It is asked for once, also when nothing came of it.  While the AI settings are
+ * open again nothing is written: their Ok keeps it.  Nor where the settings hold only until he quits (a file he
+ * may not write, or none): he was told so, and his question is no moment to tell him again.
+ */
+static void ai_ready_protocol_settled(ai_async_op *op)
+{
+ ai_ready_wait *w = op->ud;
+ int can_keep = !ai_opt_dialog_open() && !e_opt_file_missing(op->f->ed) && !e_opt_file_locked(op->f->ed);
+ wpe_ai_protocol_guess_settled();
+ if (e_ai_backend != w->guessed && can_keep)
+  (void) e_save_opt(op->f);
+ w->guessed = AI_READY_NO_GUESS;
+}
+
 /**
  * ai_ready_listed - The model listing answered (or failed).
  * @n, @names: the models; @why: the reason when n < 0; @ud: the check's task.
@@ -16771,7 +16795,12 @@ static void ai_ready_listed(int n, char **names, const char *why, const char *ma
  (void)maker;
  w->listing = NULL;
  snprintf(w->why, sizeof w->why, "%s", why ? why : "");
- w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
+ if (w->guessed != AI_READY_NO_GUESS)
+  ai_ready_protocol_settled(op);
+ if (wpe_ai_model_missing())
+  w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
+ else
+  w->ready = 1;                     /* the user named the model; only the protocol was asked for */
  wpe_ai_trace("model chosen=%d %s", w->ready, w->ready ? e_ai_model : w->why);
  if (w->ready && ai_ready_profile_step(op) == AI_READY_STEP_WAITS)
   return;                           /* the model's window is being read */
@@ -16781,6 +16810,9 @@ static void ai_ready_listed(int n, char **names, const char *why, const char *ma
 /**
  * ai_ready_model_step - The server is there: has the session a model?
  * @op: the check's task (registered or not yet).
+ *
+ * A new address whose protocol was only guessed has its models listed once,
+ * also with a model named: the answer tells which protocol the task goes out in.
  *
  * Return: AI_READY_STEP_READY when the task may start, _WAITS while the
  * server's models are listed (ai_ready_listed goes on), _FAILED with the
@@ -16792,17 +16824,18 @@ static int ai_ready_model_step(ai_async_op *op)
  int rc;
  w->why[0] = '\0';
  rc = wpe_ai_ensure_model_now(w->why, sizeof w->why);
- if (rc == 0) {
+ w->guessed = wpe_ai_protocol_is_guess() ? e_ai_backend : AI_READY_NO_GUESS;
+ if (rc == 0 && w->guessed == AI_READY_NO_GUESS) {
   w->ready = 1;
   return ai_ready_profile_step(op);
  }
- if (rc != WPE_AI_LIST_ONLINE)
+ if (rc != 0 && rc != WPE_AI_LIST_ONLINE)
   return AI_READY_STEP_FAILED;
  w->listing = wpe_ai_list_models_start(e_ai_backend, NULL, ai_ready_listed, op,
                                        w->why, sizeof w->why);
  if (!w->listing)
   return AI_READY_STEP_FAILED;
- ai_ready_label(w, "choosing a model from");
+ ai_ready_label(w, rc == 0 ? "asking for the models of" : "choosing a model from");
  return AI_READY_STEP_WAITS;
 }
 
@@ -19434,6 +19467,12 @@ static void ai_launch_complete(FENSTER *f, const char *goal)
    anchor at the field of the dialog it floats over. */
 static W_OPTSTR *g_ai_opt_dlg;
 
+/** ai_opt_dialog_open - Are the AI settings open, with choices that wait for their Ok? */
+static int ai_opt_dialog_open(void)
+{
+ return g_ai_opt_dlg != NULL;
+}
+
 /**
  * ai_picker_field_cell - The screen cell of the dialog field a picker opens from.
  * @key: the key that opens the picker from that field's button.
@@ -19917,7 +19956,9 @@ typedef struct ai_model_picker {
  ai_mp_reason    reason;                  /* why, broken into the box's rows   */
  WpeBox          box;                     /* the box the layout owner places   */
  struct ai_find *find;                    /* the look for servers on this machine, when that is what is listed */
- int            *pick;                    /* with it: the server each row stands for */
+ int            *pick;                    /* with it: the server each row stands for, or AI_FIND_PICK_EMPTY */
+ char            empty[AI_LISTING_LINE_MAX]; /* the words about the server at the default address that has no
+                                             model, "" when there is none */
 } ai_model_picker;
 
 #define AI_MP_HINT       " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
@@ -20319,6 +20360,21 @@ static void ai_mp_keep_reason(ai_model_picker *p, const char *why)
 static int ai_find_start(ai_model_picker *p);
 
 /**
+ * ai_mp_look_past_empty - The server at the Endpoint lists no model: look around, when it is the default one.
+ * @p: the picker.  Return: 1 when the look has taken the listing's place in it.
+ *
+ * What the user gets: an Ollama he once installed and never used does not hide the server he does use.  Its own
+ * words are kept: they stand when nothing else is found, and its row says them beside what is.
+ */
+static int ai_mp_look_past_empty(ai_model_picker *p)
+{
+ if (p->look != AI_LOOK_IF_SILENT) return 0;
+ ai_mp_keep_reason(p, NULL);
+ WPE_FMT_SHOWN(p->empty, "%s", p->why);
+ return ai_find_start(p) == 0;
+}
+
+/**
  * ai_mp_look_instead - Nothing answered at the Endpoint: look around, when it is the default one.
  * @p: the picker.  Return: 1 when the look has taken the listing's place in it.
  */
@@ -20353,6 +20409,10 @@ static void ai_mp_listed(int n, char **names, const char *why, const char *maker
  char silent[AI_LISTING_LINE_MAX];
  (void)maker;
  p->listing = NULL;
+ if (n == 0 && ai_mp_look_past_empty(p)) {
+  ai_mp_paint(p);
+  return;
+ }
  if (n == WPE_AI_LIST_SILENT) {
   if (ai_mp_look_instead(p)) {
    ai_mp_paint(p);
@@ -20483,14 +20543,14 @@ static int ai_mp_open(ai_model_picker *p)
 }
 
 /* ---- the look for a server on this machine -----------------------------------------------------------
- * With the OpenAI-compatible backend and nothing in the Endpoint field, the key that lists models asks
- * the ports where such servers usually listen (llama.cpp 8080, LM Studio 1234, vLLM 8000, Ollama's
- * OpenAI door 11434), at this machine's two loopback addresses and no other, all together, each for at
+ * With a server backend and nothing in the Endpoint field, or the default address where nothing answers, the
+ * key that lists models asks the ports where such servers usually listen (wpe_ai_local_ports), at this machine's two loopback addresses and no other, all together, each for at
  * most a second, on the editor's loop.  What answers is a row of the picker:
  * "llama.cpp at http://127.0.0.1:8080/v1 (model)".  Nothing is asked before the key is pressed and nothing
  * is set before a row is chosen; the user's key is not sent with these questions. */
-#define AI_FIND_PORTS_MAX 4
+#define AI_FIND_PORTS_MAX WPE_AI_LOCAL_PORTS
 #define AI_FIND_ADDRS     2
+#define AI_FIND_PICK_EMPTY (-1)        /* the row of the server at the default address that has no model */
 #define AI_FIND_SLOTS_MAX (AI_FIND_PORTS_MAX * AI_FIND_ADDRS)
 #define AI_FIND_URL_MAX   64
 #define AI_FIND_ROW_MAX   (AI_FIND_URL_MAX + 160)
@@ -20507,7 +20567,6 @@ typedef enum ai_find_reply {
  AI_FIND_WANTS_KEY              /* it asks for a key                                       */
 } ai_find_reply;
 #define AI_FIND_SEAM_ENV  "XWPE_AI_FIND_PORTS"     /* a test seam: the ports, comma separated */
-static const int ai_find_default_ports[AI_FIND_PORTS_MAX] = { 8080, 1234, 8000, 11434 };
 /* The loopback by number: a name such as localhost is whatever the resolver says it is.  IPv4 first: when
    one server answers at both, it has one row. */
 static const char *const ai_find_hosts[AI_FIND_ADDRS] = { "127.0.0.1", "[::1]" };
@@ -20535,7 +20594,7 @@ typedef struct ai_find {
  * ai_find_ports - The ports to look at.
  * @ports: AI_FIND_PORTS_MAX room.  Return: how many.
  *
- * The four usual ones; the environment may name others (the tests', whose servers cannot take the fixed ones).
+ * The usual ones; the environment may name others (the tests', whose servers cannot take the fixed ones).
  */
 static int ai_find_ports(int *ports)
 {
@@ -20551,7 +20610,7 @@ static int ai_find_ports(int *ports)
   }
   return n;
  }
- for (i = 0; i < AI_FIND_PORTS_MAX; i++) ports[i] = ai_find_default_ports[i];
+ for (i = 0; i < AI_FIND_PORTS_MAX; i++) ports[i] = wpe_ai_local_ports[i];
  return AI_FIND_PORTS_MAX;
 }
 
@@ -20562,6 +20621,10 @@ static int ai_find_ports(int *ports)
 static void ai_find_row(const ai_find_slot *s, char *out, size_t n)
 {
  char more[24] = "";
+ if (!s->model) {
+  (void) wpe_fmt_shown(out, n, "server at %s (wants a key)", s->url);
+  return;
+ }
  if (s->more > 0) WPE_FMT_SHOWN(more, ", +%d more", s->more);
  (void) wpe_fmt_shown(out, n, "%s at %s (%s%s)", s->maker && *s->maker ? s->maker : "server", s->url,
                       s->model, more);
@@ -20569,14 +20632,49 @@ static void ai_find_row(const ai_find_slot *s, char *out, size_t n)
 
 /**
  * ai_find_port_answer - The server found at one port.
- * @f: the look; @port: which of its ports.  Return: the slot of the address that listed a model, or -1.
+ * @f: the look; @port: which of its ports.
+ * Return: the slot of the address that listed a model, else of the one that wants a key first, or -1.
  */
 static int ai_find_port_answer(const ai_find *f, int port)
 {
- int a;
+ int a, first = port * AI_FIND_ADDRS;
  for (a = 0; a < AI_FIND_ADDRS; a++)
-  if (f->slot[port * AI_FIND_ADDRS + a].model) return port * AI_FIND_ADDRS + a;
+  if (f->slot[first + a].model) return first + a;
+ for (a = 0; a < AI_FIND_ADDRS; a++)
+  if (f->slot[first + a].reply == AI_FIND_WANTS_KEY) return first + a;
  return -1;
+}
+
+/**
+ * ai_find_has_rows - Is there a server to choose in the look @f?  Without one the picker says why in words.
+ *
+ * One that lists a model, or, beside an empty server at the default address, one that wants a key: words have
+ * room for one server only, and he has two.
+ */
+static int ai_find_has_rows(const ai_find *f)
+{
+ int i;
+ for (i = 0; i < AI_FIND_SLOTS_MAX; i++)
+  if (f->slot[i].model || (f->p->empty[0] && f->slot[i].reply == AI_FIND_WANTS_KEY)) return 1;
+ return 0;
+}
+
+/**
+ * ai_find_empty_row - The last row: the server at the default address, which has no model yet.
+ * @p: the picker; @rows: the rows it has.  Return: the rows it has now.
+ */
+static int ai_find_empty_row(ai_model_picker *p, int rows)
+{
+ char row[AI_FIND_ROW_MAX];
+ if (!p->empty[0] || !rows) return rows;
+ if (e_ai_backend == WPE_AI_OLLAMA)
+  (void) WPE_FMT_SHOWN(row, "Ollama at %s (no models: ollama pull <name>)", e_ai_endpoint);
+ else
+  (void) WPE_FMT_SHOWN(row, "server at %s (no model loaded)", e_ai_endpoint);
+ p->names[rows] = strdup(row);
+ if (!p->names[rows]) return rows;
+ p->pick[rows] = AI_FIND_PICK_EMPTY;
+ return rows + 1;
 }
 
 /**
@@ -20645,9 +20743,9 @@ static void ai_find_finish(ai_find *f)
 {
  ai_model_picker *p = f->p;
  int i, rows = 0;
- p->names = calloc(AI_FIND_PORTS_MAX, sizeof *p->names);
- p->pick = calloc(AI_FIND_PORTS_MAX, sizeof *p->pick);
- for (i = 0; p->names && p->pick && i < f->ports; i++) {
+ p->names = calloc(AI_FIND_PORTS_MAX + 1, sizeof *p->names);      /* the servers found, and the empty one */
+ p->pick = calloc(AI_FIND_PORTS_MAX + 1, sizeof *p->pick);
+ for (i = 0; p->names && p->pick && ai_find_has_rows(f) && i < f->ports; i++) {
   char row[AI_FIND_ROW_MAX];
   int answer = ai_find_port_answer(f, i);
   if (answer < 0) continue;
@@ -20656,6 +20754,7 @@ static void ai_find_finish(ai_find *f)
   if (!p->names[rows]) continue;
   p->pick[rows++] = answer;
  }
+ rows = ai_find_empty_row(p, rows);
  p->n = rows;
  if (rows > 0) {
   p->sel = 0;
@@ -20665,7 +20764,8 @@ static void ai_find_finish(ai_find *f)
   (void) WPE_FMT_SHOWN(p->title, "Servers on this machine (%d)", rows);
   p->state = AI_MP_LISTED;
  } else {
-  ai_find_nothing(f, p->why, sizeof p->why);
+  if (!p->empty[0])                    /* else the empty server's words stand in it already */
+   ai_find_nothing(f, p->why, sizeof p->why);
   p->state = AI_MP_FAILED;
  }
  ai_mp_paint(p);                       /* nothing is drawn when the box is not open yet */
@@ -20842,8 +20942,15 @@ static void ai_find_apply(FENSTER *f, ai_model_picker *p, int announce)
  const ai_find_slot *s = &p->find->slot[p->pick[p->sel]];
  free(e_ai_endpoint);
  e_ai_endpoint = strdup(s->url);
- wpe_ai_trace("server found %s model %s", s->url, s->model);
- ai_mp_apply(f, s->model, announce);
+ e_ai_backend = WPE_AI_OPENAI;                 /* the shape it answered in */
+ wpe_ai_protocol_learnt();
+ wpe_ai_trace("server found %s model %s", s->url, s->model ? s->model : "-");
+ if (s->model) {
+  ai_mp_apply(f, s->model, announce);
+  return;
+ }
+ free(e_ai_model);
+ e_ai_model = NULL;                            /* its models are listed once it has its key */
 }
 
 /**
@@ -20870,7 +20977,9 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce, AiLook look)
   return 0;
  }
  how = ai_mp_run(&p);
- if (how == AI_MP_CHOSEN && p.find) {
+ if (how == AI_MP_CHOSEN && p.find && p.pick[p.sel] == AI_FIND_PICK_EMPTY) {
+  ai_listing_report(f, p.empty);
+ } else if (how == AI_MP_CHOSEN && p.find) {
   ai_find_apply(f, &p, announce);
   chose_server = 1;
  } else if (how == AI_MP_CHOSEN) {
@@ -20916,17 +21025,22 @@ static void ai_opt_fit_caption(char *out, const char *text)
  }
  out[at] = '\0';
 }
-/* Backend order of the settings dialog's Backend radio (index -> backend id),
-   shared with the Model button's action so it can list the models of the
-   backend currently SELECTED in the radio, before Ok has applied it. */
-static const int  g_ai_bk_order[4] =
- { WPE_AI_CLAUDECLI, WPE_AI_OLLAMA, WPE_AI_OPENAI, WPE_AI_CLAUDE };
-#define AI_OPT_BACKEND_ROWS   4     /* rows of the Backend radio, g_ai_bk_order */
+/* The rows of the settings dialog's Backend radio.  The two in the middle say where the model server is; which
+   protocol it speaks (WPE_AI_OLLAMA or WPE_AI_OPENAI) is the editor's business: ai_opt_backend_marked. */
+enum { AI_OPT_ROW_CLI, AI_OPT_ROW_LOCAL, AI_OPT_ROW_OTHER, AI_OPT_ROW_CLAUDE };
+#define AI_OPT_BACKEND_ROWS   4
 #define AI_OPT_NO_BACKEND_ROW (-1)  /* the radio marks no row: the session's backend has none */
 
+/** ai_backend_is_server - Is @backend one of the two protocols of a server at the Endpoint? */
+static int ai_backend_is_server(int backend)
+{
+ return backend == WPE_AI_OLLAMA || backend == WPE_AI_OPENAI;
+}
+
 /**
- * ai_opt_backend_row - The Backend radio row of @backend.
- * @backend: a WPE_AI_* backend.
+ * ai_opt_backend_row - The Backend radio row of the session's backend and address.
+ *
+ * A server on this machine, or none named yet, is the local one; any other address is another server.
  *
  * A session can run on a backend the radio does not list (the test backend,
  * one set by the environment).  The dialog then marks no row, so the user
@@ -20935,28 +21049,40 @@ static const int  g_ai_bk_order[4] =
  *
  * Return: the row, or AI_OPT_NO_BACKEND_ROW when the radio has none for it.
  */
-static int ai_opt_backend_row(int backend)
+static int ai_opt_backend_row(void)
 {
- int i;
- for (i = 0; i < AI_OPT_BACKEND_ROWS; i++)
-  if (g_ai_bk_order[i] == backend) return i;
- return AI_OPT_NO_BACKEND_ROW;
+ if (e_ai_backend == WPE_AI_CLAUDECLI) return AI_OPT_ROW_CLI;
+ if (e_ai_backend == WPE_AI_CLAUDE) return AI_OPT_ROW_CLAUDE;
+ if (!ai_backend_is_server(e_ai_backend)) return AI_OPT_NO_BACKEND_ROW;
+ return !e_ai_endpoint || !*e_ai_endpoint || wpe_ai_address_local(e_ai_endpoint) ? AI_OPT_ROW_LOCAL
+                                                                                 : AI_OPT_ROW_OTHER;
 }
 
 /**
- * ai_opt_backend_from_radio - The backend Ok applies, from the radio's mark.
- * @row: the row the Backend radio marks.
+ * ai_opt_backend_of - The backend of a marked row.
+ * @row: the row the Backend radio marks; @address: the Endpoint field's text, NULL when it is empty.
  *
  * What the user gains: Ok changes the backend only when the user marked a
- * row.  A user who opens the dialog to change the permission level keeps the
- * backend and the model the conversation was using.
+ * row or wrote another address.  A user who opens the dialog to change the permission level keeps the
+ * backend and the model the conversation was using.  For a new address the protocol is a first guess, which
+ * the list of models puts right.
  *
  * Return: the marked row's backend, or the session's backend when no row is marked.
  */
-static int ai_opt_backend_from_radio(int row)
+static int ai_opt_backend_of(int row, const char *address)
 {
- if (row >= 0 && row < AI_OPT_BACKEND_ROWS) return g_ai_bk_order[row];
- return e_ai_backend;
+ int moved = row != ai_opt_backend_row();
+ int protocol = row == AI_OPT_ROW_LOCAL ? WPE_AI_OLLAMA : WPE_AI_OPENAI;
+ int same = address && e_ai_endpoint && strcmp(address, e_ai_endpoint) == 0;
+
+ if (row < 0 || row >= AI_OPT_BACKEND_ROWS) return e_ai_backend;
+ if (row == AI_OPT_ROW_CLI) return WPE_AI_CLAUDECLI;
+ if (row == AI_OPT_ROW_CLAUDE) return WPE_AI_CLAUDE;
+ if (!moved) protocol = e_ai_backend;
+ if (!address || (same && !moved)) return protocol;
+ /* The far server he had before is not the local one: ai_opt_ollama_address gives its address up. */
+ if (same && row == AI_OPT_ROW_LOCAL && !wpe_ai_address_local(address)) return protocol;
+ return wpe_ai_protocol_guess(address, protocol);
 }
 
 static void ai_opt_mlabel(void)
@@ -20965,9 +21091,12 @@ static void ai_opt_mlabel(void)
                     (e_ai_model && *e_ai_model) ? e_ai_model : "(backend default)");
 }
 
+/* The protocol "Save current as..." keeps with the profile: the one the dialog stands for as it is pressed. */
+static int g_ai_opt_save_backend = WPE_AI_OPENAI;
+
 /* A profile as it was before a save that may fail; name is NULL when none was noted. */
 typedef struct ai_opt_profile_was {
- int existed;
+ int existed, backend;
  char *name, *endpoint, *model, *cafile;
 } ai_opt_profile_was;
 
@@ -21230,8 +21359,8 @@ static int ai_opt_endpoint_blank(W_OPTSTR *o)
 /** ai_opt_dialog_claude - Is the Claude API the backend the dialog @o marks now? */
 static int ai_opt_dialog_claude(const W_OPTSTR *o)
 {
- int backend = o && o->pn > 0 ? ai_opt_backend_from_radio(o->pstr[0]->num) : e_ai_backend;
- return backend == WPE_AI_CLAUDE;
+ int row = o && o->pn > 0 ? o->pstr[0]->num : AI_OPT_NO_BACKEND_ROW;
+ return row == AI_OPT_NO_BACKEND_ROW ? e_ai_backend == WPE_AI_CLAUDE : row == AI_OPT_ROW_CLAUDE;
 }
 
 /* The address of the server last taken from the list in this dialog, NULL for none: no Claude server. */
@@ -21279,6 +21408,30 @@ static void ai_opt_claude_address(W_OPTSTR *o)
   g_ai_opt_before_claude = NULL;
  }
  free(field);
+}
+
+/**
+ * ai_opt_backend_marked - The backend the dialog @o stands for now: its marked row and the address in its field.
+ *
+ * The address Claude API put in the field is taken out first, so it never counts as the server's.
+ */
+static int ai_opt_backend_marked(W_OPTSTR *o)
+{
+ char *address;
+ int backend;
+ if (!o || o->pn <= 0 || o->wn <= AI_OPT_ENDPOINT_WSTR) return e_ai_backend;
+ ai_opt_claude_address(o);
+ address = ai_opt_typed(o->wstr[AI_OPT_ENDPOINT_WSTR]->txt);
+ backend = ai_opt_backend_of(o->pstr[0]->num, address);
+ free(address);
+ return backend;
+}
+
+/** ai_opt_mark_row - Move the mark of the Backend radio of @o to where the session's server is. */
+static void ai_opt_mark_row(W_OPTSTR *o)
+{
+ int row = ai_opt_backend_row();
+ if (o && o->pn > 0 && row != AI_OPT_NO_BACKEND_ROW) o->pstr[0]->num = row;
 }
 
 /* The last line the open dialog said: the user's next key wipes the bottom row before the box is gone. */
@@ -21389,7 +21542,8 @@ static int ai_opt_ollama_address(void)
  char *instead;
 
  if (e_ai_backend != WPE_AI_OLLAMA || !e_ai_endpoint) return 0;
- left_over = g_ai_opt_left_address && strcmp(g_ai_opt_left_address, e_ai_endpoint) == 0;
+ left_over = g_ai_opt_left_address && strcmp(g_ai_opt_left_address, e_ai_endpoint) == 0 &&
+             !wpe_ai_address_local(e_ai_endpoint);         /* one of this machine is a local server's own */
  instead = wpe_ai_ollama_address(e_ai_endpoint, left_over, &why);
  if (!instead) return 0;
  (void)wpe_fit_start(now, sizeof now, instead, AI_OPT_ADDRESS_COLS);
@@ -21404,14 +21558,15 @@ static int ai_opt_ollama_address(void)
  * ai_opt_commit_and_look - Take the dialog's connection fields and say whether listing may look around.
  * @o: the open dialog, or NULL.  Return: AI_LOOK_*.
  *
- * With an empty Endpoint nothing is taken: a look for servers sets nothing, not even the default address.
+ * With an empty Endpoint nothing is taken: a look for servers sets nothing, not even the default address.  A user
+ * of Ollama's own protocol has his Ollama asked at its usual address first, and the look follows when it is silent.
  */
 static AiLook ai_opt_commit_and_look(W_OPTSTR *o)
 {
  if (e_ai_backend == WPE_AI_OPENAI && ai_opt_endpoint_blank(o))
   return AI_LOOK_NOW;
  ai_opt_commit_connection_fields(o);
- if (e_ai_backend != WPE_AI_OPENAI)
+ if (!ai_backend_is_server(e_ai_backend))
   return AI_LOOK_NEVER;
  return wpe_ai_endpoint_untouched() ? AI_LOOK_IF_SILENT : AI_LOOK_OFFERED;
 }
@@ -21460,7 +21615,7 @@ static int e_ai_opt_pick_model(FENSTER *f)
     Ollama).  Sync the global from the live radio first (resetting the model, as
     a backend switch does), so one Alt-M shows the right list. */
  if (g_ai_opt_dlg && g_ai_opt_dlg->pn > 0) {
-  int be = ai_opt_backend_from_radio(g_ai_opt_dlg->pstr[0]->num);
+  int be = ai_opt_backend_marked(g_ai_opt_dlg);
   if (be != e_ai_backend) {
    e_ai_backend = be;
    free(e_ai_model);
@@ -21474,7 +21629,12 @@ static int e_ai_opt_pick_model(FENSTER *f)
  if (ai_opt_ollama_address() && g_ai_opt_dlg && g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  if (e_ai_pick_model_apply(f, 0, look))          /* announce=0: do not raise the pane */
+ {
   ai_opt_server_picked(g_ai_opt_dlg);
+  if (!e_ai_model)
+   e_error("This server wants a key: type it in API key, then press Model again", 0, f->fb);
+ }
+ ai_opt_mark_row(g_ai_opt_dlg);                  /* an address on another machine is no local server */
  ai_opt_mlabel();
  if (g_ai_opt_dlg)
   for (i = 0; i < g_ai_opt_dlg->bn; i++)
@@ -21494,9 +21654,7 @@ static void ai_opt_sync_widgets(void)
 {
  int i;
  if (!g_ai_opt_dlg) return;
- if (g_ai_opt_dlg->pn > 0)
-  for (i = 0; i < 4; i++)
-   if (g_ai_bk_order[i] == e_ai_backend) { g_ai_opt_dlg->pstr[0]->num = i; break; }
+ ai_opt_mark_row(g_ai_opt_dlg);
  if (g_ai_opt_dlg->wn > AI_OPT_ENDPOINT_WSTR)
   e_opt_field_show(g_ai_opt_dlg->wstr[AI_OPT_ENDPOINT_WSTR], e_ai_endpoint);
  if (g_ai_opt_dlg->wn > AI_OPT_CAFILE_WSTR)
@@ -21569,7 +21727,7 @@ static void ai_opt_key_place(FENSTER *f, WpeWriteAside *a, int saved)
  * with the picked profile's own key, so switching never drops a key entered and
  * Ok writes it to its file; Cancel writes nothing.  The session's typed key is
  * then the picked profile's own, or none: the other one's is never sent to its
- * server.  The backend becomes OpenAI-compatible and the profile's endpoint,
+ * server.  The profile's protocol, endpoint,
  * model, CA file and name are applied, so its model list and its key file are
  * the ones used.
  */
@@ -21584,9 +21742,9 @@ static void ai_opt_switch_provider(const struct wpe_ai_provider *p, int key_type
  e_ai_key = held ? strdup(held->key) : NULL;
  e_ai_key_for = held && held->at ? strdup(held->at) : NULL;
  e_ai_key_claude = 0;
- e_ai_backend = WPE_AI_OPENAI;
+ e_ai_backend = p->backend;
  free(e_ai_endpoint); e_ai_endpoint = strdup(p->endpoint);
- ai_opt_leave_address(p->endpoint);
+ ai_opt_leave_address(p->backend == WPE_AI_OLLAMA ? NULL : p->endpoint);
  free(e_ai_model);    e_ai_model    = strdup((p->model && *p->model) ? p->model : "");
  free(e_ai_cafile);   e_ai_cafile   = (p->cafile && *p->cafile) ? strdup(p->cafile) : NULL;
  free(e_ai_provider); e_ai_provider = strdup(p->name);
@@ -21629,6 +21787,7 @@ static void ai_opt_profile_keep(ai_opt_profile_was *was, const char *name)
  was->name = strdup(name);
  if (!p) return;
  was->existed  = 1;
+ was->backend  = p->backend;
  was->endpoint = strdup(p->endpoint);
  was->model    = strdup(p->model ? p->model : "");
  was->cafile   = strdup(p->cafile ? p->cafile : "");
@@ -21640,7 +21799,7 @@ static void ai_opt_profile_put_back(const ai_opt_profile_was *was)
  if (!was->existed)
   wpe_ai_provider_forget(was->name);
  else
-  wpe_ai_provider_set(was->name, was->endpoint, was->model, was->cafile);
+  wpe_ai_provider_set(was->name, was->endpoint, was->model, was->cafile, was->backend);
 }
 
 /** ai_opt_profile_release - Free what ai_opt_profile_keep noted. */
@@ -21717,7 +21876,7 @@ static int ai_opt_write_profile(FENSTER *f, const char *name, const char *key)
  if (key && !(aside = ai_opt_key_make(f, 0, name, key, e_ai_endpoint)))
   return 0;
  ai_opt_profile_keep(&was, name);
- wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile);
+ wpe_ai_provider_set(name, e_ai_endpoint ? e_ai_endpoint : "", e_ai_model, e_ai_cafile, g_ai_opt_save_backend);
  e_ai_provider = strdup(name);
  active = ai_opt_active_to_become(name, key);
  ai_opt_active_exchange(active);
@@ -21815,10 +21974,11 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  free(labels);
  if (sel < 0) { fk_cursor(0); return -1; }
  if (sel == np && ai_opt_dialog_claude(g_ai_opt_dlg)) {
-  e_error("Not saved: a saved provider is OpenAI-compatible, mark that backend first", 0, f->fb);
+  e_error("Not saved: a provider is a server, mark Local server or Other server first", 0, f->fb);
   fk_cursor(0);
   return -1;
  }
+ g_ai_opt_save_backend = ai_opt_backend_marked(g_ai_opt_dlg);   /* before the field's address is the session's */
  key_typed = ai_opt_commit_connection_fields(g_ai_opt_dlg);
  if (key_typed && ai_opt_drop_nobodys_key())
   key_typed = 0;
@@ -21827,7 +21987,8 @@ static int e_ai_opt_pick_provider(FENSTER *f)
  else if (!ai_opt_save_provider_as(f)) {        /* not saved: the fields keep what was typed, the key too */
   fk_cursor(0);
   return -1;
- }
+ } else if (ai_backend_is_server(e_ai_backend) && ai_backend_is_server(g_ai_opt_save_backend))
+  e_ai_backend = g_ai_opt_save_backend;         /* the settings are the profile's from here */
  ai_opt_sync_widgets();
  fk_cursor(0);
  return -1;
@@ -22157,7 +22318,7 @@ static void ai_opt_move_profile(const ai_opt_held_key *k, ai_opt_profile_was *wa
  memset(was, 0, sizeof *was);
  if (!p || !k->at || wpe_ai_same_server(p->endpoint, k->at)) return;
  ai_opt_profile_keep(was, k->provider);
- wpe_ai_provider_set(k->provider, k->at, was->model, was->cafile);
+ wpe_ai_provider_set(k->provider, k->at, was->model, was->cafile, was->backend);
 }
 
 /**
@@ -22794,12 +22955,10 @@ static int ai_opt_apply_fields(FENSTER *f, W_OPTSTR *o, const struct ai_opt_open
  ai_opt_lookups_apply(o->sstr[AI_OPT_SSTR_LOOKUPS]->num, wpe_contain_lookups() ? 1 : 0);
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
  ai_opt_contain_apply(o->pstr[contain_group]->num, wpe_contain_mode());
- new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
+ new_be = ai_opt_backend_marked(o);
  ai_opt_hold_typed_key(o);
 #ifdef WPE_AI_AGENT_HOST
  follows = ai_opt_engine_apply(o->pstr[2]->num, new_be, opened);
-#else
- (void)opened;
 #endif
  if (new_be != e_ai_backend) {
   /* Model names are backend-specific, so a backend switch drops the old model;
@@ -22808,6 +22967,9 @@ static int ai_opt_apply_fields(FENSTER *f, W_OPTSTR *o, const struct ai_opt_open
   free(e_ai_model); e_ai_model = NULL;
  }
  (void)ai_opt_ollama_address();
+ if (e_ai_backend != opened->backend || !e_ai_endpoint || !opened->endpoint ||
+     strcmp(e_ai_endpoint, opened->endpoint) != 0)
+  wpe_ai_protocol_guessed();
  return follows;
 }
 
@@ -22851,8 +23013,8 @@ static int ai_opt_ok(FENSTER *f, W_OPTSTR *o, struct ai_opt_opened *opened, int 
 
 int e_ai_options(FENSTER *f)
 {
- static const char *bklab[4] = { "Claude CLI (login)", "Ollama (local)   ",
-                                 "OpenAI-compatible", "Claude API (key) " };
+ static const char *bklab[4] = { "Claude CLI (login)", "Local server      ",
+                                 "Other server (URL)", "Claude API (key)  " };
  static const char *pol[3] = { "Ask each action ", "Auto-accept edits", "Auto (skip asks)" };
  W_OPTSTR *o;
  struct ai_opt_opened opened;
@@ -22870,7 +23032,7 @@ int e_ai_options(FENSTER *f)
  ai_opt_opened_take(&opened);
  ai_opt_leave_address(e_ai_backend == WPE_AI_OLLAMA ? NULL : e_ai_endpoint);
  lookups_opened = wpe_contain_lookups() ? 1 : 0;
- bcur = ai_opt_backend_row(e_ai_backend);
+ bcur = ai_opt_backend_row();
  ai_opt_mlabel();
  ai_opt_plabel();
 
@@ -22921,7 +23083,7 @@ int e_ai_options(FENSTER *f)
 
  /* Model sits with Backend/Permission as a general choice -- every backend but
     Claude CLI uses it -- NOT inside the Connection block below, which is the
-    HTTP-only (Ollama / OpenAI-compatible) endpoint/CA/key that Provider switches
+    server-only (Local server / Other server) endpoint/CA/key that Provider switches
     among saved profiles. */
  e_add_txtstr(3, 9, "Model (Alt-M):", o);
  e_add_bttstr(20, 9, 0, AltM, g_ai_opt_mlabel, e_ai_opt_pick_model, o);
@@ -22929,7 +23091,7 @@ int e_ai_options(FENSTER *f)
  /* Say plainly that the Connection block is for the HTTP backends only, so a
     populated Endpoint/CA does not look "mixed" when Claude CLI/API (which ignore
     them) is the selected backend. */
- e_add_txtstr(3, 10, "Connection - Ollama, OpenAI-compatible (llama.cpp, LM Studio, vLLM):", o);
+ e_add_txtstr(3, 10, "Local: Ollama, llama.cpp, LM Studio, vLLM...  Other: OpenAI, Groq...", o);
  e_add_txtstr(5, 11, "Provider (Alt-V):", o);
  e_add_bttstr(22, 11, 0, AltV, g_ai_opt_plabel, e_ai_opt_pick_provider, o);
  ai_opt_add_field(o, 5, 22, 12, 40, AltU, "Endpoint (Alt-U):", e_ai_endpoint);   /* wstr[0] */

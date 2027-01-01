@@ -18,12 +18,16 @@ FLOOD_BLOCK = 64 * 1024
 
 class Server(threading.Thread):
     """Lists @models in @room; @holds keeps the answer back until the stand-in stops; @port 0 takes any free
-    one; @host "::1" listens there; @status refuses with that HTTP status; @null lists ``"data": null``."""
+    one; @host "::1" listens there; @status refuses with that HTTP status; @null lists ``"data": null``;
+    @key is wanted at /v1/models (401 without it).  @tags is what /api/tags gives: "ollama" its list, "both" that
+    and the OpenAI list as llama.cpp does, "error-200" LM Studio's error, "none" a 404, "only" Ollama's list from
+    a server that has no /v1/models."""
 
     def __init__(self, room, models, owned_by="llamacpp", meta=True, holds=False, port=0, host="127.0.0.1",
-                 status=200, null=False):
+                 status=200, null=False, tags="ollama", key=None):
         super().__init__(daemon=True)
         self.asked = []
+        self.posted = []                       # the paths of the conversations, each refused with a 500
         self.authorization = []
         self.release = threading.Event()
         outer = self
@@ -36,18 +40,35 @@ class Server(threading.Thread):
             def log_message(self, *a):
                 pass
 
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                outer.posted.append(self.path)
+                self.send_error(500)
+
             def do_GET(self):
                 outer.asked.append(self.path)
                 outer.authorization.append(self.headers.get("Authorization", ""))
                 if holds:
                     outer.release.wait()
                     return
-                if self.path == "/api/tags":
+                said = status
+                listed = {"object": "list", "data": None if null else entries}
+                if self.path == "/api/tags" and tags == "none":
+                    said, answer = 404, {"error": {"message": "no such path"}}
+                elif self.path == "/api/tags" and tags == "error-200":
+                    answer = {"error": "Unexpected endpoint or method."}
+                elif self.path == "/api/tags":
                     answer = {"models": [{"name": m} for m in models]}
+                    if tags == "both":
+                        answer.update(listed)
+                elif tags == "only":
+                    said, answer = 404, {"error": "404 page not found"}
+                elif key and self.headers.get("Authorization") != "Bearer " + key:
+                    said, answer = 401, {"error": {"message": "Authentication required"}}
                 else:
-                    answer = {"object": "list", "data": None if null else entries}
+                    answer = listed
                 body = json.dumps(answer).encode()
-                self.send_response(status)
+                self.send_response(said)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

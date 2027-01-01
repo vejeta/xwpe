@@ -87,10 +87,10 @@ def test_pasted_newline_outside_a_field_does_not_submit(tmp_path):
     trace = tmp_path / "ai.trace"
     with _open_ai_settings(tmp_path, trace) as s:
         s.key(TAB, delay=0.3)
-        before = row_with(s, "Ollama")
+        before = row_with(s, "Local server")
         s.key(_paste("some text\n"), delay=0.7)
         still_open = _is_open(s)
-        after = row_with(s, "Ollama")
+        after = row_with(s, "Local server")
         rows = s.display()
         s.key(ESC, delay=0.6)
     assert still_open, \

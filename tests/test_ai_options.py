@@ -44,7 +44,7 @@ def test_ai_options_dialog_renders_current(tmp_path):
     # choice (the full list lives in the scrollable picker behind it).  The
     # Model field spells out its Alt-M shortcut so the picker is discoverable.
     for want in ("AI settings", "Backend", "Model (Alt-M)", "Permission",
-                 "Claude CLI", "Ollama", "sonnet"):
+                 "Claude CLI", "Local server", "Other server (URL)", "sonnet"):
         assert want in disp, "AI dialog missing %r:\n%s" % (want, disp)
     # current backend is the marked radio
     assert "(*) Claude CLI" in disp.replace("  ", " ").replace(" (", " (") \
@@ -79,7 +79,7 @@ def test_ai_options_model_picker_scrolls_and_selects(tmp_path):
         # the picker floats OVER the settings dialog -- the dialog is NOT erased,
         # its content still frames the picker (Enable above, Connection + Cancel
         # below; "Permission" sits behind the centred picker, so is not a proxy).
-        assert "Connection" in pick and "Cancel" in pick, \
+        assert "Containment:" in pick and "Cancel" in pick, \
             "the settings dialog was erased instead of drawn under the picker:\n" + pick
         s.key("\033[B", delay=0.3)       # Down: sonnet -> opus
         s.key("\r", delay=0.7)           # Enter -> select, dialog reopens
@@ -326,9 +326,8 @@ def test_ai_options_backend_persists_across_relaunch(tmp_path):
         s.key("\033o", delay=0.5); s.key("i", delay=0.6)
         disp = s.display()
     joined = "\n".join(disp)
-    assert any("(*) Ollama" in ln for ln in disp) \
-        or "(*)Ollama" in joined.replace(" ", ""), \
-        "the chosen backend (Ollama) did not persist across relaunch:\n" + joined
+    assert any("(*) Local server" in ln for ln in disp), \
+        "the chosen backend (the local server) did not persist across relaunch:\n" + joined
     assert not any("(*) Claude CLI" in ln for ln in disp), \
         "the backend reverted to Claude CLI after relaunch:\n" + joined
 
@@ -871,7 +870,7 @@ def test_model_picker_list_drops_from_the_model_field(tmp_path):
             assert wait_screen(s, MODEL_FIELD_LABEL), \
                 "the AI settings dialog did not open"
             opened = s.display(drain=0)
-            assert any("(*) Ollama" in r for r in opened), \
+            assert any("(*) Local server" in r for r in opened), \
                 "the dialog did not open on the Ollama backend:\n" + "\n".join(opened)
             s.key("\033m", delay=0.5)
             assert wait_screen(s, "PgUp/PgDn"), "the model list did not open"
