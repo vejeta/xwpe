@@ -47,24 +47,46 @@ WpeXStruct WpeXInfo;
 
 /* Standard colors (after initialization pointers may not be valid), by their
    values: a name is a question to the server, and each question is a wait for
-   somebody whose editor runs on a machine far away. */
-static char *WpeXColorNames[16] = {
- "#000000",   /* Black */
- "#cd0000",   /* Red3 */
- "#228b22",   /* Forest Green */
- "#a52a2a",   /* Brown */
- "#483d8b",   /* Dark Slate Blue */
- "#d02090",   /* Violet Red */
- "#00c5cd",   /* Turquoise3 */
- "#d3d3d3",   /* Light Gray */
- "#2f4f4f",   /* Dark Slate Grey */
- "#ff0000",   /* Red1 */
- "#00ff00",   /* Green */
- "#ffff00",   /* Yellow */
- "#0000ff",   /* Blue */
- "#ee82ee",   /* Violet */
- "#00f5ff",   /* Turquoise1 */
- "#ffffff"    /* White */
+   somebody whose editor runs on a machine far away.  All 16 bits of a channel
+   are given, as the server's own table does: Xlib reads "#ff" as ff00, which
+   is no full white on a display of 10 bits a channel. */
+static char *x_palette_values[16] = {
+ "#000000000000",
+ "#cdcd00000000",
+ "#22228b8b2222",
+ "#a5a52a2a2a2a",
+ "#48483d3d8b8b",
+ "#d0d020209090",
+ "#0000c5c5cdcd",
+ "#d3d3d3d3d3d3",
+ "#2f2f4f4f4f4f",
+ "#ffff00000000",
+ "#0000ffff0000",
+ "#ffffffff0000",
+ "#00000000ffff",
+ "#eeee8282eeee",
+ "#0000f5f5ffff",
+ "#ffffffffffff"
+};
+
+/* The names of those colours, for what the user is told. */
+static const char *const WpeXColorNames[16] = {
+ "Black",
+ "Red3",
+ "Forest Green",
+ "Brown",
+ "Dark Slate Blue",
+ "Violet Red",
+ "Turquoise3",
+ "Light Gray",
+ "Dark Slate Grey",
+ "Red1",
+ "Green",
+ "Yellow",
+ "Blue",
+ "Violet",
+ "Turquoise1",
+ "White"
 };
 
 /* The atoms the editor and Xlib use in its name; not _LIBX11_COMPAT_HIDPI_SCALE,
@@ -881,7 +903,7 @@ static void x_palette_resource_names(XrmDatabase xresdb, XrmQuark *name_list,
  strcpy(color_name, "color");
  for (loop = 0; loop < X_PALETTE_SIZE; loop++)
  {
-  names[loop] = WpeXColorNames[loop];
+  names[loop] = x_palette_values[loop];
   /* color names start at 1 not 0 */
   if (loop < 9)
    color_name[5] = loop + '1';
@@ -952,7 +974,7 @@ static void x_palette_parse(int idx, const char *name, Colormap cmap,
   return;
  fprintf(stderr, "xwpe: unknown colour \"%s\" for color%d, using \"%s\"\n",
          name, idx + 1, WpeXColorNames[idx]);
- if (XParseColor(WpeXInfo.display, cmap, WpeXColorNames[idx], color))
+ if (XParseColor(WpeXInfo.display, cmap, x_palette_values[idx], color))
   return;
  fprintf(stderr, "xwpe: unable to find color \"%s\", exiting ...\n",
          WpeXColorNames[idx]);

@@ -34,6 +34,7 @@ import conftest  # noqa: E402
 
 SCREEN_8_BIT = "1024x768x8"
 SCREEN_OF_TODAY = "1024x768x24"
+SCREEN_30_BIT = "1024x768x30"
 WATCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "request_watch.py")
 # The core requests that ask the server for a colour, and the one for an atom.
 COLOUR_QUESTIONS = {"84": "AllocColor", "85": "AllocNamedColor", "91": "QueryColors", "92": "LookupColor"}
@@ -469,15 +470,36 @@ def test_a_window_without_picture_memory_stays_alive_and_draws_after_a_resize(
         % (100 * desk, 100 * black)
 
 
+def _start_watch(owner, display, tmp_path, request):
+    """Record what the programs that start from now on ask of the server; return the recorder once it does."""
+    watch = owner_api.Client.start(owner, [SYSTEM_PYTHON, WATCH], display, str(tmp_path), str(tmp_path),
+                                   label=request.node.nodeid, request=request)
+    wait_for(lambda: "watching" in watch.log_text() or not watch.running(), "the server to record", CLIENT_S,
+             state_fn=watch.log_text)
+    return watch
+
+
+@needs("fact:python-xlib")
+def test_a_display_of_ten_bits_a_channel_is_asked_for_the_full_colours(gui_owner, tmp_path, request):
+    """Such a display tells a white of ff00 from the full one: the built-in colours are asked for with all their bits."""
+    display = _start_display(gui_owner, tmp_path, request, SCREEN_30_BIT)
+    watch = _start_watch(gui_owner, display, tmp_path, request)
+    editor = _start_editor(gui_owner, display, tmp_path, request, [])
+    _assert_alive_after_start(editor, tmp_path)
+    _editor_window(gui_owner, display, tmp_path, request)
+    asked = [line.split(" ", 1) for line in watch.log_text().splitlines()[1:]]
+    colours = [what for number, what in asked if COLOUR_QUESTIONS.get(number) == "AllocColor"]
+
+    assert "ffff/ffff/ffff" in colours, "no full white among %r" % colours
+    assert "cdcd/0000/0000" in colours, "no full Red3 among %r" % colours
+
+
 @needs("fact:python-xlib")
 def test_the_start_asks_the_server_for_no_colour_and_for_all_atoms_at_once(gui_owner, tmp_path, request):
     """Each question is a wait for somebody whose editor runs far away (ssh -X).  On a display whose pixels are fixed
     the sixteen colours need none, and they are the right ones; the editor's atoms go out in one go."""
     display = _start_display(gui_owner, tmp_path, request, SCREEN_OF_TODAY)
-    watch = owner_api.Client.start(gui_owner, [SYSTEM_PYTHON, WATCH], display, str(tmp_path), str(tmp_path),
-                                   label=request.node.nodeid, request=request)
-    wait_for(lambda: "watching" in watch.log_text() or not watch.running(), "the server to record", CLIENT_S,
-             state_fn=watch.log_text)
+    watch = _start_watch(gui_owner, display, tmp_path, request)
     editor = _start_editor(gui_owner, display, tmp_path, request, [])
     _assert_alive_after_start(editor, tmp_path)
     window = _editor_window(gui_owner, display, tmp_path, request)
@@ -511,6 +533,7 @@ def test_an_unknown_colour_name_costs_only_that_colour(
 
     assert editor.running(), "the editor ended: %s" % editor.log_text()
     assert editor.log_text().count(UNKNOWN_COLOUR) == 1, editor.log_text()
+    assert 'using "Dark Slate Blue"' in editor.log_text(), "the colour shown is not named: %s" % editor.log_text()
     assert desk >= DESK_MIN_SHARE, \
         "the desk is not the built-in colour: desk %.1f%%, black %.1f%%" \
         % (100 * desk, 100 * black)

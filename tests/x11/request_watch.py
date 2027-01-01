@@ -4,8 +4,8 @@ Run with the system python (python-xlib), not the test venv:
   python3 request_watch.py
 
 It prints "watching" once the server records for it, and then one line for
-each core request: its number, and for InternAtom the name behind it.  It
-goes on until it is ended.
+each core request: its number, for InternAtom the name behind it, and for
+AllocColor the colour asked for.  It goes on until it is ended.
 """
 import struct
 
@@ -13,12 +13,13 @@ from Xlib import display
 from Xlib.ext import record
 
 INTERN_ATOM = 16
+ALLOC_COLOR = 84
 NO_RANGE = (0, 0)
 NO_EXTENSION = (0, 0, 0, 0)
 
 
 def requests_in(data):
-    """(number, name or "") of each request in what the server handed over."""
+    """(number, name, colour or "") of each request in what the server handed over."""
     at = 0
     while at + 4 <= len(data):
         number, _, units = struct.unpack_from("=BBH", data, at)
@@ -28,6 +29,8 @@ def requests_in(data):
         if number == INTERN_ATOM:
             length = struct.unpack_from("=H", data, at + 4)[0]
             name = data[at + 8:at + 8 + length].decode("latin-1")
+        if number == ALLOC_COLOR:
+            name = "%04x/%04x/%04x" % struct.unpack_from("=HHH", data, at + 8)
         yield number, name
         at += 4 * units
 
