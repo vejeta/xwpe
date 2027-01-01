@@ -48,6 +48,9 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      # What the image has is taken as it is: Homebrew keeps no built packages
+      # for Intel, and compiling newer ones took 15 minutes of every job.
+      HOMEBREW_NO_INSTALL_UPGRADE: "1"
       # The runner ships extra prebuilt taps (aws/tap, azure/bicep) we never use;
       # silence the upcoming tap-trust warning instead of chasing them.
       HOMEBREW_NO_REQUIRE_TAP_TRUST: "1"
@@ -555,6 +558,7 @@ jobs:
       SHARDS_MAX: ${{ matrix.set == 'console' && '12' || matrix.runner == 'macos-26-intel' && '13' || '9' }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_INSTALL_UPGRADE: "1"   # as in the console job
       HOMEBREW_NO_REQUIRE_TAP_TRUST: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -580,7 +584,9 @@ jobs:
         # not run on Apple Silicon, so its rows stay switched off below.
         # What was found is printed, so a row that skips is read against it.
         run: |
-          brew install delve algol68g
+          # Twice: one name that did not resolve while Go's modules were
+          # fetched cost a job its rows.  What is installed is not made again.
+          brew install delve algol68g || brew install delve algol68g
           mkdir -p "$HOME/dbg-bin"
           if lldb_dap=$(xcrun -f lldb-dap 2>/dev/null); then
             ln -sf "$lldb_dap" "$HOME/dbg-bin/lldb-dap"
