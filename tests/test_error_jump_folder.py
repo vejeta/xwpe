@@ -542,6 +542,24 @@ def test_of_two_project_files_of_a_name_the_one_with_the_quoted_line_is_taken(tm
 
 # @scenario SC-compile-42
 @needs("gcc")
+@pytest.mark.parametrize("listed, top, wanted", [("b.c sub/b.c", RIGHT, "sub/b.c"), ("sub/b.c", None, "sub/b.c")],
+                         ids=["two-of-a-name", "one"])
+def test_a_make_below_that_keeps_quiet_is_looked_for_in_the_project(tmp_path, listed, top, wanted):
+    """The editor asks the make of macOS for its folders and the first one names the build's own; the one in sub/
+    was told to say nothing.  That line is no word about sub/, and the project's files are looked through."""
+    folder = _project(tmp_path, RIGHT, listed=listed)
+    if top is None:
+        (folder.ws / "b.c").unlink()
+    env = dict(_silent_make(folder.ws), LC_ALL="C.UTF-8")
+    with folder.session(filename="t.c", seed="int t;\n", env=env) as w:
+        _build(w, shown="error:")
+        screen = screen_text(w)
+        _mark(w)
+    assert _typed_at(folder.ws, wanted) == [2], screen
+
+
+# @scenario SC-compile-42
+@needs("gcc")
 def test_two_project_files_with_the_quoted_line_are_told_of(tmp_path):
     """Nothing tells them apart: the one of the build's folder, as before, and
     the status row says there is another."""

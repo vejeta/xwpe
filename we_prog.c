@@ -7499,6 +7499,23 @@ static struct dirfile *e_err_project_files(FENSTER *f)
 }
 
 /**
+ * e_err_told_folder - The folder make says it is in, or NULL when it says nothing that was not known.
+ * @in/@depth: the makes entered so far; @here: the folder the build ran in.
+ *
+ * What the user gets: the make the editor itself ran, asked for its folders, names the build's own.  A make it
+ * runs in sub/ may keep quiet all the same (--no-print-directory), so an error is then looked for among the
+ * project's files, as after a build that names no folder at all.
+ */
+static const char *e_err_told_folder(const E_MakeRow *const *in, int depth, const char *here)
+{
+ const E_MakeRow *last = depth > 0 ? in[depth - 1] : NULL;
+
+ if (!last || (!memchr(last->said, '[', last->speaker) && !strcmp(last->folder, here)))
+  return(NULL);
+ return(last->folder);
+}
+
+/**
  * e_err_note_folders - Say for every row of the list where its names are from.
  * @f: the Messages window; @b: its text, which the list was read from; the
  * list is in its row order; @first: the first row the list was read from.  A
@@ -7512,6 +7529,7 @@ static struct dirfile *e_err_project_files(FENSTER *f)
 static void e_err_note_folders(FENSTER *f, BUFFER *b, int first)
 {
  char here[WPE_PATH_SIZE], *project;
+ const char *told;
  const E_MakeRow *in[E_MAKE_DEPTH_MAX];
  E_MakeRow *rows;
  struct dirfile *files;
@@ -7526,11 +7544,12 @@ static void e_err_note_folders(FENSTER *f, BUFFER *b, int first)
  {
   if (at < n && rows[at].row == row)
    depth = e_err_follow_make(rows, n, at++, in, depth);
+  told = e_err_told_folder(in, depth, here);
   for (; k < err_num && err_li[k].row <= row; k++)
   {
-   err_li[k].dir = WpeStrdup(depth ? in[depth - 1]->folder : here);
-   err_li[k].told = depth > 0;
-   if (!depth && project)
+   err_li[k].dir = WpeStrdup(told ? told : here);
+   err_li[k].told = told != NULL;
+   if (!told && project)
     e_err_choose_in_project(b, k, files, project);
   }
  }
