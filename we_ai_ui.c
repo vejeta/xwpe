@@ -15593,9 +15593,19 @@ static FENSTER *ai_question_rows_window(void)
  return wf && e_window_text(wf)->mxlines - g_ai_net_rows_from > ai_window_rows(wf) ? wf : NULL;
 }
 
-/** wpe_ai_question_rows_from - See we_ai_box.h. */
+/**
+ * wpe_ai_question_rows_from - See we_ai_box.h.
+ *
+ * What the user gets: the empty row a Messages opens with is not one of the
+ * question's, and takes no room from its last one.
+ */
 void wpe_ai_question_rows_from(int first)
 {
+ FENSTER *wf = ai_messages_window(e_window_top(WpeEditor));
+ BUFFER *b = wf ? e_window_text(wf) : NULL;
+
+ while (b && first < b->mxlines - 1 && wpe_row_len(b, first) == 0)
+  first++;
  g_ai_net_rows_from = first;
 }
 
