@@ -384,7 +384,7 @@ def test_the_compile_for_debug_line_goes_when_its_wait_is_cancelled(tmp_path):
 # @scenario SC-waitline-08
 @requires("enable-ai")
 def test_a_checklist_with_a_wrapped_step_is_one_checklist_after_a_tick(tmp_path):
-    """A step wider than the window takes two rows; a tick redraws the
+    """A step wider than the window takes several rows; a tick redraws the
     checklist and the old drawing, the wrapped rest of the step included, is
     gone."""
     long = "wrapped step " + "abcdefghij" * 12      # 133 bytes, wider than 100 columns
@@ -396,8 +396,9 @@ def test_a_checklist_with_a_wrapped_step_is_one_checklist_after_a_tick(tmp_path)
     assert len(lists) == 1, \
         "Messages holds %d checklists after one tick:\n%s" % (
             len(lists), _evidence(messages, pane, txt))
-    assert sum(1 for r in messages if "abcdefghijabcdefghij" in r) <= 2, \
-        "the wrapped rest of the step was left behind by the redraw:\n%s" % \
+    # Counted in letters: the rows a step takes are the window's width to say.
+    assert "".join("".join(messages).split()).count("abcdefghij") == 12, \
+        "the step is not there whole and once after the redraw:\n%s" % \
         _evidence(messages, pane, txt)
     assert alive
 
