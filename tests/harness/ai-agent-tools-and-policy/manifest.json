@@ -1648,7 +1648,8 @@
    "requirement": "One scope for every tool",
    "layer": "ncurses",
    "test": "tests/test_ai_read_scope.py::test_a_hosted_read_outside_the_workspace_asks_at_every_dial",
-   "status": "new"
+   "status": "new",
+   "needs": ["fact:namespaces"]
   },
   {
    "id": "SC-ai-agent-88",

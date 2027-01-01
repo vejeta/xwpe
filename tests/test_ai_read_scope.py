@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 import deep_folder
 from build_config import requires
+from host_tools import needs
 from wpe_driver import (WpeSession, ALT, WPE_BIN, read_box,
                         wait_screen, wait_until)
 
@@ -702,7 +703,7 @@ def test_apply_patch_in_a_granted_folder_skips_the_read_box_and_shows_the_write_
 
 # --- the hosted engine ------------------------------------------------------------
 
-def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir=None, cols=80):
+def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir=None, cols=80, **more):
     """One hosted turn in which the stub engine asks for `tool`; the editor's
     answer is read back from what the stub received, in the folder the stub
     ran in (`resp_dir`, the workspace by default)."""
@@ -712,7 +713,7 @@ def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir
     mock.write_text(MOCK_PERM % {"tool": tool, "input": tool_input})
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
            "XWPE_AI_POLICY": policy, "XWPE_AI_HOST_CMD": "python3 %s" % mock,
-           "XWPE_AI_WEB": "1", "XWPE_AI_TRACE": str(tree.root / "ai.trace")}
+           "XWPE_AI_WEB": "1", "XWPE_AI_TRACE": str(tree.root / "ai.trace"), **more}
     screens = []
     resp = (resp_dir or tree.ws) / "perm_resp.txt"
     if resp.exists():
@@ -744,14 +745,20 @@ def _allowed(resp):
 
 # @scenario SC-ai-agent-87
 @needs_host
+@pytest.mark.parametrize("held", [pytest.param(True, marks=needs("fact:namespaces"), id="sandbox"),
+                                  pytest.param(False, id="no-sandbox")])
 @pytest.mark.parametrize("policy", DIALS)
-def test_a_hosted_read_outside_the_workspace_asks_at_every_dial(tmp_path, policy):
+def test_a_hosted_read_outside_the_workspace_asks_at_every_dial(tmp_path, policy, held):
     tree = Tree(tmp_path)
     path = str(tree.out / "a.txt")
+    env = {} if held else {"XWPE_AI_CONTAIN_FORCE": "none"}
     screens, screen, resp, trace = _host_perm(
-        tree, "Read", '{"file_path": %r}' % path, policy, ["y"])
+        tree, "Read", '{"file_path": %r}' % path, policy, ["y"], **env)
     assert screens and BOX_MARK in screens[0], \
         "no read box for a hosted Read outside under %s:\n%s" % (policy, screen)
+    if not held:                                 # the engine reaches the place and reads it itself
+        assert _allowed(resp), resp
+        return
     # The running engine does not see the place: the editor read the file, and the answer carries its text.
     assert "This is not an error: the user allowed the read" in resp and SECRET in resp, \
         "the engine was not given the text after yes:\n" + resp
