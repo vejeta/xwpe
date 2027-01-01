@@ -122,7 +122,7 @@ int  wpe_gitwatch_journal_replay(const char *path, WpeGitSayFn say, void *data, 
 /* The same for a record the journal primitive (we_journal.h) has already read and judged
    not to be a running editor's: @text, cut in place, is the whole record and @path its file.  Returns ENDED
    or UNCHECKED; the caller keeps @text. */
-int  wpe_gitwatch_journal_replay_text(const char *path, char *text,WpeGitSayFn say, void *data, int *held);
+int  wpe_gitwatch_journal_replay_text(const char *path, char *text, WpeGitSayFn say, void *data, int *held);
 
 /* Remove the journal at @path and what lies beside it (wpe_journal_side). */
 void wpe_gitwatch_journal_remove(const char *path);
