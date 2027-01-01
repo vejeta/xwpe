@@ -85,9 +85,18 @@ def _said_no(shown, *says):
         assert words in said, "no %r in %r of:\n%s" % (words, said, _words(shown))
 
 
+def _run_c_read_whole(tmp_path, ws, command, more):
+    """_run_c in a tall terminal: why there is no commit stands above the review that opens again, which begins with
+    the last line said and leaves the reason to the pane when Messages is short."""
+    def steps(s, trace):
+        _press_c(s, None)
+        _end_of_commit(s, trace)
+    return _session(tmp_path, ws, command, steps, more, rows=60)
+
+
 def _refused(tmp_path, ws, command, *says):
     before = _head(ws, tmp_path)
-    shown, trace = _run_c(tmp_path, ws, command, BIG)
+    shown, trace = _run_c_read_whole(tmp_path, ws, command, BIG)
     assert _head(ws, tmp_path) == before, "it was committed:\n" + _words(shown) + "\n" + trace[-1500:]
     _said_no(shown, *says)
 
