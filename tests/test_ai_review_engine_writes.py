@@ -73,7 +73,8 @@ def test_what_the_engine_writes_is_in_the_review_whenever_it_writes_it(tmp_path,
             ws.answer("r")
             ws.is_put_back("meeting notes.md")
             return
-        assert "by it or by you" in shown(s), shown(s)
+        # written a moment later it is out of the run's time: both words leave the file to him
+        assert "by it or by you" in shown(s) or "[AI] changed since" in shown(s), shown(s)
         ws.answer("r")
         assert wait_screen(s, "reverted;", 40), shown(s)
         assert new.read_text() == (ws.dir / "old.txt").read_text() == "the engine's\n", shown(s)
