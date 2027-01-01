@@ -71,13 +71,6 @@ ENGINE = textwrap.dedent('''\
 ''')
 
 
-def engines_of(s):
-    """The stand-ins that run under the editor; what started one in its sandbox is not counted."""
-    return [pid for pid in procinfo.descendants(s.proc.pid)
-            if (procinfo.command_run(pid) or "").startswith("python")
-            and "claude" in (procinfo.command_line(pid) or "")]
-
-
 class Taken(Ws):
     """The project with the stand-in in its bin/, started by the editor as its own engine."""
 
@@ -102,6 +95,10 @@ class Taken(Ws):
         assert wait_until(self.s, lambda: self.trace().count(words) >= count, WAIT_S, what=words), \
             self.trace()[-2500:] + shown(self.s)
 
+
+    def engines(self):
+        """The stand-ins that run under the editor; what started one in its sandbox is not counted."""
+        return procinfo.descendants_running(self.s.proc.pid, procinfo.program("claude", path=str(self.dir / "bin")))
 
     def goes_on(self, how):
         """He types @how when the engine has ended: the review comes first, Esc leaves it for later, and his words,
@@ -258,8 +255,9 @@ def test_a_task_the_engine_ended_before_getting_stands_in_the_next_box(tmp_path)
         try:
             ws.ask(NOT_SENT)
             assert wait_until(s, held.held_pids, WAIT_S, what="git at the question"), ws.trace()[-1500:]
+            assert ws.engines(), "no engine runs before its end"
             ws.go.write_text("leave\n")
-            gone = wait_until(s, lambda: not engines_of(s), WAIT_S, what="the engine's end")
+            gone = wait_until(s, lambda: not ws.engines(), WAIT_S, what="the engine's end")
         finally:
             held.release()
         assert gone, ws.trace()[-1500:]
