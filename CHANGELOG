@@ -39,6 +39,8 @@ Bugs fixed in 1.6.x:
   not said in the pane. It is now.
 * The review of a hosted session names the commits the engine made, and r says
   that they stay.
+* When a hosted engine ended just as your next task went out, the task you had
+  typed was lost. It stands in the next task box now.
 * In a terminal that draws a Devanagari, Tamil or Thai letter and its vowel sign
   in one cell (kitty and foot among them), the text behind it stood beside the
   cursor; so did the text behind every accent typed after its letter in GNU

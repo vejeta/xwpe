@@ -35611,6 +35611,8 @@ int e_ai_host(FENSTER *f)
     an engine at work asks about its first write at once, and no second git can be started beside this one. */
  wpe_ai_git_work_begins();
  if (wpe_host_send(g_host, task) != 0) {
+  wpe_ai_git_work_never_ran();
+  ai_task_wait(task);              /* the engine ended while git was asked: his words stand in the next task box */
   host_end_after_exit("[agent] send failed - session ended");
   return 0;
  }

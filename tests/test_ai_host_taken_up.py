@@ -13,11 +13,13 @@ import textwrap
 import pytest
 
 import gui_owner
+import procinfo
 from build_config import requires
+from git_standin import GitStandin
 from test_ai_host_review_turn import shown
 from test_ai_open_run_dated import NAMES, _a_tick_after, _his, _texts
 from test_ai_review_kept import Ws
-from wpe_driver import ALT, wait_until
+from wpe_driver import ALT, read_box, wait_until
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host")]
 
@@ -27,6 +29,7 @@ WAIT_S = 40
 REVERTED = "changeset revert all failed="    # the editor's note at the end of r
 TASK_BOX = "Prompt ("                    # the title of the box a task is typed in
 ONLY_READS = "only look"
+NOT_SENT = "and the second thing"
 HIS_LATER ="his, from another program\n"
 WORD = "11111111-1111-4111-8111-111111111111"
 
@@ -68,11 +71,18 @@ ENGINE = textwrap.dedent('''\
 ''')
 
 
+def engines_of(s):
+    """The stand-ins that run under the editor; what started one in its sandbox is not counted."""
+    return [pid for pid in procinfo.descendants(s.proc.pid)
+            if (procinfo.command_run(pid) or "").startswith("python")
+            and "claude" in (procinfo.command_line(pid) or "")]
+
+
 class Taken(Ws):
     """The project with the stand-in in its bin/, started by the editor as its own engine."""
 
-    def __init__(self, tmp_path, git, first, later):
-        super().__init__(tmp_path, git=git)
+    def __init__(self, tmp_path, git, first, later, standin=None):
+        super().__init__(tmp_path, git=git, standin=standin)
         del self.env["XWPE_AI_HOST_CMD"]
         folder = self.dir / "bin"
         folder.mkdir()
@@ -84,7 +94,8 @@ class Taken(Ws):
             (self.dir / name).write_text(_his(name))
         if git:
             self.commit(str(claude.relative_to(self.dir)), *NAMES)
-        self.env.update(PATH=str(folder) + ":" + os.environ.get("PATH", ""), XWPE_AI_AGENT_ENGINE="claude-code",
+        self.env.update(PATH=str(folder) + ":" + self.env.get("PATH", os.environ.get("PATH", "")),
+                        XWPE_AI_AGENT_ENGINE="claude-code",
                         XWPE_AI_CONTAIN_PATH_ALLOW=str(folder), XWPE_AI_WEB="0")
 
     def said(self, words, count=1):
@@ -231,3 +242,28 @@ def test_what_he_saved_between_two_answers_of_one_session_stays(tmp_path, git):
         "a.txt": HIS_LATER, "b.txt": _his("b.txt"), "new1": None}
     assert "a.txt" in listed, "nothing names his file:\n" + listed
     assert "ALL changes" not in said, said
+
+
+# @scenario SC-ai-host-taken-up-04
+def test_a_task_the_engine_ended_before_getting_stands_in_the_next_box(tmp_path):
+    """The engine ends while git is asked where HEAD stands, before his second task goes out: the pane says that the
+    session ended, and the task box he opens next holds his words."""
+    held = GitStandin(tmp_path)
+    leaves = "import threading; threading.Thread(target=lambda: (open(%r).read(), os._exit(0))).start()"
+    ws = Taken(tmp_path, True, [leaves % str(held.dir / "go"), "pass"], [], standin=held)
+    with ws.start() as s:
+        ws.ask()
+        ws.said("host result")
+        held.hold_family(gui_owner.HISTORY_BOX)
+        try:
+            ws.ask(NOT_SENT)
+            assert wait_until(s, held.held_pids, WAIT_S, what="git at the question"), ws.trace()[-1500:]
+            ws.go.write_text("leave\n")
+            gone = wait_until(s, lambda: not engines_of(s), WAIT_S, what="the engine's end")
+        finally:
+            held.release()
+        assert gone, ws.trace()[-1500:]
+        ws.said("host end notice=")
+        ws.ask_box()
+        box = read_box(s, "Claude Code: task")
+    assert NOT_SENT in box, "his words are gone:\n" + box
