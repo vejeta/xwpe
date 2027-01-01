@@ -27,6 +27,7 @@ from build_config import requires
 from contain_support import home_outside_emptied, read_text, see_the_review
 from host_tools import bash_speaks, needs
 from procinfo import cpu_seconds
+from test_ai_open_run_dated import _a_tick_after
 from wpe_driver import WpeSession, ALT, wait_until, wait_screen, pane_says, pane_text_with_history
 
 pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespaces", "fact:open-network")]
@@ -38,6 +39,7 @@ GATE = "gate"
 NOTES = ".claude.json"
 FOLDER = ".claude"
 WAIT_S = 25
+LONG_AFTER_NS = 5 * 10 ** 9      # longer than the doubt about what came right after a kill
 REVIEW_FILES = 1
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"     # the stand-in's commands are the system's, not the developer's
 KINDS = ["chat", "hosted"]
@@ -1163,32 +1165,66 @@ def test_a_link_in_gits_folder_is_found_at_the_start_after_a_kill(tmp_path, home
         assert wait_until(e.s, lambda: links_below(logs) == ["own"], WAIT_S, what="the links to go"), links_below(logs)
 
 
+def killed_at_work(tmp_path, home, ws, state, run):
+    """A hosted engine has done @run and still works when its editor is killed; back once that is some seconds ago."""
+    with Engine(tmp_path, home, "hosted", ws=ws, env=state, probes={"run": [run], "gate": True}) as e:
+        os.mkfifo(str(ws / GATE))
+        e.ask()
+        assert wait_until(e.s, (ws / STARTED).exists, WAIT_S, what="the engine at work")
+        e.s.kill_editor()
+        assert e.s.ended_within(WAIT_S) is not None
+        killed = put(tmp_path / "after" / "killed" / "now", "")
+        _a_tick_after(e.s, killed, LONG_AFTER_NS)
+
+
+# @scenario SC-ai-contain-engine-home-git-links-his
+def test_a_link_the_user_made_after_the_kill_stays(tmp_path, home):
+    logged_in(home)
+    state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    ws = tmp_path / "ws"
+    plain(ws)
+    note = put(home / "note.txt", "MINE\n")
+    logs = ws / ".git" / "logs" / "refs" / "heads"
+    killed_at_work(tmp_path, home, ws, state, lay_links(ws / ".git", ["logs/refs/heads/zz"], note))
+    assert links_below(logs) == ["zz"], "the engine laid no link"
+    (logs / "his").symlink_to(note)
+    with Engine(tmp_path, home, "hosted", ws=ws, env=state) as e:
+        e.ask()
+        assert wait_until(e.s, lambda: taken(e, logs / "zz"), WAIT_S, what="the look for links"), links_below(logs)
+        assert links_below(logs) == ["his"], read_text(e.trace)[-1500:]
+
+
 # @scenario SC-ai-contain-engine-home-git-links-tools
 @pytest.mark.parametrize("shape", ["plain", "worktree"])
 @pytest.mark.parametrize("kind", ["hosted"])
 def test_a_folder_of_another_program_in_gits_folder_is_left_and_named(tmp_path, home, kind, shape):
-    """git-annex links its folder into a linked worktree's, and git-lfs may keep its store elsewhere."""
+    """git-annex links its folder into a linked worktree's.  A name that git or its filter writes goes, also when the
+    link leads to a folder, and so does one below a branch's folder that is named as git's own."""
     logged_in(home)
     ws = tmp_path / "ws"
     store = home / "store"
     store.mkdir()
     if shape == "plain":
         plain(ws)
-        top, left = ws / ".git", {"lfs": store}
+        top, at_top, left = ws / ".git", ws / ".git", {"annex": store}
+        gone = ["shallow", "packed-refs", "gc.log", "lfs", "rebased-patches", "refs/heads/objects/ab/zz"]
     else:
         worktree(home / "project", ws)
-        top, left = home / "project" / ".git", {"worktrees/ws/annex": "../../annex", "worktrees/ws/lfs": store}
-    (top / "annex" / "objects").mkdir(parents=True)
+        top, at_top = home / "project" / ".git", home / "project" / ".git" / "worktrees" / "ws"
+        left = {"worktrees/ws/annex": "../../annex", "worktrees/ws/other": store}
+        gone = ["worktrees/ws/lfs", "logs/refs/heads/objects/ab/zz"]
+        (top / "annex" / "objects").mkdir(parents=True)
     runs = ["ln -s %s %s" % (sh(to), sh(top / at)) for at, to in left.items()]
-    runs.append("ln -s %s %s" % (sh(store / "x"), sh(top / "logs" / "refs" / "zz")))
+    runs.append(lay_links(top, gone, store))
     with Engine(tmp_path, home, kind, ws=ws, probes={"run": runs}) as e:
         e.ask()
         rep = e.report()
         e.turn_over()
         assert [rep["run"][r] for r in runs] == [[0, ""]] * len(runs)
-        assert wait_until(e.s, lambda: taken(e, top / "logs" / "refs" / "zz"), WAIT_S, what="the look for links")
-        lfs = [at for at in left if at.endswith("lfs")][0]
-        said = "%s became a link to %s while the engine ran: git itself does not use that folder" % (top / lfs, store)
+        assert wait_until(e.s, lambda: all(taken(e, top / at) for at in gone), WAIT_S, what="the look for links"), \
+            [at for at in gone if not taken(e, top / at)]
+        named = at_top / ("annex" if shape == "plain" else "other")
+        said = "%s became a link to %s while the engine ran: git itself does not use that folder" % (named, store)
         assert wait_until(e.s, lambda: said in read_text(e.trace), WAIT_S, what="the line"), read_text(e.trace)[-1500:]
     text = read_text(e.trace)
     assert text.count("became a link to") == text.count(said), text[-1500:]

@@ -31,8 +31,10 @@ Bugs fixed in 1.6.x:
   reflogs, refs or other files of your .git folder, and your next commit wrote
   through it to a file outside the project. Such a link is set aside now and
   named in the pane, during the session, at its end, or by the next editor after
-  a kill. Links that were there before stay, and so does a folder that git-lfs,
+  a kill. Links that were there before stay, and so does a folder that
   git-annex or another program of yours keeps there as a link: it is only named.
+  The store of git-lfs is set aside like git's own folders. A link you make
+  some seconds after a kill of a hosted session stays too.
 * What the editor set aside in your .git folder after a chat with claude was
   not said in the pane. It is now.
 * The review of a hosted session names the commits the engine made, and r says

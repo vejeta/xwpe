@@ -148,6 +148,15 @@ int wpe_openrun_is_the_runs(const WpeOpenRun *o, const char *path, const char *s
  */
 void wpe_openrun_gone_take(WpeOpenRun *o, const char *text, const char *run);
 
+/**
+ * wpe_openrun_gone_alone - Take the end of the command from the keepers of a run that has no time of work.
+ * @o, @text, @run: as above; @now: the clock now, with this boot, which the lines must be of.
+ *
+ * What the user gets: a hosted engine that told of no tool leaves no time of work, and no change is dated against
+ * such a run.  Its keeper saw it end all the same, so what he makes in git's folders after a kill is known as his.
+ */
+void wpe_openrun_gone_alone(WpeOpenRun *o, const char *text, const char *run, const WpeOpenRunClock *now);
+
 /** Did the user save this file in the editor while the run worked, or begin to, with nothing of the run's known since? */
 int wpe_openrun_he_saved(const WpeOpenRun *o, const char *path);
 

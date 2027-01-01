@@ -181,6 +181,8 @@ struct WpeGitWatch {
  int began;                                   /* it watches a command of this editor (not one read back from a journal) */
  time_t started;
  int dies;                                    /* the command cannot outlive the editor */
+ int sign_asked, sign;                        /* from a journal: WPE_GIT_SIGN_* of the ended editor, once asked for */
+ WpeSeenMoment sign_at;                       /* and its moment */
  unsigned long long owner_pid;                /* from a journal: the editor that wrote it; 0 while the watch is its own */
  WpeGitScan scan;
  GwSnap *snaps;  size_t nsnaps;
@@ -1482,23 +1484,26 @@ void wpe_gitwatch_dies_with_editor(WpeGitWatch *w)
 }
 
 /**
- * gw_over_since - From a journal: the moment from which the command was over.  0 when nobody can tell.
+ * gw_over_since - From a journal: the moment from which the command was over.
+ * Return: how it is known (WPE_GIT_SIGN_*), 0 when nobody can tell.
  *
  * The process beside the command saw the sandbox end, and the system ends what is in it right then: such a moment needs
  * no margin.  It is not the date of the last program inside, so a hook in a younger .git is asked about all the same.
  */
-static int gw_over_since(const WpeGitWatch *w, WpeSeenMoment *over)
+static int gw_over_since(WpeGitWatch *w, WpeSeenMoment *over)
 {
- int sign;
-
  if (!w->dies || !w->owner_pid || !gw_last_sign)
   return 0;
- sign = gw_last_sign(w->root, (long)w->owner_pid, over);
- if (!sign)
+ if (!w->sign_asked) {                /* once: the answer is in files, and a look can meet thousands of links */
+  w->sign_asked = 1;
+  w->sign = gw_last_sign(w->root, (long)w->owner_pid, &w->sign_at);
+ }
+ if (!w->sign)
   return 0;
- if (sign == WPE_GIT_SIGN_LAST)
+ *over = w->sign_at;
+ if (w->sign == WPE_GIT_SIGN_LAST)
   over->moment_at.tv_sec += GW_SIGN_MARGIN_S;
- return 1;
+ return w->sign;
 }
 
 /** gw_in_the_middle - Does the git folder @gitdir stand in the middle of a rebase or the like, whose steps can run programs? */
@@ -1550,7 +1555,7 @@ static int gw_is_harmless(const char *path)
  * editor that hung for long before it was killed gave no sign while its command worked, and then a hook that the
  * command left is still set aside.  Any doubt is a 0.
  */
-static int gw_made_by_him(const WpeGitWatch *w, const char *path)
+static int gw_made_by_him(WpeGitWatch *w, const char *path)
 {
  WpeSeenMoment over;
  WpeSeen look;
@@ -3353,16 +3358,21 @@ static int gw_link_at_top(const char *top, const char *dir)
 
 /**
  * gw_link_is_tools - Is @name, at the top of a git folder, a folder's name that git itself does not use?
- * Other programs (git-lfs, git-annex and their like) keep folders of their own there; git follows no link in them.
- * Git writes each name with a capital letter, as in MERGE_MSG, itself.
+ * Other programs (git-annex and its like) keep folders of their own there; git follows no link in them.
+ * Git's files count too: what a link leads to can be a folder today and a file tomorrow.  A name with a capital letter
+ * (MERGE_MSG) or a dot (gc.log, config.worktree, each .lock) is git's.  The store of git-lfs is written by every
+ * add and checkout of a file it filters.
  */
 static int gw_link_is_tools(const char *name)
 {
  static const char *const gits[] = { "logs", "refs", "objects", "reftable", "worktrees", "modules", "hooks", "info",
                                      "rebase-merge", "rebase-apply", "sequencer", "rr-cache", "branches", "remotes",
-                                     "lost-found", "fsmonitor--daemon", "svn", NULL };
+                                     "lost-found", "fsmonitor--daemon", "svn", "common", "config", "description",
+                                     "index", "packed-refs", "shallow", "commondir", "gitdir", "locked",
+                                     "rebased-patches", "subtree-cache", "gitweb", "archimport", "cvs-authors",
+                                     "cvs-revisions", "lfs", NULL };
 
- return !gw_in_list(gits, name) && strpbrk(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == NULL;
+ return !gw_in_list(gits, name) && strpbrk(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ.") == NULL;
 }
 
 /** gw_link_mark - The record of one link: two looks give the same one only for the same place and target.  0 or -1. */
@@ -3410,16 +3420,25 @@ static int gw_link_is_gits(const char *name, const char *target)
         (gw_symref_target_ok(target) && !gw_has_dotdot(target, strlen(target)));
 }
 
-/** gw_link_is_his - After a kill: was the link made after the command was over, so by the user? */
-static int gw_link_is_his(const WpeGitWatch *w, const char *path)
+/**
+ * gw_link_is_his - After a kill: was the link made after the command was over, so by the user?
+ *
+ * Nothing in a link tells whose it is, as a hook does in a .git, so the date has to be a proof.  Only the process
+ * beside the command gives one: an editor that hung, or whose engine was between two turns, gave its last sign long
+ * before the engine ended.  The margin is for the programs inside, which end a little after the sandbox.
+ */
+static int gw_link_is_his(WpeGitWatch *w, const char *path)
 {
  WpeSeenMoment over;
  WpeSeen look;
  char dir[WPE_PATH_SIZE];
 
+ if (gw_over_since(w, &over) != WPE_GIT_SIGN_OVER)
+  return 0;
+ over.moment_at.tv_sec += GW_SIGN_MARGIN_S;
  gw_dirname_of(path, dir);            /* the disk the link lies on, not the one it leads to */
- return gw_over_since(w, &over) && !WPE_PLATFORM_BIRTH_SET_ANY && wpe_seen_look_name(path, 0, &look) == 0 &&
-        wpe_seen_birth_told(&look) && !wpe_seen_made_before(&look, &over) && wpe_seen_disk_stamps_here(dir);
+ return !WPE_PLATFORM_BIRTH_SET_ANY && wpe_seen_look_name(path, 0, &look) == 0 && wpe_seen_birth_told(&look) &&
+        !wpe_seen_made_before(&look, &over) && wpe_seen_disk_stamps_here(dir);
 }
 
 /** gw_link_end - Where the link @path really leads, when that is below the git folder @top: the place there, else NULL. */
@@ -3550,15 +3569,17 @@ static int gw_link_find(WpeGitWatch *w, const GwLinkAt *at)
 }
 
 /**
- * gw_link_is_fan - Is @name in @dir one of the 256 folders of loose objects?
+ * gw_link_is_fan - Is the entry one of the 256 folders of loose objects, of git or of git-lfs?
  * Git makes each file in them under a new name of its own and never writes one that is there, so a link in them
- * takes nothing out.  They hold most of the names of a large repository.
+ * takes nothing out.  They hold most of the names of a large repository.  A branch can have a folder "objects" too:
+ * only the place below the git folder itself tells.
  */
-static int gw_link_is_fan(const char *dir, const char *name)
+static int gw_link_is_fan(const GwLinkAt *at)
 {
- const char *base = strrchr(dir, '/');
+ const char *below = at->dir + strlen(at->top);
 
- return base && strcmp(base + 1, GW_OBJECTS) == 0 && strlen(name) == 2 && strspn(name, "0123456789abcdef") == 2;
+ return (strcmp(below, "/" GW_OBJECTS) == 0 || strcmp(below, "/lfs/" GW_OBJECTS) == 0) && strlen(at->name) == 2 &&
+        strspn(at->name, "0123456789abcdef") == 2;
 }
 
 /**
@@ -3570,7 +3591,7 @@ static int gw_link_goes_below(const WpeGitWatch *w, const GwLinkAt *at)
 {
  if (strcmp(at->top, at->dir) == 0 && (strcmp(at->name, "hooks") == 0 || strcmp(at->name, "info") == 0))
   return 0;
- if (gw_link_is_fan(at->dir, at->name) || (gw_link_at_top(at->top, at->dir) && gw_link_is_tools(at->name)))
+ if (gw_link_is_fan(at) || (gw_link_at_top(at->top, at->dir) && gw_link_is_tools(at->name)))
   return 0;
  return !gw_stack_has(&w->mains, at->path);
 }

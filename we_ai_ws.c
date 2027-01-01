@@ -3109,17 +3109,19 @@ static void ws_cut_forget(void)
 /**
  * ws_cut_last_sign - When the editor @pid last said that its command was at work in @root (WpeGitLastSignFn).
  *
- * What the user gets: a .git he made after a kill is told from one the command made, by the lines of the open run.
+ * What the user gets: what he made in git's folders after a kill is told from what the command made, by the lines of
+ * the open run, or by its keepers alone when no tool was told of.  A chat has no open run: nobody can tell there.
  */
 static int ws_cut_last_sign(const char *root, long pid, WpeSeenMoment *last)
 {
  const WpeOpenRun *o = &ws_cut.run;
  WpeOpenRunClock now;
+ int keepers_alone = !o->spans && o->has_over;
 
  if (!pid || pid != ws_cut.pid || !o->root || strcmp(root, o->root) != 0) return 0;
  ws_work_clock(&now, WPE_OPENRUN_WORKS);
- if (!wpe_openrun_dates_count(o, root, &now)) return 0;
- *last = o->has_over ? o->over : o->span[o->spans - 1].to;
+ if (!keepers_alone && !wpe_openrun_dates_count(o, root, &now)) return 0;
+ *last =o->has_over ? o->over : o->span[o->spans - 1].to;
  return o->has_over ? WPE_GIT_SIGN_OVER : WPE_GIT_SIGN_LAST;
 }
 
@@ -3291,10 +3293,15 @@ static void ws_open_gone_take(WpeOpenRun *o, const char *folder)
 {
  char path[WPE_PATH_SIZE], *text = NULL;
  const char *why, *leaf = strrchr(folder, '/');
+ WpeOpenRunClock now;
  size_t len;
 
  if (!leaf || wpe_path_join(path, sizeof path, folder, WPE_GONE_LEAF) != 0 || wpe_journal_read(path, &text, &len, &why) != 0) return;
- if (strlen(text) == len) wpe_openrun_gone_take(o, text, leaf + 1);
+ if (strlen(text) == len) {
+  ws_work_clock(&now, WPE_OPENRUN_WORKS);
+  wpe_openrun_gone_take(o, text, leaf + 1);
+  wpe_openrun_gone_alone(o, text, leaf + 1, &now);
+ }
  free(text);
 }
 

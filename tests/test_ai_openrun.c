@@ -628,6 +628,29 @@ static long gone_to(const char *run, const char *lines, int ends, long *over)
  return to;
 }
 
+/** over_alone - The command's end that the keepers' file @lines of the boot @boot tells of a run with no time of work. */
+static long over_alone(const char *boot, const char *lines)
+{
+ const WpeOpenRunClock now = clock_at(200, 5000, "boot");
+ char *head = wpe_gone_head("7-12", boot), *text = head ? wpe_fmt_dup("%s%s", head, lines) : NULL;
+ WpeOpenRun o;
+
+ memset(&o, 0, sizeof o);
+ if (text) wpe_openrun_gone_alone(&o, text, "7-12", &now);
+ free(head);
+ free(text);
+ return o.has_over ? (long)o.over.moment_at.tv_sec : 0;
+}
+
+/** row_the_keepers_alone - A hosted engine that told of no tool: only its keeper knows when it ended. */
+static void row_the_keepers_alone(void)
+{
+ chk("gone alone: the command's end", over_alone("boot", "g 102 0 5000\ne 103 0 5000\n") == 103);
+ chk("gone alone: an end that is not told", over_alone("boot", "g 102 0 5000\n") == 0);
+ chk("gone alone: another boot", over_alone("older", "g 102 0 5000\ne 103 0 5000\n") == 0);
+ chk("gone alone: the clock was set since", over_alone("boot", "g 102 0 9000\ne 103 0 9000\n") == 0);
+}
+
 /** row_the_keepers_words - What the processes beside the commands said when the editor had gone. */
 static void row_the_keepers_words(void)
 {
@@ -652,6 +675,7 @@ static void row_the_keepers_words(void)
 int main(void)
 {
  row_the_keepers_words();
+ row_the_keepers_alone();
  row_times_of_work();
  row_dated_by_the_work();
  row_a_save_stays_his();

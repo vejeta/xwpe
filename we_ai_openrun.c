@@ -550,6 +550,19 @@ void wpe_openrun_gone_take(WpeOpenRun *o, const char *text, const char *run)
  if (o->at_work && !openrun_later(&went, &latest)) o->span[o->spans - 1].to = went;
 }
 
+/** wpe_openrun_gone_alone - The keepers' word about a run with no time of work (we_ai_openrun.h). */
+void wpe_openrun_gone_alone(WpeOpenRun *o, const char *text, const char *run, const WpeOpenRunClock *now)
+{
+ WpeGone g;
+
+ if (o->spans || o->undated || !now->boot[0]) return;
+ wpe_gone_read(&g, text, run, now->boot);
+ if (!g.has_editor || !g.has_command || openrun_clock_was_set(g.editor.off_ms, now->off_ms) ||
+     openrun_clock_was_set(g.command.off_ms, now->off_ms)) return;
+ o->over.moment_at = g.command.at;
+ o->has_over = 1;
+}
+
 /** wpe_openrun_dates_count - May a change be dated against this run? (we_ai_openrun.h) */
 int wpe_openrun_dates_count(const WpeOpenRun *o, const char *top, const WpeOpenRunClock *now)
 {
