@@ -1889,20 +1889,17 @@ def test_revert_puts_back_the_recorded_bits_after_a_command_took_them_off(tmp_pa
 
 # @scenario SC-write-owner-H2a-12
 @pytest.mark.parametrize("workspace", WORKSPACES)
-def test_revert_keeps_the_bits_of_a_file_only_a_command_changed(tmp_path, workspace):
+def test_revert_keeps_the_bits_of_a_file_only_a_command_changed(tmp_path, workspace, env_extra=None):
     """A file the run never wrote has no record: the revert leaves its bits as
     they are (here 0600, which git's 100644 would have widened).  The command
     changes the file's text; the assistant's own write goes to another file.
 
-    Where the system keeps no birth time the file, chmod'ed after the window
-    read it, is not proven the window's own, so the revert is refused
-    (_revert_refused_for_a_touched_window_file)."""
-    if not reports_birth_time(tmp_path.parent, {}):
-        _revert_refused_for_a_touched_window_file(tmp_path, workspace, {})
-        return
+    The window shows the command's text when the command ends, so its file is
+    the window's own again, also where the system keeps no birth time."""
     t = tmp_path / "t.c"
     reply = ("TOOL run_command printf 'int main(void){return 5;}\\n' > %s@@TURN@@DONE changed it" % t)
-    with _auto_run(tmp_path, workspace, reply, prepare=lambda p: os.chmod(p, 0o600)) as (s, t, trace):
+    with _auto_run(tmp_path, workspace, reply, prepare=lambda p: os.chmod(p, 0o600),
+                   env_extra=env_extra) as (s, t, trace):
         assert "return 5" in t.read_text(), "the command did not change the file"
         _revert_all(s, trace)
     assert t.read_text() == ORIG
@@ -1933,33 +1930,11 @@ def _refused_setgid_run(tmp_path, workspace, reply, mode_after):
     assert not (tmp_path / "t.bak").exists(), "a refused write left a .bak"
 
 
-def _revert_refused_for_a_touched_window_file(tmp_path, workspace, env_extra):
-    """On a system that records no time of making, a file the window read and a
-    program then touched in place (here its mode) cannot be told from a new file
-    with its number.  The revert puts nothing back into it, says it was changed
-    or replaced, and leaves the file as the command left it.  The outcome of
-    test_revert_keeps_the_bits_of_a_file_only_a_command_changed with no birth time."""
-    t = tmp_path / "t.c"
-    reply = ("TOOL run_command printf 'int main(void){return 5;}\\n' > %s@@TURN@@DONE changed it" % t)
-    with _auto_run(tmp_path, workspace, reply, prepare=lambda p: os.chmod(p, 0o600),
-                   env_extra=env_extra) as (s, t, trace):
-        assert "return 5" in t.read_text(), "the command did not change the file"
-        _revert_all(s, trace)
-        pane = " ".join(pane_text_with_history(s, ["changed or replaced"]))
-    txt = _trace_text(trace)
-    assert "return 5" in t.read_text(), "the revert wrote into a file it could not prove the window's"
-    assert "changeset revert failed" in txt and "changed or replaced" in txt, \
-        "the refused revert is not counted and named:\n" + txt
-    assert "changed or replaced" in pane, "the pane does not name the refusal:\n" + pane
-
-
 # @scenario SC-name-identity-25
 @pytest.mark.parametrize("workspace", WORKSPACES)
-def test_revert_of_a_window_file_touched_since_the_read_is_refused_without_a_birth_time(
-        tmp_path, workspace):
-    """The no-birth outcome of test_revert_keeps_the_bits_of_a_file_only_a_command_changed,
-    forced on a host that does have a birth time."""
-    _revert_refused_for_a_touched_window_file(tmp_path, workspace, NO_BIRTH_ENV)
+def test_revert_of_a_window_file_a_command_changed_comes_back_without_a_birth_time(tmp_path, workspace):
+    """The same on a host that does have a birth time, with none told to the editor."""
+    test_revert_keeps_the_bits_of_a_file_only_a_command_changed(tmp_path, workspace, NO_BIRTH_ENV)
 
 
 # @scenario SC-write-owner-A-07
