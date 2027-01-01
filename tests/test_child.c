@@ -57,6 +57,7 @@
 
 #include "../we_child.h"
 #include "../we_fdloop.h"
+#include "child_state.h"
 #include "seam_arm.h"
 #define TEST_WANT_CHILD_STATE   /* the process table, for "has it ended" and "is it reaped" */
 #include "test_watchdog.h"
@@ -2907,17 +2908,12 @@ static void on_trace_ask_group(const char *line)
 {
 	const char *id = strstr(line, " id=");
 	int group = id ? atoi(id + strlen(" id=")) : 0;
-	int answer;
 
 	if (strncmp(line, "child rest ", strlen("child rest ")) || strstr(line, "closed") || group <= 1)
 		return;
-	errno = 0;
-	answer = kill(-group, 0);
-	printf("REPORT group sys-says=%d errno=%d: %s\n", answer, errno, line);
+	printf("REPORT group errno=%d: %s\n", child_group_answer(group), line);
 	test_sleep_ms(50);
-	errno = 0;
-	answer = kill(-group, 0);
-	printf("REPORT group later sys-says=%d errno=%d\n", answer, errno);
+	printf("REPORT group later errno=%d\n", child_group_answer(group));
 }
 
 static void test_a_slow_capture_is_named_with_its_deadline(void)

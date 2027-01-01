@@ -457,4 +457,14 @@ static inline void child_describe(const ChildWatch *w, char *out, size_t n)
  snprintf(out, n, "pid=%ld state=%s errno=%d", (long)w->pid, child_state_name(s), err);
 }
 
+/**
+ * child_group_answer - What the system answers to the null signal for a group.
+ * @pgid: the group.
+ * Return: 0 or the errno, for the evidence of a failed row; it does not say whether a member runs.
+ */
+static inline int child_group_answer(pid_t pgid)
+{
+ return(kill(-pgid, 0) == 0 ? 0 : errno);
+}
+
 #endif /* TEST_CHILD_STATE_H */
