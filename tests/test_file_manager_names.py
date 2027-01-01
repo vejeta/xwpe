@@ -321,15 +321,16 @@ def test_after_a_file_is_dragged_out_the_list_still_has_the_files_names(tmp_path
 
 
 # @scenario SC-fm-names-12
-@pytest.mark.parametrize("typed", ["deep", "deep/", "{full}", "{full}/", "deep/../deep"])
-def test_a_folder_typed_in_the_name_field_is_entered(tmp_path, typed):
-    """Return on a folder's name lists the folder's files, and a file typed next is the one in that folder."""
+@pytest.mark.parametrize("typed,key", [("deep", RETURN), ("deep/", RETURN), ("{full}", RETURN), ("{full}/", RETURN),
+                                       ("deep/../deep", RETURN), ("deep", "\033e"), ("{full}", "\033e")])
+def test_a_folder_typed_in_the_name_field_is_entered(tmp_path, typed, key):
+    """Return or Edit on a folder's name lists its files, and a file typed next is the one in that folder."""
     (tmp_path / "deep").mkdir()
     (tmp_path / "deep" / "inside.txt").write_text("text of the deep file\n")
     with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
         w.key(F3, delay=1.0)
         w.key(typed.format(full=tmp_path / "deep"), delay=0.6)
-        w.key(RETURN, delay=0.8)
+        w.key(key, delay=0.8)
         listed = "\n".join(row[FILES_FROM:] for row in w.display())
         w.key("inside.txt", delay=0.6)
         w.key(RETURN, delay=0.8)

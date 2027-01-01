@@ -1978,28 +1978,6 @@ static int fm_typed_is_folder(FENSTER *f, const char *name)
   return(fm_look_first(f, FM_TYPED_WHAT, name, 1, &st) == 0 && S_ISDIR(st.st_mode));
 }
 
-/**
- * fm_typed_folder_end - Where the folder ends in what the user typed in the Name field.
- * @f/@b: the manager; @c: the key the field ended with.
- *
- * What the user gets: a folder typed with Return is entered and its files are listed, as in every file
- * dialog.  Such a name is given the list's mask behind it, so it goes the way a typed "folder/mask" goes.
- * Return: the place of the last slash in the field, or -1 when what was typed names no folder.
- */
-static int fm_typed_folder_end(FENSTER *f, FLBFFR *b, int c)
-{
-  const char *mask = b->sw == 0 && b->prj_sel != FM_PRJ_NONE ? "*.prj" : SUDIR;
-  char  listed[WPE_PATH_SIZE];
-  int   i;
-
-  if(c == WPE_CR && fm_typed_is_folder(f, b->rdfile) &&
-     wpe_path_join(listed, sizeof listed, b->rdfile, mask) == 0)
-    memcpy(b->rdfile, listed, strlen(listed) + 1);
-  for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
-    ;
-  return(i);
-}
-
 /** fm_key_of_return - The manager's own key in this mode: what Return in the Name field does. */
 static int fm_key_of_return(const FLBFFR *b)
 {
@@ -2011,6 +1989,29 @@ static int fm_key_of_return(const FLBFFR *b)
     case FM_MODE_ADD: return(AltA);
     default:          return(AltE);
   }
+}
+
+/**
+ * fm_typed_folder_end - Where the folder ends in what the user typed in the Name field.
+ * @f/@b: the manager; @c: the key the field ended with.
+ *
+ * What the user gets: a folder typed with Return, or with the key of the same button, is entered and its
+ * files are listed, as in every file dialog.  Such a name is given the list's mask behind it, so it goes
+ * the way a typed "folder/mask" goes.
+ * Return: the place of the last slash in the field, or -1 when what was typed names no folder.
+ */
+static int fm_typed_folder_end(FENSTER *f, FLBFFR *b, int c)
+{
+  const char *mask = b->sw == 0 && b->prj_sel != FM_PRJ_NONE ? "*.prj" : SUDIR;
+  char  listed[WPE_PATH_SIZE];
+  int   i;
+
+  if((c == WPE_CR || c == fm_key_of_return(b)) && fm_typed_is_folder(f, b->rdfile) &&
+     wpe_path_join(listed, sizeof listed, b->rdfile, mask) == 0)
+    memcpy(b->rdfile, listed, strlen(listed) + 1);
+  for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
+    ;
+  return(i);
 }
 
 /**
