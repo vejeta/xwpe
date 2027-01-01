@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Project > Add Item says "Added to project, not on disk yet" for a name of
+  which there is no file. A name typed wrong was seen only at the next build.
 * When a command of the assistant changes a file you have open (a formatter,
   sed, git checkout), its window shows the new text as the command ends, and one
   Undo goes back. It went on showing the old text. A window with text you have

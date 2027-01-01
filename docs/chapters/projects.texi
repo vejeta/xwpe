@@ -213,6 +213,10 @@ the window the key names to the front; the next key you type goes to that
 window.  A list that was already unsaved stays unsaved, and one to which no
 file was added is not marked as unsaved.
 
+A name typed there may be that of a file you have still to write: it is added,
+and the box says @samp{Added to project, not on disk yet}, so a name typed
+wrong is seen before the build.
+
 @section A project file that changed under the editor
 
 @cindex project file replaced

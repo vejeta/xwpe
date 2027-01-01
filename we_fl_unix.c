@@ -1588,7 +1588,10 @@ int e_prj_add_file_unique(FLWND *fw, char *ftmp, FENSTER *f)
     FREE(ftmp);
     return -1;
   }
-  snprintf(msg, sizeof(msg), "Added to project: %s", ftmp);
+  if (e_prj_file_there(ftmp) == 0)   /* he may mean to write it, or have typed it wrong */
+    WPE_FMT_SHOWN(msg, "Added to project, not on disk yet: %s", ftmp);
+  else
+    WPE_FMT_SHOWN(msg, "Added to project: %s", ftmp);
   e_message(0, msg, f);
   FREE(ftmp);   /* the list holds its own copy */
   return 0;

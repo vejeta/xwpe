@@ -440,7 +440,6 @@ FMT|we_fileop.c|wpe_fileop_wastebasket|2|move
 FMT|we_fl_fkt.c|e_help_comp_pairs|2|move
 FMT|we_fl_unix.c|e_funct|1|move
 FMT|we_fl_unix.c|e_print_run|1|move
-FMT|we_fl_unix.c|e_prj_add_file_unique|1|move
 FMT|we_fl_unix.c|fm_progress|2|move
 FMT|we_fl_unix.c|WpeOverwriteBitsLine|2|move
 FMT|we_fl_unix.c|WpeOverwriteQuestion|1|move

@@ -14596,16 +14596,30 @@ int e_prj_save_before_close(FENSTER *f)
  return(0);
 }
 
-/** e_prj_file_there - Is there a file called @name, seen from the project's folder? */
-static int e_prj_file_there(const char *name)
+/**
+ * e_prj_file_there - Is there a file called @name, seen from the project's folder?
+ *
+ * What the user gets: a name typed wrong in Add Item is told from one that is
+ * there, and a folder that does not answer never holds the editor.
+ * Return: 1 there, 0 not there, -1 when its folder is silent or the path is
+ * too long to ask for.
+ */
+int e_prj_file_there(const char *name)
 {
  char folder[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
  struct stat st;
+ int cut;
 
  if (name[0] == DIRC)
-  return(stat(name, &st) == 0);
- e_prj_folder(folder, sizeof folder);
- return(!wpe_path_join(path, sizeof path, folder, name) && stat(path, &st) == 0);
+  cut = wpe_path_copy(path, sizeof path, name);
+ else
+ {
+  e_prj_folder(folder, sizeof folder);
+  cut = wpe_path_join(path, sizeof path, folder, name);
+ }
+ if (cut || !wpe_far_answers_asked(path, WPE_FAR_ANSWER_MS))
+  return(-1);
+ return(stat(path, &st) == 0);
 }
 
 /**
@@ -14619,7 +14633,7 @@ static int e_prj_file_there(const char *name)
  */
 struct dirfile *e_prj_typed_files(const char *typed)
 {
- int plain = !strpbrk(typed, " \t\\") || e_prj_file_there(typed);
+ int plain = !strpbrk(typed, " \t\\") || e_prj_file_there(typed) == 1;
  char *text = plain ? e_prj_word_text(typed) : WpeStrdup(typed);
  struct dirfile *df = text ? e_p_get_args(text) : NULL;
 

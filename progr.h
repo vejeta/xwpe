@@ -255,6 +255,7 @@ int e_project_is_open(void);
 int e_project_shares_name(const char *name);
 const char *e_prj_file_name(void);
 void e_prj_folder(char *out, size_t sz);
+int e_prj_file_there(const char *name);
 struct dirfile *e_prj_typed_files(const char *typed);
 int e_p_mess_win(char *header, int argc, char **argv, PIC **pic, FENSTER *f);
 int e_p_add_df(FLWND *fw, int sw);
