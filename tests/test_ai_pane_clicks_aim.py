@@ -17,7 +17,7 @@ from test_ai_pane_clicks import (ANSWER_S, MENU, NOT_ENABLED, notice, open_notic
                                  screen_holds)
 from test_ai_review_typed import T_NEW, T_ORIG, _read, _trace_path
 from test_ai_second_kinds import KINDS, QUIET, Run, SETTLED
-from wpe_driver import ALT, open_the_waiting_question, wait_trace, wait_until
+from wpe_driver import ALT, KEY_PGDN, open_the_waiting_question, wait_trace, wait_until
 
 pytestmark = requires("enable-ai")
 
@@ -138,6 +138,24 @@ def test_the_wheel_and_a_drag_over_the_answers_say_nothing(tmp_path):
         assert MENU not in shown and NOT_ENABLED not in shown, shown
 
 
+REVIEW_OPENS = "changeset review settled"
+STARTS_ABOVE = "question shows its rows from the first"    # it has more rows than Messages shows
+KEYS_BELOW = "a keep, r revert, f by file, Esc later"       # the bottom row then, while its answers are out of view
+
+
+def to_the_answers(s, work):
+    """A review longer than a narrow Messages begins at its first row and the bottom row names its keys; the answers
+    he clicks are a PgDn further."""
+    trace = _read(_trace_path(work))
+    if STARTS_ABOVE in trace[trace.rindex(REVIEW_OPENS):]:
+        assert KEYS_BELOW in s.display()[-1], "\n".join(s.display())
+        while "Esc = later" not in "\n".join(s.display()):
+            before = s.display()
+            s.key(KEY_PGDN)
+            assert s.display() != before, "PgDn shows no more:\n" + "\n".join(before)
+        quiet(s)
+
+
 def file_question(s):
     """The review stands: go to its files, and past the one that is not the test's."""
     click(s, cell_of(s, "f = file by file"))
@@ -167,6 +185,7 @@ def test_in_a_narrow_messages_every_answer_is_read_and_clicked(tmp_path):
     work, session = review(tmp_path, 40)
     with session as s:
         open_review(s, work)
+        to_the_answers(s, work)
         shown = "\n".join(s.display())
         for words in ("a = keep all", "r = REVERT all", "f = file by file", "Esc = later"):
             assert cell_of(s, words), words + " is not on the screen:\n" + shown
@@ -179,11 +198,11 @@ def test_in_a_narrow_messages_every_answer_is_read_and_clicked(tmp_path):
 
 def answers_drawn(s, trace):
     """What the open question's answers look like on the screen: their key, their words and their first cell."""
-    asked = trace[:trace.rindex(SETTLED)]
-    asked = asked[asked.rindex("question answer in text: ") if "question answer in text: " in asked else 0:]
-    opened = trace[:trace.rindex(asked) + len(asked)].splitlines()
+    opened = trace[:trace.rindex(SETTLED)]
+    last = opened.rfind("question answer in text: ")
+    assert last >= 0, "no answer was looked for in the text:\n" + opened[-800:]
     out = {}
-    for line in reversed(opened):
+    for line in reversed(opened[:opened.index("\n", last)].splitlines()):
         found = re.match(r"question answer in text: (\S+) row=(\d+) col=(\d+)\+(\d+)", line)
         if not found:
             break
@@ -205,11 +224,10 @@ def test_behind_a_long_name_both_answers_are_whole_and_clicked(tmp_path, cols, n
     work, session = review(tmp_path, cols, name)
     with session as s:
         open_review(s, work)
-        s.display()
-        shown = answers_drawn(s, _read(_trace_path(work)))
-        assert [shown[k][0] for k in ("a", "r", "f", "Esc")] == [
-            "a = keep all", "r = REVERT all", "f = file by file", "Esc = later"], str(shown) + "\n".join(s.display())
-        click(s, shown["f"][1])
+        to_the_answers(s, work)
+        for words in ("a = keep all", "r = REVERT all", "f = file by file", "Esc = later"):
+            assert cell_of(s, words), words + " is not whole on the screen:\n" + "\n".join(s.display())
+        click(s, cell_of(s, "f = file by file"))
         assert screen_holds(s, lambda t: "y = keep" in t, ANSWER_S), "\n".join(s.display())
         quiet(s)
         if (work / name).read_text() == T_NEW and "u.c ?" in "\n".join(s.display()):
