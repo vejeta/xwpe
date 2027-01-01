@@ -30,7 +30,8 @@ Bugs fixed in 1.6.x:
   not saved keeps it, and Save asks before it writes over the file.
 * A file with Windows line ends (CR LF) that the assistant changed, or that `r`
   put back, was saved from its window with a second CR on every line. It now
-  keeps its line ends, and a window follows a command that changes them.
+  keeps its line ends, and a window follows a command that changes them; one
+  Undo gives the old ones back.
 * When the assistant changed the text under the question "Replace this
   occurrence ?", a yes replaced whatever stood there. Replace now looks again
   and asks again.

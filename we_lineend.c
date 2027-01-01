@@ -708,13 +708,17 @@ static WpeEolPolicy eol_file_rows_policy(const BUFFER *b, const WpeEolInfo *info
 
 /**
  * eol_file_breaks_take - Record the line breaks of a file's bytes a buffer has just taken.
- * @b: the buffer; @info: what the bytes say; @kind: as e_eol_replace_with_file's.
+ * @b: the buffer; @info: what the bytes say; @step, @kind: as e_eol_replace_with_file's.
  *
  * Bytes with no line break say nothing of a style: the buffer keeps its own.
  */
-static void eol_file_breaks_take(BUFFER *b, const WpeEolInfo *info, WpeEolFileBytes kind)
+static void eol_file_breaks_take(BUFFER *b, const WpeEolInfo *info, WpeBufferStep step, WpeEolFileBytes kind)
 {
- if (info->breaks > 0 && (info->eol == E_EOL_CRLF || kind == E_EOL_FILE_SAVED))
+ int follows = info->breaks > 0 && (info->eol == E_EOL_CRLF || kind == E_EOL_FILE_SAVED);
+
+ if (follows && step == E_BUFFER_STEP_NEW && b->eol != info->eol)
+  (void)e_buffer_eol_set(b, info->eol, 0);          /* a step: Undo gives the old line ends back */
+ if (follows)
   b->eol = info->eol;
  if (kind == E_EOL_FILE_SAVED)
   b->final_break = info->final_break;
@@ -735,8 +739,8 @@ static void eol_file_breaks_take(BUFFER *b, const WpeEolInfo *info, WpeEolFileBy
  * mark; bytes without the mark taken as a change leave the signature the
  * file was read with.  Its line ends are treated alike: a file with CR LF
  * shows no ^M and is saved with one CR a line, and a window shown as saved
- * follows a command that changed the line ends of its file.  Ctrl-U brings
- * the text back, not the line ends.  Return: as e_eol_replace_all.
+ * follows a command that changed the line ends of its file.  One Ctrl-U
+ * brings the text and the line ends back.  Return: as e_eol_replace_all.
  */
 int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
                             WpeEolPolicy policy, WpeEolFileBytes kind)
@@ -748,11 +752,14 @@ int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
  int r;
 
  eol_take_file_bytes(&text, &n, &info);
+ e_buffer_step_begin(b);
  r = e_eol_replace_all(b, (const char *) text, step, eol_file_rows_policy(b, &info, policy, kind));
- if (r == E_BUFFER_NOMEM)
-  return(r);
- eol_file_bom_take(b, info.bom == E_BOM_HAD, kind);
- eol_file_breaks_take(b, &info, kind);
+ if (r != E_BUFFER_NOMEM)
+ {
+  eol_file_bom_take(b, info.bom == E_BOM_HAD, kind);
+  eol_file_breaks_take(b, &info, step, kind);
+ }
+ e_buffer_step_end(b);
  return(r);
 }
 

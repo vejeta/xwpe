@@ -227,6 +227,22 @@ def test_a_window_a_command_changed_is_saved_with_its_files_line_ends(tmp_path, 
     assert path.read_bytes() == b"X" + left
 
 
+# @scenario SC-ai-unsaved-window-line-ends
+@pytest.mark.parametrize("was,command", [
+    (b"one\r\ntwo\r\n", "printf 'uno\\ntwo\\n' > t.c"), (b"one\ntwo\n", "printf 'one\\r\\ntwo\\r\\n' > t.c")],
+    ids=["crlf_to_lf", "lf_to_crlf"])
+def test_one_undo_brings_back_the_line_ends_a_command_changed(tmp_path, was, command):
+    path = tmp_path / "t.c"
+    with WpeSession(str(tmp_path), was, env_extra=_with_command(tmp_path, "built-in", command), rows=40, cols=100) as s:
+        _commands_ran(s, tmp_path)
+        left = path.read_bytes()
+        s.key("a", delay=0.8)                          # the review: keep all
+        _undone(s, 1)
+        s.key(SAVE)
+        assert wait_until(s, lambda: path.read_bytes() != left, WAIT_S, what="the save"), _file_window(s)
+    assert path.read_bytes() == was
+
+
 # @scenario SC-ai-unsaved-window-cut-off
 @pytest.mark.parametrize("engine", ["he_stops_it", pytest.param("engine_dies", marks=requires("enable-ai-agent-host"))])
 def test_a_window_shows_what_a_command_that_was_cut_off_wrote(tmp_path, engine):
