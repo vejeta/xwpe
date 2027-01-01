@@ -421,12 +421,13 @@ def test_v10_a_new_ignored_file_is_named_even_when_nothing_else_changed(tmp_path
 # @scenario SC-ai-contain-d185-c-ignored-existing
 def test_v10_an_ignored_file_that_already_existed_is_not_committed(tmp_path):
     """An ignored file of the user's that the run rewrites is not listed and not committed.  Its
-    bytes are not kept, so the review cannot tell it changed and does not name it."""
+    bytes are not kept, and the review says so and names it."""
     ws = tmp_path / "ws"
     _ignoring_repo(ws, "*.log")
     (ws / "junk.log").write_text("old\n")
     shown, trace = _run_c(tmp_path, ws, "printf 'new\\n' > junk.log && printf 'int x;\\n' > t.c && echo ok")
-    assert "junk.log" not in shown
+    assert "was changed during the run and has no copy: junk.log" in _flat(shown), shown
+    assert "junk.log:1:" not in shown, shown
     assert "junk.log" not in _out(ws, tmp_path, "ls-tree", "-r", "--name-only", "HEAD")
 
 

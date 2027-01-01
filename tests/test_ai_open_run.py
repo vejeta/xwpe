@@ -24,7 +24,7 @@ import procinfo
 from build_config import requires
 from test_ai_host_review_turn import shown
 from test_ai_review_kept import OWED_S, Ws
-from wpe_driver import wait_answering_asks, wait_screen, wait_until
+from wpe_driver import pane_rows_drawn, pane_says, wait_answering_asks, wait_screen, wait_until
 
 pytestmark = [requires("enable-ai"), pytest.mark.wpe_row_budget(300)]
 
@@ -232,7 +232,7 @@ def test_the_editor_ends_in_the_middle_and_the_next_start_shows_it(tmp_path, how
         ws.offered()
         ws.open_it()
         screen = shown(s)
-        assert HEAD[:32] in screen, screen    # Messages cuts the line at its edge
+        assert pane_says("\n".join(pane_rows_drawn(s, "Messages")), HEAD), screen
         assert "not seen" not in screen, screen
         for name in (*HIS, "made.txt"):
             assert name in screen, name + " is not named:\n" + screen

@@ -16,7 +16,7 @@ from test_ai_second_kinds import Run
 from test_ai_box_clicks_aim import LEFT, MOTION, report
 from test_ai_consent import ENV
 from test_ai_review_typed import RETURN, T_NEW, T_ORIG, _env, _read, _trace_path, _workspace
-from wpe_driver import (ALT, OwnWaySession, WpeSession, open_the_waiting_question, wait_box_keys, wait_trace,
+from wpe_driver import (ALT, KEY_PGDN, OwnWaySession, WpeSession, open_the_waiting_question, wait_box_keys, wait_trace,
                         wait_until)
 
 pytestmark = requires("enable-ai")
@@ -111,6 +111,8 @@ def test_the_review_is_answered_by_a_click(tmp_path, cols, words, said):
     work, session = review(tmp_path, cols)
     with session as s:
         open_review(s, work)
+        if cols == 40 and not cell_of(s, words):      # longer than the low window: the key scrolls its last rows in
+            s.key(KEY_PGDN)
         at = cell_of(s, words)
         assert at, "\n".join(s.display())
         click(s, at)

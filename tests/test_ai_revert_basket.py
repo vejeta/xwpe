@@ -22,7 +22,7 @@ from build_config import requires
 from seen_premise import BIRTHS, proves_age, reports_birth_time
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import ALT_X, OWED_S, Ws
-from wpe_driver import (pane_text_with_history, wait_answering_asks, wait_file_question, wait_screen, wait_trace,
+from wpe_driver import (pane_rows_drawn, pane_says, pane_text_with_history, wait_answering_asks, wait_file_question, wait_screen, wait_trace,
                         wait_until)
 
 pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai")]
@@ -636,8 +636,8 @@ def test_many_files_of_another_branch_with_old_dates_come_back_at_once(tmp_path)
         print("r on %d files took %.2f s" % (MANY, took))
         assert took < MANY_R_BOUND_S, "r took %.1f s" % took
         assert wait_until(s, lambda: ALL in shown(s), 30, what="the line of the revert"), shown(s)
-        screen = shown(s)            # Messages has half the width here, and cuts the line after "wastebask"
-        assert ALL in screen and "%d older files in the wastebask" % MANY in screen, screen
+        screen = "\n".join(pane_rows_drawn(s, "Messages"))      # half the width here: the line takes two rows
+        assert pane_says(screen, ALL) and pane_says(screen, "%d older files in the wastebasket" % MANY), screen
         said = " ".join("\n".join(pane_text_with_history(s, ["and 195 more had dates"])).split())
         assert said.count("from before the run") == 1, said
         assert {(ws.dir / n).read_text() for n in names} == {OLD_ONE}, screen

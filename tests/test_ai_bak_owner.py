@@ -27,7 +27,7 @@ from test_ai_door_facts import (_write, _turns, _command, _doors, _asks_git, OLD
 from test_ai_agent_write import (OLD, NEW_REPLY, REPLACEMENT, REPLACED_BOX, _agent_env, _trace_of, _ask,
                                  _answer_and_finish, _replace_on_disk)
 from test_ai_door_facts import OLD_HELD
-from wpe_driver import WpeSession, wait_command, wait_command_answering, wait_screen
+from wpe_driver import WpeSession, pane_says, wait_command, wait_command_answering, wait_screen
 
 pytestmark = [
     requires("enable-ai"),
@@ -449,6 +449,5 @@ def test_two_edits_of_the_user_in_one_run_are_in_two_copies_and_the_review_row_n
         after = _messages(s)
         found = {n: (tmp_path / n).read_text() for n in _leftovers(tmp_path)}
     assert found == {"u.c.ai-bak": USER_EDIT, "u.c.2.ai-bak": USER_EDIT_2}, found
-    # the Messages window is 80 columns wide: the row shows "(kept: u.c.ai-bak, u" and the cut hides the rest
-    assert "(kept: u.c.ai-bak, u" in rows, "the review row does not name both copies:\n" + rows
+    assert pane_says(rows, "(kept: u.c.ai-bak, u.c.2.ai-bak)"), "the review row does not name both copies:\n" + rows
     assert "u.c.ai-bak:" not in after and "u.c.2.ai-bak:" not in after, after

@@ -10,7 +10,7 @@ import os
 
 import pytest
 from host_tools import needs
-from wpe_driver import wait_box_keys, wait_until
+from wpe_driver import pane_says, wait_box_keys, wait_until
 from gui_owner import HOOKS_BOX, box_open_line, box_settled
 from build_config import requires
 from test_ai_changeset import _trace_text
@@ -260,7 +260,7 @@ def test_h_pre_commit_finds_its_installed_tools(tmp_path):
     shown, trace = _run_c(tmp_path, ws, RUN_EDIT, more={"PRE_COMMIT_HOME": str(cache)})
     flat = _flat(shown)
     assert "TOOL-FOUND-IN-THE-CACHE" in flat, shown
-    assert "HOME-VAR %s" % str(cache)[:60] in flat, shown      # Messages cuts a long line at its width
+    assert pane_says(shown, "HOME-VAR %s" % cache), shown
     assert _show(ws, tmp_path, "HEAD:t.c") == "int x;\n"
 
 
@@ -277,7 +277,7 @@ def test_h_pre_commit_home_reaches_the_hook_once_when_the_user_lists_it_too(tmp_
                                                         "XWPE_AI_CONTAIN_ENV": "PRE_COMMIT_HOME"})
     flat = _flat(shown)
     assert "COUNT 1" in flat, shown
-    assert "VALUE PRE_COMMIT_HOME=%s" % str(cache)[:40] in flat, shown
+    assert pane_says(shown, "VALUE PRE_COMMIT_HOME=%s" % cache), shown
 
 
 # @scenario SC-ai-contain-d185-h-cache-readonly
