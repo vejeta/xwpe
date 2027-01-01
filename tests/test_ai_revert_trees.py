@@ -395,6 +395,23 @@ def test_after_a_kill_in_the_middle_an_empty_folder_that_may_be_his_stays(tmp_pa
         assert "ALL changes reverted" not in shown(s)
 
 
+# @scenario SC-ai-revert-tree-20
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+def test_the_editors_own_folders_are_none_of_the_run_where_the_workspace_is_his_home(tmp_path, git):
+    """The editor makes its state folder in his home as the run starts.  r gives all back and speaks of none of it."""
+    ws = Ws(tmp_path, git=git, builtin="TOOL run_command mkdir x; echo n > x/a.txt@@TURN@@DONE ok")
+    ws.env["XDG_STATE_HOME"] = str(ws.dir / ".local" / "state")
+    with ws.start() as s:
+        ws.ask()
+        ws.owed()
+        ws.open_it()
+        ws.answer("r")
+        assert wait_until(s, lambda: "changeset left after the revert files=" in ws.trace(), 60, what="the revert"), shown(s)
+        assert wait_screen(s, "ALL changes reverted", 20), shown(s)
+        assert "Not put back" not in "\n".join(pane_text_with_history(s, ["DONE ok"])), shown(s)
+        assert (ws.dir / ".local" / "state" / "xwpe").is_dir() and not (ws.dir / "x").exists()
+
+
 # @scenario SC-ai-revert-tree-05
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
 def test_an_empty_folder_of_his_in_one_of_the_runs_is_named(tmp_path, git):

@@ -11427,11 +11427,19 @@ static int ws_left_folder_top(const WsLeftFolders *l, int i)
  return i;
 }
 
+/** ws_left_folder_is_runs - Is this folder in the workspace still, and none the editor keeps its own files in (his home can be the workspace)? */
+static int ws_left_folder_is_runs(const char *path)
+{
+ const char *rel = ws_workspace_rel(path);
+ WpeSeen look;
+ mode_t bits;
+
+ return rel && !wpe_own_path_passes(ck_dir, rel) && ws_bits_folder_now(path, &bits, &look);
+}
+
 /** ws_left_folders_find - Which folders of the run are there still, and what is in them?  @l->n is 0 when there are none, or no memory. */
 static void ws_left_folders_find(WsLeftFolders *l)
 {
- WpeSeen look;
- mode_t bits;
  int i;
 
  memset(l, 0, sizeof *l);
@@ -11439,7 +11447,7 @@ static void ws_left_folders_find(WsLeftFolders *l)
  l->folder = malloc((size_t)ck_kept.folders * sizeof *l->folder);
  l->held = calloc((size_t)ck_kept.folders, 1);
  for (i = 0; l->folder && l->held && i < ck_kept.folders; i++)
-  if (ws_workspace_rel(ck_kept.folder[i].path) && ws_bits_folder_now(ck_kept.folder[i].path, &bits, &look)) l->folder[l->n++] = ck_kept.folder[i];
+  if (ws_left_folder_is_runs(ck_kept.folder[i].path)) l->folder[l->n++] = ck_kept.folder[i];
  if (l->n == 0) return;
  qsort(l->folder, (size_t)l->n, sizeof *l->folder, ws_folder_order);
  (void)ws_walk_tree(ck_dir, ws_left_folder_hold, ws_left_folder_met, l);

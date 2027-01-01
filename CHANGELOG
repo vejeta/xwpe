@@ -20,6 +20,8 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* With your home as the workspace, r in the review said "Not put back" of the
+  folders the editor itself had made for its records. They are none of the run.
 * Project > Add Item says "Added to project, not on disk yet" for a name of
   which there is no file. A name typed wrong was seen only at the next build.
 * When a command of the assistant changes a file you have open (a formatter,
