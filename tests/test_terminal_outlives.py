@@ -27,6 +27,7 @@ LED = {"XWPE_TEST_FAULT": "terminal-outlives:1"}
 RUN_END_S = 40
 JAVA_S = 90
 GONE_S = 10
+LATE_S = 2                  # how late the editor reads
 RETURN_LINE = "Return-Code: %d"
 
 HEAD = r"""#include <errno.h>
@@ -128,7 +129,9 @@ def test_ctrl_z_does_nothing_and_ctrl_c_ends_the_program_and_its_child(tmp_path)
 
 
 def test_the_text_stays_when_a_child_lives_on_and_the_editor_reads_late(tmp_path):
-    """The two ways FreeBSD lost it: the terminal still open in a child, and an editor that reads a second late."""
+    """The two ways FreeBSD lost it: the terminal still open in a child, and an editor that reads a second late.
+
+    Where the system holds the program until its text is read (NetBSD, for five seconds) it has not ended by then."""
     body = " facts();\n if (fork() == 0) for (;;) pause();\n fclose(fopen(\"go\", \"r\"));"
     os.mkfifo(str(tmp_path / "go"))
     with _run(tmp_path, body) as w:
@@ -138,7 +141,9 @@ def test_the_text_stays_when_a_child_lives_on_and_the_editor_reads_late(tmp_path
         os.kill(w.proc.pid, signal.SIGSTOP)
         try:
             (tmp_path / "go").write_text("")
-            gui_owner.wait_for(lambda: not gui_owner.process_running(program), "the program's end", GONE_S)
+            late = gui_owner.Stopwatch()
+            gui_owner.wait_for(lambda: not gui_owner.process_running(program) or late.took() > LATE_S,
+                               "the program's end", GONE_S)
         finally:
             os.kill(w.proc.pid, signal.SIGCONT)
         assert _shown(w, RETURN_LINE % 5), _screen(w)
