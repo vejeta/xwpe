@@ -137,8 +137,14 @@ def string(cap, term=TERM_NAME, database=None):
     these, so the database must be the one the editor was started with.  The
     database is asked through curses, as the editor asks it: the `tput` of a
     system need not know a capability by its terminfo name (FreeBSD's takes
-    termcap names).  A capability the entry lacks fails the row."""
-    said = gui_owner.run_tool([sys.executable, "-I", "-c", ASK_CAPABILITY, term, cap],
-                              TOOL_TIMEOUT_S, check=True,
-                              extra_env=_database_env(database)).stdout
-    return PADDING.sub(b"", said)       # a delay the terminal gets as time, not as bytes
+    termcap names).  Python's curses may be another library than the editor's
+    (NetBSD's own, beside ncurses from the packages) and not read a database
+    of ncurses' tic: the tput that came with that tic reads it then, by the
+    terminfo name.  A capability the entry lacks fails the row."""
+    extra = _database_env(database)
+    asked = gui_owner.run_tool([sys.executable, "-I", "-c", ASK_CAPABILITY, term, cap], TOOL_TIMEOUT_S,
+                               extra_env=extra)
+    if asked.returncode != 0:
+        beside_tic = os.path.join(os.path.dirname(shutil.which("tic") or ""), "tput")
+        asked = gui_owner.run_tool([beside_tic, "-T", term, cap], TOOL_TIMEOUT_S, check=True, extra_env=extra)
+    return PADDING.sub(b"", asked.stdout)       # a delay the terminal gets as time, not as bytes
