@@ -460,6 +460,8 @@ static int e_d_stop_before_his_code;
 /* gdb's number of the editor's breakpoint on main, set to run on out of a library no code of his called
    (e_d_run_on_to_main); 0: gdb holds none.  It is for that way only and is taken out at the next stop. */
 static int e_d_way_to_main_brk;
+/* MI's frames of the newest stop were too much to read: the session holds the innermost one alone. */
+static int e_d_gm_frames_unread;
 /* One state for a step of his (F7, F8): it begins at his key, before the first request is
    sent, and ends where the stop is shown to him, whatever that stop is (his line, the bound
    of the way out, an error, the program's end, a new session).  A Pause pressed while it is
@@ -6246,7 +6248,7 @@ static void e_d_session_start_begin(ECNT *cn, int built_here)
  e_d_stop_signalled = e_d_stop_before_his_code = 0;   /* gdb's last stop says nothing of another debugger's */
  e_d_leave_steps = 0;
  e_d_way_to_main_brk = 0;
- e_d_dialogue.in_messages = 0;    /* no stop of this session took him from Messages yet */
+ e_d_dialogue.in_messages = 0;     /* no stop of this session took him from Messages yet */
  e_d_dialogue.put_there = 1;
  e_d_step_close();                 /* a step of the last session ends with it */
  e_told_program_begin(E_TOLD_BY_DEBUGGER);
@@ -33349,11 +33351,11 @@ static int e_d_frame_is_his(const char *file, void *ctx)
 
 /**
  * e_d_gm_stack_holds_his - Did code of his call the library MI's stop is in?
- * Return: 1 also for a stack longer than the session keeps, whose end is not known.
+ * Return: 1 also for a stack not read or longer than the session keeps, whose end is not known.
  */
 static int e_d_gm_stack_holds_his(void)
 {
- return(e_d_session.nframes >= E_DS_FRAMES_MAX ||
+ return(e_d_gm_frames_unread || e_d_session.nframes >= E_DS_FRAMES_MAX ||
         e_ds_frame_to_mark(&e_d_session, e_d_frame_is_his, NULL) != E_DS_NOT_FOUND);
 }
 
@@ -40629,7 +40631,8 @@ static int e_d_gm_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
 
  (void)how;
- if (rd.how == E_GDBMI_READ_UNREADABLE && e_d_gm_lost_something(&rd))
+ e_d_gm_frames_unread = e_d_gm_lost_something(&rd);
+ if (e_d_gm_frames_unread)
  {
   e_d_gm_say_unreadable(&rd);
   st->unreadable = 1;

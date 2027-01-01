@@ -2588,6 +2588,37 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
         assert 12 in seen, "the line after the sort was passed without a stop: %r" % seen
 
 
+# The list of a stop inside the library, nested deeper than the editor reads: its innermost frame has no line of his.
+STACK_TOO_DEEP_IN_THE_LIBRARY = ("#!/bin/sh\n'%s' \"$@\" | sed -u '/stack=.frame={level=\"0\"[^}]*file=\"p[.]c\"/!"
+                                 "s/stack=\\[frame=/stack=[" + "[" * 40 + "frame=/'\n")
+
+
+# @scenario SC-debug-172
+def test_a_stack_that_could_not_be_read_is_not_taken_for_one_without_his_code(tmp_path):
+    """F8 off the end of his comparator: who called the library is not known, so it is left by a finish."""
+    require("gcc", "gdb")
+    held = tmp_path / "bin"
+    held.mkdir()
+    stand_in = held / gdb_program()
+    stand_in.write_text(STACK_TOO_DEEP_IN_THE_LIBRARY % shutil.which(gdb_program()))
+    stand_in.chmod(0o755)
+    with WpeSession(str(tmp_path), C_QSORT, filename="p.c", wait=2.0,
+                    env_extra={"XWPE_GDB_INTERFACE": "mi", "PATH": "%s:%s" % (held, os.environ["PATH"])}) as w:
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE, PAUSE_START_S,
+                          what="the stop in the comparator"), _text(w)
+        _go_to_line(w, C_QSORT_CMP_LINE)
+        w.key(CTRL_G, "b", delay=0.5)             # no breakpoint left
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() == C_QSORT_CMP_LINE + 1, PAUSE_STOP_S,
+                          what="the end of the comparator"), _text(w)
+        w.key(F8, delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() in (11, 12), PAUSE_STOP_S,
+                          what="his main after the sort"), _text(w)
+
+
 # A function of his that runs before main asks the library, and a breakpoint of his .gdbinit stops there: the
 # session's first stop is in the library, below a line of his, and nothing of his was shown before.
 C_BEFORE_MAIN = ("#include <stdlib.h>\n#include <stdio.h>\n\n__attribute__((constructor)) static void early(void)\n{\n"
