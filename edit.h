@@ -315,6 +315,7 @@ typedef struct STR {
  int len; /* Length of string not counting '\n' at the end */
  int nrc;
  int room; /* bytes of memory at s, the last of them always zero */
+ int reflows; /* a line the editor said in a view: it wraps again when the window gets another width */
 } STRING;
 
 typedef struct BFF {

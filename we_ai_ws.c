@@ -24093,39 +24093,42 @@ static void ws_say_cut_off(FENSTER *f, int files)
  wpe_ai_message(line, f);
 }
 
-#define WS_REVIEW_OPENS (-1)     /* the review opens: it does not come back after an answer of his */
-
 /**
  * ws_review_comes_back - Say that the review is shown again after an answer that did not end it.
  * @f: any window of the editor.
- * Return: the row of Messages it begins at: the last line the answer left, so that its reason is in view with it.
+ *
+ * It begins at the last line the answer left, so that its reason is in view with it.
  */
-static int ws_review_comes_back(FENSTER *f)
+static void ws_review_comes_back(FENSTER *f)
 {
- int row = wpe_ai_messages_last_line();
-
+ ws_review_first_row = wpe_ai_messages_last_line();
  wpe_ai_message("[AI] the review, again:", f);
- return row;
+}
+
+/** wpe_ai_review_rows_follow - See we_ai_box.h. */
+void wpe_ai_review_rows_follow(const WpeRowMap *m)
+{
+ ws_review_first_row = e_buffer_row_followed(m, ws_review_first_row);
 }
 
 /**
  * ws_review_build_and_show - Build the review's rows from the disk as it is now and show them with their keys.
- * @f: any window of the editor; @answer_row: the row of Messages where the review that comes back begins, or
- * WS_REVIEW_OPENS; @c/@n: receive the rows; @unseen: receives the places not seen.
+ * @f: any window of the editor; @again: it comes back after an answer, and its first row is known
+ * (ws_review_comes_back); @c/@n: receive the rows; @unseen: receives the places not seen.
  * Return: how many rows (none: nothing is shown but the empty review's words, and no keys).
  *
  * What the user gets: the same review every time it is shown, whether it is the first or the one
  * that comes back after a `c` that made no commit, read again from the files as they are now.
  * Above its rows, in the same view, stands what his last answer came to.
  */
-static int ws_review_build_and_show(FENSTER *f, int answer_row, ws_change **c, int *n, int *unseen)
+static int ws_review_build_and_show(FENSTER *f, int again, ws_change **c, int *n, int *unseen)
 {
  const char **marks;
  int facts_incomplete = 0;
 
  ws_review_rows_read(f, c, n, unseen, &marks, &facts_incomplete);
- ws_review_first_row = answer_row == WS_REVIEW_OPENS ? wpe_ai_messages_rows() : answer_row;
- if (answer_row == WS_REVIEW_OPENS && *n > 0 && ws_owed_line[0]) wpe_ai_message(ws_owed_line, f);
+ if (!again) ws_review_first_row = wpe_ai_messages_rows();
+ if (!again && *n > 0 && ws_owed_line[0]) wpe_ai_message(ws_owed_line, f);
  if (ws_cut.shown) ws_say_cut_off(f, ws_count_files(*c, *n));
  ws_say_review_header(f, *n, *unseen);
  ws_say_run_git(f, ws_review_where_known ? &ws_review_where : NULL);
@@ -24328,11 +24331,11 @@ static int ws_changeset_review_rounds(FENSTER *f)
  ws_hand_settle();                    /* after the basket's record: it says whether a name that is gone is a revert's doing */
  for (round = 0; ; round++) {
   ws_change *c = NULL;
-  int n = 0, unseen = 0, answer, answer_row = WS_REVIEW_OPENS;
+  int n = 0, unseen = 0, answer;
 
   ws_hookcmt_settle_pending(f);                   /* the hooks he stopped: what they left, before the review reads git */
-  if (round > 0) answer_row = ws_review_comes_back(f);
-  if (ws_review_build_and_show(f, answer_row, &c, &n, &unseen) == 0) {
+  if (round > 0) ws_review_comes_back(f);
+  if (ws_review_build_and_show(f, round > 0,&c, &n, &unseen) == 0) {
    ws_free_changes(c, n);
    if (ws_round_git_silent() || ck_unread_places > ck_places_said) {      /* the same places twice: he has read it */
     ck_places_said = ck_unread_places;

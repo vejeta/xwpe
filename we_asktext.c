@@ -67,6 +67,15 @@ static void asktext_rows_moved(const BUFFER *b, int y, int n_del, int n_ins)
  }
 }
 
+void wpe_asktext_rows_follow(const WpeRowMap *m)
+{
+ int i;
+
+ for (i = 0; i < s_lines; i++)
+  if (s_line[i].b == m->b)
+   s_line[i].head = e_buffer_row_followed(m, s_line[i].head);
+}
+
 /** asktext_forget - No question has rows here. */
 static void asktext_forget(void)
 {

@@ -23,6 +23,7 @@
 #include "we_askkey.h"
 
 struct FNST;
+struct WPE_ROW_MAP;
 
 /** A question is about to write its rows: nothing of the one before can be clicked any more. */
 void wpe_asktext_begin(void);
@@ -30,6 +31,9 @@ void wpe_asktext_begin(void);
 /** Row @row of @wf ends a line whose last words are @answers, as wpe_net_row_places reads them.  @letters: the
     letters among them that answer, upper case; @words: the other keys.  Its cells are known from the next paint on. */
 void wpe_asktext_line(struct FNST *wf, int row, const char *answers, const char *letters, const WpeNetWord *words);
+
+/** The lines of a window were wrapped again at another width: the answers are clicked where they stand now. */
+void wpe_asktext_rows_follow(const struct WPE_ROW_MAP *m);
 
 /** The question whose rows were given is open now. */
 void wpe_asktext_open(void);

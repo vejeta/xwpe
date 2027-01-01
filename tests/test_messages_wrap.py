@@ -176,6 +176,63 @@ def test_a_row_of_the_review_that_takes_two_rows_jumps_from_both(tmp_path, jump)
     assert _cursor_line(screen) == CHANGED_LINE, "\n".join(screen)
 
 
+WIDE, NARROW = 150, 80
+REVIEW_KEYS = ("a = keep", "Esc = later")
+
+
+def _first_row_at(s):
+    """The rows of Messages, and which of them the first file's row begins at."""
+    rows = _messages(s)
+    return rows, next((i for i, r in enumerate(rows) if r.startswith(LONG_NAMES[0])), -1)
+
+
+def _takes_rows(s, count):
+    """Does the first file's row, whole to its counts, take @count rows?"""
+    rows, at = _first_row_at(s)
+    return at >= 0 and "+1 -1" in "".join(rows[at:at + count]) and (count == 1 or "+1 -1" not in rows[at])
+
+
+def _wide_review(tmp_path):
+    return OwnWaySession(str(tmp_path), ORIG, env_extra=_env(tmp_path, _two_long_rows(tmp_path)), cols=WIDE, rows=40)
+
+
+def test_rows_written_wide_are_whole_when_messages_gets_narrow_and_one_again_when_wide(tmp_path):
+    """The review stands in a wide Messages with its question open.  The terminal gets narrower: each row goes on in
+    a second one and the question shows its keys, which answer; wider again, each is one row."""
+    with _wide_review(tmp_path) as s:
+        _run_to_the_review(s, tmp_path)
+        assert _takes_rows(s, 1), "\n".join(_messages(s))
+        s.resize(NARROW, 40)
+        assert wait_until(s, lambda: _takes_rows(s, 2), 15, what="the row in two"), "\n".join(s.display())
+        for words in REVIEW_KEYS:
+            assert words in "\n".join(_messages(s)), words + " is not in sight:\n" + "\n".join(s.display())
+        s.resize(WIDE, 40)
+        assert wait_until(s, lambda: _takes_rows(s, 1), 15, what="the row in one"), "\n".join(s.display())
+        s.resize(NARROW, 40)
+        s.key("a", delay=0.8)
+        assert "a = keep" not in s.display()[-1], "the answer was not taken:\n" + "\n".join(s.display())
+
+
+@pytest.mark.parametrize("name", LONG_NAMES, ids=["first", "second"])
+def test_enter_on_a_row_wrapped_again_goes_to_the_change_of_that_row(tmp_path, name):
+    """The list was written in a wide Messages.  In a narrow one the second file's row begins lower than it did:
+    Enter there, on the rest of the row, opens the second file and not the first."""
+    with _wide_review(tmp_path) as s:
+        _run_to_the_review(s, tmp_path)
+        s.key("a", delay=0.8)
+        s.resize(NARROW, 40)
+        assert wait_until(s, lambda: _takes_rows(s, 2), 15, what="the row in two"), "\n".join(s.display())
+        _bring_messages_to_the_front(s)
+        _click(s, _row_on_screen(s, name, below=1))
+        s.key(ENTER_KEY, delay=0.8)
+        title = " " + name[:len(FIRST_IN_A_TITLE) - 1]
+        opened = wait_until(s, lambda: any("✕" in row and title in row for row in s.display(drain=0)), 15,
+                            what="the file of that row in front")
+        screen = s.display()
+    assert opened, "\n".join(screen)
+    assert _cursor_line(screen) == CHANGED_LINE, "\n".join(screen)
+
+
 def test_a_line_that_takes_two_rows_is_copied_as_one(tmp_path):
     """He marks the two rows of a list row, copies, and pastes in his file: one line, with no break in it."""
     with OwnWaySession(str(tmp_path), ORIG, env_extra=_env(tmp_path, _two_long_rows(tmp_path)), cols=80, rows=40) as s:

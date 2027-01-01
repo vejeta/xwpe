@@ -229,6 +229,7 @@ int e_run_c_options(FENSTER *f);
 int e_project_options(FENSTER *f);
 int e_system(struct WpeStartPlan *plan, ECNT *cn);
 void e_messages_scroll_to_bottom(FENSTER *f);
+void e_messages_before_paint(FENSTER *f);      /* every paint of a window's rows; only Messages is changed */
 int e_messages_bottom_margin(int visible_rows);
 int e_p_show_messages(FENSTER *f);
 int e_p_show_program_output(FENSTER *f);

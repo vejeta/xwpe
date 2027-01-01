@@ -22,6 +22,7 @@
 #include "we_testseam.h"
 #include "we_waitline.h"
 #include "we_progrow.h"
+#include "we_asktext.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
 #include "we_optline.h"  /* a text of the project file is written as one line or not at all */
@@ -1351,10 +1352,13 @@ void e_view_append(BUFFER *b, const char *text)
  */
 static void e_view_append_wrapped(BUFFER *b, const char *text, int cols)
 {
- int r;
+ int r, before;
 
  wpe_wait_lift(b);
+ before = b->mxlines;
  r = e_eol_append_text(b, text, 1, cols, E_EOL_NORMALIZE);
+ if (r == E_BUFFER_OK)
+  e_buffer_view_reflows(b, before);
  wpe_wait_lay(b);
  e_view_say_refused(b, r);
 }
@@ -10375,10 +10379,99 @@ void e_messages_scroll_to_bottom(FENSTER *f)
  if (s->c.y < 0) s->c.y = 0;
 }
 
+/**
+ * e_messages_rows_follow - Everybody who keeps the number of a row of
+ * Messages learns where that row went.
+ * @m: where the rows went.
+ *
+ * What the user gets: Enter, a double click and Alt-T go to the place the row
+ * names, and a question keeps its rows and keys, at any width.  A new holder
+ * of such a number is added here and nowhere else.
+ */
+static void e_messages_rows_follow(const WpeRowMap *m)
+{
+ int i;
+
+ for (i = 0; i < err_num; i++)
+ {
+  err_li[i].y = e_buffer_row_followed(m, err_li[i].y);
+  err_li[i].row = e_buffer_row_followed(m, err_li[i].row);
+ }
+ g_build_first_row = e_buffer_row_followed(m, g_build_first_row);
+ g_build.is = e_buffer_row_followed(m, g_build.is + 1) - 1;    /* the last row above the step's own */
+ wpe_progrow_rows_follow(m);
+ wpe_asktext_rows_follow(m);
+#ifdef WPE_AI
+ wpe_ai_rows_follow(m);
+#endif
+}
+
+/**
+ * e_messages_view_follow - Show after a wrap what the user was reading.
+ * @f: the Messages window; @m: where the rows went; @at_end: the cursor was
+ * at the end of the output.
+ *
+ * At the end he still sees the last rows, with no empty room left under
+ * them; scrolled up, the line on top stays on top.
+ */
+static void e_messages_view_follow(FENSTER *f, const WpeRowMap *m, int at_end)
+{
+ SCHIRM *s = e_window_screen(f);
+ int shown = f->e.y - f->a.y - 1, lowest;
+
+ s->c.y = e_buffer_row_followed(m, s->c.y);
+ if (!at_end)
+  return;
+ lowest = e_window_text(f)->mxlines - shown + e_messages_bottom_margin(shown);
+ if (s->c.y > lowest)
+  s->c.y = lowest;
+ e_messages_scroll_to_bottom(f);
+}
+
+/* The text of Messages and the cells its lines were last wrapped for. */
+static struct
+{
+ const BUFFER *b;
+ int cols;
+} g_messages_laid;
+
+/**
+ * e_messages_before_paint - Window @f is about to be drawn or written to:
+ * when it is Messages and has another width than before, the editor's lines
+ * in it are wrapped again.
+ *
+ * What the user gets: as in a terminal, a line is read whole at the width the
+ * window has now, after the assistant's pane was docked or closed, a zoom, or
+ * another size of the terminal.  At the same width nothing is done.  Without
+ * memory the rows stay as they were.
+ */
+void e_messages_before_paint(FENSTER *f)
+{
+ BUFFER *b;
+ WpeRowMap map;
+ int cols = NUM_COLS_ON_SCREEN - 1, before, at_end;
+
+ if (e_window_pane(f) != WPE_PANE_MESSAGES)
+  return;
+ b = e_window_text(f);
+ if (b == g_messages_laid.b && cols == g_messages_laid.cols)
+  return;
+ g_messages_laid.b = b;
+ g_messages_laid.cols = cols;
+ before = b->mxlines;
+ at_end = b->b.y >= e_view_output_last(b);
+ if (e_buffer_view_rewrap(b, cols, &map) != 1)
+  return;
+ e_messages_rows_follow(&map);
+ e_messages_view_follow(f, &map, at_end);
+ free(map.to);
+ wpe_ui_trace("messages wrapped at %d: %d rows, %d before", cols, b->mxlines, before);
+}
+
 static int e_p_message_now(char *str, FENSTER *f, int sw);
 
 /**
- * e_d_p_message - Add a line to Messages, raising it if it is not open.
+ * e_d_p_message -Add a line to Messages, raising it if it is not open.
  * @str: the line; @f: a window of the desktop; @sw: 1 to bring Messages
  * forward, 0 to write in the background, E_MESSAGES_BEHIND to write in the
  * background and, when Messages has to be opened for the line, to open it
@@ -10444,6 +10537,7 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
   f = cn->f[i];
   e_position_messages_window(f, cn);
  }
+ e_messages_before_paint(f);
 
 /* b - buffer */
  b = e_window_text(f);

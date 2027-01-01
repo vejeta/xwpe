@@ -43,5 +43,8 @@ void wpe_progrow_aside(BUFFER *b);   /* in wpe_wait_lift, after the waiters are 
 void wpe_progrow_back(BUFFER *b);    /* in wpe_wait_lay, before the waiters go back */
 /* Messages was emptied: nothing of the program's line is left to continue. */
 void wpe_progrow_cleared(void);      /* in wpe_wait_messages_clear */
+/* The editor's lines in Messages were wrapped again at another width. */
+struct WPE_ROW_MAP;
+void wpe_progrow_rows_follow(const struct WPE_ROW_MAP *m);
 
 #endif /* WE_PROGROW_H */

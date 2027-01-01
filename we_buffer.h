@@ -352,6 +352,31 @@ void   e_buffer_row_positions_snap(BUFFER *b, int y);
 typedef void (*WpeRowsMoved)(const BUFFER *b, int y, int n_del, int n_ins);
 void   e_buffer_rows_moved_tell(WpeRowsMoved told);
 
+/* ---- a view's own lines at another width ----
+
+   Where the rows of a view went when its lines were wrapped again: the
+   @n_old rows from @y are @n_new now, and the row that was @y + i begins on
+   row to[i].  Whoever keeps the number of a row asks e_buffer_row_followed. */
+typedef struct WPE_ROW_MAP {
+ const BUFFER *b;
+ int y, n_old, n_new;
+ int *to;
+} WpeRowMap;
+
+/* The row that holds what stood at the start of row @row; a number that names
+   no row (-1) stays, and one under the last row stays under it. */
+static inline int e_buffer_row_followed(const WpeRowMap *m, int row)
+{
+ if (row < m->y)
+  return(row);
+ if (row >= m->y + m->n_old)
+  return(row + m->n_new - m->n_old);
+ return(m->to[row - m->y]);
+}
+
+void   e_buffer_view_reflows(BUFFER *b, int from);
+int    e_buffer_view_rewrap(BUFFER *b, int cols, WpeRowMap *map);
+
 /* ---- a change made of several splices, whole or not at all ----
 
    A block move takes lines out of one place and puts them, and the parts of
@@ -378,6 +403,7 @@ typedef struct {
  int in_place;        /* every row stays the row it was, with a byte more or less at its end (a
                          change of the line break style): a marker stays on its own row */
  int rewrap;          /* the same bytes on other rows (e_wrap_settle): a marker stays on its byte */
+ int mapped;          /* ... and the caller says where each row went: nobody is told of a splice */
 } BufferSpliceMem;
 
 #define E_BUFFER_TXN_SPLICES  12   /* splices held in the transaction itself; more

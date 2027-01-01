@@ -347,6 +347,7 @@ static int buffer_row_alloc(int mx_x, int bytes, STRING *out)
  out->room = room;
  out->len = 0;
  out->nrc = 0;
+ out->reflows = 0;
  return(E_BUFFER_OK);
 }
 
@@ -3478,27 +3479,42 @@ static void buffer_markers_hold_at(BUFFER *b, int y, BufferMarkerMap *map)
   }
 }
 
+/* The bytes a row takes of its text, its line break with them. */
+static int buffer_row_span(const STRING *row)
+{
+ return(row->len + buffer_row_ends_line(row));
+}
+
 /* The bytes from the start of the first of @rows to place (@row, @x) on them. */
 static int buffer_rows_offset(const STRING *rows, int row, int x)
 {
  int i, off = 0;
 
  for (i = 0; i < row; i++)
-  off += rows[i].len;
+  off += buffer_row_span(&rows[i]);
  return(off + (x < rows[row].len ? x : rows[row].len));
 }
 
-/* The place @off bytes from the start of the first of the @n @rows, which are
-   one line or a part of it, with @below rows of the text under them.  A byte
-   at a wrap is the first of the row below, also of the row under the last one;
-   @ends: the place is the end of something, which stays at the end of the row. */
+/* Is the place @off bytes into @row, or after it, one of a row below? */
+static int buffer_place_is_below(const STRING *row, int off, int ends)
+{
+ if (off != row->len)
+  return(off > row->len);
+ return(!buffer_row_ends_line(row) && !(ends && off > 0));
+}
+
+/* The place @off bytes from the start of the first of the @n @rows, with
+   @below rows of the text under them.  A byte at a wrap is the first of the
+   row below, also of the row under the last one; the end of a line stays on
+   its row; @ends: the place is the end of something, which stays at the end of
+   the row. */
 static POINT buffer_rows_place(const STRING *rows, int n, int below, int off, int ends)
 {
  POINT p;
  int row = 0, stops = (below > 0 && !buffer_row_ends_line(&rows[n - 1])) ? n : n - 1;
 
- while (row < stops && (off > rows[row].len || (off == rows[row].len && !(ends && off > 0))))
-  off -= rows[row++].len;
+ while (row < stops && buffer_place_is_below(&rows[row], off, ends))
+  off -= buffer_row_span(&rows[row++]);
  p.y = row;
  p.x = off;
  return(p);
@@ -3700,7 +3716,7 @@ static void buffer_splice_commit(BUFFER *b, int y, int n_del, STRING *lines, int
  m->canon.s = NULL;             /* adopted, when it was made */
  b->mxlines = old_mxlines + delta;
  buffer_syntax_move(b, y, n_del, n_ins, old_mxlines);
- if (buffer_rows_told != NULL)
+ if (buffer_rows_told != NULL && !m->mapped)
   buffer_rows_told(b, y, n_del, n_ins);
  buffer_marks_move(b, y, n_del, n_ins, changed);
  buffer_markers_apply(b, &marker_map);
@@ -5297,6 +5313,201 @@ STRING *e_buffer_lines_copy(BUFFER *src, int from, int n, BUFFER *dst, int *n_ou
  if (*n_out < 0)
   *n_out = 0;
  return(out);
+}
+
+/* ---- a view's own lines at another width ---- */
+
+/**
+ * e_buffer_view_reflows - The rows of view @b from row @from on are lines the
+ * editor said: they wrap again when the window gets another width.
+ *
+ * A row of a compiler or of a program is never marked and stays one row, so
+ * the jump to the place it names reads it as it was printed.
+ */
+void e_buffer_view_reflows(BUFFER *b, int from)
+{
+ for (; from < b->mxlines; from++)
+  b->bf[from].reflows = 1;
+}
+
+/* The bytes of the rows from @y to @last, which are one line, in *@text, whose
+   room is *@cap.  Return: how many, or E_BUFFER_NOMEM. */
+static int buffer_view_line_join(const BUFFER *b, int y, int last, unsigned char **text, int *cap)
+{
+ int i, total = 0, used = 0;
+
+ for (i = y; i <= last; i++)
+  total += buffer_row_bytes(&b->bf[i]);
+ if (e_buffer_bytes_reserve(text, cap, total + 1) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ for (i = y; i <= last; i++)
+ {
+  memcpy(*text + used, b->bf[i].s, (size_t)buffer_row_bytes(&b->bf[i]));
+  used += buffer_row_bytes(&b->bf[i]);
+ }
+ return(used);
+}
+
+/* The line of rows @y to @last joins @w, wrapped at @width, and @map notes
+   where each of those rows went. */
+static int buffer_view_line_wrap(const BUFFER *b, int last, int y, WpeRowWidth width, BufferSettle *w,
+                                 unsigned char **text, int *cap, WpeRowMap *map)
+{
+ int len = buffer_view_line_join(b, y, last, text, cap), first = w->n, i, r, off = 0;
+
+ if (len < 0)
+  return(E_BUFFER_NOMEM);
+ r = buffer_lines_push(&w->lines, &w->n, &w->cap, width, (const char *) *text, len,
+                       buffer_row_ends_line(&b->bf[last]) ? WPE_WR : '\0');
+ for (i = first; i < w->n; i++)
+  w->lines[i].reflows = 1;
+ if (r != E_BUFFER_OK)
+  return(r);
+ for (i = y; i <= last; i++)
+ {
+  map->to[i - w->y] = w->y + first + buffer_rows_place(w->lines + first, w->n - first, 0, off, 0).y;
+  off += buffer_row_bytes(&b->bf[i]);
+ }
+ return(E_BUFFER_OK);
+}
+
+/* Row @y, which a program wrote, joins @w as it is, its bytes not copied. */
+static int buffer_view_row_keep(const BUFFER *b, int y, BufferSettle *w, WpeRowMap *map)
+{
+ STRING *more;
+
+ if (w->n == w->cap)
+ {
+  if ((more = buffer_realloc(w->lines, (size_t)(w->cap * 2 + 8) * sizeof(STRING))) == NULL)
+   return(E_BUFFER_NOMEM);
+  w->lines = more;
+  w->cap = w->cap * 2 + 8;
+ }
+ map->to[y - w->y] = w->y + w->n;
+ w->lines[w->n++] = b->bf[y];
+ return(E_BUFFER_OK);
+}
+
+/* Free the rows of @rows that were made for a wrap, or that one took the place
+   of; those of a program are the buffer's.  The array goes too. */
+static void buffer_view_rows_drop(STRING *rows, int n)
+{
+ int i;
+
+ for (i = 0; rows != NULL && i < n; i++)
+  if (rows[i].reflows)
+   free(rows[i].s);
+ free(rows);
+}
+
+/* Are the rows of @w the buffer's as they stand? */
+static int buffer_view_rows_stand(const BUFFER *b, const BufferSettle *w)
+{
+ int i;
+
+ if (w->n != w->n_del)
+  return(0);
+ for (i = 0; i < w->n && w->lines[i].len == b->bf[w->y + i].len; i++)
+  ;
+ return(i == w->n);
+}
+
+/* Every row of the span of @w as it is at @width. */
+static int buffer_view_rows_wrap(const BUFFER *b, WpeRowWidth width, BufferSettle *w, WpeRowMap *map)
+{
+ unsigned char *text = NULL;
+ int y, last, cap = 0, r = E_BUFFER_OK;
+
+ for (y = w->y; r == E_BUFFER_OK && y < w->y + w->n_del; y = last + 1)
+ {
+  last = y;
+  if (!b->bf[y].reflows)
+  {
+   r = buffer_view_row_keep(b, y, w, map);
+   continue;
+  }
+  while (last + 1 < w->y + w->n_del && b->bf[last + 1].reflows && !buffer_row_ends_line(&b->bf[last]))
+   last++;
+  r = buffer_view_line_wrap(b, last, y, width, w, &text, &cap, map);
+ }
+ free(text);
+ return(r);
+}
+
+/* Put the rows of @w in for the old ones in one splice: the cursor, the mark
+   and the markers stay on their bytes. */
+static int buffer_view_rows_put(BUFFER *b, BufferSettle *w)
+{
+ BufferSettlePoint at[BUFFER_SETTLE_POINTS];
+ BufferSpliceMem m;
+ STRING *old = buffer_array(w->n_del, sizeof(STRING));
+ int n;
+
+ if (old == NULL)
+  return(E_BUFFER_NOMEM);
+ if (buffer_splice_prepare(b, w->y, w->n_del, w->n, 0, 0, 0, NULL, &m) != E_BUFFER_OK)
+ {
+  free(old);
+  return(E_BUFFER_NOMEM);
+ }
+ m.rewrap = m.mapped = 1;
+ n = buffer_settle_points(b, w, NULL, at);
+ buffer_splice_commit(b, w->y, w->n_del, w->lines, w->n, NULL, 0, E_BUFFER_STEP_COVERED, 0, old, NULL,
+                      NULL, NULL, BUFFER_ROWS_POSITIONAL, &m);
+ buffer_settle_points_back(b, w, at, n);
+ buffer_view_rows_drop(old, w->n_del);
+ return(E_BUFFER_OK);
+}
+
+/**
+ * e_buffer_view_rewrap - Wrap the lines the editor said in view @b again, for
+ * a window that shows @cols cells of a row.
+ * @map: receives where the rows went; its to is the caller's to free.
+ *
+ * What the user gets: a line said while the window was wide is read whole
+ * when it is narrow, and fills the rows again when it is wide.  The rows of a
+ * compiler or a program stay as printed.  All of it is one change, so a long
+ * Messages costs one pass.
+ * Return: 1 when rows changed, 0 when all stand as they did (@map is empty),
+ * or E_BUFFER_NOMEM with the view as it was.
+ */
+int e_buffer_view_rewrap(BUFFER *b, int cols, WpeRowMap *map)
+{
+ WpeRowWidth width = e_buffer_row_width(b);
+ BufferSettle w;
+ int r, end = b->mxlines;
+
+ memset(map, 0, sizeof *map);
+ memset(&w, 0, sizeof w);
+ if (cols > 0 && cols < width.cols)
+  width.cols = cols;
+ while (w.y < end && !b->bf[w.y].reflows)
+  w.y++;
+ while (end > w.y && !b->bf[end - 1].reflows)
+  end--;
+ w.n_del = end - w.y;
+ if (w.n_del == 0)
+  return(0);
+ if ((map->to = buffer_array(w.n_del, sizeof(int))) == NULL)
+  return(E_BUFFER_NOMEM);
+ r = buffer_view_rows_wrap(b, width, &w, map);
+ if (r == E_BUFFER_OK && !buffer_view_rows_stand(b, &w))
+ {
+  r = buffer_view_rows_put(b, &w);
+  if (r == E_BUFFER_OK)
+  {
+   map->b = b;
+   map->y = w.y;
+   map->n_old = w.n_del;
+   map->n_new = w.n;
+   free(w.lines);
+   return(1);
+  }
+ }
+ buffer_view_rows_drop(w.lines, w.n);
+ free(map->to);
+ map->to = NULL;
+ return(r);
 }
 
 /* ---- a change of several splices, whole or not at all ---- */
@@ -8681,6 +8892,7 @@ static int buffer_row_ended(BUFFER *b, const char *src, int len, int term, STRIN
  if (out->s == NULL)
   return(E_BUFFER_NOMEM);
  memset(out->s, 0, room);
+ out->reflows = 0;
  out->room = (int)room;
  memcpy(out->s, src, (size_t)len);
  out->s[len] = (unsigned char) term;

@@ -550,6 +550,40 @@ static void test_appended_text_wraps_where_the_window_ends(void)
  free_buffer(b);
 }
 
+/* A compiler's row, two lines of the editor's own and a row of a program, in
+   a window that gets narrow and wide again. */
+static void test_the_editors_lines_wrap_again_at_another_width(void)
+{
+ WpeEolInfo info;
+ WpeRowMap map;
+ BUFFER *b = read_bytes(LIT("f.c:1: wide error\n"), WIDTH, &info);
+ int said = b->mxlines, program;
+
+ e_eol_append_text(b, "one two three\nfour five six\n", 1, E_EOL_MAX_COLUMNS, E_EOL_NORMALIZE);
+ e_buffer_view_reflows(b, said);
+ program = b->mxlines;
+ e_eol_append_rows(b, "nine ten eleven\n", E_EOL_NORMALIZE);
+ b->b.y = said + 1;
+ b->b.x = 10;                                       /* on the s of six */
+ chk("rows change in a window of 8 cells", e_buffer_view_rewrap(b, 8, &map), 1);
+ chk("the two lines take two rows each", b->mxlines, program + 3);
+ chk("the compiler's row is as it was", b->bf[0].len, 17);
+ chk("the program's too", b->bf[program + 2].len, 15);
+ chk("the second line begins two rows down", e_buffer_row_followed(&map, said + 1), said + 2);
+ chk("the program's row is followed", e_buffer_row_followed(&map, program), program + 2);
+ chk("a number that names no row stays", e_buffer_row_followed(&map, -1), -1);
+ chk("the cursor is on its letter", wpe_row_byte(b, b->b.y, b->b.x), 's');
+ chk("on the row that holds it now", b->b.y, said + 3);
+ free(map.to);
+ chk("the same width changes nothing", e_buffer_view_rewrap(b, 8, &map), 0);
+ chk("a wide window joins them again", e_buffer_view_rewrap(b, WIDTH, &map), 1);
+ chk("in the rows they had", b->mxlines, program + 1);
+ chk("the second row of a line goes to its first", e_buffer_row_followed(&map, said + 3), said + 1);
+ chk("the cursor is where it was", b->b.x, 10);
+ free(map.to);
+ free_buffer(b);
+}
+
 static void test_a_text_the_buffer_made_is_not_normalized(void)
 {
  WpeEolInfo info;
@@ -972,6 +1006,7 @@ int main(void)
  test_the_clipboard_policy_keeps_the_last_break_as_an_empty_row();
  test_appended_program_output_has_no_carriage_returns();
  test_appended_text_wraps_where_the_window_ends();
+ test_the_editors_lines_wrap_again_at_another_width();
  test_a_text_the_buffer_made_is_not_normalized();
  test_the_manual_page_filter_is_the_readers_own();
  test_a_range_is_written_as_e_write_took_it();

@@ -140,6 +140,8 @@ int wpe_ai_messages_last_line(void);             /* the row its last line begins
 /* The open question's rows begin at this row of Messages.  When they are more than the window shows, PgUp, PgDn,
    the arrows, Home and End scroll them. */
 void wpe_ai_question_rows_from(int first);
+struct WPE_ROW_MAP;
+void wpe_ai_review_rows_follow(const struct WPE_ROW_MAP *m);   /* the review's first row, after Messages got another width */
 /* ... and they stand with the first one on top, or all of them in view when the window has room for them: what
    the question begins with (what an answer came to) is read without scrolling. */
 void wpe_ai_question_show_rows(void);

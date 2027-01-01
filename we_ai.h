@@ -977,6 +977,10 @@ int  wpe_ai_pane_lead_attr(struct FNST *f, int base);
  * never reads a transcript cut at the new border; any other window is left
  * alone. */
 void wpe_ai_pane_before_paint(struct FNST *f);
+/* The lines of Messages were wrapped again at another width: the open
+ * question and the review still begin at their own rows. */
+struct WPE_ROW_MAP;
+void wpe_ai_rows_follow(const struct WPE_ROW_MAP *m);
 /* Saving the pane.  The pane backs no file, so F2, File > Save and File >
  * Save As write its transcript instead: wpe_ai_is_pane says whether a window
  * is the pane; wpe_ai_pane_save is F2 and File > Save (asks a name the first

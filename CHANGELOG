@@ -147,7 +147,10 @@ Bugs fixed in 1.6.x:
   without a word was a "Success"; it is a failed build now.
 * A long message of the editor's own in Messages was cut at the edge of a window
   narrower than Max. Columns, so what stood after a long path was out of sight
-  ("... is JDK 26, too new for the"). It goes on in the next row now.
+  ("... is JDK 26, too new for the"). It goes on in the next row now, and wraps again
+  when the assistant's pane opens or closes beside Messages, at a zoom, and when
+  the terminal or the window gets another size. Rows of a compiler or a program
+  stay as printed.
 * When a file could not be put back, or no commit was made, the assistant's review
   that opened again pushed those words out of Messages. They are the first row of
   the review now. Enter or a double click on a row of the review went to its last

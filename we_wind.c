@@ -4600,6 +4600,9 @@ int e_schirm(FENSTER *f, int sw)
 #ifdef WPE_AI
  wpe_ai_pane_before_paint(f);   /* the AI pane's rows at its present width */
 #endif
+#ifdef PROG
+ e_messages_before_paint(f);    /* and the editor's lines in Messages */
+#endif
  wpe_asktext_paint_begins(f);
  if (NUM_LINES_OFF_SCREEN_TOP < 0)
   NUM_LINES_OFF_SCREEN_TOP = 0;

@@ -15599,6 +15599,13 @@ void wpe_ai_question_rows_from(int first)
  g_ai_net_rows_from = first;
 }
 
+/** wpe_ai_rows_follow - See we_ai.h. */
+void wpe_ai_rows_follow(const struct WPE_ROW_MAP *m)
+{
+ g_ai_net_rows_from = e_buffer_row_followed(m, g_ai_net_rows_from);
+ wpe_ai_review_rows_follow(m);
+}
+
 /**
  * ai_question_rows_all_shown - Bring every row of a question in view when the window has room for them all.
  *

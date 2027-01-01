@@ -874,6 +874,18 @@ void wpe_progrow_back(BUFFER *b)
 }
 
 /**
+ * wpe_progrow_rows_follow - The editor's lines in Messages were wrapped again.
+ * @m: where the rows went.
+ *
+ * What the user gets: the empty row after a program's last line is still
+ * taken back when the editor's next line comes.
+ */
+void wpe_progrow_rows_follow(const WpeRowMap *m)
+{
+ g_progrow.tail_row = e_buffer_row_followed(m, g_progrow.tail_row);
+}
+
+/**
  * wpe_progrow_cleared - Messages was emptied.
  *
  * What the user gets: the program's next byte starts a row in the empty
