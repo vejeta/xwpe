@@ -104,6 +104,15 @@ static int read_given_up(WpeReadOutcome *o)
  return(stop);
 }
 
+/** wpe_read_look_up - See we_read.h. */
+void wpe_read_look_up(void)
+{
+ int err = errno;
+
+ (void)read_given_up(NULL);
+ errno = err;
+}
+
 /**
  * read_note_not_a_file - Record that something other than what was asked is there.
  * @o: the outcome; @kind: S_IFMT of what was found; @tty: a descriptor was
@@ -431,6 +440,8 @@ static int read_target_hold(int fd, const WpeReadAsk *ask, int folder, WpeReadOu
  tty = S_ISCHR(st.st_mode) && isatty(fd);
  if (read_judge_stat(ask, &st, tty, folder, o) != 0)
   return -1;
+ if (read_given_up(o))
+  return -1;
  if (wpe_seen_look_fd(fd, &o->seen) != 0)
  {
   read_note_system(o, errno);
@@ -470,7 +481,8 @@ static int read_begin(const char *path, const WpeReadAsk *ask, int folder, WpeRe
 
  memset(o, 0, sizeof *o);
  o->why = WPE_READ_DONE;
- if (read_given_up(o) || read_name_refused_silent(path, ask, o) || read_look_before(path, ask, folder, o) != 0)
+ if (read_given_up(o) || read_name_refused_silent(path, ask, o) || read_look_before(path, ask, folder, o) != 0 ||
+     read_given_up(o))
   return -1;
  fd = read_target_open_fd(path, ask, folder);
  if (fd < 0)
@@ -576,6 +588,11 @@ static char *read_all_bounded(int fd, const WpeReadAsk *ask, size_t *len, WpeRea
   want = cap - used - 1;
   if (ask->bound != WPE_READ_UNBOUNDED && want > ask->bound + 1 - used)
    want = ask->bound + 1 - used;
+  if (read_given_up(o))
+  {
+   free(buf);
+   return NULL;
+  }
   got = read(fd, buf + used, want);
   if (got < 0 && errno == EINTR)
    continue;
@@ -1196,6 +1213,7 @@ static int read_path_silent(const char *path, read_asking_t asking)
    return(0);
   if (read_mount_silent_lately(way, asking))
    return(1);
+  wpe_read_look_up();
   link = read_way_link(way, rest);
   if (link < 0 || (link && ++links > READ_LINKS_MAX))
    return(0);

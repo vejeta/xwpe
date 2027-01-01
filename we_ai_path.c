@@ -173,6 +173,7 @@ int wpe_path_resolve_asking(const char *path, char *out, size_t sz, WpePathSilen
  w.silent = silent; w.silent_data = data;
  while ((n = path_next_component(&w, comp, sizeof comp)) != 0) {
   if (n < 0) return WPE_PATH_UNRESOLVABLE;
+  wpe_read_look_up();                       /* each part is a call of its own on a slow folder */
   step = path_step(&w, comp);
   if (step < 0) return step;
  }
@@ -704,6 +705,7 @@ static char *path_read_in(int dirfd, const char *name, size_t maxlen, WpeReadOve
  size_t got = 0;
  char *text;
  if (len) *len = 0;
+ wpe_read_look_up();
  if (wpe_seen_look_at(dirfd, name, 0, &named) != 0) {
   wpe_read_outcome_errno(o, errno);
   return NULL;

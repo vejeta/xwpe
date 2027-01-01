@@ -174,6 +174,11 @@ typedef struct {
     that the user can stop.  Return: the one that was set before, for the caller to put back. */
 int (*wpe_read_between_looks_set(int (*stop)(void)))(void);
 
+/** wpe_read_look_up - Between two calls on the disk of a look that is no read (a way followed, an entry
+    looked at): what wpe_read_between_looks_set set is called, so his Esc is seen and the seconds go on.  The
+    caller goes on with its look, errno as it was. */
+void wpe_read_look_up(void);
+
 /** How many descriptor numbers wpe_read_note_start looks at: 0 to this minus 1.
     A descriptor name above it is refused. */
 #define WPE_READ_STARTED_MAX 256

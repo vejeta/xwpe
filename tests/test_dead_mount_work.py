@@ -191,7 +191,8 @@ def test_c_and_r_in_a_worktree_review_after_the_repository_died(tmp_path, monkey
 
 SLOW_ANSWERS_S = "slow 1.0"       # each call on the folder takes a second
 SEEN_WITHIN_S = 8                 # the box, and his Esc: a few calls of the slow folder
-BEFORE_THE_COPY_S = 120           # the task's other looks at the slow folder, before the checkpoint begins
+ESC_SEEN_S = 5                    # two calls of a second each between two looks at the keyboard, and some room
+BEFORE_THE_COPY_S = 120          # the task's other looks at the slow folder, before the checkpoint begins
 
 
 @dead_mount
@@ -208,7 +209,7 @@ def test_the_copy_before_a_command_in_a_slow_folder_is_seen_and_stopped(tmp_path
                           what="the checkpoint"), _screen(w) + _trace(tmp_path)[-3000:]
         assert wait_screen(w, "taking the checkpoint", SEEN_WITHIN_S), _screen(w) + _trace(tmp_path)[-3000:]
         w.key(ESC, delay=0.2)
-        assert wait_until(w, lambda: "checkpoint stopped by=key" in _trace(tmp_path), SEEN_WITHIN_S,
+        assert wait_until(w, lambda: "checkpoint stopped by=key" in _trace(tmp_path), ESC_SEEN_S,
                           what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
         flag.unlink()
         assert wait_screen(w, "stopped while the checkpoint was taken", END_DEADLINE_S), _screen(w)
