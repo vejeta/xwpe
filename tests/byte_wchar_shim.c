@@ -16,7 +16,10 @@
 #define ASCII_LAST    0x7E
 #define ASCII_SPACE   0x20
 #define HIGH_LETTER   0xA0      /* below it, from 7F on, are controls */
+#define CALLED_UNPRINTABLE 0xA4 /* FreeBSD's word for the euro sign of ISO-8859-15 */
 #define FAILED        ((size_t)-1)
+
+#undef wcwidth                  /* a macro of FreeBSD's wchar.h */
 
 static int is_8bit(void)
 {
@@ -35,6 +38,8 @@ int wcwidth(wchar_t wc)
 	if (is_8bit()) {
 		if (wc == 0)
 			return 0;
+		if (wc == CALLED_UNPRINTABLE)
+			return -1;
 		return (wc >= ASCII_SPACE && wc <= ASCII_LAST) ||
 		       (wc >= HIGH_LETTER && wc <= BYTE_LAST) ? 1 : -1;
 	}

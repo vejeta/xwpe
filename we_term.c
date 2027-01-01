@@ -758,18 +758,28 @@ static wint_t e_t_locale_wchar(int cp)
  return(WEOF);
 }
 
+#define E_T_LAST_C1_CONTROL 0x9F
+
 /**
  * e_t_locale_cols - The columns the terminal gives a letter, or -1 when it
  * cannot show it.
  * @cp: the letter's code point.
+ *
+ * What the user gets: the euro sign of an ISO-8859-15 terminal is seen on
+ * FreeBSD too, whose library calls that byte unprintable.  A letter the 8-bit
+ * set itself has is one column there; only its control codes are not shown.
  */
 static int e_t_locale_cols(int cp)
 {
  wint_t wc = e_t_locale_wchar(cp);
+ int cols;
 
  if (wc == WEOF)
   return(-1);
- return(e_utf8_scalar_cols((int)wc));
+ cols = e_utf8_scalar_cols((int)wc);
+ if (cols < 0 && !s_t_assemble_utf8 && cp > E_T_LAST_C1_CONTROL)
+  return(1);
+ return(cols);
 }
 
 /**
@@ -1559,6 +1569,27 @@ static void e_t_mouse_to_decoder(void)
 }
 #endif
 
+#ifdef NCURSES
+/* Every byte from 0x80 on goes out as it is (use_legacy_coding). */
+#define E_T_ALL_HIGH_BYTES 2
+
+/**
+ * e_t_codeset_letters_whole - Have curses write the letters of an 8-bit set as
+ * they are.
+ *
+ * What the user gets: the euro sign where the C library calls its byte
+ * unprintable (FreeBSD), for which curses would write M-$.  The codes that are
+ * no letter never reach curses: e_t_locale_cols gives them no column.
+ */
+static void e_t_codeset_letters_whole(void)
+{
+#ifdef NCURSES_EXT_FUNCS
+ if (!s_t_assemble_utf8)
+  (void) use_legacy_coding(E_T_ALL_HIGH_BYTES);
+#endif
+}
+#endif
+
 int e_t_initscr()
 {
  int ret, i, k;
@@ -1602,6 +1633,7 @@ int e_t_initscr()
     everything else over at once, byte by byte: telling Esc from the start of
     a sequence is the decoder's deadline, not a wait inside getch(). */
  set_escdelay(0);
+ e_t_codeset_letters_whole();
 #if MOUSE
  mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
  mouseinterval(MOUSE_INTERVAL_MS);

@@ -25,6 +25,8 @@ Bugs fixed in 1.6.x:
   show, the pane names that folder and the setting that shows it.  It says so
   once per program, and nothing about programs nobody asked for.  It works too
   where the shell, git and make speak another language than English.
+* On FreeBSD the euro sign in an ISO-8859-15 terminal was shown as a question
+  mark. It is shown as the euro sign.
 * Ten thousand links in the engine's folder (~/.claude) no longer stop the
   editor for more than a second when the engine ends.
 * An engine (claude in the chat, or the hosted one) could leave a link among the
