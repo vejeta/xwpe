@@ -27,6 +27,7 @@ SEED = "int main(void){return 0;}\n"
 MODEL = "qwen4-35b-a3b"
 KEY_FIELD = "\033u"            # Alt-U: the Endpoint field
 SEAM = "XWPE_AI_FIND_PORTS"
+READ_ONLY = 0o400
 SECRET = "k-secret-of-the-configured-server"
 OLLAMA_BACKEND = 0
 OPENAI_BACKEND = 1
@@ -614,6 +615,32 @@ def test_a_new_address_confirmed_without_its_list_is_asked_once_which_protocol_i
         assert _asked_in(s, srv) == "/v1/chat/completions" and "/api/tags" in srv.asked, (srv.posted, srv.asked)
     saved = _saved(tmp_path)
     assert "AIBackend : 1\n" in saved and "AIModel : %s\n" % MODEL in saved, saved
+
+
+# @scenario SC-ai-options-protocol
+def test_what_was_learnt_is_not_saved_where_the_settings_hold_until_he_quits(tmp_path, servers):
+    """His settings file is read-only and he said yes to "until you quit": the question goes out in the server's
+    protocol, and no box comes up behind it about a file he knows he cannot write."""
+    srv = servers([MODEL], tags="both")
+    env = _settings_with_a_model(tmp_path)
+    folder = tmp_path / "home" / ".config" / "xwpe"
+    before = _saved(tmp_path)
+    (folder / "xwperc").chmod(READ_ONLY)
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        _open_dialog(s)
+        _type_endpoint(s, "http://127.0.0.1:%d" % srv.port)
+        s.key("\033o", delay=0.8)
+        _await(s, lambda t: "q Message q" in t, "the word that nothing was saved")
+        s.key("\r", delay=0.6)
+        _await(s, lambda t: "Use these settings until you" in t, "the question")
+        s.key("y", delay=0.6)
+        _await(s, lambda t: "AI settings" not in t, "the end of the dialog")
+        _question(s)
+        assert _asked_in(s, srv) == "/v1/chat/completions", srv.posted
+        s._drain(0.5)
+        screen = "\n".join(s.display())
+    assert "q Message q" not in screen and "q Error q" not in screen, screen
+    assert _saved(tmp_path) == before
 
 
 # @scenario SC-ai-options-protocol

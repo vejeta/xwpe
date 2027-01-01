@@ -16752,13 +16752,15 @@ static int ai_opt_dialog_open(void);
  *
  * What the user gains: the protocol his server answered in is kept in the settings he has just confirmed, so
  * the next start speaks it too.  It is asked for once, also when nothing came of it.  While the AI settings are
- * open again nothing is written: their Ok keeps it.
+ * open again nothing is written: their Ok keeps it.  Nor where the settings hold only until he quits (a file he
+ * may not write, or none): he was told so, and his question is no moment to tell him again.
  */
 static void ai_ready_protocol_settled(ai_async_op *op)
 {
  ai_ready_wait *w = op->ud;
+ int can_keep = !ai_opt_dialog_open() && !e_opt_file_missing(op->f->ed) && !e_opt_file_locked(op->f->ed);
  wpe_ai_protocol_guess_settled();
- if (e_ai_backend != w->guessed && !ai_opt_dialog_open())
+ if (e_ai_backend != w->guessed && can_keep)
   (void) e_save_opt(op->f);
  w->guessed = AI_READY_NO_GUESS;
 }
