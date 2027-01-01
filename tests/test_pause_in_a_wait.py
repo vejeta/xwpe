@@ -4495,13 +4495,13 @@ GO_SPINS_LOOP = (5, 6)
 GO_SPINS_BEFORE_LOOP = 4       # what the stand-in calls his line: the loop never is there
 
 
-def _pause_in_the_step_over_spin(w):
+def _pause_in_the_step_over_spin(w, call=GO_SPINS_CALL):
     """F8 over the call of spin(), and Pause while it computes."""
     w.key(CTRL_G, "r", delay=1.0)
     assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the stop at the start"), _text(w)
-    if w.mark_line() != GO_SPINS_CALL:
+    if w.mark_line() != call:
         w.key(F8, delay=0.5)
-    assert wait_until(w, lambda: w.mark_line() == GO_SPINS_CALL, PAUSE_STOP_S, what="the call"), _text(w)
+    assert wait_until(w, lambda: w.mark_line() == call, PAUSE_STOP_S, what="the call"), _text(w)
     w.key(F8, delay=0.5)
     assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_START_S, what="the step runs"), _text(w)
     w.key(CTRL_G, "i", delay=0.3)
@@ -4548,6 +4548,34 @@ def test_pause_where_dlv_lost_the_function_says_it_is_in_a_call_of_the_line(tmp_
         assert wait_until(w, lambda: HIDDEN_CALL_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
         assert w.mark_line() == GO_SPINS_CALL, _text(w)
         assert (asked("continue"), asked("pause")) == (0, 1), _text(w)
+
+
+# spin() returns once the file beside the program is there.
+GO_SPINS_TILL_TOLD = ("package main\n\nimport \"os\"\n\nfunc spin() int {\n\tfor n := 0; ; n++ {\n"
+                      "\t\tif _, err := os.Stat(\"go\"); err == nil {\n\t\t\treturn n\n\t\t}\n\t}\n}\n\n"
+                      "func main() {\n\tn := spin()\n\tprintln(\"alive\", n)\n}\n")
+GO_TOLD_CALL = 14
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("keys", [pytest.param(k, id=i) for i, k in
+                                  (("f7", ("\033[18~",)), ("f8", (F8,)), ("finish", (CTRL_G, "f")))])
+def test_a_step_from_a_call_gos_interrupt_hides_comes_back_to_the_line_that_made_it(tmp_path, keys):
+    """dlv's own step out stops in Go's handler there and steps through its end kill the program: the three keys run
+    to the call's return, and the program goes on from there."""
+    session, asked = _go_session(tmp_path, GO_SPINS_TILL_TOLD, 1, XWPE_STUB_LOST_FUNCTION="1",
+                                 XWPE_STUB_PREEMPTED="runtime.sigtramp,runtime.sigreturn__sigaction")
+    with session as w:
+        _pause_in_the_step_over_spin(w, GO_TOLD_CALL)
+        assert wait_until(w, lambda: HIDDEN_CALL_WORDS in _text(w), PAUSE_STOP_S, what="the words"), _text(w)
+        w.key(*keys, delay=0.5)
+        assert wait_until(w, lambda: "Pause" in w.display()[-1], PAUSE_STOP_S, what="the function runs on"), _text(w)
+        (tmp_path / "go").write_text("")
+        assert wait_until(w, lambda: w.mark_line() == GO_TOLD_CALL and "Pause" not in w.display()[-1],
+                          PAUSE_STOP_S, what="the line of the call"), _text(w)
+        assert HIDDEN_CALL_WORDS not in _text(w) and asked("stepOut") == 0, _text(w)
+        w.key(F8, delay=0.5)
+        assert wait_until(w, lambda: w.mark_line() == GO_TOLD_CALL + 1, PAUSE_STOP_S, what="the next line"), _text(w)
 
 
 # work() computes for good beside goroutines that do the same elsewhere, so a Pause stops whichever.

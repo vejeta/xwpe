@@ -16460,6 +16460,8 @@ static int e_d_dap_run(FENSTER *f)
 
 static int e_d_dap_stands_below_his_code(void);   /* (below) */
 static int e_d_dap_stands_on_no_line(void);       /* (below) */
+static int e_d_dap_stands_in_hidden_call(void);   /* (below) */
+static int e_d_dap_first_his_frame(void);         /* (below) */
 
 /**
  * e_d_dap_step - F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
@@ -16470,7 +16472,8 @@ static int e_d_dap_stands_on_no_line(void);       /* (below) */
  * After a Pause in a library call both keys come back to his code: there is
  * nothing of his to step into there.  A library without debug symbols has no
  * line to step over either, and gdb's adapter then drops the request without
- * a word, so the call is stepped out of.
+ * a word, so the call is stepped out of.  So is one that Go's own interrupt
+ * hides: a step there goes through the handler's end, and the program dies.
  * Return: 0, or the end of the session.
  */
 static int e_d_dap_step(FENSTER *f, int sw)
@@ -16479,7 +16482,7 @@ static int e_d_dap_step(FENSTER *f, int sw)
   return(-1);
  if (g_dap_first)
   return(e_d_dap_take_first_run(f, E_D_DAP_ON_STOP_SHOW));
- if (e_d_dap_stands_on_no_line())
+ if (e_d_dap_stands_on_no_line() || e_d_dap_stands_in_hidden_call())
   return(e_d_dap_resume_run(f, "stepOut", E_D_DAP_ON_STOP_OVER));
  if (sw || e_d_dap_stands_below_his_code())
   return(e_d_dap_resume_run(f, "next", E_D_DAP_ON_STOP_OVER));
@@ -24337,11 +24340,14 @@ static int e_d_frame_show(FENSTER *f, BUFFER *b)
  * jdb's "step up" and a68g's "finish" act on the innermost one.  Under pdb and
  * a debug adapter it is the frame the mark stands in: the one he chose in the
  * Stack window, or after a Pause the innermost one of his, with the frames of
- * the library the program waits in inside it.
+ * the library the program waits in inside it.  Where Go's own interrupt hides
+ * the function he is in, it is that one: the mark stands in its caller.
  * Return: the frame's index.
  */
 static int e_d_finish_frame(void)
 {
+ if (e_d_dap_stands_in_hidden_call() && e_d_nstack == e_d_dap_first_his_frame())
+  return(e_d_nstack - 1);
  if (e_deb_type == DEB_PDB || e_deb_type == DEB_DAP)
   return(e_d_nstack);
  return(0);
@@ -28919,7 +28925,8 @@ static int e_d_dap_out_target(void)
  *
  * A step out is the adapter's own, but under lldb-dap, whose step out runs
  * past a caller that goes on at an instruction without a line.  There the
- * program runs to that instruction of his function (e_dap_run_out_to).
+ * program runs to that instruction of his function (e_dap_run_out_to).  So it
+ * does under dlv where Go's own interrupt hides the function.
  * Return: 0 when sent, -1 when the program is not stopped or has ended.
  */
 static int e_d_dap_go(const char *verb)
@@ -28927,6 +28934,8 @@ static int e_d_dap_go(const char *verb)
  int to;
 
  (void)WPE_FMT_SHOWN(g_dap_run.verb, "%s", verb);
+ if (!strcmp(verb, E_D_DAP_VERB_OUT) && e_d_dap_stands_in_hidden_call())
+  return(e_dap_run_out_at(g_dap, e_d_frames[e_d_dap_first_his_frame()].pc));
  if (strcmp(verb, E_D_DAP_VERB_OUT) || !e_dap_runs_out_to_address(g_dap))
   return(e_dap_resume(g_dap, verb));
  to = e_d_dap_out_target();
@@ -29503,6 +29512,22 @@ static int e_d_dap_pause_hides_call(void)
  int own = e_d_dap_first_his_frame();
 
  return(own > 0 && !strcmp(e_d_frames[own - 1].func, E_D_DAP_DLV_NO_FUNC));
+}
+
+/**
+ * e_d_dap_stands_in_hidden_call - Is the program in Go's own interrupt, in a
+ * function of his that dlv does not see?
+ *
+ * dlv cannot step there: its step out stops inside the handler, and steps
+ * through the end of the handler end the program with a signal.  What the
+ * user gets: F7, F8 and Finish come back to the line that made the call.
+ * Return: 1 when it is and the address of that line is known.
+ */
+static int e_d_dap_stands_in_hidden_call(void)
+{
+ return(e_deb_type == DEB_DAP && !strcmp(e_d_dap_tool(g_dap_adapter_name), E_D_DAP_DLV_TOOL) &&
+        e_d_dap_pause_met_preemption() && e_d_dap_pause_hides_call() &&
+        e_d_frames[e_d_dap_first_his_frame()].pc[0]);
 }
 
 /**

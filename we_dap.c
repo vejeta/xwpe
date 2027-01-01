@@ -1354,6 +1354,7 @@ static void dap_locate(e_dap_session *s)
 #define DAP_OUT_PLACE        "$pc"
 #define DAP_OUT_WHEN_FMT     DAP_OUT_STACK " >= %s"
 #define DAP_OUT_SHARED_FMT   DAP_OUT_STACK " == %s && " DAP_OUT_PLACE " == %s"
+#define DAP_OUT_GOROUTINE_FMT "runtime.curg.goid == %d" /* dlv: this goroutine alone */
 #define DAP_OUT_ASK_MAX      (2 * E_DAP_ADDRESS_MAX + 32)
 
 /**
@@ -1583,11 +1584,12 @@ static void dap_out_shared_answered(e_dap_session *s, struct json_object *m)
  *
  * lldb looks at every such call by itself and goes on, and a pause that comes
  * between two of them is lost.  Without its condition the breakpoint stops
- * at the next one, and that stop is the Pause.
+ * at the next one, and that stop is the Pause.  dlv loses none, and its way
+ * out has no stack pointer.
  */
 static void dap_out_pause(e_dap_session *s)
 {
- if (s->out_at[0])
+ if (s->out_at[0] && s->out_sp[0])
   (void)dap_send(s, "setInstructionBreakpoints", dap_out_break(s->out_at, ""));
 }
 
@@ -1602,7 +1604,7 @@ static void dap_pause_refused(e_dap_session *s)
  char when[DAP_OUT_ASK_MAX];
 
  s->pause_pending = 0;
- if (s->run == DAP_RUN_GOING && s->out_at[0] &&
+ if (s->run == DAP_RUN_GOING && s->out_at[0] && s->out_sp[0] &&
      WPE_FMT_WHOLE(when, DAP_OUT_WHEN_FMT, s->out_sp) == WPE_FMT_OK)
   (void)dap_send(s, "setInstructionBreakpoints", dap_out_break(s->out_at, when));
 }
@@ -5526,6 +5528,37 @@ int e_dap_run_out_to(e_dap_session *s, int frame, int here)
   return -1;
  s->out_frame = frame;
  s->out_here = here;
+ s->out_thread = s->thread_id;
+ dap_run_going(s);
+ return 0;
+}
+
+/**
+ * e_dap_run_out_at - Run the stopped goroutine out to an instruction of a
+ * caller of its own, whose address is known.
+ * @s: the session, dlv's; @at: the address.
+ *
+ * Another goroutine that gets there does not stop.  A deeper call of the same
+ * function does: the host sees by the depth that it is to go on.
+ * Return: 0 when sent, -1 when the program is not stopped or has ended.
+ */
+int e_dap_run_out_at(e_dap_session *s, const char *at)
+{
+ char when[DAP_OUT_ASK_MAX] = "";
+
+ if (!s || s->ended || s->eof || s->run != DAP_RUN_STOPPED)
+  return -1;
+ if (dap_shows_kept_hit(s))
+  return 0;
+ if (s->thread_id > 0 && WPE_FMT_WHOLE(when, DAP_OUT_GOROUTINE_FMT, s->thread_id) != WPE_FMT_OK)
+  return -1;
+ if (WPE_FMT_WHOLE(s->out_at, "%s", at) != WPE_FMT_OK ||
+     dap_send_owned(s, "setInstructionBreakpoints", dap_out_break(at, when), DAP_REQ_OUT_SET) == DAP_NO_SEQ)
+ {
+  s->out_at[0] = '\0';
+  return -1;
+ }
+ s->out_sp[0] = '\0';
  s->out_thread = s->thread_id;
  dap_run_going(s);
  return 0;

@@ -357,6 +357,9 @@ int  e_dap_runs_out_to_address(const e_dap_session *s);
  * any other stop on the way is told as itself.  Returns 0, or -1 as
  * e_dap_resume does. */
 int  e_dap_run_out_to(e_dap_session *s, int frame, int here);
+/* The same under dlv, for the stopped goroutine and a caller's instruction
+ * @at that is known.  A deeper call of the same function stops there too. */
+int  e_dap_run_out_at(e_dap_session *s, const char *at);
 /* While running: ask the adapter to pause.  The next stop is reported with
  * the reason "pause", whatever reason the adapter gives (lldb-dap says
  * "exception"/SIGSTOP).  Returns 0, or -1 when the program is not running. */

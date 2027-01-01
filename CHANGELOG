@@ -34,6 +34,11 @@ Bugs fixed in 1.6.x:
   starts.
 * On NetBSD Pause did not stop a Python script whose main thread waits for
   another one. One Pause stops it.
+* On OpenBSD Run no longer waits two seconds before the program starts.
+* After a Pause in a Go program where "Go's own interrupt hides where", Finish
+  function said that it is not meaningful there, and F7 and F8 could end in an
+  "input/output error". All three run to the end of the call and come back to
+  the line marked.
 * On FreeBSD the euro sign in an ISO-8859-15 terminal was shown as a question
   mark. It is shown as the euro sign.
 * Ten thousand links in the engine's folder (~/.claude) no longer stop the
