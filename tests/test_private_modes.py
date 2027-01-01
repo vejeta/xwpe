@@ -22,6 +22,7 @@ import terminfo
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
+from terminfo import alternate_screen  # noqa: F401  (a fixture of every row)
 from test_terminal_owner import assert_released_then_said, release_string
 
 # What the editor writes, byte for byte (unixkeys.h).
@@ -141,12 +142,14 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
 
 def test_a_stop_and_a_continue_give_the_modes_back_and_take_them_again(tmp_path):
     """SIGTSTP: the handler writes the modes off, ncurses' handler stops the
-    process (a pty session leader is an orphaned group, where the stop is
-    ignored, so the handler returns at once), and the modes are written on
-    when it returns."""
+    process, and the modes are written on when it goes on.  Linux ignores the
+    stop in a pty session leader, an orphaned group, and the handler returns
+    at once; FreeBSD stops it there, until the SIGCONT a shell's fg sends."""
     with WpeSession(str(tmp_path), SEED) as w:
         del w.raw[:]
         os.kill(w.proc.pid, signal.SIGTSTP)
+        w._drain(1.5)
+        os.kill(w.proc.pid, signal.SIGCONT)
         w._drain(1.5)
         raw = bytes(w.raw)
         assert w.alive(), "the editor died on SIGTSTP"

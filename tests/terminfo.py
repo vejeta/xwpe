@@ -16,11 +16,16 @@ terminal whose Backspace is ^H changes that one capability).
 """
 import os
 import re
+import shutil
 import sys
+
+import pytest
 
 import gui_owner
 
 TERM_NAME = "xterm-256color"       # the terminal every row runs under
+DATABASE_VARIABLE = "TERMINFO"     # where the editor and the tools look first
+LEAVES_ALTERNATE_SCREEN = "rmcup="
 SOURCE_FILE = "entry.ti"
 DATABASE_FOLDER = "terminfo"
 TOOL_TIMEOUT_S = 30
@@ -57,11 +62,25 @@ def _source_of(term, database=None):
 
 
 def _database_env(database):
-    """The extra environment that points a tool at @database, or none for
-    the host's own."""
+    """The extra environment that points a tool at @database, or, for the
+    host's own, at the one the row's editors get (alternate_screen)."""
     if database is None:
-        return None
-    return environment(database)
+        database = gui_owner.current().merged_env(None).get(DATABASE_VARIABLE)
+    return environment(database) if database else None
+
+
+@pytest.fixture(autouse=True)
+def alternate_screen(request, tmp_path_factory):
+    """Every editor of the row runs on a terminal with an alternate screen.
+
+    A file of rows that look for the switch to it and back imports this
+    fixture, and that is all: where the host's entry has the switch nothing
+    changes, and where it has none (FreeBSD) the row's editors, and the
+    strings the row asks for, come from a private copy that has it."""
+    if shutil.which("infocmp") is None or LEAVES_ALTERNATE_SCREEN in _source_of(TERM_NAME):
+        return
+    database = private_database(tmp_path_factory.mktemp(DATABASE_FOLDER))
+    gui_owner.current().row_env(request)[DATABASE_VARIABLE] = database
 
 
 def _capabilities(source):
@@ -84,7 +103,7 @@ def private_database(base, term=TERM_NAME, edit=None):
     so a database the editor and tput would not pick up is an error of the
     row, not a silent fallback to the host's."""
     source = _source_of(term)
-    if "rmcup=" not in source:
+    if LEAVES_ALTERNATE_SCREEN not in source:
         source = source.rstrip() + ALTERNATE_SCREEN
     if edit is not None:
         source = edit(source)
@@ -107,7 +126,7 @@ def private_database(base, term=TERM_NAME, edit=None):
 def environment(database):
     """The environment entry that makes the editor read @database: the
     row's env_extra, built from the same database its strings come from."""
-    return {"TERMINFO": database}
+    return {DATABASE_VARIABLE: database}
 
 
 def string(cap, term=TERM_NAME, database=None):

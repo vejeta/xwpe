@@ -15,6 +15,7 @@ import pytest
 import gui_owner
 import terminfo
 from host_tools import needs
+from terminfo import alternate_screen  # noqa: F401  (a fixture of every row)
 
 pytestmark = needs("tput", "infocmp", "tic")
 

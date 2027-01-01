@@ -20,6 +20,7 @@ import program_gate
 from crash_rows import CRASH_LINES
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
+from terminfo import alternate_screen  # noqa: F401  (a fixture of every row)
 from test_file_shell import SHELL_ENTRY
 
 # What the editor writes, byte for byte (unixkeys.h).
