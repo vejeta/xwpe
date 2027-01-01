@@ -962,7 +962,8 @@ static const char *privileges_of_this_process(void)
 
  if (procctl(P_PID, 0, PROC_NO_NEW_PRIVS_STATUS, &status) != 0)
   return WORD_NONE;
- return status ? PRIVILEGES_FIXED : PRIVILEGES_FREE;
+ /* The other answer is PROC_NO_NEW_PRIVS_DISABLE, which is not zero. */
+ return status == PROC_NO_NEW_PRIVS_ENABLE ? PRIVILEGES_FIXED : PRIVILEGES_FREE;
 # else
  return WORD_NONE;
 # endif

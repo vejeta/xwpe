@@ -13,6 +13,7 @@ assert the bytes reached disk.
 """
 import os
 import re
+import sys
 
 import pytest
 import gui_owner
@@ -153,6 +154,8 @@ def test_an_8_bit_terminal_shows_the_letters_of_its_set(tmp_path, locale, letter
 
 
 @needs("cc", "fact:ld-preload")
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="the library imitates the other systems on Linux; there the row above asks the real one")
 @pytest.mark.skipif(gui_owner.is_sanitizer_build(wpe_driver.WPE_BIN),
                     reason="a sanitizer wants to be the first library")
 @pytest.mark.parametrize("locale,letter,byte,stranger", SHOWN_IN_A_BYTE,

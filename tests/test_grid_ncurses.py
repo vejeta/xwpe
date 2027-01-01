@@ -242,9 +242,14 @@ def test_a_terminal_too_large_for_curses_starts_clamped(tmp_path, monkeypatch):
         assert 80 <= cols < START_COLS and 24 <= rows < START_ROWS, \
             "the grid %dx%d is not a clamp of %dx%d" % (
                 cols, rows, START_COLS, START_ROWS)
-        assert "%s %d x %d (asked %d x %d)" % (
-            NOTICE_CLAMP_TRACE, cols, rows, START_COLS, START_ROWS) in trace, \
-            "the clamp was not said:\n" + trace
+        cut = "%s %d x %d (asked %d x %d)" % (
+            NOTICE_CLAMP_TRACE, cols, rows, START_COLS, START_ROWS)
+        # FreeBSD's curses takes more of the limit, so the editor's own grid
+        # may be the one that no longer fits: it keeps its first size then.
+        kept = re.escape("grid notice " + NOTICE_REFUSED_WORDS) + \
+            r" for \d+ x \d+, keeping %d x %d\b" % (cols, rows)
+        assert cut in trace or re.search(kept, trace), \
+            "the smaller screen was not said:\n" + trace
         assert BOX_PLACED in trace, "no box carried the clamp:\n" + trace
         _dismiss_notice_and_save(w)
 

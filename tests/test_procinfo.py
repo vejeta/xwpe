@@ -96,7 +96,8 @@ def test_the_memory_a_program_gave_back_is_not_held():
     """64 MB taken show, and once freed they are gone from the figure, on a
     system that leaves the freed pages resident too."""
     child = subprocess.Popen([sys.executable, "-c", TAKES_AND_GIVES_BACK],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                             env=dict(os.environ, **procinfo.GIVES_BACK_AT_ONCE))
     held = {}
     try:
         for step in ("before", "taken", "given back"):

@@ -235,11 +235,19 @@ def _mac_footprint_kb(pid):
     return usage.phys_footprint // 1024
 
 
+# FreeBSD's allocator keeps freed pages for some ten seconds, and their
+# addresses for good.  A program that is weighed with held_kb is started with
+# this, so what it frees goes back at once; other allocators do not read the
+# variable.
+GIVES_BACK_AT_ONCE = {"MALLOC_CONF": "dirty_decay_ms:0,muzzy_decay_ms:0,retain:false"}
+
+
 def held_kb(pid):
     """The memory pid holds for itself in kB, or None once pid is gone.
 
     A test needs it to say what the editor still holds after it gave memory
-    back.  The resident size says that on Linux and the BSDs.  macOS leaves the
+    back.  The resident size says that on Linux and the BSDs, for a program
+    started with GIVES_BACK_AT_ONCE in its environment.  macOS leaves the
     pages of a freed block resident until something else wants them, so there
     the footprint is asked, the figure its Activity Monitor calls Memory."""
     if IS_MACOS:
@@ -1737,14 +1745,18 @@ def holders_of(path):
 
     A row that waits for a program to block on a fifo finds it by what it
     holds.  Linux answers from /proc by inode; elsewhere lsof(8) names the
-    holders of the path, and Unanswerable says so where it is not installed."""
+    holders of the path, else fuser(1), which FreeBSD and OpenBSD have in their
+    base system: it prints the pids alone on its output and the rest beside it.
+    Unanswerable says so where neither is installed."""
     if has_procfs():
         found = _proc_holders_of(os.stat(path))
     else:
         out = _tool_output(["lsof", "-t", "--", str(path)])
         if out is None:
-            raise Unanswerable("lsof -t %s: this system (%s) has no lsof to ask "
-                               "which processes hold the file" % (path, sys.platform))
+            out = _tool_output(["fuser", str(path)])
+        if out is None:
+            raise Unanswerable("this system (%s) has no lsof and no fuser to ask "
+                               "which processes hold %s" % (sys.platform, path))
         found = [int(word) for word in out.split() if word.isdigit()]
     return sorted(set(found) - {os.getpid()})
 

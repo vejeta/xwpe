@@ -834,7 +834,9 @@ def mutant_seccomp_flags():
 
 def build_mutant(tmp_path, edits):
     """Compile a copy of the helper with @edits applied ((file, old, new)); its path, or a skip."""
-    cc = shutil.which("gcc") or shutil.which("cc")
+    if sys.platform != "linux":
+        pytest.skip("Landlock and seccomp are Linux's")
+    cc =shutil.which("gcc") or shutil.which("cc")
     config = os.path.join(ROOT, "config.h")
     if not cc or not os.path.exists(config):
         pytest.skip("no compiler or no config.h beside the tests to build a mutated helper")

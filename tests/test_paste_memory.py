@@ -25,8 +25,10 @@ LINE = "abcdefghij klmnopqrstuvwxyz 0123456789 xyz\n"
 MEGABYTE = 1024 * 1024
 # What the editor may hold over its size before the paste, in times the
 # paste's size, or ten percent over what opening the same text costs,
-# whichever is more: short rows cost more than their letters.
-LIMIT_TIMES = 4
+# whichever is more: short rows cost more than their letters.  It is between
+# three and four times on Linux and four and a half on FreeBSD, whose
+# allocator keeps more around; a record for each letter was 400 times.
+LIMIT_TIMES = 5
 
 
 def held_kb(session):
@@ -43,11 +45,12 @@ def held_kb(session):
 def test_a_paste_holds_a_few_times_its_size_through_undo_and_redo(tmp_path):
     megabytes = float(os.environ.get("XWPE_PASTE_MEMORY_MB", "1"))
     text = LINE * (int(megabytes * MEGABYTE) // len(LINE))
-    with WpeSession(str(tmp_path), "", filename="empty.txt") as s:
+    weighed = {"env_extra": procinfo.GIVES_BACK_AT_ONCE}
+    with WpeSession(str(tmp_path), "", filename="empty.txt", **weighed) as s:
         empty = held_kb(s)
-    with WpeSession(str(tmp_path), text, filename="opened.txt") as s:
+    with WpeSession(str(tmp_path), text, filename="opened.txt", **weighed) as s:
         opening = held_kb(s) - empty
-    with WpeSession(str(tmp_path), "", filename="t.txt") as s:
+    with WpeSession(str(tmp_path), "", filename="t.txt", **weighed) as s:
         before = held_kb(s)
         s.paste_all(PASTE_BEG + text + PASTE_END)
         s.save()
