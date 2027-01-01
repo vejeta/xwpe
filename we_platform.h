@@ -231,11 +231,11 @@ static inline int wpe_platform_fsync(int fd)
  * WPE_PLATFORM_HOLDS_LAST_WORDS - Does a program that leads its terminal's
  * session stay until the text it wrote last has been read?
  *
- * macOS lets the leader end only when its terminal is drained, or after some
- * seconds: no text is lost there, and a program that is run to find that out,
- * with nobody reading, does not end in time.
+ * macOS and NetBSD let the leader end only when its terminal is drained, or
+ * after some seconds: no text is lost there, and a program that is run to find
+ * that out, with nobody reading, does not end in time.
  */
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__NetBSD__)
 # define WPE_PLATFORM_HOLDS_LAST_WORDS 1
 #else
 # define WPE_PLATFORM_HOLDS_LAST_WORDS 0
@@ -820,6 +820,45 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
  return 0;
 }
 
+#elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL
+
+#define WPE_PLATFORM_FIRST_PROCESS 1    /* init: it starts once in a boot and ends with it */
+#define WPE_PLATFORM_HEX_HALF      16   /* the digits of a 64-bit number */
+
+/** wpe_platform_hex_half - @value as 16 lower-case hex digits at @out, with no NUL. */
+static inline void wpe_platform_hex_half(unsigned long long value, char *out)
+{
+ static const char digits[] = "0123456789abcdef";
+ int i;
+
+ for (i = WPE_PLATFORM_HEX_HALF - 1; i >= 0; i--, value /= 16)
+  out[i] = digits[value % 16];
+}
+
+/**
+ * wpe_platform_boot_id - A name for this boot of NetBSD, 32 lower-case hex digits: the microsecond its first process
+ * started, which the kernel writes once and a later change of the clock leaves alone (kern.boottime moves with it).
+ * Return: 0, or the errno that says why not; ENOENT where the administrator hides other users' processes.
+ */
+static inline int wpe_platform_boot_id(char *out, size_t n)
+{
+ WpePlatformProcRow first;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < 2 * WPE_PLATFORM_HEX_HALF + 1)
+  return ENOMEM;
+ wpe_platform_proc_row(WPE_PLATFORM_FIRST_PROCESS, &first);
+ if (first.answer != WPE_PLATFORM_PROC_ROW)
+  return ENOENT;
+ if (first.start_s <= 0)
+  return EAGAIN;
+ wpe_platform_hex_half((unsigned long long)first.start_s, out);
+ wpe_platform_hex_half((unsigned long long)first.start_us, out + WPE_PLATFORM_HEX_HALF);
+ out[2 * WPE_PLATFORM_HEX_HALF] = '\0';
+ return 0;
+}
+
 #else   /* no call for a boot id here */
 
 /** wpe_platform_boot_id - The kernel's id of this boot into @out: 0, or the errno that says why not (no reader here: ENOENT). */
@@ -838,7 +877,7 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
  *
  * Linux gives it in /etc/machine-id, which the owner of process identity reads itself.  The others give a
  * host uuid: macOS by gethostuuid, FreeBSD by the string kern.hostuuid, OpenBSD by hw.uuid (a mib, the
- * system has no sysctlbyname) and NetBSD by machdep.dmi.system-uuid where the machine has one.  The id is
+ * system has no sysctlbyname) and NetBSD by machdep.dmi.system-uuid, which only root may read there.  The id is
  * the hardware's, so two clones of one disk image on one hardware model still have an id of their own, but
  * two virtual machines cloned from one image may share it: the manual says so.  A system that gives none, or
  * a call that fails, answers an errno and the machine has no id.  Compile-tested by the platform check on
@@ -923,6 +962,54 @@ static inline int wpe_platform_machine_id(char *out, size_t n)
 {
  if (n > 0)
   out[0] = '\0';
+ return ENOENT;
+}
+# endif
+
+# define WPE_PLATFORM_CARD_BYTES 6
+# if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+#  include <sys/types.h>
+#  include <sys/socket.h>
+#  include <net/if.h>
+#  include <net/if_dl.h>
+#  include <net/if_types.h>
+#  include <ifaddrs.h>
+/**
+ * wpe_platform_card_address - The hardware address of the machine's first network card.
+ *
+ * It names a machine whose host uuid cannot be read: NetBSD shows its own to root alone, and a board without
+ * the tables of a PC has none.  Any user may read it.  The first card by number is taken, as the kernel
+ * numbers the cards it finds at the start before the bridges and tunnels made later.
+ * @card: receives the address.
+ * Return: 0, or an errno when there is no card.
+ */
+static inline int wpe_platform_card_address(unsigned char card[WPE_PLATFORM_CARD_BYTES])
+{
+ struct ifaddrs *all, *one;
+ unsigned first = 0;
+
+ if (getifaddrs(&all) != 0)
+  return errno ? errno : ENOENT;
+ for (one = all; one; one = one->ifa_next) {
+  struct sockaddr_dl at;
+
+  if (!one->ifa_addr || one->ifa_addr->sa_family != AF_LINK)
+   continue;
+  memcpy(&at, one->ifa_addr, offsetof(struct sockaddr_dl, sdl_data));
+  if (at.sdl_type != IFT_ETHER || at.sdl_alen != WPE_PLATFORM_CARD_BYTES || (first != 0 && at.sdl_index >= first))
+   continue;
+  first = at.sdl_index;
+  memcpy(card, (const char *)one->ifa_addr + offsetof(struct sockaddr_dl, sdl_data) + at.sdl_nlen,
+         WPE_PLATFORM_CARD_BYTES);
+ }
+ freeifaddrs(all);
+ return first != 0 ? 0 : ENOENT;
+}
+# else
+/** wpe_platform_card_address - Not asked where the system's own id can be read: ENOENT. */
+static inline int wpe_platform_card_address(unsigned char card[WPE_PLATFORM_CARD_BYTES])
+{
+ (void)card;
  return ENOENT;
 }
 # endif

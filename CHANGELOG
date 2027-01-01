@@ -28,6 +28,10 @@ Bugs fixed in 1.6.x:
 * A file that a hosted engine's command wrote in its first millisecond could be
   listed as "by it or by you" after the editor was killed, and r left it.  It
   is the run's, and r puts your text back.
+* On NetBSD the next start after a kill or a crash did not offer the review of
+  what the assistant had changed, as the system names the machine to root
+  alone. It offers it. Run there no longer waits two seconds before the program
+  starts.
 * On FreeBSD the euro sign in an ISO-8859-15 terminal was shown as a question
   mark. It is shown as the euro sign.
 * Ten thousand links in the engine's folder (~/.claude) no longer stop the

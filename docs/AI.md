@@ -1489,8 +1489,7 @@ ended in the middle of a run (a log-out, a kill, a crash, the power) is the same
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them, and
 those changed while a command of the run was at work (same boot of the computer,
-one of the file systems above; not on NetBSD, which names no boot). Any
-other changed file is listed as `by it or by you`, or `missing` when it is gone:
+one of the file systems above). Any other changed file is listed as `by it or by you`, or `missing` when it is gone:
 `r` leaves it, and `f` asks you about each. For this the folder (mode 0700) holds,
 from the start of a run until its review is answered, the text of every tracked
 file with changes you had not committed, or without git copies of your files.
@@ -2100,7 +2099,7 @@ project that leads out counts as outside) and judges where a path really lands:
   workspace was not checked and nothing was moved, and you should look at its
   `.git`, hooks and config yourself. Tying the record to the editor's start
   time holds on Linux, FreeBSD, NetBSD and OpenBSD, and to the boot as well on
-  Linux and FreeBSD (NetBSD and OpenBSD have no boot id, so there the start
+  Linux, macOS, FreeBSD and NetBSD (OpenBSD has no boot id, so there the start
   time alone tells a record left before a reboot), so a record is recovered
   even when another program has taken the dead editor's process number. On any
   other system the record is tied to the process number alone: while another

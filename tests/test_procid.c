@@ -757,6 +757,19 @@ static void test_an_id_many_machines_share_is_no_id(void)
 	chk_true("32 digits with one that differs are an id", wpe_procid_machine_take("00000000000000000000000000000001", id, sizeof id) == 0);
 }
 
+/* NetBSD shows its host uuid to root alone.  A machine without a name offers no review after a kill. */
+static void test_the_user_can_tell_this_machine_where_a_call_names_it(void)
+{
+	char id[WPE_PROCID_MACHINE_MAX], again[WPE_PROCID_MACHINE_MAX];
+
+	if (WPE_PLATFORM_BOOT_FILE)
+		return;
+	wpe_procid_machine(id, sizeof id);
+	wpe_procid_machine(again, sizeof again);
+	chk_true("the machine has an id for an ordinary user", id[0] != '\0');
+	chk_true("it is the same id each time", strcmp(id, again) == 0);
+}
+
 /** test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word - Another namespace is a world of its own. */
 static void test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word(void)
 {
@@ -1011,6 +1024,7 @@ int main(void)
 	test_watchdog_case("test_procid (which process a pid is now): a step never finished", WATCHDOG_S);
 	test_a_pid_namespace_other_than_the_first_is_part_of_the_boot_word();
 	test_an_id_many_machines_share_is_no_id();
+	test_the_user_can_tell_this_machine_where_a_call_names_it();
 	test_this_process_has_a_start_time();
 	test_a_pid_that_is_gone_has_no_start_time();
 	test_the_linux_stat_line_is_read_from_its_last_parenthesis();

@@ -830,6 +830,29 @@ int wpe_procid_machine_take(const char *raw, char *out, size_t n)
 }
 
 /**
+ * procid_machine_by_call - The id of a system that gives one by a call: its host uuid, or else its first
+ * network card's address written as the last digits of an id.
+ *
+ * When the user benefits: a run that a killed editor left is offered at the next start also where the host
+ * uuid is for root alone, as on NetBSD; a machine with no id offers nothing.
+ * @raw/@n: receive it ("" when none).
+ */
+static void procid_machine_by_call(char *raw, size_t n)
+{
+ unsigned char card[WPE_PLATFORM_CARD_BYTES];
+ char id[PROCID_MACHINE_HEX + 1];
+
+ if (wpe_platform_machine_id(raw, n) == 0 && wpe_procid_machine_take(raw, id, sizeof id) == 0)
+  return;
+ raw[0] = '\0';
+ if (wpe_platform_card_address(card) != 0)
+  return;
+ if (wpe_fmt_whole(raw, n, "%020d%02x%02x%02x%02x%02x%02x", 0, card[0], card[1], card[2], card[3], card[4],
+                   card[5]) != WPE_FMT_OK)
+  raw[0] = '\0';
+}
+
+/**
  * procid_machine_raw - The id the system gives, as it gives it.
  * @raw/@n: receive it ("" when none).
  */
@@ -846,8 +869,7 @@ static void procid_machine_raw(char *raw, size_t n)
   return;
  }
  if (!WPE_PLATFORM_BOOT_FILE) {     /* the system's own call: the BSDs' and macOS's host uuid */
-  if (wpe_platform_machine_id(raw, n) != 0)
-   raw[0] = '\0';
+  procid_machine_by_call(raw, n);
   return;
  }
  text = wpe_read_text(PROCID_MACHINE_FILE, &ask, &got, &o);

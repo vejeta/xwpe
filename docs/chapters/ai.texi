@@ -1378,7 +1378,7 @@ in another program while a command runs counts as the run's, as it does while
 the editor is open.  No time is compared after a restart of the computer, when
 the clock was set meanwhile, for a file on another disk than the project's, on a
 file system whose times are not read (see above), or, after the editor was
-killed, on NetBSD and OpenBSD, which name no boot: then every file a command
+killed, on OpenBSD, which names no boot: then every file a command
 changed is @samp{by it or by you}.  Two cases
 the times cannot tell apart, so look at the review before you answer: a file you
 removed between two commands, in a folder where a later command changed
@@ -2247,7 +2247,7 @@ yours, or that does not parse is never acted on: the pane says that workspace
 was not checked and nothing was moved, and you should look at its @file{.git},
 hooks and config yourself.  Tying the record to the editor's start time
 holds on Linux, macOS, FreeBSD, NetBSD and OpenBSD, and to the boot as well on
-Linux, macOS and FreeBSD (NetBSD and OpenBSD have no boot id, so there the start time alone
+Linux, macOS, FreeBSD and NetBSD (OpenBSD has no boot id, so there the start time alone
 tells a record left before a reboot), so a record is recovered even when
 another program has taken the dead editor's process number.  On any other
 system the record is tied to the process number alone: while another program
