@@ -15,10 +15,13 @@ import signal
 import stat
 import sys
 
+import pyte
 import pytest
 from wcwidth import wcwidth
 
+import test_save_as_copy
 import wpe_driver
+from host_tools import needs
 from wpe_driver import WpeSession, wait_until
 from test_terminal_owner import (SLEEP_MARK, assert_nothing_reset_after, shell_has_the_terminal, write_sleeping_shell)
 
@@ -68,8 +71,10 @@ def is_regional(ch):
 class EmojiScreen(wpe_driver.SafeScreen):
     """The cells of a real terminal.  With @joins, kitty's, as measured with kitty 0.48.2: what belongs to the picture
     left of the cursor joins it, also after a cursor move, and changes how wide it is; a regional letter is two cells
-    wide, alone or as a flag.  Without it, xterm's: each character has its own cells, a mark has none."""
+    wide, alone or as a flag.  Without it, xterm's: each character has its own cells, a mark has none.  @wraps counts
+    how often a row that was full went on in the next one."""
     joins = True
+    wraps = 0
 
     def _mend_wide_halves(self, y):
         """The halves are kept right by _put."""
@@ -125,6 +130,10 @@ class EmojiScreen(wpe_driver.SafeScreen):
             self.cursor.x -= 1
 
     def _put(self, ch, width):
+        if self.cursor.x + width > self.columns and pyte.modes.DECAWM in self.mode:
+            self.wraps += 1
+            self.carriage_return()
+            self.linefeed()
         line, x = self.buffer[self.cursor.y], min(self.cursor.x, self.columns - width)
         if line[x].data == "" and x:
             line[x - 1] = line[x - 1]._replace(data=" ")
@@ -133,7 +142,7 @@ class EmojiScreen(wpe_driver.SafeScreen):
         line[x] = self.cursor.attrs._replace(data=ch)
         for half in range(x + 1, x + width):
             line[half] = self.cursor.attrs._replace(data="")
-        self.cursor.x = min(x + width, self.columns - 1)
+        self.cursor.x = x + width       # behind the last column: the next letter goes on in the next row
 
     def column_of(self, y, word):
         """The cell where @word begins in row @y, None when the row does not show it."""
@@ -234,6 +243,7 @@ SARA_AM, TAMIL_AA = "\u0e33", "\u0bbe"
 SIGNS = (AA, SARA_AM, TAMIL_AA)
 CONJUNCT = KA + VIRAMA + SSA
 KEYCAP = "1\u20e3"
+LAST_LETTER = "e\u0302\u0301"       # two marks: in a terminal that gives each a cell, one more than the row has left
 # A letter that some terminals draw in fewer cells and some in more, and the cells the editor counts for it.
 LETTERS = {"vowel sign": (KA + AA, 2), "conjunct": (CONJUNCT, 2), "conjunct and vowel sign": (CONJUNCT + AA, 3),
            "thai am": ("\u0e19" + SARA_AM, 2), "tamil vowel sign": ("\u0b95" + TAMIL_AA, 2), "keycap": (KEYCAP, 1),
@@ -347,47 +357,71 @@ def test_joined_letters_scrolled_by_one_row_stand_right_and_keep_the_border(tmp_
 
 
 class SkippingScreen(LetterPartsScreen):
-    """A tmux on such a terminal: a move to the column where it believes the cursor to be is left out.  It counts a
-    joined letter as one cell, and only a letter written or a return brings its belief back to the truth."""
-    believed = 0
+    """tmux 3 on xterm.  tmux counts a family as two cells and the terminal under it draws the parts.  The cursor here is
+    tmux's own: a return or a move changes only that, and the terminal below is moved when something is written
+    somewhere else than where tmux believes it to stand.  @drift is how far right of that place it really stands."""
+    drift = 0
+    believed = None
+    tail = ""
 
     def _draw_one(self, ch):
-        joined = ch in SIGNS
-        super()._draw_one(ch)
-        self.believed += 0 if joined else max(0, self._width(ch))
-
-    def carriage_return(self):
-        super().carriage_return()
-        self.believed = 0
-
-    def cursor_position(self, line=None, column=None):
-        if (line or 1) - 1 == self.cursor.y and (column or 1) - 1 == self.believed:
-            return
-        super().cursor_position(line, column)
-        self.believed = self.cursor.x
+        if (self.cursor.y, self.cursor.x) != self.believed:
+            self.drift, self.tail = 0, ""
+        counted = 0 if wcwidth(ch) == 0 or self.tail == ZWJ else self._width(ch)
+        x = self.cursor.x
+        if self._width(ch) > 0:
+            self.cursor.x = x + self.drift
+            self._put(ch, self._width(ch))
+            self.drift = self.cursor.x - x - counted
+        self.cursor.x = x + counted
+        self.believed, self.tail = (self.cursor.y, self.cursor.x), ch
 
 
 # @scenario SC-term-joined-11
 def test_a_terminal_that_leaves_out_moves_is_brought_back_to_a_true_column(tmp_path):
-    """The row's first cell is written again behind a joined letter, so the move to the text behind it is not one the
+    """The row's first cell is written again behind a family, so the move to the text behind it is not one the
     terminal believes to have made."""
-    with LetterTerminal(str(tmp_path), SEED + KA + AA + BEHIND + "\n", SkippingScreen) as w:
+    with LetterTerminal(str(tmp_path), SEED + KINDS["family of three"][0] + BEHIND + "\n", SkippingScreen) as w:
         first, left = w.first_row()
-        assert w.screen.column_of(first + 1, BEHIND) == left + 2
+        assert w.screen.column_of(first + 1, BEHIND) == left + 2, w.screen.between(first + 1, 0, 20)
 
 
 # @scenario SC-term-joined-12
 @LETTER_TERMINALS
 def test_an_emoji_at_the_edge_of_the_window_tears_nothing(tmp_path, kind):
     """A line of emoji longer than the window: none is drawn over the border or wraps into the next row."""
-    lines = [ZWJ.join((MAN, WOMAN, GIRL, BOY)) * 60, "x" + (THUMB + TONE) * 60, BEHIND]
+    lines = ["x" * 40 + KINDS["family of four"][0] * 25, (THUMB + TONE) * 45, BEHIND]
     with LetterTerminal(str(tmp_path), SEED + "\n".join(lines) + "\n", kind) as w:
         w.first_row()
         rows = w.screen.rows_with(BEHIND)
         assert len(rows) == 1
         last = w.screen.columns - 1
-        edge = {w.screen.buffer[y][last].data for y in range(rows[0] - 2, rows[0] + 1)}
+        for y, first_member in ((rows[0] - 2, MAN), (rows[0] - 1, THUMB)):
+            assert w.screen.buffer[y][last - 2].data[:1] == first_member, "the premise: an emoji ends at the edge"
+        edge ={w.screen.buffer[y][last].data for y in range(rows[0] - 2, rows[0] + 1)}
         assert all(len(cell) == 1 and cell not in MAN + WOMAN + GIRL + BOY + THUMB + TONE for cell in edge), edge
+        assert w.screen.wraps == 0, "a row went on in the next one"
+
+
+# @scenario SC-term-joined-13
+@needs("gcc")
+@LETTER_TERMINALS
+def test_a_letter_in_the_last_columns_keeps_its_accents_and_nothing_wraps(tmp_path, kind):
+    """A status line cut to the screen ends in the last cell it may use, on the last row.  Its accents are shown there,
+    and a terminal that gives each accent a cell of its own does not scroll."""
+    name = "n" * 90 + LAST_LETTER
+    with LetterTerminal(str(tmp_path), test_save_as_copy.BROKEN, kind) as w:
+        test_save_as_copy._failed_build(w)
+        w.key(test_save_as_copy.ALT_F, delay=0.5)
+        w.key("a", delay=0.8)
+        test_save_as_copy._names_the_file(w, name)
+        bottom = w.screen.buffer[w.screen.lines - 1]
+        last = w.screen.columns - 2
+        assert wait_until(w, lambda: bottom[last - 1].data == "n", WAIT_S, what="the status line"), \
+            w.screen.between(w.screen.lines - 1, 0, w.screen.columns)
+        if kind is not MarksCountScreen:
+            assert bottom[last].data == LAST_LETTER
+        assert w.screen.wraps == 0, "the screen scrolled"
 
 
 JOB = '''#!%s

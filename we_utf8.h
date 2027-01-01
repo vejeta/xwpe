@@ -643,6 +643,7 @@ static inline int e_utf8_letter_floor(const unsigned char *s, int len, int x)
  * at most E_PLACE_MAX_UNITS emoji; a longer chain is cut into several. */
 #define E_PLACE_MAX_UNITS 32
 #define E_PLACE_ZWJ 0x200D
+#define E_PLACE_STYLE_TEXT 0xFE0E
 #define E_PLACE_STYLE_EMOJI 0xFE0F
 #define E_PLACE_KEYCAP 0x20E3
 #define E_PLACE_REGIONAL_BYTES 4     /* every regional letter is four bytes long */
@@ -854,7 +855,7 @@ static inline int e_utf8_is_emoji(const EUtf8Cluster *c)
 }
 
 /**
- * e_utf8_cluster_of_scalars -The cluster of the code points a cell holds.
+ * e_utf8_cluster_of_scalars - The cluster of the code points a cell holds.
  * @cps: the cell's code points, @count of them, 0 for none; @c: receives it.
  *
  * A terminal of its own (we_vterm.c) hands over what the program sent as the

@@ -2868,17 +2868,71 @@ static void e_t_draw_piece(int i, int j, int cells, int bare)
 }
 
 /**
+ * e_t_only_accents - Is the piece one letter with marks that have no cells by the editor's own count?
+ * @at: its first cell; @cells: the cells the editor counts for it.
+ *
+ * Not with a mark that chooses a style: a digit with one is two cells wide in some terminals.
+ */
+static int e_t_only_accents(int at, int cells)
+{
+ int cps[WPE_CELL_SCALARS_MAX];
+ int i, n = wpe_cell_scalars(schirm[at].ch, cps);
+
+ if (cells != e_t_cell_width(at))
+  return(0);
+ for (i = 1; i < n; i++)
+  if (e_t_locale_cols(cps[i]) != 0 || cps[i] == E_PLACE_STYLE_TEXT || cps[i] == E_PLACE_STYLE_EMOJI)
+   return(0);
+ return(1);
+}
+
+/**
+ * e_t_raw_wrap - Switch off, or on again, that a full row goes on in the next one.
+ * @on: 1 to switch it on.
+ * Return: 0 when the terminal's description has no way to do both.
+ */
+static int e_t_raw_wrap(int on)
+{
+ char *off_seq = tigetstr("rmam"), *on_seq = tigetstr("smam");
+
+ if (off_seq == NULL || off_seq == (char *)-1 || on_seq == NULL || on_seq == (char *)-1)
+  return(0);
+ tputs(on ? on_seq : off_seq, 1, e_t_raw_putc);
+ return(1);
+}
+
+/**
+ * e_t_draw_edge_piece - Write a piece that some terminals would draw past the end of its row.
+ * @i, @j: the row and column; @cells: the cells the editor counts.
+ *
+ * What the user gets: a letter in the last columns keeps its accents, and
+ * nothing wraps or scrolls.  A terminal that gives an accent a cell would go
+ * on in the next row with it, so the row is kept from wrapping meanwhile.
+ * Where that cannot be, and for a sequence of emoji, the piece goes without
+ * its marks.
+ * Return: 1 when it was written whole.
+ */
+static int e_t_draw_edge_piece(int i, int j, int cells)
+{
+ int whole = e_t_only_accents(i * MAXSCOL + j, cells) && e_t_raw_wrap(0);
+
+ e_t_draw_piece(i, j, cells, !whole);
+ if (whole)
+  e_t_raw_wrap(1);
+ return(whole);
+}
+
+/**
  * e_t_draw_row_pieces - Write the pieces of a row, left to right.
  * @i: the row; @cols: the cells it has on the terminal.
  *
  * The ordinary cells a piece could have been drawn over are written again
- * behind it.  Where the row has no room for that, the piece goes without its
- * marks: too wide a picture in the last column would scroll the screen.
+ * behind it.
  */
 static void e_t_draw_row_pieces(int i, int cols)
 {
  int first = i * MAXSCOL, end = first + cols;
- int j, cells, over, covered = 0;
+ int j, cells, over, whole, covered = 0;
 
  for (j = 0; j < cols; )
  {
@@ -2892,9 +2946,13 @@ static void e_t_draw_row_pieces(int i, int cols)
    continue;
   }
   over = e_t_piece_overrun(first + j, cells);
-  e_t_draw_piece(i, j, cells, j + cells + over > cols);
+  whole = j + cells + over <= cols;
+  if (whole)
+   e_t_draw_piece(i, j, cells, 0);
+  else
+   whole = e_t_draw_edge_piece(i, j, cells);
   j += cells;
-  if (j + over <= cols && j + over > covered)
+  if (whole && j + over > covered)
    covered = j + over;
  }
 }
@@ -2970,7 +3028,7 @@ static int e_t_row_sent_whole(int row, int cols)
   return(0);
  had = e_t_row_pieces[row];
  e_t_row_pieces[row] = 0;
- if (!had &&!(e_t_unicode_term && e_t_row_has_piece(first, first + cols)))
+ if (!had && !(e_t_unicode_term && e_t_row_has_piece(first, first + cols)))
   return(0);
  wredrawln(stdscr, row, 1);
  return(1);
