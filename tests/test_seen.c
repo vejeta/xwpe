@@ -24,6 +24,8 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#define WPE_PLATFORM_WANTS_MOUNT_TABLE   /* is the table a text or a call here? */
+#include "../we_platform.h"
 #include "../we_seen.h"
 #include "seen_rows.h"
 #include "seam_arm.h"
@@ -1492,10 +1494,31 @@ static void test_the_dated_file_system_names(void)
  chk_int("a name counts on its own system only", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "apfs"), 0);
 }
 
+/** a_mount_beside_the_root - A folder just below / that is a mount of its own, or NULL.
+ *
+ * The kernel is asked, not the system's name: Linux has /proc and /dev, FreeBSD only /dev, and a BSD
+ * installed on one partition may have neither.
+ */
+static const char *a_mount_beside_the_root(void)
+{
+ static const char *const usual[] = { "/proc", "/dev", "/home", "/usr", "/tmp", "/var" };
+ struct stat root, st;
+ size_t i;
+
+ if (stat("/", &root) != 0)
+  return(NULL);
+ for (i = 0; i < sizeof usual / sizeof usual[0]; i++)
+  if (lstat(usual[i], &st) == 0 && S_ISDIR(st.st_mode) && st.st_dev != root.st_dev)
+   return(usual[i]);
+ return(NULL);
+}
+
 /** The number of a mount: one for all that lies on it, another for another mount. */
 static void test_the_number_of_a_mount(void)
 {
  long root = wpe_seen_mount_number("/");
+ const char *mount;
+ char inside[64], alike[64];
 
  if (root == 0)
  {
@@ -1503,10 +1526,17 @@ static void test_the_number_of_a_mount(void)
   skips++;
   return;
  }
- chk_int("/proc is another mount than /", wpe_seen_mount_number("/proc") != root, 1);
- chk_int("a folder of /proc lies on it", wpe_seen_mount_number("/proc/self") == wpe_seen_mount_number("/proc"), 1);
- chk_int("a name that only begins like it does not",
-         wpe_seen_mount_number("/procession") == root, 1);
+ mount = a_mount_beside_the_root();
+ if (mount == NULL)
+ {
+  skip("the number of a second mount: this system has everything in one file system");
+  return;
+ }
+ snprintf(inside, sizeof inside, "%s/null", mount);
+ snprintf(alike, sizeof alike, "%session", mount);
+ chk_int("another mount than / has another number", wpe_seen_mount_number(mount) != root, 1);
+ chk_int("what is in it lies on it", wpe_seen_mount_number(inside) == wpe_seen_mount_number(mount), 1);
+ chk_int("a name that only begins like it does not", wpe_seen_mount_number(alike) == root, 1);
 }
 
 /** What the lines of @table say of the mount at @point. */
@@ -1522,9 +1552,26 @@ static int told_local(const char *table, const char *point)
  return(local);
 }
 
+/** The disk under / is looked at without asking it first, read from the system's own table. */
+static void test_the_systems_own_table_knows_its_disk(void)
+{
+ const char *mine = "/";
+
+#ifdef __linux__
+ mine = "/proc";     /* / may be an overlay there, which is asked */
+#endif
+ if (!WPE_PLATFORM_MOUNT_TABLE)
+ {
+  skip("the system's own table: none is read on this system");
+  return;
+ }
+ chk_int("the system's own table", wpe_seen_mount_is_local(mine), 1);
+}
+
 /** Which mounts are looked at without asking them first: those of this machine's disks and memory. */
 static void test_the_mounts_that_need_no_asking(void)
 {
+#if WPE_PLATFORM_MOUNT_TABLE && !WPE_PLATFORM_MOUNT_LIST
  static const char table[] =
   "/dev/sda1 / ext4 rw,relatime 0 0\n"
   "/dev/sda2 /home ext4 rw 0 0\n"
@@ -1544,12 +1591,6 @@ static void test_the_mounts_that_need_no_asking(void)
   "/dev/sda2 /bound/here ext4 rw 0 0\n"
   "me@server: /bound/far fuse.sshfs rw 0 0\n";
 
- if (wpe_seen_mount_number("/") == 0)
- {
-  printf("SKIP: this system has no table of mounts\n");
-  skips++;
-  return;
- }
  chk_int("a disk of this machine", told_local(table, "/home"), 1);
  chk_int("memory", told_local(table, "/tmp"), 1);
  chk_int("NFS is asked", told_local(table, "/net"), 0);
@@ -1566,12 +1607,15 @@ static void test_the_mounts_that_need_no_asking(void)
  chk_int("a folder of a server bound elsewhere is asked", told_local(table, "/bound/far"), 0);
  chk_int("a name the table does not have is asked", told_local(table, "/hom"), 0);
  chk_int("an empty table lets everything be asked", told_local("\n", "/home"), 0);
- chk_int("the system's own table: /proc", wpe_seen_mount_is_local("/proc"), 1);
+#else
+ skip("the lines of a table of mounts: this system hands its mounts out with a call, not as a text");
+#endif
 }
 
 int main(void)
 {
  test_the_mounts_that_need_no_asking();
+ test_the_systems_own_table_knows_its_disk();
  if (test_seam_lane_restore(SEAM_PROGRAM) != 0)
   return 2;
  test_the_number_of_a_mount();

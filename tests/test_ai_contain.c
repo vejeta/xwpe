@@ -6111,10 +6111,12 @@ static void test_the_view_of_every_engine_profile_empties_the_home(void)
 	WpeContainSystem sys;
 	char root[PATH_MAX], cwd[PATH_MAX], home[PATH_MAX], ssh[PATH_MAX], *argv[] = { "/bin/true", NULL };
 	size_t i;
+	int table_here;
 
 	if (hv_tree(root, sizeof root))
 		return;
 	hv_environment(root);
+	table_here = the_host_mount_table_is_there("an engine's view is not refused");
 	memset(&spec, 0, sizeof spec);
 	memset(&sys, 0, sizeof sys);
 	snprintf(sys.bwrap, sizeof sys.bwrap, "/usr/bin/bwrap");
@@ -6126,7 +6128,7 @@ static void test_the_view_of_every_engine_profile_empties_the_home(void)
 	for (i = 0; i < sizeof profiles / sizeof profiles[0]; i++) {
 		chk("an engine's view is made",
 		    wpe_contain_test_view_make(&v, profiles[i], &sys, &spec, NULL), 0);
-		chk_true("and not refused", v.refused_why == NULL);
+		chk_true("refused only where the mounts cannot be read", (v.refused_why == NULL) == (table_here != 0));
 		chk_true("it has the home, which the sandbox empties", strcmp(v.home, home) == 0);
 		chk_true("the home is in no list of what is shown",
 		         !list_has(&v.rw, home) && !list_has(&v.ro, home) && !list_has(&v.roots, home));
