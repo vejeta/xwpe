@@ -963,11 +963,13 @@ Duplicate the marked file.  The new name is @file{@var{name}.dup}.
 File masks use shell glob syntax: @code{*} matches any characters,
 @code{[a-z]} matches a single character in the range.
 
-The Name field accepts three kinds of input:
+The Name field accepts four kinds of input:
 
 @enumerate
 @item
 An existing file name: pressing @key{Return} opens it for editing.
+@item
+A folder: pressing @key{Return} enters it and lists its files.
 @item
 A non-existing file name: pressing @key{Return} creates a new file.
 A name the system refuses for another reason (a file closed to reading,

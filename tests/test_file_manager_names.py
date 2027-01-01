@@ -319,6 +319,24 @@ def test_after_a_file_is_dragged_out_the_list_still_has_the_files_names(tmp_path
     assert sorted(n for n in os.listdir(str(tmp_path)) if n in YEAR_NAMES) == YEAR_NAMES
 
 
+# @scenario SC-fm-names-12
+@pytest.mark.parametrize("typed", ["deep", "deep/", "{full}", "{full}/", "deep/../deep"])
+def test_a_folder_typed_in_the_name_field_is_entered(tmp_path, typed):
+    """Return on a folder's name lists the folder's files, and a file typed next is the one in that folder."""
+    (tmp_path / "deep").mkdir()
+    (tmp_path / "deep" / "inside.txt").write_text("text of the deep file\n")
+    with WpeSession(str(tmp_path), SEED, cols=COLS, rows=ROWS) as w:
+        w.key(F3, delay=1.0)
+        w.key(typed.format(full=tmp_path / "deep"), delay=0.6)
+        w.key(RETURN, delay=0.8)
+        listed = "\n".join(row[FILES_FROM:] for row in w.display())
+        w.key("inside.txt", delay=0.6)
+        w.key(RETURN, delay=0.8)
+        opened = "\n".join(w.display())
+    assert "inside.txt" in listed and "Is a directory" not in listed, listed
+    assert "text of the deep file" in opened, opened
+
+
 # @scenario SC-fm-names-06
 def test_typing_in_the_tree_finds_a_folder_by_the_name_after_its_branch(tmp_path):
     """The letters typed in the DirTree are compared with the folder's name,

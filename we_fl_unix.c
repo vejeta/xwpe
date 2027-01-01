@@ -1934,6 +1934,73 @@ static int fm_left_behind(ECNT *cn, FENSTER *f, int sw, char *svdir)
   return(0);
 }
 
+/* What the work is called while a typed name is looked at. */
+#define FM_TYPED_WHAT "Name"
+
+/**
+ * fm_typed_answers_above - Does the folder the typed @name lies in answer?  The manager's own has been asked.
+ */
+static int fm_typed_answers_above(const char *name)
+{
+  char  above[WPE_PATH_SIZE];
+  char *slash;
+
+  if(wpe_path_copy(above, sizeof above, name) != 0 || (slash = strrchr(above, DIRC)) == NULL || slash == above)
+    return(1);
+  *slash = '\0';
+  return(wpe_far_answers_asked(above, WPE_FAR_ANSWER_MS));
+}
+
+/**
+ * fm_typed_is_folder - Is the name typed in the Name field a folder?
+ *
+ * What the user gets: the editor never goes to sleep on a dead mount here.  A name that gives no answer in
+ * a folder that does is the mount itself, a folder, and entering it says so; a name behind a dead mount is
+ * left to the change into its folder, which names the mount.
+ */
+static int fm_typed_is_folder(FENSTER *f, const char *name)
+{
+  WpeWork     work;
+  struct stat st;
+  int         answers, is_mount;
+
+  if(name[0] == '\0')
+    return(0);
+  e_work_begin(&work, FM_TYPED_WHAT, WPE_WORK_DROPS_KEYS);
+  answers = wpe_far_answers_asked(name, WPE_FAR_ANSWER_MS);
+  is_mount = !answers && fm_typed_answers_above(name);
+  if(fm_look_ends(f, &work))
+    return(0);
+  if(!answers)
+    return(is_mount);
+  return(fm_look_first(f, FM_TYPED_WHAT, name, 1, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+/**
+ * fm_typed_folder_end - Where the folder ends in what the user typed in the Name field.
+ * @f/@b: the manager; @c: the key the field ended with.
+ *
+ * What the user gets: a folder typed with Return is entered and its files are listed, as in every file
+ * dialog.  Such a name is given the list's mask behind it, so it goes the way a typed "folder/mask" goes.
+ * Return: the place of the last slash in the field, or -1 when what was typed names no folder.
+ */
+static int fm_typed_folder_end(FENSTER *f, FLBFFR *b, int c)
+{
+  const char *mask = b->sw == 0 && b->prj_sel != FM_PRJ_NONE ? "*.prj" : SUDIR;
+  size_t n = strlen(b->rdfile);
+  int    i;
+
+  if(c == WPE_CR && n + 1 + strlen(mask) < WPE_PATH_SIZE && fm_typed_is_folder(f, b->rdfile))
+  {
+    if(b->rdfile[n - 1] != DIRC)
+      b->rdfile[n++] = DIRC;
+    strcpy(b->rdfile + n, mask);
+  }
+  for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
+    ;
+  return(i);
+}
+
 int WpeHandleFileManager(ECNT * cn)
 {
   FENSTER        *f = cn->f[cn->mxedt], *fe = NULL;
@@ -2004,8 +2071,7 @@ int WpeHandleFileManager(ECNT * cn)
           return(fm_left_behind(cn, f, sw, svdir));
 
         /* determine the entered filename, going backward */
-        for(i = strlen(b->rdfile); i >= 0 && b->rdfile[i] != DIRC; i--)
-          ;
+        i = fm_typed_folder_end(f, b, c);
         strcpy(f->fd.file, b->rdfile + 1 + i);
 
         /* there is some directory structure in the filename */

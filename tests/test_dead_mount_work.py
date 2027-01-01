@@ -42,14 +42,15 @@ def _leave(w):
 
 
 @dead_mount
-def test_open_a_file_of_a_dead_mount(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["mnt/a.txt", "mnt", "mnt/"], ids=["file", "folder", "folder_with_its_slash"])
+def test_open_a_file_of_a_dead_mount(tmp_path, monkeypatch, name):
     """The name typed in the File Manager: the text that is open stays and takes letters."""
     flag = _editor_over_dead_mount(tmp_path, monkeypatch)
     with _session(tmp_path, "local.txt") as w:
         _type_into(w, "ONE")
         flag.touch()
         w.key(F3, delay=3)
-        w.key(str(tmp_path / "mnt" / "a.txt"), delay=0.5)
+        w.key("%s/%s" % (tmp_path, name), delay=0.5)
         w.key("\r")
         _refusal_read_and_closed(w)
         w.key(ESC, delay=0.5)
