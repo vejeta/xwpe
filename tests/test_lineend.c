@@ -1003,6 +1003,40 @@ static void test_a_saved_window_follows_its_files_mark(void)
  free_buffer(taken_b);
 }
 
+/* A window takes its file's bytes whole and is then saved: each line ends as the file's lines do, with one CR
+   or none.  A window that is its file follows the file's line ends; a change taken into a window of a CR LF file
+   is saved with CR LF, also where the tool wrote some lines without. */
+static void test_a_file_taken_whole_is_saved_with_its_line_ends(void)
+{
+ static const struct { const char *was, *bytes; WpeEolFileBytes kind; const char *saved; } rows[] = {
+  { "ab\r\ncd\r\n", "AB\r\ncd\r\n", E_EOL_FILE_SAVED, "AB\r\ncd\r\n" },
+  { "ab\r\ncd\r\n", "AB\r\ncd\r\n", E_EOL_FILE_TAKEN, "AB\r\ncd\r\n" },
+  { "ab\r\ncd\r\n", "AB\ncd\n", E_EOL_FILE_SAVED, "AB\ncd\n" },
+  { "ab\r\ncd\r\n", "AB\ncd\n", E_EOL_FILE_TAKEN, "AB\r\ncd\r\n" },
+  { "ab\r\ncd\r\n", "AB\ncd\r\n", E_EOL_FILE_SAVED, "AB\ncd\r\n" },
+  { "ab\r\ncd\r\n", "AB\ncd\r\n", E_EOL_FILE_TAKEN, "AB\r\ncd\r\n" },
+  { "ab\ncd\n", "ab\r\ncd\r\n", E_EOL_FILE_SAVED, "ab\r\ncd\r\n" },
+  { "ab\ncd\n", "AB\ncd\r\n", E_EOL_FILE_TAKEN, "AB\ncd\r\n" },
+  { "ab\ncd\n", "ab\ncd", E_EOL_FILE_SAVED, "ab\ncd" },
+  { "ab\r\ncd\r\n", BOM "AB\r\n", E_EOL_FILE_SAVED, BOM "AB\r\n" },
+ };
+ WpeEolInfo info;
+ char *out;
+ size_t i, n;
+
+ for (i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+  BUFFER *b = read_bytes(rows[i].was, strlen(rows[i].was), WIDTH, &info);
+
+  b->eol = info.eol;
+  chk("the bytes are taken",
+      e_eol_replace_with_file(b, rows[i].bytes, E_BUFFER_STEP_NEW, E_EOL_ROWS, rows[i].kind) != E_BUFFER_NOMEM, 1);
+  out = written(b, 1, &n);
+  chk_bytes("saved with the file's line ends", out, n, rows[i].saved, strlen(rows[i].saved));
+  free(out);
+  free_buffer(b);
+ }
+}
+
 /* The mark belongs to the file read: a buffer made fresh for a new file has
    none, and a file read without one is saved without one. */
 static void test_the_mark_follows_the_file_read(void)
@@ -1085,6 +1119,7 @@ int main(void)
  test_a_tools_text_for_a_file_with_the_mark_is_signed();
  test_a_pasted_text_keeps_its_leading_mark();
  test_a_saved_window_follows_its_files_mark();
+ test_a_file_taken_whole_is_saved_with_its_line_ends();
  test_a_leading_byte_order_mark_is_not_text_and_is_saved_back();
  test_a_byte_order_mark_inside_the_text_is_text();
  test_the_mark_follows_the_file_read();

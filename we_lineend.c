@@ -690,6 +690,37 @@ static void eol_file_bom_take(BUFFER *b, int had, WpeEolFileBytes kind)
 }
 
 /**
+ * eol_file_rows_policy - How the line breaks of a file's bytes become rows of a buffer that takes them whole.
+ * @b: the buffer; @info: what the bytes say; @policy, @kind: as e_eol_replace_with_file's.
+ *
+ * The CR of a CR LF is part of the break in a file whose every line has one, and in a window that saves with
+ * CR LF a change whose lines are of both kinds is brought to one.  Else a CR is text, as @policy has it.
+ */
+static WpeEolPolicy eol_file_rows_policy(const BUFFER *b, const WpeEolInfo *info, WpeEolPolicy policy,
+                                         WpeEolFileBytes kind)
+{
+ if (info->eol == E_EOL_CRLF)
+  return(E_EOL_NORMALIZE);
+ if (kind == E_EOL_FILE_TAKEN && b->eol == E_EOL_CRLF)
+  return(E_EOL_NORMALIZE);
+ return(policy);
+}
+
+/**
+ * eol_file_breaks_take - Record the line breaks of a file's bytes a buffer has just taken.
+ * @b: the buffer; @info: what the bytes say; @kind: as e_eol_replace_with_file's.
+ *
+ * Bytes with no line break say nothing of a style: the buffer keeps its own.
+ */
+static void eol_file_breaks_take(BUFFER *b, const WpeEolInfo *info, WpeEolFileBytes kind)
+{
+ if (info->breaks > 0 && (info->eol == E_EOL_CRLF || kind == E_EOL_FILE_SAVED))
+  b->eol = info->eol;
+ if (kind == E_EOL_FILE_SAVED)
+  b->final_break = info->final_break;
+}
+
+/**
  * e_eol_replace_with_file - Make a buffer hold its file's bytes again,
  * changing only the lines that differ.
  * @b: the buffer; @bytes: the whole file, as a string; @step, @policy: as
@@ -702,21 +733,26 @@ static void eol_file_bom_take(BUFFER *b, int had, WpeEolFileBytes kind)
  * line, and the next save writes one mark, not two.  A window that shows
  * its file as saved writes the file back as it is on the disk, mark or no
  * mark; bytes without the mark taken as a change leave the signature the
- * file was read with.  Return: as e_eol_replace_all.
+ * file was read with.  Its line ends are treated alike: a file with CR LF
+ * shows no ^M and is saved with one CR a line, and a window shown as saved
+ * follows a command that changed the line ends of its file.  Ctrl-U brings
+ * the text back, not the line ends.  Return: as e_eol_replace_all.
  */
 int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
                             WpeEolPolicy policy, WpeEolFileBytes kind)
 {
- size_t sig = 0;
+ const char *file = bytes != NULL ? bytes : "";
+ const unsigned char *text = (const unsigned char *) file;
+ size_t n = strlen(file);
+ WpeEolInfo info;
  int r;
 
- if (bytes != NULL)
-  sig = e_eol_signature_len(bytes);
- if (sig > 0)
-  bytes += sig;
- r = e_eol_replace_all(b, bytes, step, policy);
- if (r != E_BUFFER_NOMEM)
-  eol_file_bom_take(b, sig > 0, kind);
+ eol_take_file_bytes(&text, &n, &info);
+ r = e_eol_replace_all(b, (const char *) text, step, eol_file_rows_policy(b, &info, policy, kind));
+ if (r == E_BUFFER_NOMEM)
+  return(r);
+ eol_file_bom_take(b, info.bom == E_BOM_HAD, kind);
+ eol_file_breaks_take(b, &info, kind);
  return(r);
 }
 
