@@ -43,8 +43,8 @@ we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the 
 
 we_contain_lock.c|lock_witness_wait|1|handshake||the witness process waits for end of file on the pipe its helper made: it reads no line and keeps no byte, and ends when the helper closes its end or dies
 we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer of its own measuring child from a pipe it made, after the child is made; the child writes it whole and ends, and the read is not asked again
-we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
-we_ai.c|ai_gone_on_output|1|loop|wpe_child_fd_private|the same pipe of a cancelled run, read until end of file when the loop says it is readable: EAGAIN goes back to the loop
+we_ai.c|ai_capture_read_chunk|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner; asked again after EINTR
+we_ai.c|ai_gone_on_output|1|loop|wpe_child_fd_private|the same pipe of a run that is over, a bounded number of reads a wake until end of file when the loop says it is readable: EAGAIN goes back to the loop
 we_ai.c|ai_claudecli_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
 we_ai_host.c|host_farewell_read|1|loop|wpe_child_fd_private|the same pipe while the engine ends, read when the loop says it is readable and thrown away, so its last line does not end it
