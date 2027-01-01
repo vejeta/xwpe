@@ -191,12 +191,12 @@ def pytest_generate_tests(metafunc):
                          indirect=True)
 
 
-SCALA_ROWS_LOCK = "/var/tmp/xwpe-scala-rows.lock"
+SCALA_ROWS_LOCK = "/var/tmp/xwpe-scala-rows-%d.lock" % os.getuid()     # each user has a build server
 
 
 @pytest.fixture(autouse=True)
 def one_scala_row_at_a_time(request):
-    """One Scala row of this file runs at a time on the machine.
+    """One Scala row of this file runs at a time for a user of the machine.
 
     The build server is the user's shared one: launchers started cold at the
     same moment race for it, and the losers' scala-cli gives up after thirty
