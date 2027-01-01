@@ -22,7 +22,9 @@ pytest.importorskip("pyte", reason="the dump reader needs the terminal driver's 
 from conftest import XWPE_BIN  # noqa: E402,F401  (the layer's binary)
 from edit_model.gui_session import GuiEditSession  # noqa: E402
 
-ZERO_WIDTH_TEXT = ("e\u0301x a\u200db \U0001F468\u200d\U0001F4BB end\n"
+JOINED = "\U0001F468\u200d\U0001F4BB"     # two characters of two cells, one picture of two
+JOINED_SAVES = 2
+ZERO_WIDTH_TEXT = ("e\u0301x a\u200db " + JOINED + " end\n"
                    "line2\n")
 MARK_ROW = {"XWPE_TEST_SOURCE": ZERO_WIDTH_TEXT, "XWPE_TEST_STATE_DUMP": True}
 FILE_NAME = "t.c"
@@ -30,8 +32,9 @@ FRAME_ROWS = 6                 # the rows of the window the frame is read on
 
 
 def _last_column(dump, row):
-    """The column of the last cell the editor drew on screen row @row."""
-    return dump.screen_cells(row)[-1][0]
+    """The column of the last cell the editor drew on screen row @row.  The
+    reader of the dump counts each character of the joined pair."""
+    return dump.screen_cells(row)[-1][0] - JOINED_SAVES * dump.screen[row].count(JOINED)
 
 
 @pytest.mark.parametrize("xwpe", [MARK_ROW], indirect=True)
