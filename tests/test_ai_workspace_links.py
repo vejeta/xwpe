@@ -19,10 +19,12 @@ written.
 """
 import os
 
+import procinfo
 import pytest
 from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_trace
 from build_config import requires
 from test_ai_agent_tool_safety import _env, _trace, _wait_for, OUTSIDE_WORD
+from test_ai_agent_write import TOO_LONG_WORDS
 
 pytestmark = requires("enable-ai")
 
@@ -165,10 +167,14 @@ def _long_climb(room):
 def test_a_long_relative_path_that_climbs_out_still_asks(tmp_path):
     """The check made the path absolute in a buffer shorter than a tool line
     plus a deep working directory; when it did not fit, the path counted as
-    inside and an unattended run wrote it without the box."""
+    inside and an unattended run wrote it without the box.  A system whose own
+    limit the whole path passes (macOS: 1024) has no such place at all, and the
+    box says that nothing will be written."""
     ws = tmp_path / LONG_DIR_NAME
     ws.mkdir()
     rel = _long_climb(LONG_PATH_ROOM)
+    whole = len(os.path.join(str(ws), rel))
+    said = OUTSIDE_WORD if whole < procinfo.path_max(ws) else TOO_LONG_WORDS
     reply = "TOOL write_file %s\nbeyond the tree\n@@END@@TURN@@DONE wrote it" % rel
     env = _env(tmp_path, reply, "auto")
     with WpeSession(str(ws), "int main(void){return 0;}\n", env_extra=env) as s:
@@ -181,7 +187,7 @@ def test_a_long_relative_path_that_climbs_out_still_asks(tmp_path):
         s._drain(1.5)
         _wait_run_done(s, tmp_path)
     assert " Write " in box, "a long path climbing out wrote without the box"
-    assert OUTSIDE_WORD in box, "the write box carries no outside mark:\n" + box
+    assert said in box, "the write box does not say '%s':\n%s" % (said, box)
     assert not (tmp_path / "out.txt").exists(), "the write landed outside unasked"
 
 

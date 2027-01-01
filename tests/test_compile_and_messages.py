@@ -419,6 +419,8 @@ ALT_K = "\033k"           # Run > Execute Make
 PGUP = "\033[5~"
 CTRL_PGDN = "\033[6;5~"    # end of the buffer
 FLOOD_LINES = 1000
+FLOOD_ROWS = 60             # Messages then shows more than a dozen lines
+FLOOD_PAGES_UP = 20         # well inside the flood, not at its first line
 FLOOD_ROW_RE = re.compile(r"FLOODLINE (\d+)\b")
 
 
@@ -441,11 +443,13 @@ def flood_numbers(w):
 def test_every_line_of_a_large_build_output_reaches_messages_in_order(tmp_path):
     """A make that prints a thousand numbered lines in one burst: Messages
     holds every one of them, in the order printed.  The pump used to keep a
-    partial line with its first byte overwritten and drop the next read."""
+    partial line with its first byte overwritten and drop the next read.  The
+    screen is tall: the build's closing rows, which may come after the key to
+    the end, must leave numbered lines in sight."""
     makefile = "all:\n\t@seq -f 'FLOODLINE %%g' 1 %d\n\t@echo FLOOD_END\n" % FLOOD_LINES
     (tmp_path / "Makefile").write_text(makefile)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
-                    filename="t.c", cols=wide_for(tmp_path), rows=30) as w:
+                    filename="t.c", cols=wide_for(tmp_path), rows=FLOOD_ROWS) as w:
         w.key(ALT_K, delay=BUILD_WAIT)
         if active_title(w) != "Messages":
             w.key(F6, delay=0.8)
@@ -453,7 +457,8 @@ def test_every_line_of_a_large_build_output_reaches_messages_in_order(tmp_path):
         assert wait_screen(w, "FLOOD_END", tmo=FIND_TIMEOUT), screen_text(w)
         last_line, _ = active_position(w)
         tail = flood_numbers(w)
-        for _ in range(60):
+        end = screen_text(w)
+        for _ in range(FLOOD_PAGES_UP):
             w.key(PGUP, delay=0.05)
         w.display()
         middle = flood_numbers(w)
@@ -461,7 +466,7 @@ def test_every_line_of_a_large_build_output_reaches_messages_in_order(tmp_path):
     # "make", the thousand lines and FLOOD_END come before the closing rows.
     assert last_line >= FLOOD_LINES + 2, \
         "Messages holds %d lines for %d printed" % (last_line, FLOOD_LINES + 2)
-    assert tail and tail[-1] == FLOOD_LINES, "the last line is missing: %r" % tail
+    assert tail and tail[-1] == FLOOD_LINES, "the last line is missing: %r\n%s" % (tail, end)
     for seen in (tail, middle):
         assert seen == list(range(seen[0], seen[0] + len(seen))), \
             "the lines are not consecutive: %r" % seen
