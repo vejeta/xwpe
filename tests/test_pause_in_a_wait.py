@@ -2521,9 +2521,10 @@ def test_f8_off_the_end_of_his_comparator_under_gdb_stands_in_his_code(tmp_path,
 # A function of his that runs before main asks the library, and a breakpoint of his .gdbinit stops there: the
 # session's first stop is in the library, below a line of his, and nothing of his was shown before.
 C_BEFORE_MAIN = ("#include <stdlib.h>\n#include <stdio.h>\n\n__attribute__((constructor)) static void early(void)\n{\n"
-                 "  volatile char *home = getenv(\"HOME\");\n  (void)home;\n}\n\nint main(void)\n{\n"
+                 "  volatile int any = rand();\n  (void)any;\n}\n\nint main(void)\n{\n"
                  "  puts(\"in main\");\n  return 0;\n}\n")
-STOP_IN_THE_LIBRARY = "set breakpoint pending on\nbreak getenv\n"
+# A function no C library calls for itself as it starts: FreeBSD's calls getenv there, with no line of his below it.
+STOP_IN_THE_LIBRARY = "set breakpoint pending on\nbreak rand\n"
 C_EARLY_CALL_LINE = 6
 
 
