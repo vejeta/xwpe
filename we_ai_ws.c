@@ -7162,9 +7162,10 @@ static int ws_window_gives_way(FENSTER *w, const char *text, int on_disk)
  * The window keeps the text it had, which is no longer the file's.  Its idea of the file is marked out of
  * date, so the next Save asks as it does for any change made outside, whether the file was renamed over,
  * written into, or is too large to show; a file that is gone is said to be gone.  He did not ask for it, so
- * it is news of the run (wpe_ai_run_news).
+ * it is news of the run (wpe_ai_run_news).  @boxed 0 says it in the pane alone: after a command, whose next one
+ * may well bring the file back, and whose review names it.
  */
-static void ws_window_file_unread(FENSTER *w, const char *path)
+static void ws_window_file_unread(FENSTER *w, const char *path, int boxed)
 {
  struct stat st;
  char line[WPE_PATH_SIZE + sizeof WS_RELOAD_GONE_FMT];
@@ -7176,13 +7177,13 @@ static void ws_window_file_unread(FENSTER *w, const char *path)
   WPE_FMT_SHOWN(line, WS_RELOAD_GONE_FMT, name);
  else
   WPE_FMT_SHOWN(line, WS_RELOAD_CUT_FMT, name);
- if (wpe_ai_run_news(line))
+ if (!boxed || wpe_ai_run_news(line))
   wpe_ai_pane_note(w, line);             /* the box comes when the task stands still: the pane has it now */
 }
 
 /**
- * ws_window_reload_undoable - Reload a window from its file as ONE undo step.
- * @w: the open window; @path: the file to read.
+ * ws_window_read_anew - Reload a window from its file as ONE undo step.
+ * @w: the open window; @path: the file to read; @boxed: as ws_window_file_unread's.
  *
  * Only the lines that differ change, so a single Ctrl-U brings back the text
  * the user had after a tool rewrote the file or a changeset revert restored
@@ -7193,14 +7194,14 @@ static void ws_window_file_unread(FENSTER *w, const char *path)
  * Return: 1 when the file was read and shown, 0 when it could not be read
  * (the buffer is then left untouched and no undo step is taken).
  */
-static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
+static int ws_window_read_anew(FENSTER *w, const char *path, int on_disk, int boxed)
 {
  WpeReadOutcome o;
  size_t len = 0;
  char *text = ws_read_for_window(path, &len, &o);
 
  if (!text) {
-  ws_window_file_unread(w, path);
+  ws_window_file_unread(w, path, boxed);
   return 0;
  }
  if (!ws_window_gives_way(w, text, on_disk)) {
@@ -7215,6 +7216,12 @@ static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
  e_window_show_replaced_text(w);
  free(text);
  return 1;
+}
+
+/** ws_window_reload_undoable - ws_window_read_anew after a write of the editor's own; a box says it when the file could not be shown. */
+static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
+{
+ return ws_window_read_anew(w, path, on_disk, 1);
 }
 
 /**
@@ -8207,23 +8214,18 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
  */
 static void ws_window_follows_disk(FENSTER *w)
 {
- char path[WPE_PATH_SIZE], *line;
+ char path[WPE_PATH_SIZE];
  WpeSeen now;
 
  if (!ws_is_real_file_window(w) || !wpe_seen_known(&w->file_id) || ws_window_unsaved(w) ||
      wpe_path_join(path, sizeof path, w->dirct, w->datnam) != 0 || wpe_read_path_silent(path))
   return;
  if (wpe_seen_look_name(path, 1, &now) != 0) {
-  if (errno == ENOENT && !wpe_seen_is_stale(&w->file_id)) {     /* said once, in the pane: it may be back after the next command */
-   wpe_write_identity_stale(&w->file_id);
-   line = wpe_fmt_dup(WS_RELOAD_GONE_FMT, e_window_file_name(w));
-   if (line) wpe_ai_pane_note(w, line);
-   free(line);
-  }
+  if (errno == ENOENT) ws_window_file_unread(w, path, 0);
   return;
  }
  if (wpe_seen_judge_untouched(&w->file_id, &now) != WPE_SEEN_SAME)
-  ws_window_reload_undoable(w, path, 1);
+  (void)ws_window_read_anew(w, path, 1, 0);
 }
 
 /** wpe_ai_windows_follow_disk - See we_ai.h. */
@@ -8307,7 +8309,7 @@ void wpe_ai_open_window_unread(FENSTER *f, const char *path)
  const char *full = wpe_path_absolute_folded(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
 
- if (w) ws_window_file_unread(w, full);
+ if (w) ws_window_file_unread(w, full, 1);
 }
 
 /**

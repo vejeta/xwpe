@@ -277,7 +277,7 @@ def test_k6_a_click_the_box_then_covered_is_acted_on_when_the_box_is_gone(tmp_pa
 
     _run(tmp_path, ws, steps, from_pane=True)
     assert seen["covered"], "the box did not stand over the click:\n" + "\n".join(seen["box"])
-    assert any("int main" in r and "zz" in r for r in seen["rows"]), "\n".join(seen["rows"])
+    assert any("int x;" in r and "zz" in r for r in seen["rows"]), "\n".join(seen["rows"])   # what the run's command left in his file
 
 
 # @scenario SC-ai-capture-wait-k6-click
@@ -292,10 +292,7 @@ def test_k6_a_click_typed_before_the_box_is_acted_on_where_it_was_made(tmp_path)
     def steps(s, trace):
         _commit_with(s, trace, CLICK_ON_THE_TEXT)
         s.key("zz", delay=0.6)
-        # The window's own text, read where it is shown: the commit changed the file on disk, so a Save
-        # would (rightly) ask first whether to write over what the window has not read.
         seen["rows"] = s.display()
 
     shown, trace = _run(tmp_path, ws, steps, from_pane=True)
-    first = [r for r in seen["rows"] if "int main" in r]
-    assert first and "zzint main" in first[0], seen["rows"]
+    assert any("zzint x;" in r for r in seen["rows"]), seen["rows"]     # what the run's command left in his file
