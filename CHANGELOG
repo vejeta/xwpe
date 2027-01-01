@@ -37,6 +37,10 @@ Bugs fixed in 1.6.x:
 * An xwpe that runs on a machine far away and shows its window here (ssh -X)
   opens sooner: it asks the X server about half as many questions at the start,
   each of which waited for the line.
+* With gdb's line interface, a breakpoint that the program met in a library
+  before main was passed when the system holds that library's debug symbols, and
+  the program ran on to main.  The stop is shown now, on your line that called
+  the library.
 * On OpenBSD Run no longer waits two seconds before the program starts.
 * Without the sandbox (always so on macOS and the BSDs) a command of the
   assistant that left a server running with "server &" kept the assistant

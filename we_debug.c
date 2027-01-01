@@ -26342,19 +26342,39 @@ static int e_d_where_frame;   /* number of the last "#N" row of the walk */
    set while that stop is read, cleared when the next stop is taken up. */
 static int e_d_stop_signalled;
 
+/* The stack begins in a library's source before a stop of this session showed his code: set and cleared as above. */
+static int e_d_stop_before_his_code;
+
 /**
  * e_d_stop_marks_user_frame - Is the stop one where the mark goes to the
  * innermost frame whose source is here, and not to the library's?
  *
- * After Pause, and when a signal stopped the program (abort() ends in the
- * C library, which has debug information but no source here): the user sees
- * his own line, the one that called into the library, and the watches read
- * its locals.  A step or a breakpoint in library code is left as it was.
+ * After Pause, when a signal stopped the program (abort() ends in the
+ * C library, which has debug information but no source here), and when a
+ * breakpoint in a library is the first stop: the user sees his own line, the
+ * one that called into the library, and the watches read its locals.  A step
+ * or a later breakpoint in library code is left as it was.
  * Return: 1 for those stops.
  */
 static int e_d_stop_marks_user_frame(void)
 {
- return(e_d_run.pause != E_D_PAUSE_NONE || e_d_stop_signalled || e_d_leaving_walk);
+ return(e_d_run.pause != E_D_PAUSE_NONE || e_d_stop_signalled || e_d_stop_before_his_code || e_d_leaving_walk);
+}
+
+/**
+ * e_d_place_is_before_his_code - Is gdb's stop in a library, before a stop of
+ * this session showed his code?
+ * @file: the source gdb names for the stop.
+ *
+ * A breakpoint of his in a library may be the first stop.  The mark then goes
+ * to his call, and with no frame of his the program goes on to main; after a
+ * Pause or a signal it stays where it is.
+ */
+static int e_d_place_is_before_his_code(const char *file)
+{
+ if (e_deb_type != DEB_GDB || e_d_reached_his_code || e_d_run.pause != E_D_PAUSE_NONE || e_d_stop_signalled)
+  return(0);
+ return(!e_d_source_is_here(WpeEditor, file) && !e_d_source_is_users(file));
 }
 
 /**
@@ -26377,6 +26397,8 @@ static int e_d_where_row_line(char *row, char *file)
  e_ds_take_where_row(&e_d_session, e_deb_type, row);
  if (frame != E_DS_NOT_FOUND)
   e_d_where_frame = frame;               /* the frame this row belongs to */
+ if (line >= 0 && e_d_place_is_before_his_code(file))
+  e_d_stop_before_his_code = 1;
  if (line < 0 || !e_d_stop_marks_user_frame())
   return(line);
  if (access(file, R_OK) != 0)
@@ -32238,6 +32260,11 @@ static void e_d_gdb_stop_place(E_D_GA_CTX *st)
   return;
  }
  snprintf(st->file, sizeof st->file, "%s", e_d_file);
+ if (e_d_place_is_before_his_code(st->file))
+ {
+  st->line = -1;
+  st->need_where = 1;
+ }
 }
 
 /**
@@ -32311,6 +32338,11 @@ static int e_d_gs_mark(char *file, int line, int asked)
      program is sent out of it, as for any library, and no box is made. */
   if (asked == E_D_SOURCE_STOP && e_d_leave_back_to_his_code(f->ed))
    return(1);
+  if (asked == E_D_SOURCE_STOP && e_d_stop_before_his_code)
+  {
+   (void)e_d_ga_leave_unknown_source(f->ed);
+   return(1);
+  }
   e_d_error(e_d_msg[ERR_NOSOURCE]);
   return(0);
  }
@@ -32404,6 +32436,7 @@ static void e_d_gdb_stopped(FENSTER *f)
  E_D_GA_CTX *st = &e_d_gs;
 
  e_d_stop_signalled = 0;
+ e_d_stop_before_his_code = 0;
  if (e_d_gdb_run_never_started(f))
   return;
  if (e_d_gdb_follow_up_after_finish())
@@ -41115,6 +41148,7 @@ static void e_d_gdbmi_stopped(FENSTER *f)
  E_D_GA_CTX *st = &e_d_gs;
 
  e_d_stop_signalled = 0;
+ e_d_stop_before_his_code = 0;
  if (e_d_gdb_run_never_started(f))
   return;
  if (e_d_gm_follow_up_after_finish(f))
