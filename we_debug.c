@@ -16465,7 +16465,7 @@ static int e_d_dap_first_his_frame(void);         /* (below) */
 static void e_d_dap_finish_note_depth(int from);  /* (below) */
 
 /**
- * e_d_dap_step- F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
+ * e_d_dap_step - F8 (@sw nonzero, step over) and F7 (@sw zero, step into).
  * @f: the source window.
  *
  * The first step of a session shows the stop it starts at without
