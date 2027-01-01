@@ -2881,8 +2881,9 @@ int e_t_refresh()
  * a shell prints text, not escape sequences, and what the user types is
  * echoed and line-edited.  From here the terminal is HANDED: the editor
  * writes nothing to it until it is taken back.  The clicks a fast double or
- * triple click still owes are dropped (e_t_owed_clicks_drop), so the program
- * that click started keeps its Hit CR wait and does not run again after it.
+ * triple click still owes are dropped (e_t_owed_clicks_drop), and those a work
+ * has kept meanwhile (wpe_paint_kept_clicks_drop), so the program that click
+ * started keeps its Hit CR wait and does not run again after it.
  *
  * Nothing may touch ncurses between this call and e_t_terminal_take_back: a
  * refresh() would silently re-enter the alternate screen, raw mode and mouse
@@ -2895,6 +2896,7 @@ static void e_t_terminal_hand_over(void)
  if (e_t_term_state != E_T_TERM_OWNED)
   return;
  e_t_owed_clicks_drop();
+ wpe_paint_kept_clicks_drop();
  e_t_keydec_reset();
  e_refresh();
  tcgetattr(0, &ttermio);

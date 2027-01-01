@@ -321,6 +321,7 @@ int  wpe_paint_keys_take_ahead(void);
 int  wpe_paint_keys_look(int esc_stops, int *dropped);
 int  wpe_paint_keys_look_whole(int esc_stops, int *dropped);   /* the last look: a half arrived key is waited for */
 int  wpe_paint_keys_hand_back(int drop_all);
+int  wpe_paint_kept_clicks_drop(void);                         /* a program gets the screen: no click waits under it */
 void wpe_paint_loop_enter(const WpeLoop *loop);
 void wpe_paint_loop_leave(const WpeLoop *loop);
 int  wpe_paint_loop_resized(const WpeLoop *loop);

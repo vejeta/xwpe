@@ -1596,14 +1596,11 @@ static void paint_kept_add(const WpeTypedKey *k)
  paint_key_seen(k->key);
 }
 
-/** paint_kept_pop_at - Take the kept thing at @at, counted from the oldest; the others keep their order. */
-static void paint_kept_pop_at(int at, WpeTypedKey *out)
+/** paint_kept_remove_at - Leave out the kept thing at @at, counted from the oldest; the others keep their order. */
+static void paint_kept_remove_at(int at)
 {
  WpeTypedKey *q = paint_kept + paint_kept_head;
 
- *out = q[at];
- paint_popped_key = out->key;
- paint_popped_hold = out->hold;
  if (at == 0)
   paint_kept_head++;
  else
@@ -1617,7 +1614,16 @@ static void paint_kept_pop_at(int at, WpeTypedKey *out)
   paint_kept_head = 0;
 }
 
-/** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
+/** paint_kept_pop_at - Take the kept thing at @at for its reader. */
+static void paint_kept_pop_at(int at, WpeTypedKey *out)
+{
+ *out = paint_kept[paint_kept_head + at];
+ paint_popped_key = out->key;
+ paint_popped_hold = out->hold;
+ paint_kept_remove_at(at);
+}
+
+/** paint_kept_pop -Take the oldest kept thing; 1 when there was one. */
 static int paint_kept_pop(WpeTypedKey *out)
 {
  if (paint_kept_n == 0)
@@ -2258,6 +2264,32 @@ int wpe_paint_keys_hand_back(int drop_all)
  if (kept == 0)
   paint_kept_head = 0;
  return 0;
+}
+
+/**
+ * wpe_paint_kept_clicks_drop - A program gets the screen: forget the clicks kept for the editor.
+ *
+ * What the user gets: the third of three fast clicks on a program, kept by the look at its folder before it
+ * started, does not end the wait under its output.  The keys stay, in order: they were typed for the editor.
+ * Return: how many clicks went.
+ */
+int wpe_paint_kept_clicks_drop(void)
+{
+ int at = 0, dropped = 0;
+
+ while (at < paint_kept_n)
+ {
+  const WpeTypedKey *k = &paint_kept[paint_kept_head + at];
+
+  if (k->key < 0 && !k->paste_end)      /* a press is its button, negative */
+  {
+   paint_kept_remove_at(at);
+   dropped++;
+  }
+  else
+   at++;
+ }
+ return dropped;
 }
 
 /**

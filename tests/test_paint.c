@@ -3672,6 +3672,27 @@ static void test_w5_the_keys_typed_ahead_are_kept_and_the_rest_dropped(void)
 	chk("and nothing after", wpe_paint_keys_next(&k), 0);
 }
 
+/* A program gets the screen: the clicks a work kept before it started go, the keys around them stay in order. */
+static void test_w6_a_program_that_starts_leaves_no_click_waiting(void)
+{
+	enum { LEFT_PRESS = -1, RIGHT_PRESS = -4 };
+	WpeTypedKey k;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, LEFT_PRESS, 0);
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, RIGHT_PRESS, 0);
+	script_add(WPE_TYPED_KEY, LEFT_PRESS, 0);
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	wpe_paint_keys_take_ahead();
+	chk("the three clicks go", wpe_paint_kept_clicks_drop(), 3);
+	chk("a stays", wpe_paint_keys_next(&k) && k.key == 'a', 1);
+	chk("then b comes", wpe_paint_keys_next(&k) && k.key == 'b', 1);
+	chk("no click waits behind them", wpe_paint_keys_next(&k), 0);
+	chk("with nothing kept nothing goes", wpe_paint_kept_clicks_drop(), 0);
+}
+
 /* What the bottom row was told, in order: the words of a box, or "back" when the last box is gone. */
 static char row_told[LOG_MAX];
 
@@ -3768,6 +3789,7 @@ int main(void)
 	test_w3_a_look_keeps_text_pastes_and_sizes();
 	test_w4_a_stopped_work_uses_up_every_esc();
 	test_w5_the_keys_typed_ahead_are_kept_and_the_rest_dropped();
+	test_w6_a_program_that_starts_leaves_no_click_waiting();
 	test_k6_a_hold_left_open_is_released_and_traced();
 	test_k5_past_the_ceiling_the_newest_is_refused_and_said_once();
 	test_r2_1_a_kept_paste_keeps_its_end();
