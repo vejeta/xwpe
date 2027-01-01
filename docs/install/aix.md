@@ -3,8 +3,9 @@
 The terminal editor `wpe` builds and runs on **AIX 7.3**, and its debugger works
 with AIX's own `dbx`. The graphical `xwpe` builds there too and works on an X11
 display (see below for what it lacks). There is no package, and `sh install.sh`
-does not know AIX: the steps below are by hand. The AI assistant (`--enable-ai`)
-has not been built there.
+does not know AIX: the steps below are by hand. The AI assistant
+cannot be built there: `configure --enable-ai` stops, because AIX has no
+`getentropy`.
 
 ## Build from source
 
@@ -44,6 +45,10 @@ the server has it):
 
 Without the fileset that holds `X11/extensions/XKBstr.h`, Ctrl and Alt keys are
 read from the first two keyboard layouts only.
+
+Over a slow line (an X server on another continent) the window stays black for a
+while at the start: AIX's own X library reads its fonts one at a time there. On a
+local network it does not show.
 
 ## Debugging with dbx
 
