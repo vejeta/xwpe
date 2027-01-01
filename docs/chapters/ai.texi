@@ -3622,7 +3622,11 @@ the change as one auditable commit.  The keys are spelled on two
 @samp{Messages} rows, so they are whole in the narrow window the docked pane
 leaves, under a first row that says the review is waiting
 (@samp{answer the review first:}); @kbd{c} is shown only where a commit can
-be made.  The review is answered only by a key pressed after it is shown.
+be made.  When an answer could not do all of it (a file was not put back, no
+commit was made), the review that opens again begins with that sentence.
+@kbd{Enter} or a double click on a row opens the file at that change, also on
+the second row of a long one.
+The review is answered only by a key pressed after it is shown.
 What you typed while the run was ending, such as the first words of your next
 request (an @kbd{r} among them would have reverted the run), answers nothing:
 what was typed under a waiting box goes to your window when the review closes, and
