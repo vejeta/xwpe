@@ -1810,7 +1810,7 @@ static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
  for (i = 0; id && i < h->nannounced; i++) {
   struct host_announced *e = &h->announced[i];
   if (!e->id || strcmp(e->id, id)) continue;
-  host_edit_ended(h, e->path, !is_error && !e->denied);
+  host_edit_ended(h, e->path, !is_error);      /* a refused one reported as done may be on the disk: the window looks */
   if (e->denied) {
    if (!is_error && ev->on_denied_written) ev->on_denied_written(e->path, e->denied == HOST_DENIED_BY_USER, ud);
   } else if (!is_error && ev->on_file_written) {
