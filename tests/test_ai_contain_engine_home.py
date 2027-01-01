@@ -1210,8 +1210,7 @@ def test_a_head_that_became_a_link_is_named_and_left(tmp_path, home, kind):
         said = "git finds no repository here until it is a file again"
         assert wait_until(e.s, lambda: said in read_text(e.trace), WAIT_S, what="the line"), read_text(e.trace)[-1500:]
     assert head.is_symlink()
-    asked = host_git.run(["-C", str(ws), "rev-parse", "HEAD"], capture_output=True, text=True,
-                         env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(tmp_path)))
+    asked = host_git.run(["-C", str(ws), "rev-parse", "HEAD"], capture_output=True, text=True)
     assert asked.returncode != 0 and "not a git repository" in asked.stderr, asked.stderr
 
 
