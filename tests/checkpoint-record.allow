@@ -217,7 +217,6 @@ we_ai.c|leaf:wpe_ai_run_capture_git_commit_status|0|keep|the same, for the revie
 we_ai_ui.c|leaf:wpe_ai_box_ask|0|keep|shows rows in the one box and returns a key; same chain as a Messages line
 we_ai_ui.c|leaf:wpe_ai_pane_error|0|keep|puts a line in the pane; same chain as a Messages line
 we_ai_ui.c|leaf:wpe_ai_pane_note|0|keep|puts a plain line in the pane, opening no window; same chain as the pane's error line
-we_ai_ui.c|leaf:wpe_ai_messages_run_output_begins|0|keep|opens the Messages window; same chain
 we_ai_ws.c|e:ws_walk_one_folder|3|keep|lists one folder of the hash record's walk through the read owner: the files git does not show (attributes files, ignored hook helpers), not the checkpoint's record of the run
 we_ai_ws.c|e:wpe_ai_scope_files|3|keep|lists what the assistant may read, through the read owner: not the checkpoint
 we_ai_ws.c|e:wpe_ai_scope_count_skipped_links|1|keep|counts the links the scope scan did not follow: the scope's, not the checkpoint's

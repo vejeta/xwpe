@@ -10471,7 +10471,7 @@ void e_messages_before_paint(FENSTER *f)
 static int e_p_message_now(char *str, FENSTER *f, int sw);
 
 /**
- * e_d_p_message -Add a line to Messages, raising it if it is not open.
+ * e_d_p_message - Add a line to Messages, raising it if it is not open.
  * @str: the line; @f: a window of the desktop; @sw: 1 to bring Messages
  * forward, 0 to write in the background, E_MESSAGES_BEHIND to write in the
  * background and, when Messages has to be opened for the line, to open it

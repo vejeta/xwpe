@@ -24335,7 +24335,7 @@ static int ws_changeset_review_rounds(FENSTER *f)
 
   ws_hookcmt_settle_pending(f);                   /* the hooks he stopped: what they left, before the review reads git */
   if (round > 0) ws_review_comes_back(f);
-  if (ws_review_build_and_show(f, round > 0,&c, &n, &unseen) == 0) {
+  if (ws_review_build_and_show(f, round > 0, &c, &n, &unseen) == 0) {
    ws_free_changes(c, n);
    if (ws_round_git_silent() || ck_unread_places > ck_places_said) {      /* the same places twice: he has read it */
     ck_places_said = ck_unread_places;
