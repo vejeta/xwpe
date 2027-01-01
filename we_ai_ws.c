@@ -71,6 +71,7 @@
 #include <limits.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <json-c/json.h>
 
@@ -15402,18 +15403,37 @@ static int ws_say_hooks_refused(FENSTER *f, const WsHookRun *r, int own)
  * What the user gets: a locked branch or a missing identity is told as it is, with git's last line in
  * the pane (the first line, as every commit failure shows it) and "not committed" in the trace, instead of a box that claims their hooks refused.
  */
+#define WS_DISK_NEARLY_FULL_KB 1024        /* less than this, and a write of git's that failed may have met its end */
+
+/** ws_disk_room_kb - The room the disk of the folder @dir has for the user, in KB, or -1 when it does not say. */
+static long ws_disk_room_kb(const char *dir)
+{
+ struct statvfs s;
+ unsigned long long kb;
+
+ if (statvfs(dir, &s) != 0 || s.f_blocks == 0)
+  return -1;
+ kb = (unsigned long long)s.f_bavail * s.f_frsize / 1024;
+ return kb < LONG_MAX ? (long)kb : LONG_MAX;
+}
+
 /**
  * ws_say_commit_reason - Say in the pane why the commit was not made, with the way out of a leftover index.lock.
  * @f: any window of the editor; @reason: git's first line.
  *
  * What the user gets: a commit refused for an index.lock names the file (git's own line does) and says that
- * the lock may be removed when no git runs, as git itself says, so the user can act on it.
+ * the lock may be removed when no git runs, as git itself says, so the user can act on it.  git says of some
+ * files only that it "couldn't write" them: a disk with next to no room left is named then.
  */
 static void ws_say_commit_reason(FENSTER *f, const char *reason)
 {
  char said[700];
+ long room = ws_disk_room_kb(ck_dir);
 
- if (strstr(reason, "index.lock")) {
+ if (room >= 0 && room < WS_DISK_NEARLY_FULL_KB && !strstr(reason, strerror(ENOSPC))) {
+  WPE_FMT_SHOWN(said, "%s  The disk is full or nearly so: %ld KB left.", reason, room);
+  reason = said;
+ } else if (strstr(reason, "index.lock")) {
   WPE_FMT_SHOWN(said, "%s  If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again.",
                 reason);
   reason = said;

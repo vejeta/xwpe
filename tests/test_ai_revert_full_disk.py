@@ -26,7 +26,7 @@ from test_ai_contain_d185_commit import COMMIT_ENDS
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_revert_basket import GIT, _again, _killed_at, _r, _review, _ws
 from test_ai_review_kept import ALT_X
-from wpe_driver import pane_text_with_history, wait_file_question, wait_screen, wait_until
+from wpe_driver import pane_says, pane_text_with_history, wait_file_question, wait_screen, wait_until
 
 F3 = "\033OR"                                 # File -> File-Manager
 
@@ -508,8 +508,9 @@ def test_c_on_a_full_disk_commits_whole_or_not_at_all(disk_of, blocks):
             assert _git_says(ws, "diff", "--cached", "--name-only") == staged, shown(s)
             assert not (ws.dir / ".git" / "index.lock").exists(), shown(s)
             ws.opens(count=2)                 # the review is shown again by itself
-            pane = " ".join("\n".join(pane_text_with_history(s, ["No space left on device"])).split())
-            assert "No space left on device" in pane, shown(s)
+            # git names the cause of some refusals itself; where it says only "couldn't write", the editor does
+            pane = "\n".join(pane_text_with_history(s, ["could not commit the changeset:"]))
+            assert pane_says(pane, "No space left on device") or pane_says(pane, "The disk is full or nearly so:"), pane
             disk.free()
         assert _git_says(ws, "show", "--name-only", "--format=", "HEAD").split() == ["made.txt"], shown(s)
         assert _git_says(ws, "diff", "--cached", "--name-only") == staged, shown(s)
