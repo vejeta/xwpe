@@ -2156,8 +2156,9 @@ project that leads out counts as outside) and judges where a path really lands:
   `~/bin/t -> ~/src/t/build/t`, a link in a folder in /tmp to a file of your
   home), or into a settings folder or a place your credentials are kept in,
   is not followed: the program is not found and the folder it leads to is
-  not shown. When a program you need is not found there, add the folder its
-  link leads to to `AIContainRead` (the assistant's commands) or `AIHostRead`
+  not shown. When a command asks for such a program, or git's filter does
+  (git-lfs), the pane names its folder, once per program. Add that folder to
+  `AIContainRead` (the assistant's commands) or `AIHostRead`
   (a hosted program or engine); listing your home instead shows it read-only with its credential places hidden. A
   folder that holds your configuration, data, state or cache folder is never
   shown. The edit hook sees only the

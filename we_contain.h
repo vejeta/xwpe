@@ -545,9 +545,17 @@ int wpe_contain_env_refused_note_once(char *buf, size_t n);
 /* The note for a program on the PATH that is a link out of its own folder tree (or into a settings or
    credential folder on the way): the command was not shown where it leads, and the note names that
    folder, the link, and the key to list it under (AIHostRead for the hosted command, AIContainRead
-   for the assistant's commands).  Said once per session, after the first start that left one out:
-   1 with the text in @buf, then 0. */
+   for the assistant's commands).  For the trace, once per session, after the first start that left one
+   out: 1 with the text in @buf, then 0. */
 int wpe_contain_link_note_once(char *buf, size_t n);
+/* The same for the one program a command asked for and did not find because it lies behind such a link: its
+   folder alone.  @p: what the command ran under (wpe_contain_git for the checkpoint's git); @command: its line, or
+   NULL; @words: what it printed, or NULL; @status: how it ended.  The sign is a sentence of a shell, git or make
+   that names the program, or, when nothing was printed about a missing program, status 127 and the program's name in
+   the line.  1 with the text in @buf, once per program and session; call again for the next one until 0. */
+int wpe_contain_link_missed(const WpeContainProfile *p, const char *command, const char *words, int status,
+                            char *buf, size_t n);
+#define WPE_CONTAIN_LINKS_MISSED_MOST 3    /* lines of one command: its output may name more than it asked for */
 /* The note for a system where no private layer can be laid over the caches of the build tools: they are
    read-only, so a build that must write there fails, and the note names the tools whose cache he has.
    Said once per session, after the first start that showed one so: 1 with the text in @buf, then 0. */

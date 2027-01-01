@@ -17392,42 +17392,63 @@ int wpe_contain_lane_credential_note(const WpeContainLane *lane, char *buf, size
 #define CONTAIN_LINK_NOTE_TAIL  ". List the folder in %s to show it."
 #define CONTAIN_LINK_NOTE_NAMES 2        /* the folders the line names (a pane line holds two long paths); the rest are counted */
 
-static WpeContainList contain_link_dirs;   /* the folders PATH links led to that a start did not show ... */
-static WpeContainList contain_link_froms;  /* ... the links, same order */
-static const char *contain_link_key;       /* ... and the key that would list them */
+/* Whose starts left links out.  The editor's own git and hook runs have a PATH of their own. */
+enum { CONTAIN_LINKS_OF_COMMANDS, CONTAIN_LINKS_OF_HOSTED, CONTAIN_LINKS_OF_EDITOR, CONTAIN_LINKS_OF_MOST };
+
+typedef struct {
+ WpeContainList dirs;                     /* the folders PATH links led to that a start did not show ... */
+ WpeContainList froms;                    /* ... the links, same order */
+} ContainLinksUnshown;
+
+static ContainLinksUnshown contain_links_out[CONTAIN_LINKS_OF_MOST];
+static WpeContainList contain_links_missed;    /* the programs the user was told are behind such a link */
 static int contain_link_said;              /* the note was said in this session */
 
-/**
- * contain_links_unshown_keep - Keep, for the pane, what a start's view left out of the PATH links.
- * @v: the view of a start.  Only the first start that left something out is kept, until it is said.
- */
-static void contain_links_unshown_keep(const WpeContainView *v)
+/** contain_links_unshown_of - Whose links a start of the profile @p leaves out. */
+static int contain_links_unshown_of(const WpeContainProfile *p)
 {
- size_t i;
+ if (p->view == WPE_CONTAIN_VIEW_HOST)
+  return CONTAIN_LINKS_OF_HOSTED;
+ return p->view == WPE_CONTAIN_VIEW_TOOL ? CONTAIN_LINKS_OF_COMMANDS : CONTAIN_LINKS_OF_EDITOR;
+}
 
- if (contain_link_said || contain_link_dirs.n || !v->links_unshown.n)
-  return;
- contain_link_key = v->host_files ? CONTAIN_KEY_HOST_READ : CONTAIN_KEY_READ;
- for (i = 0; i < v->links_unshown.n; i++)
-  if (contain_list_push(&contain_link_dirs, v->links_unshown.v[i]) ||
-      contain_list_push(&contain_link_froms, v->links_unshown_from.v[i]))
-   return;
+/** contain_links_unshown_key - The setting whose folders the starts of @whose are shown. */
+static const char *contain_links_unshown_key(int whose)
+{
+ return whose == CONTAIN_LINKS_OF_HOSTED ? CONTAIN_KEY_HOST_READ : CONTAIN_KEY_READ;
+}
+
+/** contain_links_unshown_free - Forget the links @out. */
+static void contain_links_unshown_free(ContainLinksUnshown *out)
+{
+ wpe_contain_list_free(&out->dirs);
+ wpe_contain_list_free(&out->froms);
 }
 
 /**
- * contain_links_said_for - Is @p a profile whose left-out PATH links the pane tells the user about?
- * The assistant's own commands and a hosted program (AIHostCommand, the claude CLI) are what the user
- * runs and lists folders for; the editor's own git and hook runs are machinery with a PATH of its own.
+ * contain_links_unshown_keep - Keep what the view @v of a start of @whose left out of the PATH links.
+ *
+ * A start that left nothing out changes nothing: a link kept too long is spoken of only when a program of its
+ * name is not found.
  */
-static int contain_links_said_for(const WpeContainProfile *p)
+static void contain_links_unshown_keep(const WpeContainView *v, int whose)
 {
- return p->view == WPE_CONTAIN_VIEW_TOOL || p->view == WPE_CONTAIN_VIEW_HOST;
+ ContainLinksUnshown *out = &contain_links_out[whose];
+ size_t i;
+
+ if (!v->links_unshown.n)
+  return;
+ contain_links_unshown_free(out);
+ for (i = 0; i < v->links_unshown.n; i++)
+  if (contain_list_push(&out->froms, v->links_unshown_from.v[i]) ||
+      contain_list_push(&out->dirs, v->links_unshown.v[i]))
+   return;
 }
 
 /** wpe_contain_test_links_unshown_keep - See we_contain.h. */
 void wpe_contain_test_links_unshown_keep(const WpeContainView *v)
 {
- contain_links_unshown_keep(v);
+ contain_links_unshown_keep(v, v->host_files ? CONTAIN_LINKS_OF_HOSTED : CONTAIN_LINKS_OF_COMMANDS);
 }
 
 /** contain_link_name_of - The program name of a PATH link (its last component), as the user types it. */
@@ -17438,20 +17459,25 @@ static const char *contain_link_name_of(const char *link)
  return slash ? slash + 1 : link;
 }
 
-/** contain_link_note_text - The note's words: the first folders left out, the links, the key. */
-static void contain_link_note_text(char *buf, size_t n)
+/**
+ * contain_link_note_text - The note's words: folders left out, the links, the key.
+ * @whose: whose starts left them out; @from, @to: the first one named and the one after the last; the rest of
+ * the list is counted when @from is the first of all.
+ */
+static void contain_link_note_text(char *buf, size_t n, int whose, size_t from, size_t to)
 {
+ const ContainLinksUnshown *out = &contain_links_out[whose];
  WpeFmtText t;
  size_t i;
 
  wpe_fmt_begin_shown(&t, buf, n);
  wpe_fmt_add(&t, "%s", CONTAIN_LINK_NOTE_HEAD);
- for (i = 0; i < contain_link_dirs.n && i < CONTAIN_LINK_NOTE_NAMES; i++)
-  wpe_fmt_add(&t, CONTAIN_LINK_NOTE_ITEM, i ? CONTAIN_PROBE_SEP : "", contain_link_dirs.v[i],
-              contain_link_name_of(contain_link_froms.v[i]));
- if (contain_link_dirs.n > CONTAIN_LINK_NOTE_NAMES)
-  wpe_fmt_add(&t, CONTAIN_LINK_NOTE_MORE, contain_link_dirs.n - CONTAIN_LINK_NOTE_NAMES);
- wpe_fmt_add(&t, CONTAIN_LINK_NOTE_TAIL, contain_link_key);
+ for (i = from; i < to; i++)
+  wpe_fmt_add(&t, CONTAIN_LINK_NOTE_ITEM, i > from ? CONTAIN_PROBE_SEP : "", out->dirs.v[i],
+              contain_link_name_of(out->froms.v[i]));
+ if (to - from == CONTAIN_LINK_NOTE_NAMES && out->dirs.n > to)
+  wpe_fmt_add(&t, CONTAIN_LINK_NOTE_MORE, out->dirs.n - to);
+ wpe_fmt_add(&t, CONTAIN_LINK_NOTE_TAIL, contain_links_unshown_key(whose));
  if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED)
   buf[0] = '\0';
 }
@@ -17459,12 +17485,176 @@ static void contain_link_note_text(char *buf, size_t n)
 /** wpe_contain_link_note_once - See we_contain.h. */
 int wpe_contain_link_note_once(char *buf, size_t n)
 {
- if (contain_link_said || !contain_link_dirs.n)
+ int whose = contain_links_out[CONTAIN_LINKS_OF_COMMANDS].dirs.n ? CONTAIN_LINKS_OF_COMMANDS : CONTAIN_LINKS_OF_HOSTED;
+ size_t most = contain_links_out[whose].dirs.n;
+
+ if (contain_link_said || !most)
   return 0;
- contain_link_note_text(buf, n);
+ contain_link_note_text(buf, n, whose, 0, most < CONTAIN_LINK_NOTE_NAMES ? most : CONTAIN_LINK_NOTE_NAMES);
  contain_link_said = 1;
- wpe_contain_list_free(&contain_link_dirs);
- wpe_contain_list_free(&contain_link_froms);
+ return buf[0] != '\0';
+}
+
+/* The sentences in which a shell, git, make and the like say that they did not find a program.  Its name stands
+   between @before and @after; no @before: behind the last ": ", or at the line's start; no @after: one word.
+   @lead: what the sentence leaves out of the name.  "No such file or directory" alone is not here: a program says
+   that of the files it was given. */
+static const struct {
+ const char *before, *after, *lead;
+} contain_missed_says[] = {
+ { NULL, ": not found", "" },                                       /* dash, ksh, busybox; type */
+ { NULL, ": command not found", "" },                               /* bash */
+ { "command not found: ", NULL, "" },                               /* zsh */
+ { "Unknown command: ", NULL, "" },                                 /* fish */
+ { "cannot run ", ": No such file or directory", "" },              /* git */
+ { "git: ", " is not a git command", "git-" },                      /* git lfs, where git-lfs is the program */
+ { "env: ", ": No such file or directory", "" },
+ { "failed to run command ", ": No such file or directory", "" },   /* timeout, nohup, nice */
+ { "xargs: ", ": No such file or directory", "" },
+ { "make: ", ": No such file or directory", "" },
+ { "]: ", ": No such file or directory", "" },                      /* make[1]: */
+ { "exec: ", ": executable file not found", "" }                    /* programs written in Go */
+};
+#define CONTAIN_MISSED_LINE_MAX 1024      /* of a line's words, as far as such a sentence is looked for */
+#define CONTAIN_MISSED_STATUS 127         /* what a shell ends with when it did not find the program */
+#define CONTAIN_MISSED_QUOTES "'\"`"
+#define CONTAIN_COMMAND_ENDS ";|&()`\n"   /* behind one of these a shell reads the next program's name */
+
+/** contain_missed_quote - How many bytes of a quotation mark begin @s, as programs put it around a name; 0 for none. */
+static size_t contain_missed_quote(const char *s)
+{
+ static const char *const curled[] = { "\xe2\x80\x98", "\xe2\x80\x99", "\xe2\x80\x9c", "\xe2\x80\x9d" };
+ size_t i;
+
+ if (*s && strchr(CONTAIN_MISSED_QUOTES, *s))
+  return 1;
+ for (i = 0; i < sizeof curled / sizeof curled[0]; i++)
+  if (strncmp(s, curled[i], strlen(curled[i])) == 0)
+   return strlen(curled[i]);
+ return 0;
+}
+
+/**
+ * contain_missed_name - The program the sentence @k of contain_missed_says calls missing in @line.
+ * @name: receives it, without its quotation marks.  Return: 1, or 0 when the line does not say that.
+ */
+static int contain_missed_name(const char *line, size_t k, char *name, size_t n)
+{
+ const char *before = contain_missed_says[k].before, *after = contain_missed_says[k].after;
+ const char *from = before ? strstr(line, before) : line, *to, *colon;
+ size_t len = 0;
+
+ if (!from)
+  return 0;
+ from += before ? strlen(before) : 0;
+ to = after ? strstr(from, after) : from + strcspn(from, " \t");
+ if (!to)
+  return 0;
+ while (!before && (colon = strstr(from, ": ")) != NULL && colon < to)
+  from = colon + 2;
+ len = contain_missed_quote(from);
+ if (len)
+  from += len;
+ for (len = 0; from + len < to && !contain_missed_quote(from + len); len++)
+  ;
+ return len && wpe_fmt_whole(name, n, "%s%.*s",contain_missed_says[k].lead, (int)len, from) == WPE_FMT_OK;
+}
+
+/** contain_missed_was_told - Was the user told in this session that the program behind @link is not shown? */
+static int contain_missed_was_told(const char *link)
+{
+ size_t i;
+
+ for (i = 0; i < contain_links_missed.n; i++)
+  if (strcmp(contain_links_missed.v[i], link) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_missed_link - The link of @out that is the program @name, one the user was not told of yet.
+ * @name: as typed, or a whole path.  Return: its place in the list and 1 in @found, or 0 there.
+ */
+static size_t contain_missed_link(const ContainLinksUnshown *out, const char *name, int *found)
+{
+ size_t i;
+
+ *found = 0;
+ for (i = 0; i < out->dirs.n; i++)
+  if (strcmp(strchr(name, '/') ? out->froms.v[i] : contain_link_name_of(out->froms.v[i]), name) == 0) {
+   *found = !contain_missed_was_told(out->froms.v[i]);
+   return i;
+  }
+ return 0;
+}
+
+/**
+ * contain_missed_in_words - The first link of @out that a sentence of @words calls missing.
+ * @any: receives whether any program at all is called so.
+ */
+static size_t contain_missed_in_words(const ContainLinksUnshown *out, const char *words, int *found, int *any)
+{
+ char line[CONTAIN_MISSED_LINE_MAX], name[CONTAIN_MISSED_LINE_MAX];
+ size_t k, at, len;
+
+ *found = *any = 0;
+ for (; *words; words += len + (words[len] == '\n')) {
+  len = strcspn(words, "\n");
+  (void)WPE_FMT_SHOWN(line, "%.*s", (int)(len < sizeof line ? len : sizeof line - 1), words);
+  for (k = 0; k < sizeof contain_missed_says / sizeof contain_missed_says[0]; k++) {
+   if (!contain_missed_name(line, k, name, sizeof name))
+    continue;
+   *any = 1;
+   at = contain_missed_link(out, name, found);
+   if (*found)
+    return at;
+  }
+ }
+ return 0;
+}
+
+/** contain_missed_in_command - The first link of @out that stands where the shell line @command names a program. */
+static size_t contain_missed_in_command(const ContainLinksUnshown *out, const char *command, int *found)
+{
+ char name[WPE_PATH_SIZE];
+ size_t at, len;
+
+ *found = 0;
+ while (*command) {
+  command += strspn(command, " \t" CONTAIN_COMMAND_ENDS);
+  len = strcspn(command, " \t" CONTAIN_COMMAND_ENDS);
+  if (len < sizeof name) {
+   memcpy(name, command, len);
+   name[len] = '\0';
+   if (strchr(name, '=')) {                /* VAR=value before the program */
+    command += len;
+    continue;
+   }
+   at = contain_missed_link(out, name, found);
+   if (*found)
+    return at;
+  }
+  command += strcspn(command, CONTAIN_COMMAND_ENDS);
+ }
+ return 0;
+}
+
+/** wpe_contain_link_missed - See we_contain.h. */
+int wpe_contain_link_missed(const WpeContainProfile *p, const char *command, const char *words, int status,
+                            char *buf, size_t n)
+{
+ int whose = contain_links_unshown_of(p), found = 0, any = 0;
+ const ContainLinksUnshown *out = &contain_links_out[whose];
+ size_t at;
+
+ if (!out->dirs.n)
+  return 0;
+ at = contain_missed_in_words(out, words ? words : "", &found, &any);
+ if (!found && !any && command && status == CONTAIN_MISSED_STATUS)
+  at = contain_missed_in_command(out, command, &found);
+ if (!found || wpe_contain_list_add(&contain_links_missed, out->froms.v[at]))
+  return 0;
+ contain_link_note_text(buf, n, whose, at, at + 1);
  return buf[0] != '\0';
 }
 
@@ -17501,6 +17691,8 @@ int wpe_contain_caches_note_once(char *buf, size_t n)
 /** wpe_contain_notice_reset - Let the notice be said again (the tests). */
 void wpe_contain_notice_reset(void)
 {
+ int whose;
+
  contain_credential_said = 0;
  contain_notice_said = 0;
  contain_notice_net[0] = '\0';
@@ -17509,8 +17701,9 @@ void wpe_contain_notice_reset(void)
  contain_link_said = 0;
  contain_caches_said = 0;
  contain_caches_flat = 0;
- wpe_contain_list_free(&contain_link_dirs);
- wpe_contain_list_free(&contain_link_froms);
+ for (whose = 0; whose < CONTAIN_LINKS_OF_MOST; whose++)
+  contain_links_unshown_free(&contain_links_out[whose]);
+ wpe_contain_list_free(&contain_links_missed);
 }
 
 /* ---- the plan, and the one way to start ------------------------------------ */
@@ -17910,8 +18103,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   contain_swap_seam(WPE_CONTAIN_SWAP_AFTER_PIN, v.profile_name, v.scratch);
   contain_plan_stderr(plan, v.streams);
   plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
-  if (contain_links_said_for(p))
-   contain_links_unshown_keep(&v);
+  contain_links_unshown_keep(&v, contain_links_unshown_of(p));
   if (rc == 0 && p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_plan_env_hook_caches(plan, &v) != 0)
    rc = -1;
   if (rc == 0 && contain_plan_env_tool_caches(plan, &v) != 0)

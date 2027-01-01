@@ -5155,8 +5155,8 @@ static void ai_contain_credential_once(FENSTER *f)
  * the command was not shown.
  *
  * A program on the PATH that is a link out of its own install tree is not found inside the sandbox.
- * Most of them nobody runs there, so the pane stays quiet; the manual says what to do about one that
- * is missing.
+ * Most of them nobody runs there, so the pane stays quiet until a command asks for one
+ * (ai_contain_link_missed).
  */
 static void ai_contain_link_once(void)
 {
@@ -5164,6 +5164,23 @@ static void ai_contain_link_once(void)
 
  if (wpe_contain_link_note_once(line, sizeof line))
   wpe_ai_trace("agent containment link note: %s", line);
+}
+
+/**
+ * ai_contain_link_missed - Say which folder to list when a command did not find a program behind a PATH link.
+ * @f: the window whose pane shows it, or NULL; @p: what the command ran under; @command: its line;
+ * @words: what it printed; @status: its exit status; @line: receives the sentence.
+ * Return: 1 when there was something to say, once per program; call again for the next one.
+ */
+static int ai_contain_link_missed(FENSTER *f, const WpeContainProfile *p, const char *command, const char *words,
+                                  int status, char line[AI_CONTAIN_NOTICE_MAX])
+{
+ if (!wpe_contain_link_missed(p, command, words, status, line, AI_CONTAIN_NOTICE_MAX))
+  return 0;
+ if (f)
+  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment link missed: %s", line);
+ return 1;
 }
 
 /**
@@ -27902,6 +27919,25 @@ static char *ai_result_with_net_hint(char *result, int status, int closed)
  return result;
 }
 
+/**
+ * ai_result_with_missed_links - Say why a command did not find a program the user has on his PATH.
+ * @op: the task; @result: the result, taken over; @command: the command's line; @status: its exit status.
+ * Return: the result, with the folder to list after it, which the pane says too.
+ */
+static char *ai_result_with_missed_links(ai_async_op *op, char *result, const char *command, int status)
+{
+ FENSTER *f = op && e_window_is_open(op->cn, op->f) ? op->f : NULL;
+ char line[AI_CONTAIN_NOTICE_MAX];
+ int i;
+
+ for (i = 0; i < WPE_CONTAIN_LINKS_MISSED_MOST; i++) {
+  if (!ai_contain_link_missed(f, &wpe_contain_tool, command, result, status, line))
+   break;
+  result = ai_result_end_with(result, strdup(line));
+ }
+ return result;
+}
+
 /* What a program prints when a place is held from it. */
 #define AI_HOME_HELD_WORDS "Read-only file system"
 
@@ -27999,6 +28035,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_with_git_hint(op, result, status, with_git);
  result = ai_result_with_left_behind(op, result, moved);
  result = ai_result_with_net_hint(result, status, closed);
+ result = ai_result_with_missed_links(op, result, arg, status);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
@@ -32748,18 +32785,29 @@ static void host_ev_tool_id(const char *id, void *ud)
  (void)WPE_FMT_SHOWN(g_host_cur_id, "%s", id ? id : "");
 }
 
+/** host_say_missed_links - A command of the engine printed @words: say which folder to list for a program it missed. */
+static void host_say_missed_links(FENSTER *f, const char *command, const char *words)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+ int i = 0;
+
+ while (i < WPE_CONTAIN_LINKS_MISSED_MOST &&
+        ai_contain_link_missed(f, wpe_host_profile_now(), command, words, AI_TOOL_STATUS_OK, line))
+  i++;
+}
+
 /** host_ev_tool_result - A call's result came back: when it was a Bash, its output is text the engine read. */
-static void host_ev_tool_result(const char *id, void *ud)
+static void host_ev_tool_result(const char *id, const char *words, void *ud)
 {
  int i;
 
- (void)ud;
  host_work_over(id);
  for (i = 0; i < g_host_ncalls; i++) {
   if (strcmp(g_host_calls[i].id, id)) continue;
   ai_taint_use_host();
   ai_taint_note_command(g_host_calls[i].command);
   host_talk_note_read();
+  host_say_missed_links(ud, g_host_calls[i].command, words);
   free(g_host_calls[i].command);
   g_host_calls[i] = g_host_calls[--g_host_ncalls];
   return;

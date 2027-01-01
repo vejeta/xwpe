@@ -2446,6 +2446,9 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
 #define WS_CHECKPOINT_WORDS   "ckwords"  /* what git and the user's filters say while the files are taken in */
 #define WS_CHECKPOINT_IDENTITY \
  "GIT_AUTHOR_NAME=xwpe GIT_AUTHOR_EMAIL=xwpe@localhost GIT_COMMITTER_NAME=xwpe GIT_COMMITTER_EMAIL=xwpe@localhost"
+/* When git could not save, its last line comes first: it is the reason said.  The last lines then follow whole, as one
+   of them names a program its filter missed. */
+#define WS_CHECKPOINT_WORDS_LINES "20"
 #define WS_CHECKPOINT_LINE \
  "cd %s && S=\"$" WS_ROOM_OUT_VAR "\" && " \
  "A=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path objects) && " \
@@ -2455,7 +2458,7 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  "GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$A\" " WS_CHECKPOINT_IDENTITY " && " \
  "{ " WS_GIT_WORD " update-index -q --refresh >/dev/null 2>&1; :; } && " \
  "{ " WS_GIT_WORD " add -u -- . >/dev/null 2> \"$S/" WS_CHECKPOINT_WORDS "\" || " \
- "{ tail -n 1 \"$S/" WS_CHECKPOINT_WORDS "\"; false; }; } && " \
+ "{ tail -n 1 \"$S/" WS_CHECKPOINT_WORDS "\"; tail -n " WS_CHECKPOINT_WORDS_LINES " \"$S/" WS_CHECKPOINT_WORDS "\"; false; }; } && " \
  "T=$(" WS_GIT_WORD " write-tree) && C=$(" WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\") && " \
  "{ " WS_GIT_WORD " rev-list --objects --no-object-names \"$C\" --not HEAD 2>/dev/null | " \
  WS_GIT_WORD " pack-objects -q --stdout > \"$S/" WS_CHECKPOINT_BASE "\" 2>/dev/null; :; } && " \
@@ -2483,8 +2486,25 @@ static int ws_checkpoint_answer_read(const char *out, char *ref, size_t refsz, c
 }
 
 /**
+ * ws_say_missed_links - Say which folder to list when the checkpoint's git did not find a program of a filter.
+ * @f: any window of the editor; @words: what git printed.
+ */
+static void ws_say_missed_links(FENSTER *f, const char *words)
+{
+ char line[WPE_CONTAIN_NOTE_MAX];
+ int i;
+
+ for (i = 0; i < WPE_CONTAIN_LINKS_MISSED_MOST; i++) {
+  if (!wpe_contain_link_missed(&wpe_contain_git, NULL, words, 0, line, sizeof line))
+   return;
+  wpe_ai_trace("checkpoint link missed: %s", line);
+  wpe_ai_pane_error(f, line);
+ }
+}
+
+/**
  * ws_git_stash_ref - Save the workspace as git sees it, as the revert's reference.
- * @q: the shell-quoted workspace.
+ * @f: any window of the editor; @q: the shell-quoted workspace.
  *
  * `git stash create` writes the worktree's uncommitted edits into a commit and
  * prints its name, or prints nothing when there is nothing to save, in which
@@ -2502,7 +2522,7 @@ static int ws_checkpoint_answer_read(const char *out, char *ref, size_t refsz, c
  * exit number of the start, never by its words), UNANSWERED when git could not save the worktree.
  * @why/@whysz: receive git's last words then, for the pane.
  */
-static WsGitReply ws_git_stash_ref(const char *q, char *why, size_t whysz)
+static WsGitReply ws_git_stash_ref(FENSTER *f, const char *q, char *why, size_t whysz)
 {
  char cmd[WS_GIT_COMMAND_SIZE(1)], *out, ref[sizeof ck_ref], alt[WPE_PATH_SIZE];
  static const char *const folders[] = { WS_CHECKPOINT_OBJECTS, NULL };
@@ -2520,6 +2540,7 @@ static WsGitReply ws_git_stash_ref(const char *q, char *why, size_t whysz)
  reply = ws_git_reply_of_done(status);
  if (reply != WS_GIT_YES || !out || ws_checkpoint_answer_read(out, ref, sizeof ref, alt, sizeof alt) != 0) {
   ws_output_reason(out, status, why, whysz);
+  ws_say_missed_links(f, out);
   free(out);
   ws_store_drop();
   return reply == WS_GIT_REFUSED ? WS_GIT_REFUSED : WS_GIT_UNANSWERED;
@@ -2793,7 +2814,7 @@ static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
   ws_say_checkpoint_copies_only(f, listed);
   return 0;
  }
- stash = ws_git_stash_ref(q, why, sizeof why);
+ stash = ws_git_stash_ref(f, q, why, sizeof why);
  if (stash == WS_GIT_YES) {
   ck_mode = WS_CK_GIT;
   wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);

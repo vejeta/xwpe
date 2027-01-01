@@ -308,7 +308,7 @@ def test_a_repository_made_at_the_root_of_the_workspace_is_set_aside(tmp_path):
 def test_a_program_folder_directly_below_the_home_is_not_shown_whole(tmp_path):
     """Gate rule 3: ~/.local/bin/tool -> ~/mytools/tool shows nothing of ~/mytools:
     the link leads out of the tree of its bin folder, so the program is not found
-    and the trace names ~/mytools as the folder to list.  Listed in AIContainRead,
+    and the pane and the assistant read once that ~/mytools is to be listed.  Listed in AIContainRead,
     the folder is shown read-only as the user chose, and the program runs."""
     home = tmp_path / "home"
     (home / ".local" / "bin").mkdir(parents=True)
@@ -323,11 +323,16 @@ def test_a_program_folder_directly_below_the_home_is_not_shown_whole(tmp_path):
     path = "%s:%s" % (home / ".local" / "bin", os.environ.get("PATH", "/usr/bin:/bin"))
     named = "%s (PATH link tool)" % (home / "mytools")
     listed_in = "in AIContainRead to show it."
+    from wpe_driver import pane_text_with_history
+    panes = []
     outs, trace, _ = run_commands(tmp_path, ["cat %s/mytools/private.txt 2>&1; echo r=$?" % home, "tool 2>&1"],
-                                  workspace=ws, env_extra={"HOME": str(home), "PATH": path})
+                                  workspace=ws, env_extra={"HOME": str(home), "PATH": path},
+                                  session=lambda s: panes.append("\n".join(pane_text_with_history(s, [named, listed_in]))))
     assert "r=0" not in outs[0], outs[0]
     assert "toolran" not in outs[1], "a link out of its tree ran: " + outs[1]
-    assert named in trace and listed_in in trace, trace[-1500:]
+    assert named in panes[0] and listed_in in panes[0], panes[0]
+    assert trace.count("link missed: ") == 1, "said for a command that did not ask for it: " + trace[-1500:]
+    assert named in trace[trace.index("link missed: "):], trace[-1500:]
     ws2 = tmp_path / "ws2"
     ws2.mkdir()
     outs, _, _ = run_commands(tmp_path / "ws2", ["cat %s/mytools/private.txt 2>&1; echo r=$?" % home, "tool 2>&1"],

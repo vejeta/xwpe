@@ -82,6 +82,12 @@ STANDIN = textwrap.dedent('''\
         emit({"type": "control_request", "request_id": "r1", "request": {
             "subtype": "can_use_tool", "tool_name": "Read", "input": {"file_path": probes["ask"]}}})
         rep["answer"] = sys.stdin.readline()
+    for n, command in enumerate(probes.get("bash", [])):
+        status, words = shell(command)
+        emit({"type": "assistant", "message": {"id": "b%d" % n, "content": [
+            {"type": "tool_use", "id": "t%d" % n, "name": "Bash", "input": {"command": command}}]}})
+        emit({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t%d" % n, "is_error": status != 0, "content": words}]}})
     out = os.path.join(probes.get("out", "."), "REPORT")
     with open(out + ".tmp", "w") as fh:
         json.dump(rep, fh)
@@ -928,6 +934,25 @@ def test_a_folder_filled_by_the_engine_hides_none_of_its_links(tmp_path, home, k
     assert rep["run"][full][0] == 0, rep["run"]
     rep = once(tmp_path, home, kind, env=state, probes={"read": names})
     assert not [n for n in names if "SECRET" in rep["read"][n]], "a restart opened the engine's link"
+
+
+# @scenario SC-ai-contain-engine-home-program-missed
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_a_program_the_engines_command_missed_is_named_with_its_folder(tmp_path, home, kind):
+    logged_in(home)
+    for name in ("tool", "other"):
+        put(home / "mytools" / name, "#!/bin/sh\necho toolran\n").chmod(0o755)
+        (home / ".local" / "bin").mkdir(parents=True, exist_ok=True)
+        (home / ".local" / "bin" / name).symlink_to(home / "mytools" / name)
+    path = "%s:%s" % (tmp_path / "bin", home / ".local" / "bin")
+    with Engine(tmp_path, home, kind, path=path, probes={"bash": ["true", "tool", "tool"]}) as e:
+        e.ask()
+        e.report()
+        e.turn_over()
+        said = [l for l in read_text(e.trace).splitlines() if "link missed: " in l]
+        pane = e.pane("(PATH link tool)")
+    assert len(said) == 1 and "mytools (PATH link tool). List the folder in AIHostRead" in said[0], said
+    assert "(PATH link tool)" in pane and "(PATH link other)" not in pane, pane
 
 
 MANY_LINKS = 10000

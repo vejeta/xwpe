@@ -109,8 +109,9 @@ typedef struct {
  void (*on_call)(const char *tool, const char *identity, const char *path, void *ud);
  /* The engine reports a call: its id, right before on_tool.  A result that names the same id comes later. */
  void (*on_tool_id)(const char *id, void *ud);
- /* A tool's result came back (an error one too): the call that id names has run, and the engine holds its output. */
- void (*on_tool_result)(const char *id, void *ud);
+ /* A tool's result came back (an error one too): the call that id names has run, and the engine holds its output.
+    @words: that output as far as it is text, "" for none; it ends with the call. */
+ void (*on_tool_result)(const char *id, const char *words, void *ud);
  /* Must this request wait before the user is asked (he is typing elsewhere)?  1 holds the
     request and every line after it: on_permission is called when wpe_host_go_on lets it go. */
  int  (*holds_request)(const char *tool, const wpe_host_act *act, void *ud);

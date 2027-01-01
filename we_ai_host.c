@@ -1821,6 +1821,22 @@ static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
  }
 }
 
+/** host_result_words - The text of the tool result @blk: a string, or its first piece of text; "" for none. */
+static const char *host_result_words(struct json_object *blk)
+{
+ struct json_object *content, *text;
+ size_t i;
+
+ if (!json_object_object_get_ex(blk, "content", &content)) return "";
+ if (json_object_is_type(content, json_type_string)) return json_object_get_string(content);
+ if (!json_object_is_type(content, json_type_array)) return "";
+ for (i = 0; i < (size_t)json_object_array_length(content); i++)
+  if (json_object_object_get_ex(json_object_array_get_idx(content, i), "text", &text) &&
+      json_object_is_type(text, json_type_string))
+   return json_object_get_string(text);
+ return "";
+}
+
 /** host_handle_user - Read the tool results a user message carries; each one answers a tool the engine ran. */
 static void host_handle_user(wpe_host *h, struct json_object *msg,
                              const wpe_host_events *ev, void *ud)
@@ -1835,7 +1851,7 @@ static void host_handle_user(wpe_host *h, struct json_object *msg,
   if (!blk || !json_object_object_get_ex(blk, "type", &t)) continue;
   if (strcmp(json_object_get_string(t), "tool_result")) continue;
   if (!json_object_object_get_ex(blk, "tool_use_id", &id)) continue;
-  if (ev->on_tool_result) ev->on_tool_result(json_object_get_string(id), ud);   /* its output is in the engine's hands */
+  if (ev->on_tool_result) ev->on_tool_result(json_object_get_string(id), host_result_words(blk), ud);
   host_resolve_edit(h, json_object_get_string(id),
                     json_object_object_get_ex(blk, "is_error", &err) && json_object_get_boolean(err),
                     ev, ud);

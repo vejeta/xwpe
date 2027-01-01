@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When a command of the assistant, or git's filter (git-lfs), does not find a
+  program because your PATH has a link to it in a folder the sandbox does not
+  show, the pane names that folder and the setting that shows it.  It says so
+  once per program, and nothing about programs nobody asked for.
+* Ten thousand links in the engine's folder (~/.claude) no longer stop the
+  editor for more than a second when the engine ends.
 * In a terminal that draws a family or an emoji with a skin tone as one picture
   (kitty, Konsole and tmux among them), the text behind it stood to the left of
   the cursor, so a letter went in beside the place you saw. xwpe now draws the

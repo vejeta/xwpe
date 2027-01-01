@@ -8036,6 +8036,58 @@ static void test_the_links_left_out_are_said_once_with_their_folder_and_the_key_
 	hv_restore(root);
 }
 
+/** missed_says - Is the user told of the program behind the link when a command @command printed @words? */
+static int missed_says(const WpeContainView *v, const WpeContainProfile *p, const char *command, const char *words,
+                       int status)
+{
+	char line[1024];
+	int said;
+
+	wpe_contain_notice_reset();
+	wpe_contain_test_links_unshown_keep(v);
+	said = wpe_contain_link_missed(p, command, words, status, line, sizeof line);
+	return said && strcmp(line, "[AI] not shown to the command: /h/tools (PATH link git-tool). List the folder in "
+	                            "AIContainRead to show it.") == 0 &&
+	       wpe_contain_link_missed(p, command, words, status, line, sizeof line) == 0;
+}
+
+/* @scenario SC-ai-contain-path-link-missed-unit */
+static void test_a_program_behind_a_link_is_named_only_when_a_command_misses_it(void)
+{
+	static const char *const yes[] = {
+		"sh: 1: git-tool: not found\n", "ok\nbash: line 1: git-tool: command not found\n",
+		"zsh:1: command not found: git-tool\n", "fish: Unknown command: git-tool\n",
+		"error: cannot run git-tool: No such file or directory\n",
+		"git: 'tool' is not a git command. See 'git --help'.\n",
+		"env: \xe2\x80\x98git-tool\xe2\x80\x99: No such file or directory\n",
+		"timeout: failed to run command 'git-tool': No such file or directory\n",
+		"make[1]: git-tool: No such file or directory\n", "sh: 1: /h/bin/git-tool: not found"
+	};
+	static const char *const no[] = {
+		"", "cat: git-tool: No such file or directory\n", "sh: 1: git-tools: not found\n", "git-tool was not found\n",
+		"sh: 1: other: not found\n", "Unknown command: \n", ": not found\n", "sh: 1: /x/git-tool: not found\n"
+	};
+	WpeContainView v;
+	size_t i;
+
+	memset(&v, 0, sizeof v);
+	wpe_contain_list_add(&v.links_unshown_from, "/h/bin/else");
+	wpe_contain_list_add(&v.links_unshown, "/h/more");
+	wpe_contain_list_add(&v.links_unshown_from, "/h/bin/git-tool");
+	wpe_contain_list_add(&v.links_unshown, "/h/tools");
+	for (i = 0; i < sizeof yes / sizeof yes[0]; i++)
+		chk_true(yes[i], missed_says(&v, &wpe_contain_tool, "x", yes[i], 1));
+	for (i = 0; i < sizeof no / sizeof no[0]; i++)
+		chk_true(no[i], !missed_says(&v, &wpe_contain_tool, "git-tool", no[i], 1));
+	chk_true("status 127 and the program in the line", missed_says(&v, &wpe_contain_tool, "cd a && A=1 git-tool -x", "", 127));
+	chk_true("not as another program's word", !missed_says(&v, &wpe_contain_tool, "cat git-tool; gone", "", 127));
+	chk_true("not when another program is named", !missed_says(&v, &wpe_contain_tool, "git-tool; gone",
+	                                                           "sh: 1: gone: not found", 127));
+	chk_true("another start's links are not this one's", !missed_says(&v, &wpe_contain_git, NULL, yes[0], 1));
+	wpe_contain_notice_reset();
+	wpe_contain_view_free(&v);
+}
+
 /** ht_plan_wraps - Make and free the plan of @p for /bin/true in @ws.  Return: 1 when the plan wraps the start
  * in a view (bubblewrap is there), else 0. */
 static int ht_plan_wraps(const WpeContainProfile *p, const char *ws)
@@ -13587,6 +13639,7 @@ int main(int argc, char **argv)
 	test_the_whole_chain_of_a_start_gets_the_built_environment_not_the_editors();
 	test_the_start_with_many_packages_is_timed();
 	test_the_links_left_out_are_said_once_with_their_folder_and_the_key_to_list_it();
+	test_a_program_behind_a_link_is_named_only_when_a_command_misses_it();
 	test_a_bin_folder_whose_tree_is_a_hidden_place_or_holds_one_gives_its_links_nothing();
 	test_the_editors_own_hook_start_keeps_no_link_note();
 	test_a_link_into_the_runtime_folder_is_not_offered_in_the_note();
