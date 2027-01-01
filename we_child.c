@@ -5623,6 +5623,11 @@ static pid_t wpe_child_led_await(WpeChildPty *t, int (*p)[2])
  * wpe_child_led_fork_program - In the leader's child: fork the program, tell
  * the leader its number and end, so the system gives it to the editor.
  * @t: the program's terminal; @p: the pipes.
+ *
+ * The program gets its group here, while its parent is in the session: what
+ * makes a Ctrl-Z do nothing there is that the group has lost that parent, and
+ * FreeBSD marks a group only when it loses one (15.1, measured: a group made
+ * after the editor had the program was stopped, and Ctrl-C waited in it).
  * Return: 0, in the program alone.
  */
 static pid_t wpe_child_led_fork_program(WpeChildPty *t, int (*p)[2])
@@ -5634,8 +5639,11 @@ static pid_t wpe_child_led_fork_program(WpeChildPty *t, int (*p)[2])
  if (program == 0)
   return(wpe_child_led_await(t, p));
  if (program > 0)
+ {
+  setpgid(program, program);
   wpe_child_write_all(p[WPE_CHILD_LED_NAMED][WPE_CHILD_PIPE_WR], (const char *)&program,
                       sizeof program);
+ }
  _exit(0);
 }
 

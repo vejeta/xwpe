@@ -242,6 +242,9 @@ Bugs fixed in 1.6.x:
   the editor waiting for gdb until you pressed Esc.  You are paused on your
   line at once, and so you are when you press F7 or F8 there and Pause again.
   What the program wrote without a line end is shown later, when it has gone on.
+* On FreeBSD, Ctrl-Z typed to a program run with Ctrl-F9 stopped it for good:
+  Ctrl-C did nothing any more.  Ctrl-Z does nothing there now, as on Linux, and
+  Ctrl-C ends the program.
 * On FreeBSD the last text of a program that printed and ended at once was
   mostly missing from Messages under gdb. The program is now held at its end
   until its text is read. gdb needs Python for it, and a program that makes
