@@ -95,6 +95,8 @@ we_treedrop.c|r8:tree_open_up|1|keep|gives the user back the bits of a folder of
 we_treedrop.c|r8:tree_own_bits|1|keep|gives the user back the bits of a folder of the user's own that the walk has open, through its descriptor: a read-only folder of a hook's copy does not keep the copy
 we_gitwatch.c|r8:gw_replace_file|3|keep|the rename of that file over the one it replaces, and the removal of its own leftover name
 we_gitwatch.c|r8:gw_held_open|1|keep|the watch's own held folder below the state folder, private to the user
+we_gitwatch.c|r8:gw_link_look|1|keep|reads where a link in git's data leads (readlink); nothing is made, moved or removed by it
+we_gitwatch.c|r8:gw_link_note|1|keep|reads where a link in git's data leads at the start (readlink); nothing is made, moved or removed by it
 we_gitwatch.c|r8:gw_hold|1|keep|removes a link or pipe that cannot be moved across disks, after the ledger recorded it, never through a link
 we_gitwatch.c|r8:gw_move_aside|3|keep|moves a thing git would run into the watch's held folder: rename, never through a link
 we_gitwatch.c|r8:gw_hold_in_place|1|keep|renames a folder that cannot cross disks to a name of its own beside its place
