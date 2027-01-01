@@ -89,6 +89,32 @@ def _kill(s):
     assert s.ended_within(30) is not None
 
 
+def _gone_file(ws):
+    """The file the keepers write in; None when the open run has none."""
+    return next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/gone"), None)
+
+
+def _said(ws, letter):
+    """The moments the keepers wrote for @letter: g, the editor went; e, the command was over."""
+    at = _gone_file(ws)
+    return [int(s) * 10 ** 9 + int(n) for s, n in re.findall(r"^%s (\d+) (\d+) " % letter, at.read_text(), re.M)] if at else []
+
+
+def _keeper_account(s, ws):
+    """What a row says when a keeper did not do its part: the keepers' file, who holds it, and what the editor wrote
+    down about keepers (no helper, no socket, the file not made or not given)."""
+    at = _gone_file(ws)
+    lines = [line for line in ws.trace().splitlines() if "keeper" in line or "containment" in line]
+    return "file: %r\nholders: %r, the editor is %d\n%s" % (
+        at and at.read_text(), at and procinfo.holders_of(str(at)), s.proc.pid, "\n".join(lines))
+
+
+def _keeper_spoke(s, ws):
+    """The command is over and its keeper has said so."""
+    assert wait_until(s, lambda: _said(ws, "e"), 10, what="the keeper's lines"), \
+        "no keeper spoke\n" + _keeper_account(s, ws)
+
+
 def _killed_while_the_last_holds(ws):
     with ws.start() as s:
         ws.ask()
@@ -862,6 +888,7 @@ def test_a_git_folder_he_made_after_the_kill_is_his(tmp_path, git):
     with ws.start() as s:
         _stopped_at_work(ws, s)
         _kill(s)
+        _keeper_spoke(s, ws)            # a .git made while the command still ends may be the command's
     if git:
         (ws.dir / ".git").rename(tmp_path / "old-history")
     host_git.run(["init", "-q", "."], cwd=ws.dir, check=True)

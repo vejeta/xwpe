@@ -8,7 +8,6 @@ is his.  A file that is not whole, or is of another run, counts for nothing.
 Run: WPE_BIN=$PWD/wpe python3 -m pytest -q tests/test_ai_open_run_gone.py
 """
 import os
-import re
 import signal
 
 import pytest
@@ -18,9 +17,9 @@ import procinfo
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_open_run import wait_command_at_work
-from test_ai_open_run_dated import (A_HOOK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _his, _hosted, _kill,
-                                    _let_it_act, _lines, _offered, _r_at_the_next_start, _stopped_at_work, _texts, _wait_said, _ws,
-                                    _written)
+from test_ai_open_run_dated import (A_HOOK, GIT, HOLD, PLANT, TICKS_NS, _a_tick_after, _gone_file, _his, _hosted,
+                                    _keeper_account, _keeper_spoke, _kill, _let_it_act, _lines, _offered,
+                                    _r_at_the_next_start, _said, _stopped_at_work, _texts, _wait_said, _ws, _written)
 from host_tools import needs
 from wpe_driver import ALT, no_sandbox_here, pane_text_with_history, wait_trace, wait_until
 
@@ -32,37 +31,11 @@ A_SECOND_NS = 10 ** 9
 LATE_NS = 400 * 10 ** 6         # later than a keeper may be and still be believed (KEEP_LATE_MS in xwpe-keep.c)
 
 
-def _gone_file(ws):
-    """The file the keepers write in; None when the open run has none."""
-    return next((ws.top / "state" / "xwpe" / "checkpoints").glob("*/gone"), None)
-
-
-def _said(ws, letter):
-    """The moments the keepers wrote for @letter: g, the editor went; e, the command was over."""
-    at = _gone_file(ws)
-    return [int(s) * 10 ** 9 + int(n) for s, n in re.findall(r"^%s (\d+) (\d+) " % letter, at.read_text(), re.M)] if at else []
-
-
-def _keeper_account(s, ws):
-    """What a row says when a keeper did not do its part: the keepers' file, who holds it, and what the editor wrote
-    down about keepers (no helper, no socket, the file not made or not given)."""
-    at = _gone_file(ws)
-    lines = [line for line in ws.trace().splitlines() if "keeper" in line or "containment" in line]
-    return "file: %r\nholders: %r, the editor is %d\n%s" % (
-        at and at.read_text(), at and procinfo.holders_of(str(at)), s.proc.pid, "\n".join(lines))
-
-
 def _keeper(s, ws):
     """The one process beside the editor that holds the keepers' file."""
     keepers = [pid for pid in procinfo.holders_of(str(_gone_file(ws))) if pid != s.proc.pid]
     assert len(keepers) == 1, _keeper_account(s, ws)
     return keepers[0]
-
-
-def _keeper_spoke(s, ws):
-    """The command is over and its keeper has said so."""
-    assert wait_until(s, lambda: _said(ws, "e"), 10, what="the keeper's lines"), \
-        "no keeper spoke\n" + _keeper_account(s, ws)
 
 
 def _killed_right_after(ws, s, wrote):
