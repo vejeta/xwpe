@@ -19769,6 +19769,14 @@ static void contain_end_note_begin(const ContainRun *run)
  wpe_child_keeper_own_note(run->pgid, fd);
 }
 
+/** contain_run_started - The command of @run is there, its group led by @pid: its end is waited for from here on. */
+static void contain_run_started(ContainRun *run, int pid)
+{
+ run->pgid = pid;
+ run->armed = 1;
+ contain_end_note_begin(run);
+}
+
 /* ---- the rooms: one private folder per start of the editor's git ------------------------- */
 
 #define CONTAIN_ROOMS_SUB      "rooms"             /* below the run folder */
@@ -22048,9 +22056,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  rc = wpe_child_start(spec, c, run ? contain_on_ended : ended, run ? (void *)run : data);
  err = errno;
  if (run && rc == 0) {
-  run->pgid = c->pid;
-  run->armed = 1;
-  contain_end_note_begin(run);
+  contain_run_started(run, c->pid);
   if (rec)
    contain_room_run_begin(rec, run);         /* the room is busy until the owner has seen this start over */
  } else if (run) {

@@ -23,7 +23,7 @@ we_buffer.c buffer_splice_commit 86
 we_buffer.c buffer_txn_view_from 73
 we_child.c wpe_child_start 90
 we_contain.c contain_note_words 64
-we_contain.c wpe_contain_start 69
+we_contain.c wpe_contain_start 68
 we_debug.c e_d_dap_start 90
 we_debug.c e_d_quit_state 65
 we_debug.c e_d_stack_put_row 68
