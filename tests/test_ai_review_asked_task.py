@@ -17,7 +17,7 @@ import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, UNASKED, Ws
-from wpe_driver import ALT, pane_rows_drawn, pane_says, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, wait_pane_words, wait_screen, wait_trace, wait_until
 
 ESC = "\x1b"
 REVIEW_WAITS = "review question waits for the user"
@@ -312,8 +312,7 @@ def test_r_on_the_older_of_two_reviews_of_one_file(tmp_path, answer, end, git):
         assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40, count=reverts + 1), ws.trace()[-800:]
         assert (ws.dir / "old.txt").read_text() == end, shown(s)
         if answer == "a":
-            assert wait_until(s, lambda: pane_says("\n".join(pane_rows_drawn(s, "AI")), "it was changed since. r leaves it."),
-                              20, what="why the file stays"), shown(s)
+            assert wait_pane_words(s, "it was changed since. r leaves it.", 20), shown(s)
 
 
 # @scenario SC-ai-review-asked-07

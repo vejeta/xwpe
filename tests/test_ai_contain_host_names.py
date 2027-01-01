@@ -115,7 +115,7 @@ def test_a_listed_link_to_a_credential_folder_is_refused_at_the_real_folder(tmp_
     link = tmp_path / "sshlink"
     link.symlink_to(home / ".ssh")
     run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(link), **_config_env(home)},
-              wait_for_report=False)
+              wait_for_report=False, needles=["credentials"])
     assert run.report is None, "the hosted command started with a link to a credential folder listed"
     assert "credentials" in run.pane and str(home / ".ssh") in run.pane, run.pane
 
@@ -125,7 +125,7 @@ def test_a_listed_folder_in_the_credential_config_is_refused(tmp_path, request):
     home = Path(home_outside_emptied(request))
     _credentials(home)
     run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(home / ".config" / "gh"), **_config_env(home)},
-              wait_for_report=False)
+              wait_for_report=False, needles=["AIHostRead lists", "credentials"])
     assert run.report is None
     assert "AIHostRead lists" in run.pane and "credentials" in run.pane, run.pane
 

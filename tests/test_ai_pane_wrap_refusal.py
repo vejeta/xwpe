@@ -78,7 +78,7 @@ def test_a_refusal_with_a_row_filled_to_the_width_is_read_from_its_first_column(
     listed = gh / _folder_name_that_fills_a_row(_hosted_command(tmp_path), gh)
     listed.mkdir()
     run = Run(tmp_path, home=home, env_more={"XWPE_AI_HOST_READ": str(listed), **_config_env(home)},
-              wait_for_report=False)
+              wait_for_report=False, needles=["[agent] could not start"])
     lines = run.pane.splitlines()
     assert any(line.startswith("[agent] could not start") for line in lines), \
         "the start of the refusal is scrolled off the left edge:\n" + run.pane

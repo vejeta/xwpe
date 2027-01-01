@@ -25,7 +25,7 @@ import pytest
 import host_git
 from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
+from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history, pane_words_shown
 
 import test_ai_contain_egress as base
 import test_ai_contain_egress_hosts as hosts
@@ -168,9 +168,12 @@ class Run:
             s.key("report it"); s.key("\r", delay=1.0)
             if wait_for_report:
                 self.ran = wait_until(s, lambda: (self.ws / REPORT).exists(), NET_WAIT_S, what="the engine's report")
+            elif needles:                               # a refused start says why, once it has looked at the folders
+                assert wait_until(s, lambda: any(pane_words_shown(s.display(drain=0), words, "AI") for words in needles),
+                                  NET_WAIT_S, what="why nothing starts"), "\n".join(s.display())
             else:
                 s._drain(3.0)
-            for _ in range(turns - 1):                  # a later start of the same session
+            for _ in range(turns - 1):                 # a later start of the same session
                 s._drain(0.5)
                 self._see_the_review_of_the_run(s)
                 (self.ws / REPORT).unlink(missing_ok=True)
