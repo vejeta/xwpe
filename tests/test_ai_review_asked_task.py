@@ -17,7 +17,7 @@ import gui_owner
 from build_config import requires
 from test_ai_host_review_turn import in_his_file, shown
 from test_ai_review_kept import OLD, UNASKED, Ws
-from wpe_driver import ALT, wait_screen, wait_trace, wait_until
+from wpe_driver import ALT, pane_rows_drawn, pane_says, wait_screen, wait_trace, wait_until
 
 ESC = "\x1b"
 REVIEW_WAITS = "review question waits for the user"
@@ -25,6 +25,9 @@ PROMPT = "Prompt ("
 WRITES = "TOOL write_file old.txt\nthe run's\n@@END@@TURN@@DONE ok"
 WORDS = ["refactor the parser", "a test for it", "fix it"]      # r reverts, a keeps, f goes file by file
 PAUSES = [0.3, 1.5, 3.0]                                        # beside the second of silence, before it and after it
+REVIEW_LINE = "agent " + gui_owner.QUESTION_WAITS               # the newer run's review: he typed since it began
+SECOND = "the second run's\n"
+WRITES_TWICE = WRITES + "@@TURN@@TOOL write_file old.txt\n" + SECOND + "@@END@@TURN@@DONE ok@@TURN@@DONE bye"
 ANSWERS = ("changeset keep all", "changeset revert", "changeset review file by file")
 
 pytestmark = [pytest.mark.wpe_row_budget(150), requires("enable-ai-agent-host")]
@@ -33,7 +36,7 @@ pytestmark = [pytest.mark.wpe_row_budget(150), requires("enable-ai-agent-host")]
 def _owed(tmp_path, engine, **more):
     """A run wrote old.txt, and its review waits while he is in his file."""
     if engine == "built-in":
-        ws = Ws(tmp_path, builtin=WRITES, **more)
+        ws = Ws(tmp_path, **{"builtin": WRITES, **more})
     else:
         ws = Ws(tmp_path, "exits", **more)
     s = ws.start()
@@ -273,6 +276,44 @@ def _the_other_file_alone(ws, s, other, kept, count):
     assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
     old, made = (ws.dir / "old.txt").read_text(), (ws.dir / "made1.txt").exists()
     assert (old, made) == ((ws.left, False) if kept == "old.txt" else (OLD, True)), (old, made)
+
+
+# @scenario SC-ai-review-asked-11
+@pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
+@pytest.mark.parametrize("answer,end", [("a", SECOND), ("r", OLD)], ids=["he-kept-the-newer", "he-reverted-the-newer"])
+def test_r_on_the_older_of_two_reviews_of_one_file(tmp_path, answer, end, git):
+    """Two runs wrote one file, and he answers the newer review first.  What he kept of it is his: r on the older
+    leaves it and says why.  What he reverted went back to the first run's text: r on the older gives him his own."""
+    ws, s = _owed(tmp_path, "built-in", git=git, builtin=WRITES_TWICE)
+    with s:
+        _ask_for_a_task(s)
+        s._drain(0.6)
+        _type(s, "again\r")
+        assert wait_trace(s, ws.ai, UNASKED, 30), ws.trace()[-1200:]
+        s.key(ESC, delay=0.3)
+        _box_with(s, "again")
+        reviews = ws.trace().count(gui_owner.REVIEW_SETTLED)
+        waits = ws.trace().count(REVIEW_LINE)
+        s.key("\r", delay=0.3)
+        assert wait_trace(s, ws.ai, REVIEW_LINE, 60, count=waits + 1), ws.trace()[-1200:]
+        assert (ws.dir / "old.txt").read_text() == SECOND
+        s.open_question_by_key()
+        ws.opens(count=reviews + 1)
+        ws.answer(answer)
+        if answer == "r":                     # a revert can be taken back until his next task: the older waits for it
+            assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40), ws.trace()[-800:]
+            assert (ws.dir / "old.txt").read_text() == ws.left
+            ws.ask("bye")
+        assert wait_trace(s, ws.ai, "review left files=1", 60), ws.trace()[-1200:]
+        reverts = ws.trace().count(gui_owner.REVERT_ALL_DONE)
+        s.open_question_by_key()
+        ws.opens(count=reviews + 2)
+        ws.answer("r")
+        assert wait_trace(s, ws.ai, gui_owner.REVERT_ALL_DONE, 40, count=reverts + 1), ws.trace()[-800:]
+        assert (ws.dir / "old.txt").read_text() == end, shown(s)
+        if answer == "a":
+            assert wait_until(s, lambda: pane_says("\n".join(pane_rows_drawn(s, "AI")), "it was changed since. r leaves it."),
+                              20, what="why the file stays"), shown(s)
 
 
 # @scenario SC-ai-review-asked-07
