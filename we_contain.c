@@ -89,6 +89,7 @@ static int contain_credential_listed_note(WpeContainView *v, const char *real);
 static void contain_reach_free(WpeContainView *v);
 static int contain_masked(const WpeContainView *v, const char *path);
 static int contain_host_write_list(WpeContainList *out);
+static void contain_list_drop(WpeContainList *l, const char *path);
 static int contain_watch_host(WpeGitWatch *watch);
 /* The resolver file the system's name servers are read from (contain_dns_system judges it, contain_dns_is_system names it). */
 #define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
@@ -6813,7 +6814,9 @@ static int contain_git_name_listed(const char *const *names, const char *name)
  * legacy remote git still reads) and any name nobody listed are read-only over
  * themselves, so a place git would take something to run from stays out of
  * reach without naming each one.  A name git runs things through that is a
- * link is held where it leads.
+ * link is held where it leads.  The tables of a repository that keeps its refs
+ * in them are history like refs: they stay writable (the assistant's own git
+ * work there is refused before it starts).
  */
 static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
 {
@@ -6826,7 +6829,8 @@ static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
  if (!d)
   return 0;
  while (rc == 0 && (e = readdir(d)) != NULL) {
-  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || wpe_gitwatch_writes_name(e->d_name))
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || strcmp(e->d_name, WPE_GIT_REFTABLE) == 0 ||
+      wpe_gitwatch_writes_name(e->d_name))
    continue;
   if (wpe_path_join(part, sizeof part, dir, e->d_name) != 0 || lstat(part, &st) != 0 ||
       (S_ISLNK(st.st_mode) && !contain_git_name_listed(wpe_git_readonly_names(), e->d_name)))
@@ -9177,6 +9181,7 @@ typedef struct {
  size_t pos;
  char at[WPE_PATH_SIZE];
  int hops;
+ const char *judged;         /* NULL, or a writable folder whose links the caller judges himself */
 } ContainWalk;
 
 /** contain_walk_next - The next component of what is left.  Return: 1 got one, 0 none left, -1 too long. */
@@ -9246,6 +9251,19 @@ static int contain_walk_follow_link(ContainWalk *w, const char *spot)
  return contain_walk_push(w, text) == 0 ? 0 : 1;
 }
 
+/** contain_way_writable - Can a command of the view @v write the link at @spot?  Not asked of the folder @judged. */
+static int contain_way_writable(const WpeContainView *v, const char *spot, const char *judged)
+{
+ size_t i;
+
+ if (contain_under_any(&v->roots, spot))
+  return 1;
+ for (i = 0; i < v->rw.n; i++)
+  if (contain_inside(spot, v->rw.v[i]) && !(judged && strcmp(v->rw.v[i], judged) == 0))
+   return 1;
+ return 0;
+}
+
 /** contain_way_step - Go into @comp.  Return: 0, or 1 when it is a link a command can write, or cannot be walked. */
 static int contain_way_step(const WpeContainView *v, ContainWalk *w, const char *comp)
 {
@@ -9256,8 +9274,31 @@ static int contain_way_step(const WpeContainView *v, ContainWalk *w, const char 
   return 1;
  if (!S_ISLNK(st.st_mode))
   return wpe_path_copy(w->at, sizeof w->at, spot) != 0;
- return ++w->hops > CONTAIN_NAME_HOPS_MAX || contain_under_any(&v->roots, spot) || contain_under_any(&v->rw, spot) ||
+ return ++w->hops > CONTAIN_NAME_HOPS_MAX || contain_way_writable(v, spot, w->judged) ||
         contain_walk_follow_link(w, spot);
+}
+
+/**
+ * contain_way_is_led - contain_way_is_commands for a caller that judges the links of the folder @judged himself.
+ */
+static int contain_way_is_led(const WpeContainView *v, const char *name, const char *judged)
+{
+ ContainWalk w;
+ char comp[WPE_PATH_SIZE];
+ int got;
+
+ memset(&w, 0, sizeof w);
+ if (wpe_path_copy(w.rest, sizeof w.rest, name) != 0)
+  return 1;
+ w.at[0] = '/';
+ w.judged = judged;
+ while ((got = contain_walk_next(&w, comp, sizeof comp)) > 0) {
+  if (strcmp(comp, "..") == 0)
+   contain_walk_climb(&w);
+  else if (strcmp(comp, ".") != 0 && contain_way_step(v, &w, comp))
+   return 1;
+ }
+ return got < 0;
 }
 
 /**
@@ -9270,21 +9311,7 @@ static int contain_way_step(const WpeContainView *v, ContainWalk *w, const char 
  */
 static int contain_way_is_commands(const WpeContainView *v, const char *name)
 {
- ContainWalk w;
- char comp[WPE_PATH_SIZE];
- int got;
-
- memset(&w, 0, sizeof w);
- if (wpe_path_copy(w.rest, sizeof w.rest, name) != 0)
-  return 1;
- w.at[0] = '/';
- while ((got = contain_walk_next(&w, comp, sizeof comp)) > 0) {
-  if (strcmp(comp, "..") == 0)
-   contain_walk_climb(&w);
-  else if (strcmp(comp, ".") != 0 && contain_way_step(v, &w, comp))
-   return 1;
- }
- return got < 0;
+ return contain_way_is_led(v, name, NULL);
 }
 
 /** contain_walk_lay_link - A link the view hides: remember a link to its real target, and go on from there. */
@@ -10105,6 +10132,34 @@ static int contain_git_show_elsewhere(WpeContainView *v, const char *top, const 
  return contain_git_entry(v, &e, 0, NULL) ? -1 : 0;
 }
 
+/**
+ * contain_git_worktree_writes - Let a commit made in a linked worktree land in its repository elsewhere.
+ * @v: the view, which shows the repository read-only; @gitdir, @common: the worktree's own folder and the shared one.
+ *
+ * What the user gets: add, commit, stash and a new branch work in the worktree he opened.  The shared folder
+ * itself stays read-only, so no name can be made in it: its settings, hooks, the state of the main checkout and
+ * the other worktrees are out of reach.  A submodule has no folder of its own beside the shared one: nothing is
+ * opened there.  Return: 0, or -1 out of memory.
+ */
+static int contain_git_worktree_writes(WpeContainView *v, const char *gitdir, const char *common)
+{
+ char part[WPE_PATH_SIZE];
+ struct stat st;
+ int i;
+
+ if (strcmp(gitdir, common) == 0)
+  return 0;
+ for (i = 0; wpe_git_history_names()[i]; i++)
+  if (wpe_path_join(part, sizeof part, common, wpe_git_history_names()[i]) == 0 && lstat(part, &st) == 0 &&
+      S_ISDIR(st.st_mode) && contain_list_add_existing(&v->rw, part))
+   return -1;
+ if (!realpath(gitdir, part))
+  return 0;
+ contain_list_drop(&v->ro, part);      /* shown read-only with the rest until here */
+ contain_git_names_make(part, 1, 0);
+ return contain_git_form(v, part, 1);
+}
+
 static int contain_name_has_control(const char *name);
 
 /** contain_dir_shows - Does showing @dir, as the user chose it, show the folder @top? */
@@ -10206,9 +10261,11 @@ static int contain_git_note_show(WpeContainView *v, const char *path, const char
  * @v: the view, its roots made.  Return: 0, or -1 out of memory.
  *
  * What the user gets: git status, log, diff and show work in a linked worktree or a submodule
- * although the repository lies outside the workspace.  The whole repository is read-only, so a
- * command can leave nothing in it that the user's own git would run or follow; changing it (add,
- * commit, stash) is for the user's own terminal.
+ * although the repository lies outside the workspace, and a commit in a linked worktree lands
+ * (contain_git_worktree_writes).  All the rest of the repository is read-only, so a command can
+ * leave nothing in it that the user's own git would run or follow.  Called after
+ * contain_git_hold_writable, which begins the list of the names made and looks through every
+ * writable place for repositories: the history is not one to look through.
  */
 static int contain_view_git_elsewhere(WpeContainView *v, const char *path)
 {
@@ -10218,7 +10275,8 @@ static int contain_view_git_elsewhere(WpeContainView *v, const char *path)
  for (i = 0; i < v->roots.n; i++) {
   if (contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top) &&
       contain_git_may_open(v, v->roots.v[i], top, gitdir, common) &&
-      (contain_git_show_elsewhere(v, top, gitdir, common) || contain_git_note_show(v, path, "", "")))
+      (contain_git_show_elsewhere(v, top, gitdir, common) || contain_git_worktree_writes(v, gitdir, common) ||
+       contain_git_note_show(v, path, "", "")))
    return -1;
  }
  return 0;
@@ -10394,6 +10452,48 @@ static const char *const contain_engine_private_made[] = {
 #define CONTAIN_TRACE_ENGINE_LINK "contain engine link not followed: "
 
 static void contain_engine_say(const char *line);
+static void contain_engine_folder_shown(const char *dir, char *out, size_t n);
+typedef struct ContainEngine ContainEngine;
+
+/* The links of an engine's folder, kept on disk while it runs and, those that came meanwhile, after it.  The
+   editor's state folder is hidden from every engine. */
+#define CONTAIN_LINKS_FOLDER "engine-links"
+#define CONTAIN_LINKS_HEAD "xwpe engine links 1"
+#define CONTAIN_ENGINE_LINKS_WHAT "the links of the engine's folder"
+#define CONTAIN_LINKS_BYTES_MOST ((size_t)16 << 20)
+#define CONTAIN_LINKS_LOOKS_MOST 200000  /* entries one look goes through: a folder of talks holds some thousands */
+#define CONTAIN_LINKS_DEEP 16            /* folders below one another in what the engine writes */
+#define CONTAIN_LINKS_HELD_DEEP 2        /* skills/x, plugins/marketplaces/x */
+#define CONTAIN_LINKS_SAID_MOST 5        /* lines of one look; the rest is counted */
+#define CONTAIN_LINK_THERE 'l'           /* a link that was there at the start */
+#define CONTAIN_LINK_FOLDER 'h'          /* a folder the engine could not write in, as it was at the start */
+#define CONTAIN_LINK_CAME 't'            /* a link that came while the engine ran */
+#define CONTAIN_ENGINE_SAY_LINK_READ \
+ "[agent] %s/%s became a link to %s while an engine ran: the engine is not shown what it leads to. " \
+ "If you made it, list its target in AIHostRead or make the link again."
+#define CONTAIN_ENGINE_SAY_LINK_WRITE \
+ "[agent] %s/%s became a link to %s while an engine ran: your next claude session would write there. " \
+ "Remove it if you did not make it."
+#define CONTAIN_ENGINE_SAY_LINKS_MORE "[agent] %zu more links came in %s while an engine ran. Look for them there."
+#define CONTAIN_ENGINE_SAY_LINKS_UNSEEN \
+ "[agent] %s holds too many files to look through for links an engine may have left there."
+
+typedef struct {
+ char kind;                  /* CONTAIN_LINK_* */
+ char *rel, *text;           /* its name below the engine's folder; where it leads as written, "" for a folder */
+ char *real;                 /* where it leads in the end, "" where nothing is */
+ WpeSeen seen;
+} ContainEngineLink;
+
+typedef struct {
+ char dir[WPE_PATH_SIZE];    /* the engine's folder, at the real path */
+ char file[WPE_PATH_SIZE];   /* where this list is kept, "" when it is not */
+ int running;                /* its engine has not been seen to end */
+ char owner[WPE_JOURNAL_OWNER_MAX];    /* the editor that started it, as wpe_journal_program_put names it */
+ ContainEngineLink *v;
+ size_t n, cap, looked;
+ int cut;                    /* the folders whose links are followed hold more than one look goes through */
+} ContainEngineLinks;
 
 /* One name of the engine's folder that stays as it is, as it was when the engine started. */
 typedef struct {
@@ -10402,7 +10502,7 @@ typedef struct {
 } ContainEngineSeen;
 
 /* What one engine was given, kept while it runs. */
-typedef struct ContainEngine {
+struct ContainEngine {
  char dir[WPE_PATH_SIZE];    /* its folder, at the real path; "" when it has none */
  char home[WPE_PATH_SIZE];
  WpeContainRoom room;        /* where its copy of the notes lies */
@@ -10411,10 +10511,15 @@ typedef struct ContainEngine {
  WpeContainList stays;       /* ... and those, also inside one of them, where it does not */
  ContainEngineSeen *seen;
  size_t n, cap;
-} ContainEngine;
+ ContainEngineLinks links;
+};
 
 static ContainEngine *contain_engine_next;    /* built with a view, taken by the run of its start */
 static WpeContainList contain_engine_told;    /* the changed names already said in this session */
+static ContainEngineLinks *contain_links_kept;   /* what the disk says of earlier engines, while a view is made */
+static size_t contain_links_kept_n;
+
+static void contain_links_close(ContainEngineLinks *l);
 
 /** contain_engine_free - Forget what one engine was given; its copy of the notes is removed. */
 static void contain_engine_free(ContainEngine *e)
@@ -10423,6 +10528,7 @@ static void contain_engine_free(ContainEngine *e)
 
  if (!e)
   return;
+ contain_links_close(&e->links);
  wpe_contain_room_drop(&e->room);
  for (i = 0; i < e->n; i++) {
   free(e->seen[i].name);
@@ -10481,6 +10587,15 @@ static int contain_engine_shares(const char *name)
         (n > s && strcmp(name + n - s, CONTAIN_ENGINE_LOCK_SUFFIX) == 0);
 }
 
+/** contain_engine_is_link - Is @name of the folder @dir a link? */
+static int contain_engine_is_link(const char *dir, const char *name)
+{
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ return wpe_path_join(path, sizeof path, dir, name) == 0 && lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+}
+
 /**
  * contain_engine_looks_at - Is @name of the folder @dir one whose change the user is told?
  *
@@ -10490,12 +10605,9 @@ static int contain_engine_shares(const char *name)
  */
 static int contain_engine_looks_at(const char *dir, const char *name)
 {
- char path[WPE_PATH_SIZE];
- struct stat st;
-
  if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, CONTAIN_ENGINE_NOTES) == 0)
   return 0;
- if (wpe_path_join(path, sizeof path, dir, name) == 0 && lstat(path, &st) == 0 && S_ISLNK(st.st_mode))
+ if (contain_engine_is_link(dir, name))
   return 1;
  return !contain_engine_shares(name) && !contain_name_in(contain_engine_private_made, name);
 }
@@ -10616,29 +10728,665 @@ static int contain_engine_was_told(const char *path)
  return 0;
 }
 
+/* ---- the links of the engine's folder ----------------------------------------------------------
+   A link that came while an engine ran may be the engine's own work: following it would show the next one any
+   file of the user's it cares to name.  Which links were there is written down at each start and compared at
+   the end, or at the next start when the editor was killed. */
+
+static int contain_links_lost;     /* the list could not be written: this session goes by what it told */
+
+/** contain_links_free - Forget a list; its file stays. */
+static void contain_links_free(ContainEngineLinks *l)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++) {
+  free(l->v[i].rel);
+  free(l->v[i].text);
+  free(l->v[i].real);
+ }
+ free(l->v);
+ memset(l, 0, sizeof *l);
+}
+
+/** contain_links_add - Keep one name.  0, or -1 out of memory. */
+static int contain_links_add(ContainEngineLinks *l, const ContainEngineLink *a)
+{
+ ContainEngineLink *to;
+
+ if (l->n == l->cap) {
+  to = realloc(l->v, (l->cap * 2 + CONTAIN_ENGINE_TOLD_MAX) * sizeof *to);
+  if (!to)
+   return -1;
+  l->v = to;
+  l->cap = l->cap * 2 + CONTAIN_ENGINE_TOLD_MAX;
+ }
+ to = &l->v[l->n];
+ *to = *a;
+ to->rel = strdup(a->rel);
+ to->text = strdup(a->text);
+ to->real = strdup(a->real);
+ if (to->rel && to->text && to->real) {
+  l->n++;
+  return 0;
+ }
+ free(to->rel);
+ free(to->text);
+ free(to->real);
+ return -1;
+}
+
+/** contain_links_take - Look at the link @path, called @rel below the engine's folder, and keep it. */
+static void contain_links_take(ContainEngineLinks *l, const char *path, const char *rel)
+{
+ WpeSeenName look;
+ ContainEngineLink a;
+ char real[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+
+ wpe_seen_name_look(path, &look);
+ if (!look.seen.known || wpe_path_copy(name, sizeof name, rel) != 0)
+  return;
+ if (!realpath(path, real))
+  real[0] = '\0';
+ a.kind = CONTAIN_LINK_THERE;
+ a.rel = name;
+ a.text = look.text;
+ a.real = real;
+ a.seen = look.seen;
+ (void)contain_links_add(l, &a);
+}
+
+/** contain_links_scan_in - Keep the links in the folder @path, called @rel, and @deep folders below it. */
+static void contain_links_scan_in(ContainEngineLinks *l, const char *path, const char *rel, int deep)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(CONTAIN_ENGINE_LINKS_WHAT);
+ WpeReadOutcome o;
+ char at[WPE_PATH_SIZE], name[WPE_PATH_SIZE];
+ struct dirent *e;
+ struct stat st;
+ DIR *d = deep > 0 && l->looked < CONTAIN_LINKS_LOOKS_MOST ? wpe_read_folder(path, &ask, &o) : NULL;
+
+ while (d && (e = readdir(d)) != NULL && l->looked++ < CONTAIN_LINKS_LOOKS_MOST) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || e->d_type == DT_REG ||
+      wpe_path_join(at, sizeof at, path, e->d_name) != 0 || wpe_path_join(name, sizeof name, rel, e->d_name) != 0 ||
+      lstat(at, &st) != 0)
+   continue;
+  if (S_ISLNK(st.st_mode))
+   contain_links_take(l, at, name);
+  else if (S_ISDIR(st.st_mode))
+   contain_links_scan_in(l, at, name, deep - 1);
+ }
+ if (d)
+  closedir(d);
+}
+
+/** contain_links_scan_of - Keep the links in the folders the engine writes (@shared), or the top ones and those in the rest. */
+static void contain_links_scan_of(ContainEngineLinks *l, int shared)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CONTAIN_ENGINE_READ_WHAT);
+ WpeReadOutcome o;
+ DIR *d = wpe_read_folder(l->dir, &ask, &o);
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ struct dirent *e;
+ struct stat st;
+
+ while (d && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 ||
+      wpe_path_join(path, sizeof path, l->dir, e->d_name) != 0 || lstat(path, &st) != 0)
+   continue;
+  if (!shared && S_ISLNK(st.st_mode))
+   contain_links_take(l, path, e->d_name);
+  if (contain_engine_shares(e->d_name) == shared && !contain_name_in(contain_engine_private, e->d_name) &&
+      realpath(path, real) && contain_is_folder(real))
+   contain_links_scan_in(l, real, e->d_name, shared ? CONTAIN_LINKS_DEEP : CONTAIN_LINKS_HELD_DEEP);
+ }
+ if (d)
+  closedir(d);
+}
+
 /**
- * contain_engine_link_show - The target of a held link is shown read-only, never a credential place or a wide one.
+ * contain_links_scan - Keep every link of the engine's folder: all that it writes, two folders deep in the rest.
  *
- * A link that came while an engine ran may be the engine's own work: following it would show the next one any
- * file of the user's it cares to name.
+ * The links a later start follows come first and are counted alone, so no number of talks hides one of them.
  */
-static int contain_engine_link_show(WpeContainView *v, const char *path)
+static void contain_links_scan(ContainEngineLinks *l)
+{
+ contain_links_scan_of(l, 0);
+ l->cut = l->looked >= CONTAIN_LINKS_LOOKS_MOST;
+ l->looked = 0;
+ contain_links_scan_of(l, 1);
+}
+
+/** contain_links_can_write - May the engine of the view @v write in the folder @real, one of those it is shown? */
+static int contain_links_can_write(const WpeContainView *v, const char *real)
+{
+ size_t i;
+
+ if (contain_under_any(&v->roots, real))
+  return 1;
+ for (i = 0; i < v->roots.n; i++)
+  if (contain_inside(v->roots.v[i], real))
+   return 1;
+ for (i = 0; i < v->rw.n; i++)
+  if (strcmp(v->rw.v[i], v->engine_dir) != 0 &&
+      (contain_inside(real, v->rw.v[i]) || contain_inside(v->rw.v[i], real)))
+   return 1;
+ return 0;
+}
+
+/** contain_links_hold - Keep which folders this engine cannot write in: a link made there meanwhile is the user's. */
+static void contain_links_hold(ContainEngineLinks *l, const WpeContainView *v)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CONTAIN_ENGINE_READ_WHAT);
+ WpeReadOutcome o;
+ DIR *d = wpe_read_folder(l->dir, &ask, &o);
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE], none[] = "";
+ ContainEngineLink a;
+ struct dirent *e;
+
+ while (d && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || contain_engine_shares(e->d_name) ||
+      wpe_path_join(path, sizeof path, l->dir, e->d_name) != 0 || !realpath(path, real) ||
+      !contain_is_folder(real) || contain_links_can_write(v, real) || wpe_seen_look_name(real, 1, &a.seen) != 0)
+   continue;
+  a.kind = CONTAIN_LINK_FOLDER;
+  a.rel = e->d_name;
+  a.text = a.real = none;
+  (void)contain_links_add(l, &a);
+ }
+ if (d)
+  closedir(d);
+}
+
+/** contain_link_is - Is @a the link @b, the same object with the same words? */
+static int contain_link_is(const ContainEngineLink *a, const ContainEngineLink *b)
+{
+ dev_t was, is;
+
+ return strcmp(a->rel, b->rel) == 0 && strcmp(a->text, b->text) == 0 &&
+        wpe_seen_same_but_disk(&a->seen, &b->seen, &was, &is);
+}
+
+/** contain_links_has - Does @l hold the link @a as one of @kind? */
+static const ContainEngineLink *contain_links_has(const ContainEngineLinks *l, char kind, const ContainEngineLink *a)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (l->v[i].kind == kind && contain_link_is(&l->v[i], a))
+   return &l->v[i];
+ return NULL;
+}
+
+/** contain_links_held_there - Does the link @rel lie in a folder the engine of @l could not write in all the time? */
+static int contain_links_held_there(const ContainEngineLinks *l, const char *rel)
+{
+ char path[WPE_PATH_SIZE], top[WPE_PATH_SIZE];
+ WpeSeen now;
+ dev_t was, is;
+ size_t i;
+
+ if (!strchr(rel, '/') || wpe_path_copy(top, sizeof top, rel) != 0)
+  return 0;
+ *strchr(top, '/') = '\0';
+ if (wpe_path_join(path, sizeof path, l->dir, top) != 0 || wpe_seen_look_name(path, 1, &now) != 0)
+  return 0;
+ for (i = 0; i < l->n; i++)
+  if (l->v[i].kind == CONTAIN_LINK_FOLDER && strcmp(l->v[i].rel, top) == 0)
+   return wpe_seen_same_but_disk(&l->v[i].seen, &now, &was, &is);
+ return 0;
+}
+
+/**
+ * contain_links_came - Did the link @a come while the engine of @l ran?
+ *
+ * Also one that is what it was and leads elsewhere now: a folder on its way lay where the engine writes.
+ */
+static int contain_links_came(const ContainEngineLinks *l, const ContainEngineLink *a)
+{
+ const ContainEngineLink *was = contain_links_has(l, CONTAIN_LINK_THERE, a);
+
+ return was ? strcmp(was->real, a->real) != 0 : !contain_links_held_there(l, a->rel);
+}
+
+/** contain_links_shared - Does @rel, a name below the engine's folder, begin with one the engine writes? */
+static int contain_links_shared(const char *rel)
+{
+ char top[WPE_PATH_SIZE];
+
+ if (wpe_path_copy(top, sizeof top, rel) != 0)
+  return 0;
+ if (strchr(top, '/'))
+  *strchr(top, '/') = '\0';
+ return contain_engine_shares(top);
+}
+
+/** contain_links_harmless - A link among the talks that leads to another place the engine writes anyway. */
+static int contain_links_harmless(const ContainEngineLinks *l, const ContainEngineLink *a)
+{
+ char path[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ size_t n = strlen(l->dir);
+
+ if (!strchr(a->rel, '/') || !contain_links_shared(a->rel))
+  return 0;
+ if (a->text[0] == '/' ? wpe_path_copy(path, sizeof path, a->text) != 0 :
+     wpe_path_join(real, sizeof real, l->dir, a->rel) != 0 ||
+     contain_parent_of(real, folder, sizeof folder) != 0 || wpe_path_join(path, sizeof path, folder, a->text) != 0)
+  return 0;
+ return contain_engine_dir_real(path, real, sizeof real) == 0 && contain_inside(real, l->dir) && real[n] == '/' &&
+        contain_links_shared(real + n + 1);
+}
+
+/** contain_links_text - The list as it is written: a head, the folder, then each name with its look.  Malloc'd or NULL. */
+static char *contain_links_text(const ContainEngineLinks *l, size_t *len)
+{
+ char *text = NULL;
+ FILE *f = open_memstream(&text, len);
+ long long look[WPE_SEEN_NUMBERS];
+ size_t i;
+ int k;
+
+ if (!f)
+  return NULL;
+ fprintf(f, "%s\n%d %zu %zu\n%s\n%s\n", CONTAIN_LINKS_HEAD, l->running, strlen(l->owner), strlen(l->dir),
+         l->owner, l->dir);
+ for (i = 0; i < l->n; i++) {
+  wpe_seen_to_numbers(&l->v[i].seen, look);
+  fprintf(f, "%c %zu %zu %zu", l->v[i].kind, strlen(l->v[i].rel), strlen(l->v[i].text), strlen(l->v[i].real));
+  for (k = 0; k < WPE_SEEN_NUMBERS; k++)
+   fprintf(f, " %lld", look[k]);
+  fprintf(f, "\n%s\n%s\n%s\n", l->v[i].rel, l->v[i].text, l->v[i].real);
+ }
+ if (fclose(f) == 0)
+  return text;
+ free(text);
+ return NULL;
+}
+
+/**
+ * contain_links_store - Write the list down; one with nothing to say of an engine that ended is removed.
+ *
+ * One longer than its reader takes is not written: the list of the engine's start stays on disk, and by that one
+ * every link that came since is refused.  Return: 0, or -1 when it is not written.
+ */
+static int contain_links_store(const ContainEngineLinks *l)
+{
+ size_t len = 0;
+ char *text;
+ int rc;
+
+ if (!l->file[0])
+  return -1;
+ if (!l->running && l->n == 0) {
+  wpe_journal_remove(l->file);
+  return 0;
+ }
+ text = contain_links_text(l, &len);
+ rc = text && len < CONTAIN_LINKS_BYTES_MOST ? wpe_journal_write_whole(l->file, text, len) : -1;
+ free(text);
+ return rc;
+}
+
+/** contain_links_word - Take @n bytes and the line end after them from *@at; NULL when they are not there. */
+static char *contain_links_word(char **at, const char *end, size_t n)
+{
+ char *word = *at;
+
+ if (n >= WPE_PATH_SIZE || (size_t)(end - word) <= n || word[n] != '\n')
+  return NULL;
+ word[n] = '\0';
+ *at = word + n + 1;
+ return word;
+}
+
+/** contain_links_number - Take one number from *@at. */
+static long long contain_links_number(char **at)
+{
+ return strtoll(*at, at, 10);
+}
+
+/** contain_links_parse - Read one name of a written list.  1, 0 at its end or at what is not one. */
+static int contain_links_parse(ContainEngineLinks *l, char **at, const char *end)
+{
+ ContainEngineLink a;
+ long long look[WPE_SEEN_NUMBERS];
+ size_t rel, text, real;
+ int k;
+
+ if (*at >= end)
+  return 0;
+ a.kind = *(*at)++;
+ rel = (size_t)contain_links_number(at);
+ text = (size_t)contain_links_number(at);
+ real = (size_t)contain_links_number(at);
+ for (k = 0; k < WPE_SEEN_NUMBERS; k++)
+  look[k] = contain_links_number(at);
+ if (*at >= end || *(*at)++ != '\n' || !(a.rel = contain_links_word(at, end, rel)) ||
+     !(a.text = contain_links_word(at, end, text)) || !(a.real = contain_links_word(at, end, real)))
+  return 0;
+ wpe_seen_from_numbers(&a.seen, look);
+ return contain_links_add(l, &a) == 0;
+}
+
+/** contain_links_read - The list written in @file.  0, or -1 when it is not one. */
+static int contain_links_read(ContainEngineLinks *l, const char *file)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_BOUNDED(CONTAIN_ENGINE_LINKS_WHAT,CONTAIN_LINKS_BYTES_MOST);
+ WpeReadOutcome o;
+ size_t len = 0, head = strlen(CONTAIN_LINKS_HEAD), n, on;
+ char *text = wpe_read_text(file, &ask, &len, &o), *at = text, *dir = NULL, *owner;
+
+ memset(l, 0, sizeof *l);
+ if (text && len > head && strncmp(text, CONTAIN_LINKS_HEAD "\n", head + 1) == 0) {
+  at += head + 1;
+  l->running = contain_links_number(&at) != 0;
+  on = (size_t)contain_links_number(&at);
+  n = (size_t)contain_links_number(&at);
+  if (*at == '\n' && at++ && on < sizeof l->owner && (owner = contain_links_word(&at, text + len, on)) != NULL &&
+      (dir = contain_links_word(&at, text + len, n)) != NULL) {
+   memcpy(l->owner, owner, on + 1);
+   contain_path_set(l->dir, sizeof l->dir, dir);
+   contain_path_set(l->file, sizeof l->file, file);
+   while (contain_links_parse(l, &at, text + len))
+    ;
+  }
+ }
+ free(text);
+ return dir ? 0 : -1;
+}
+
+/** contain_link_tell - Say that the link @a of the engine's folder @dir came, once a session. */
+static void contain_link_tell(const char *dir, const ContainEngineLink *a)
+{
+ char folder[WPE_PATH_SIZE], line[WPE_CONTAIN_NOTE_MAX], path[WPE_PATH_SIZE];
+
+ if (wpe_path_join(path, sizeof path, dir, a->rel) != 0 || contain_engine_was_told(path) ||
+     wpe_contain_list_add(&contain_engine_told, path))
+  return;
+ contain_engine_folder_shown(dir, folder, sizeof folder);
+ if (contain_links_shared(a->rel))
+  WPE_FMT_SHOWN(line, CONTAIN_ENGINE_SAY_LINK_WRITE, folder, a->rel, a->text);
+ else
+  WPE_FMT_SHOWN(line, CONTAIN_ENGINE_SAY_LINK_READ, folder, a->rel, a->text);
+ contain_engine_say(line);
+}
+
+/** contain_links_tell - Say which links came: the names of @l from @first on, a few by name and the rest counted. */
+static void contain_links_tell(const ContainEngineLinks *l, size_t first)
+{
+ char folder[WPE_PATH_SIZE], line[WPE_CONTAIN_NOTE_MAX];
+ size_t i;
+
+ for (i = first; i < l->n && i - first < CONTAIN_LINKS_SAID_MOST; i++)
+  contain_link_tell(l->dir, &l->v[i]);
+ if (i == l->n)
+  return;
+ contain_engine_folder_shown(l->dir, folder, sizeof folder);
+ WPE_FMT_SHOWN(line, CONTAIN_ENGINE_SAY_LINKS_MORE, l->n - i, folder);
+ contain_engine_say(line);
+}
+
+/** contain_links_unseen - Say once a session that a folder is too full to look through. */
+static void contain_links_unseen(const ContainEngineLinks *l)
+{
+ static int said;
+ char folder[WPE_PATH_SIZE], line[WPE_CONTAIN_NOTE_MAX];
+
+ if (said || (!l->cut && l->looked < CONTAIN_LINKS_LOOKS_MOST))
+  return;
+ said = 1;
+ contain_engine_folder_shown(l->dir, folder, sizeof folder);
+ WPE_FMT_SHOWN(line, CONTAIN_ENGINE_SAY_LINKS_UNSEEN, folder);
+ contain_engine_say(line);
+}
+
+/**
+ * contain_links_look - Find the links that came since the list was made: written down first, then told.
+ *
+ * What the user gets: a link an engine left is not followed at a later start, also when the editor ends here.
+ * Return: 1 when every link a later start would follow was seen.
+ */
+static int contain_links_look(ContainEngineLinks *l)
+{
+ ContainEngineLinks now;
+ size_t i, first = l->n;
+ int whole;
+
+ memset(&now, 0, sizeof now);
+ contain_path_set(now.dir, sizeof now.dir, l->dir);
+ contain_links_scan(&now);
+ for (i = 0; i < now.n; i++) {
+  now.v[i].kind = CONTAIN_LINK_CAME;
+  if (contain_links_came(l, &now.v[i]) && !contain_links_has(l, CONTAIN_LINK_CAME, &now.v[i]) &&
+      !contain_links_harmless(l, &now.v[i]) && contain_links_add(l, &now.v[i]) != 0)
+   break;
+ }
+ if (l->n > first) {
+  if (contain_links_store(l) != 0)
+   contain_links_lost = 1;
+  contain_links_tell(l, first);
+ }
+ contain_links_unseen(&now);
+ whole = !now.cut;
+ contain_links_free(&now);
+ return whole;
+}
+
+/**
+ * contain_links_settle - The engine of @l is gone: only the links that came with it, and are there still, are kept.
+ *
+ * A folder too full to look through keeps the list as it is, that of an engine still running: a link that is not
+ * in it stays refused until a look sees all.
+ */
+static void contain_links_settle(ContainEngineLinks *l)
+{
+ ContainEngineLinks now;
+ size_t i;
+
+ if (l->running && !contain_links_look(l))
+  return;
+ memset(&now, 0, sizeof now);
+ for (i = 0; i < l->n; i++) {
+  char path[WPE_PATH_SIZE];
+
+  if (l->v[i].kind == CONTAIN_LINK_CAME && wpe_path_join(path, sizeof path, l->dir, l->v[i].rel) == 0)
+   contain_links_take(&now, path, l->v[i].rel);
+ }
+ for (i = 0; i < now.n; i++)
+  now.v[i].kind = contain_links_has(l, CONTAIN_LINK_CAME, &now.v[i]) ? CONTAIN_LINK_CAME : CONTAIN_LINK_THERE;
+ contain_path_set(now.dir, sizeof now.dir, l->dir);
+ contain_path_set(now.file, sizeof now.file, l->file);
+ contain_links_free(l);
+ *l = now;
+ for (i = l->n; i > 0; i--)
+  if (l->v[i - 1].kind != CONTAIN_LINK_CAME) {
+   free(l->v[i - 1].rel);
+   free(l->v[i - 1].text);
+   free(l->v[i - 1].real);
+   l->v[i - 1] = l->v[--l->n];
+  }
+ if (l->file[0] && contain_links_store(l) != 0)
+  contain_links_lost = 1;
+}
+
+/** contain_links_close - An engine's record goes: what came while it ran stays written down. */
+static void contain_links_close(ContainEngineLinks *l)
+{
+ if (l->running)
+  contain_links_settle(l);
+ contain_links_free(l);
+}
+
+/** contain_links_folder - The folder of the written lists: looked for, or made. */
+static int contain_links_folder(char *out, size_t n, WpeOwnHow how)
+{
+ WpeWriteOutcome o;
+ WpeOwnDir d;
+
+ return wpe_own_dir(WPE_OWN_STATE, CONTAIN_LINKS_FOLDER, how, &d, &o) == 0 ? wpe_path_copy(out, n, d.path) : -1;
+}
+
+/** contain_links_begin - Write down which links the engine's folder has, before the engine starts. */
+static void contain_links_begin(ContainEngineLinks *l, const WpeContainView *v)
+{
+ static unsigned count;
+ char folder[WPE_PATH_SIZE], leaf[64];
+
+ if (!v->engine_dir[0])
+  return;
+ contain_path_set(l->dir, sizeof l->dir, v->engine_dir);
+ l->running = 1;
+ if (wpe_journal_program_put((long)getpid(), l->owner, sizeof l->owner) != 0)
+  l->owner[0] = '\0';       /* the next start takes this editor for gone: it looks and tells, and follows no less */
+ contain_links_scan(l);
+ contain_links_hold(l, v);
+ if (contain_links_folder(folder, sizeof folder, WPE_OWN_MAKE) == 0)
+  do {
+   WPE_FMT_SHOWN(leaf, "%ld-%u", (long)getpid(), count++);
+   if (wpe_path_join(l->file, sizeof l->file, folder, leaf) != 0)
+    l->file[0] = '\0';
+  } while (l->file[0] && contain_exists(l->file));
+ if (contain_links_store(l) == 0)
+  return;
+ contain_links_lost = 1;
+ l->file[0] = '\0';
+ contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, "the list of links could not be written");
+}
+
+/** contain_links_kept_free - Forget what was read of earlier engines. */
+static void contain_links_kept_free(void)
+{
+ while (contain_links_kept_n)
+  contain_links_free(&contain_links_kept[--contain_links_kept_n]);
+ free(contain_links_kept);
+ contain_links_kept = NULL;
+}
+
+/** contain_links_pid - The process number of the editor that wrote the list called @leaf. */
+static long contain_links_pid(const char *leaf)
+{
+ return strtol(leaf, NULL, 10);
+}
+
+/** contain_links_load - Read the lists of the folder @dir; one whose editor was killed is settled now. */
+static void contain_links_load(const char *dir)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(CONTAIN_ENGINE_LINKS_WHAT);
+ WpeReadOutcome o;
+ char folder[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
+ ContainEngineLinks l, *more;
+ struct dirent *e;
+ DIR *d;
+
+ contain_links_kept_free();
+ d = contain_links_folder(folder, sizeof folder, WPE_OWN_LOOK) == 0 ? wpe_read_folder(folder, &ask, &o) : NULL;
+ while (d && (e = readdir(d)) != NULL) {
+  if (e->d_name[0] == '.' || wpe_path_join(file, sizeof file, folder, e->d_name) != 0 ||
+      contain_links_read(&l, file) != 0)
+   continue;
+  if (strcmp(l.dir, dir) != 0 || !(more = realloc(contain_links_kept, (contain_links_kept_n + 1) * sizeof *more))) {
+   contain_links_free(&l);
+   continue;
+  }
+  if (!l.running || !wpe_journal_program_alive(contain_links_pid(e->d_name), l.owner))
+   contain_links_settle(&l);
+  contain_links_kept = more;
+  contain_links_kept[contain_links_kept_n++] = l;
+ }
+ if (d)
+  closedir(d);
+}
+
+/**
+ * contain_link_refused - Is the link @path, called @rel, one that came while an engine ran?  The user is told once.
+ * @real: where the caller saw it lead.  A link that is gone or leads elsewhere by now is being changed: refused too.
+ */
+static int contain_link_refused(const WpeContainView *v, const char *path, const char *rel, const char *real)
+{
+ ContainEngineLinks one;
+ size_t i;
+ int no = contain_links_lost && contain_engine_was_told(path);
+
+ memset(&one, 0, sizeof one);
+ contain_links_take(&one, path, rel);
+ if (one.n == 0 || strcmp(one.v[0].real, real) != 0)
+  no = 1;
+ for (i = 0; one.n && !no && i < contain_links_kept_n; i++)
+  no = contain_links_has(&contain_links_kept[i], CONTAIN_LINK_CAME, &one.v[0]) ||
+       (contain_links_kept[i].running &&contain_links_came(&contain_links_kept[i], &one.v[0]));
+ if (no)
+  contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
+ if (no && one.n)
+  contain_link_tell(v->engine_dir, &one.v[0]);
+ contain_links_free(&one);
+ return no;
+}
+
+/**
+ * contain_engine_target_fits - May @real, where a link of the engine's folder leads, be shown as @list says?
+ *
+ * What the user gets: a file the engine writes through a link (a history kept elsewhere) is never one his next
+ * shell or login runs, nor one that lies in his home itself or in another folder too wide to show.
+ */
+static int contain_engine_target_fits(WpeContainView *v, const WpeContainList *list, const char *real)
+{
+ char folder[WPE_PATH_SIZE];
+
+ if (contain_credential_inside(v, real))
+  return 0;
+ if (contain_is_folder(real))
+  return !contain_name_why_not(v, real, WPE_CONTAIN_NAME_PATH);
+ if (list != &v->rw)
+  return 1;
+ return contain_parent_of(real, folder, sizeof folder) == 0 && !contain_name_why_not(v, folder, WPE_CONTAIN_NAME_PATH) &&
+        !(v->home[0] && contain_inside(real, v->home) && wpe_home_hold_names(v->home, real));
+}
+
+/**
+ * contain_engine_link_show - Show where a link of the engine's folder leads: @list says read-only or writable.
+ *
+ * Never a credential place or a wide one, and never by a link that came while an engine ran or by way of one
+ * a command can write.
+ */
+static int contain_engine_link_show(WpeContainView *v, WpeContainList *list, const char *path, const char *rel)
 {
  char real[WPE_PATH_SIZE];
 
- if (contain_engine_was_told(path)) {
-  contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
-  return 0;
- }
  if (!realpath(path, real) || contain_inside(real, v->engine_dir) || contain_under_any(&v->roots, real) ||
-     !contain_view_hides(v, real))
+     (list == &v->rw ? contain_under_any(&v->rw, real) : !contain_view_hides(v, real)))
   return 0;
- if (contain_credential_inside(v, real) ||
-     (contain_is_folder(real) && contain_name_why_not(v, real, WPE_CONTAIN_NAME_PATH))) {
+ if (contain_link_refused(v, path, rel, real))
+  return 0;
+ if (contain_way_is_led(v, path, v->engine_dir) || !contain_engine_target_fits(v, list, real)) {
   contain_engine_trace(CONTAIN_TRACE_ENGINE_LINK, path);
   return 0;
  }
- return contain_list_add_existing(&v->ro, real) ? -1 : 0;
+ return contain_list_add_existing(list, real) ? -1 : 0;
+}
+
+/**
+ * contain_engine_links_below - Show where the links in the held folder @name lead.
+ *
+ * What the user gets: a skill, a command or a plugin he keeps elsewhere and linked into the engine's folder is
+ * there for the engine.
+ */
+static int contain_engine_links_below(WpeContainView *v, const char *name)
+{
+ ContainEngineLinks in;
+ char path[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ size_t i;
+ int rc = 0;
+
+ if (wpe_path_join(path, sizeof path, v->engine_dir, name) != 0 || !realpath(path, real) || !contain_is_folder(real) ||
+     (contain_view_hides(v, real) && !contain_inside(real, v->engine_dir)))
+  return 0;
+ memset(&in, 0, sizeof in);
+ contain_links_scan_in(&in, real, name, CONTAIN_LINKS_HELD_DEEP);
+ for (i = 0; i < in.n && rc == 0; i++)
+  if (wpe_path_join(path, sizeof path, v->engine_dir, in.v[i].rel) == 0)
+   rc = contain_engine_link_show(v, &v->ro, path, in.v[i].rel);
+ contain_links_free(&in);
+ return rc;
 }
 
 /** contain_engine_inside_root - Is @path an entry inside a workspace that itself lies in the engine's folder? */
@@ -10673,11 +11421,13 @@ static int contain_engine_entry(WpeContainView *v, const char *name)
   return S_ISDIR(st.st_mode) ? contain_private_add(v, path) : contain_mask_add(v, path);
  if (S_ISSOCK(st.st_mode))
   return contain_mask_add(v, path);
- if (contain_engine_shares(name) || contain_engine_inside_root(v, path))
+ if (contain_engine_shares(name))
+  return S_ISLNK(st.st_mode) ? contain_engine_link_show(v, &v->rw, path, name) : 0;
+ if (contain_engine_inside_root(v, path))
   return 0;
- if (S_ISLNK(st.st_mode))
-  return contain_engine_link_show(v, path);
- return contain_list_add_existing(&v->ro, path) ? -1 : 0;
+ if (S_ISLNK(st.st_mode) ? contain_engine_link_show(v, &v->ro, path, name) : contain_list_add_existing(&v->ro, path))
+  return -1;
+ return contain_engine_links_below(v, name);
 }
 
 /** contain_engine_entries - Read the engine's folder once and give every entry its class. */
@@ -10723,6 +11473,7 @@ static void contain_list_drop(WpeContainList *l, const char *path)
 static int contain_view_engine_folder(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec)
 {
  char named[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int rc;
 
  if (p->engine != WPE_CONTAIN_ENGINE_CLAUDE || !contain_engine_dir_find(v, spec, named, real, sizeof real))
   return 0;
@@ -10732,7 +11483,10 @@ static int contain_view_engine_folder(WpeContainView *v, const WpeContainProfile
  contain_list_drop(&v->ro, real);                  /* a folder listed to read must not hold the login */
  if (contain_list_add_existing(&v->rw, real) || contain_name_remember(v, named, real))
   return -1;
- return contain_engine_entries(v);
+ contain_links_load(v->engine_dir);
+ rc = contain_engine_entries(v);
+ contain_links_kept_free();
+ return rc;
 }
 
 /** contain_engine_seen_take - Look at one held name itself, with the text of a link. */
@@ -10817,14 +11571,17 @@ static int contain_engine_changed(const ContainEngine *e, const char *name)
 }
 
 /** contain_engine_folder_shown - The folder as the user writes it: below the home with "~". */
-static void contain_engine_folder_shown(const ContainEngine *e, char *out, size_t n)
+static void contain_engine_folder_shown(const char *dir, char *out, size_t n)
 {
- size_t h = strlen(e->home);
+ char home[WPE_PATH_SIZE];
+ size_t h;
 
- if (h && strlen(e->dir) > h && contain_inside(e->dir, e->home))
-  wpe_fmt_shown(out, n, "~%s", e->dir + h);
+ contain_home_real(home, sizeof home);
+ h = strlen(home);
+ if (h && strlen(dir) > h && contain_inside(dir, home))
+  wpe_fmt_shown(out, n, "~%s", dir + h);
  else
-  wpe_fmt_shown(out, n, "%s", e->dir);
+  wpe_fmt_shown(out, n, "%s", dir);
 }
 
 /* Declared here, defined with the proxy and with the watch: where a line for the pane goes. */
@@ -10850,7 +11607,7 @@ static void contain_engine_tell(const ContainEngine *e, const char *name)
   return;
  if (wpe_contain_list_add(&contain_engine_told, path))
   return;
- contain_engine_folder_shown(e, folder, sizeof folder);
+ contain_engine_folder_shown(e->dir, folder, sizeof folder);
  WPE_FMT_SHOWN(line, CONTAIN_ENGINE_SAY_CHANGED, folder, name);
  contain_engine_say(line);
 }
@@ -10873,11 +11630,13 @@ static void contain_engine_walk(ContainEngine *e, int tell)
    continue;
   if (!tell)
    contain_engine_seen_add(e, name);
-  else if (contain_engine_changed(e, name))
+  else if (!contain_engine_is_link(e->dir, name) && contain_engine_changed(e, name))
    contain_engine_tell(e, name);
  }
  if (d)
   closedir(d);
+ if (tell && e->links.running)
+  (void)contain_links_look(&e->links); /* the links have words of their own */
 }
 
 /** contain_engine_notes_path - The notes file the engine reads, at its real path when it is there. */
@@ -10971,6 +11730,7 @@ static int contain_engine_keep(const WpeContainView *v)
      contain_engine_keep_lists(&e->stays, stays, sizeof stays / sizeof stays[0]))
   return -1;
  contain_engine_walk(e, 0);
+ contain_links_begin(&e->links, v);
  return 0;
 }
 
@@ -11070,7 +11830,7 @@ static int contain_view_engine_places(WpeContainView *v, const WpeContainProfile
  if (spec->give_file && contain_list_add_existing(&v->ro, spec->give_file))
   return -1;                      /* the text the editor gives the engine, read-only: one file of its run folder */
  if (contain_engine_grants_make(v) || contain_host_grants_make(v) || contain_engine_identity(v) ||
-     contain_view_git_elsewhere(v, in ? in->path : NULL) || contain_git_hold_writable(v) || contain_home_hold(v, p))
+     contain_git_hold_writable(v) || contain_view_git_elsewhere(v, in ? in->path : NULL) || contain_home_hold(v, p))
   return -1;
  /* after the hold, which takes back writable dot folders of a held home; before the programs, one of
     which may lie inside the engine's folder, and before the masks */
@@ -11115,8 +11875,8 @@ static int contain_view_host_command(WpeContainView *v, const WpeContainProfile 
 {
  if (contain_view_home(v) || contain_roots_make(v, spec) || contain_view_workspace_name(v, spec) ||
      (v->home_name[0] && contain_name_ask(v, v->home_name, WPE_CONTAIN_NAME_EDITOR, NULL)) ||
-     contain_view_git_elsewhere(v, in ? in->path : NULL) || contain_host_grants_make(v) ||
-     contain_git_hold_writable(v) ||
+     contain_host_grants_make(v) || contain_git_hold_writable(v) ||
+     contain_view_git_elsewhere(v, in ? in->path : NULL) ||
      contain_view_show_programs(v, in) ||
      contain_view_show_command(v, spec->argv) || contain_home_hold(v, p) || contain_view_cover(v, p) ||
      wpe_contain_view_host_runtime(v) || contain_names_lay(v) || contain_engine_next_make() || contain_engine_keep(v))
@@ -14727,7 +15487,7 @@ static void contain_dns_own_drop(void)
  " done\n" \
  " shift $xwpe_total\n" \
  " xwpe_d=$('%s' \"$@\" rev-parse --path-format=absolute --git-common-dir </dev/null 2>/dev/null) &&\n" \
- "  [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d\" ]\n" \
+ "  [ -d \"$xwpe_d\" ] && [ ! -w \"$xwpe_d/objects\" ]\n" \
  "}\n" \
  "xwpe_deep=0\n" \
  "[ -n \"$xwpe_top\" ] && xwpe_outside \"$@\" && { printf 'xwpe: %%s\\n' \"$xwpe_why\" >&2; exit 1; }\n" \

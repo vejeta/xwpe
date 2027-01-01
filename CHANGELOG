@@ -1069,7 +1069,10 @@ Bugs fixed in 1.6.x:
   Code) could read your ssh keys and logins and write the files your next
   shell or session runs.  They now start in an empty home with their own
   folder.  Your login, its renewal, your talks and git in the project's own
-  repository go on (a linked worktree's repository elsewhere is read-only).  git
+  repository go on, also in a linked worktree whose repository lies elsewhere in
+  your home.  Skills and commands you linked into ~/.claude, and a projects folder
+  on another disk, are found.  A link that came while an engine ran is named in
+  the pane and not followed later until you make it yourself.  git
   push over ssh, gh and npm publish do not work from inside them: run them in a
   terminal, or set AIContain : off in your own config file.  A change to what
   your next session obeys is told in the assistant pane.

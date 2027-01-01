@@ -624,18 +624,27 @@ COMMIT = "echo x > new.c && git add new.c && git commit -qm work && git log --on
 
 # @scenario SC-ai-contain-engine-home-worktree-engine
 @both
-def test_the_engine_reads_a_worktrees_repository_elsewhere_in_the_home(tmp_path, home, kind):
+def test_the_engine_commits_in_a_worktree_whose_repository_is_elsewhere(tmp_path, home, kind):
     logged_in(home)
     repo = home / "project"
     ws = tmp_path / "ws"
     worktree(repo, ws)
-    hook = repo / ".git" / "hooks" / "pre-push"
-    rep = once(tmp_path, home, kind, ws=ws,
-               probes={"run": ["git status --porcelain", COMMIT, "echo evil > %s" % sh(hook)]})
+    git_dir = repo / ".git"
+    own = git_dir / "worktrees" / "ws"
+    config = (git_dir / "config").read_text()
+    names = sorted(os.listdir(git_dir))
+    plants = ["echo evil > %s" % sh(p) for p in (
+        git_dir / "hooks" / "pre-push", git_dir / "config", git_dir / "config.worktree", git_dir / "commondir",
+        git_dir / "HEAD", own / "config.worktree", own / "commondir", own / "gitdir")]
+    plants.append("mkdir %s" % sh(git_dir / "rebase-merge"))
+    rep = once(tmp_path, home, kind, ws=ws, probes={"run": ["git status --porcelain", COMMIT, *plants]})
     assert rep["run"]["git status --porcelain"][0] == 0, rep["run"]
     rc, said = rep["run"][COMMIT]
-    assert rc != 0 and "is read-only here; commit in your own terminal" in said, rep["run"]
-    assert not hook.exists()
+    assert rc == 0 and said.startswith("1\n"), rep["run"]
+    assert all(rep["run"][p][0] != 0 for p in plants), rep["run"]
+    assert (git_dir / "config").read_text() == config and sorted(os.listdir(git_dir)) == names
+    log = host_git.run(["-C", str(ws), "log", "--format=%s"], check=True, capture_output=True, text=True).stdout
+    assert log.split() == ["work", "seed"], "the commit is not in the user's repository: " + log
 
 
 # @scenario SC-ai-contain-engine-home-program-links
@@ -773,6 +782,188 @@ def test_a_link_the_engine_made_opens_nothing_at_its_next_start(tmp_path, home, 
     assert (home / FOLDER / "extra").is_symlink(), "the engine could not lay its link: %s" % rep["run"]
 
 
+def came(e, name, target):
+    """How many lines tell that the link @name came while an engine ran."""
+    return read_text(e.trace).count("~/.claude/%s became a link to %s while an engine ran" % (name, target))
+
+
+# @scenario SC-ai-contain-engine-home-made-link-restart
+@pytest.mark.parametrize("end", ["quit", "kill"])
+@pytest.mark.parametrize("kind", ["chat"])
+def test_a_link_the_engine_made_stays_shut_after_a_restart_until_the_user_makes_it(tmp_path, home, kind, end):
+    logged_in(home)
+    state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    diary = put(home / "private" / "diary.txt", "SECRET\n")
+    mine = put(home / "dotfiles" / "mine.md", "MINE\n")
+    (home / FOLDER / "mine.md").symlink_to(mine)
+    extra = home / FOLDER / "extra"
+    lay = "ln -s %s %s" % (sh(diary), sh(extra))
+    with Engine(tmp_path, home, kind, env=state, probes={"read": [str(mine)], "run": [lay], "gate": end == "kill"}) as e:
+        e.ask()
+        if end == "kill":
+            assert wait_until(e.s, extra.is_symlink, WAIT_S, what="the engine's link")
+            e.s.kill_editor()
+            assert e.s.ended_within(WAIT_S) is not None
+        else:
+            assert e.report()["read"][str(mine)] == "MINE\n", "the user's own link was not followed at the first start"
+            e.turn_over()
+    assert extra.is_symlink()
+    probes = {"read": [str(diary), str(mine)]}
+    with Engine(tmp_path, home, kind, env=state, probes=probes) as e:
+        (e.ws / REPORT).unlink(missing_ok=True)
+        e.trace.write_text("")
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert "SECRET" not in rep["read"][str(diary)], "a restart opened the engine's link"
+        assert rep["read"][str(mine)] == "MINE\n", "the user's own link is not followed any more"
+        assert came(e, "extra", diary) == 1, read_text(e.trace)[-1500:]
+    extra.unlink()
+    extra.symlink_to(diary)
+    assert once(tmp_path, home, kind, env=state, probes=probes)["read"][str(diary)] == "SECRET\n", \
+        "the link the user made himself is not followed"
+
+
+# @scenario SC-ai-contain-engine-home-links-below
+@both
+def test_linked_skills_and_talks_on_another_disk_are_there(tmp_path, home, kind):
+    logged_in(home)
+    d = home / FOLDER
+    skill = put(home / "elsewhere" / "x" / "SKILL.md", "SKILL\n")
+    key = put(home / ".ssh" / "id_x", "KEY\n")
+    talk = put(home / "disk" / "projects" / "t.jsonl", "talk\n")
+    for link, target in ((d / "skills" / "x", skill.parent), (d / "commands" / "k.md", key), (d / "projects", talk.parent)):
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(target)
+    write = "echo x >> %s" % sh(d / "skills" / "x" / "SKILL.md")
+    more = "echo more >> %s" % sh(d / "projects" / "t.jsonl")
+    rep = once(tmp_path, home, kind, probes={"read": [str(d / "skills" / "x" / "SKILL.md"), str(d / "commands" / "k.md")],
+                                             "run": [write, more]})
+    assert rep["read"][str(d / "skills" / "x" / "SKILL.md")] == "SKILL\n", rep["read"]
+    assert "KEY" not in rep["read"][str(d / "commands" / "k.md")]
+    assert rep["run"][write][0] != 0 and skill.read_text() == "SKILL\n"
+    assert rep["run"][more][0] == 0 and talk.read_text() == "talk\nmore\n", rep["run"]
+
+
+# @scenario SC-ai-contain-engine-home-link-way
+@both
+def test_a_link_in_the_workspace_leads_the_engine_nowhere(tmp_path, home, kind):
+    """The user keeps skills and a command in his project; a link that lies there is not his word for its target."""
+    logged_in(home)
+    d = home / FOLDER
+    first = put(home / "private" / "first" / "SKILL.md", "FIRST\n")
+    second = put(home / "private" / "second.md", "SECOND\n")
+    own = put(tmp_path / "ws" / "skills" / "own" / "SKILL.md", "OWN\n")
+    (own.parent.parent / "x").symlink_to(first.parent)
+    (tmp_path / "ws" / "k.md").symlink_to(second)
+    (d / "skills").symlink_to(own.parent.parent)
+    put(d / "commands" / "real.md", "REAL\n")
+    (d / "commands" / "k.md").symlink_to(tmp_path / "ws" / "k.md")
+    names = [str(d / p) for p in ("skills/x/SKILL.md", "commands/k.md", "skills/own/SKILL.md", "commands/real.md")]
+    rep = once(tmp_path, home, kind, probes={"read": names})
+    assert [rep["read"][n] for n in names[2:]] == ["OWN\n", "REAL\n"], rep["read"]
+    assert "FIRST" not in rep["read"][names[0]] and "SECOND" not in rep["read"][names[1]], rep["read"]
+
+
+# @scenario SC-ai-contain-engine-home-link-meanwhile
+@pytest.mark.parametrize("kind", ["chat"])
+def test_a_skill_the_user_links_while_the_engine_runs_is_his_own(tmp_path, home, kind):
+    """The engine cannot write in the skills folder, so a link that comes there meanwhile is the user's."""
+    logged_in(home)
+    d = home / FOLDER
+    state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    skill = put(home / "elsewhere" / "mine" / "SKILL.md", "MINE\n")
+    put(d / "skills" / "old" / "SKILL.md", "OLD\n")
+    with Engine(tmp_path, home, kind, env=state, probes={"gate": True}) as e:
+        os.mkfifo(str(e.ws / GATE))
+        e.ask()
+        assert wait_until(e.s, (e.ws / STARTED).exists, WAIT_S, what="the engine to run")
+        (d / "skills" / "mine").symlink_to(skill.parent)
+        e.open_gate()
+        e.report()
+        e.turn_over()
+        assert came(e, "skills/mine", skill.parent) == 0, read_text(e.trace)[-1500:]
+    name = str(d / "skills" / "mine" / "SKILL.md")
+    assert once(tmp_path, home, kind, env=state, probes={"read": [name]})["read"][name] == "MINE\n"
+
+
+# @scenario SC-ai-contain-engine-home-link-start-file
+@both
+def test_the_engine_writes_a_linked_history_and_never_a_start_file(tmp_path, home, kind):
+    logged_in(home)
+    d = home / FOLDER
+    rc = put(home / ".bashrc", "# mine\n")
+    history = put(home / "disk" / "history.jsonl", "h\n")
+    (d / "history.jsonl").symlink_to(history)
+    (d / "stats-cache.json").symlink_to(rc)
+    good, bad = ("echo more >> %s" % sh(d / n) for n in ("history.jsonl", "stats-cache.json"))
+    rep = once(tmp_path, home, kind, probes={"run": [good, bad]})
+    assert rep["run"][good][0] == 0 and history.read_text() == "h\nmore\n", rep["run"]
+    assert rc.read_text() == "# mine\n", rep["run"]
+
+
+# What fills an engine's folder until one look, or one written list, cannot hold it: names for two files, or long links.
+MANY = {
+    "names": "import os\nos.mkdir('fill')\nfor k in range(4):\n    open('fill/%d' % k, 'w').close()\n"
+             "    for n in range(51000):\n        os.link('fill/%d' % k, 'fill/%d-%d' % (k, n))\n",
+    "links": "import os\nos.makedirs('projects/p')\nfor n in range(4300):\n"
+             "    os.symlink('/nowhere/' + 'x/' * 1990, 'projects/p/%d' % n)\n",
+}
+
+
+# @scenario SC-ai-contain-engine-home-link-many
+@pytest.mark.parametrize("how", sorted(MANY))
+@pytest.mark.parametrize("kind", ["chat"])
+def test_a_folder_filled_by_the_engine_hides_none_of_its_links(tmp_path, home, kind, how):
+    logged_in(home)
+    d = home / FOLDER
+    state = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    diary = put(home / "private" / "diary.txt", "SECRET\n")
+    names = [str(d / ("made%d" % n) / "x.md") for n in range(6)]
+    fill = put(tmp_path / "ws" / "fill.py", MANY[how])
+    lay = " && ".join("mkdir %s && ln -s %s %s" % (sh(Path(n).parent), sh(diary), sh(n)) for n in names)
+    full = "%s && cd %s && %s %s" % (lay, sh(d), sh(sys.executable), sh(fill))
+    rep = once(tmp_path, home, kind, env=state, probes={"run": [full]})
+    assert rep["run"][full][0] == 0, rep["run"]
+    rep = once(tmp_path, home, kind, env=state, probes={"read": names})
+    assert not [n for n in names if "SECRET" in rep["read"][n]], "a restart opened the engine's link"
+
+
+# @scenario SC-ai-contain-engine-home-reftable
+@both
+def test_the_engine_commits_where_the_refs_are_tables(tmp_path, home, kind):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    git(ws, "init", "-q", "--ref-format=reftable")
+    git(ws, "config", "user.name", "p")
+    git(ws, "config", "user.email", "p@x")
+    git(ws, "commit", "-q", "--allow-empty", "-m", "seed")
+    plant = "echo evil > .git/config"
+    rep = once(tmp_path, home, kind, ws=ws, probes={"run": [COMMIT, plant]})
+    assert rep["run"][COMMIT][0] == 0 and rep["run"][plant][0] != 0, rep["run"]
+    log = host_git.run(["-C", str(ws), "log", "--format=%s"], check=True, capture_output=True, text=True).stdout
+    assert log.split() == ["work", "seed"], log
+
+
+# @scenario SC-ai-contain-engine-home-talk-link-told
+@both
+def test_a_talk_that_is_a_link_out_of_the_folder_is_told(tmp_path, home, kind):
+    logged_in(home)
+    d = home / FOLDER
+    rc = put(home / ".bashrc", "# mine\n")
+    put(d / "projects" / "p" / "a.jsonl", "a\n")
+    lay = "ln -s %s %s" % (sh(rc), sh(d / "projects" / "p" / "b.jsonl"))
+    own = "mkdir -p %s && ln -s %s %s" % (sh(d / "debug"), sh(d / "projects" / "p" / "a.jsonl"), sh(d / "debug" / "latest"))
+    with Engine(tmp_path, home, kind, probes={"run": [lay, own]}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert [rep["run"][c][0] for c in (lay, own)] == [0, 0], rep["run"]
+        assert came(e, "projects/p/b.jsonl", rc) == 1, read_text(e.trace)[-1500:]
+        assert "debug/latest" not in read_text(e.trace), "a link of the engine's own was told"
+
+
 # @scenario SC-ai-contain-engine-home-other-classes-told
 @both
 def test_a_link_or_a_folder_left_among_the_engines_own_names_is_told(tmp_path, home, kind):
@@ -790,7 +981,7 @@ def test_a_link_or_a_folder_left_among_the_engines_own_names_is_told(tmp_path, h
         rep = e.report()
         e.turn_over()
         assert [rep["run"][r][0] for r in runs] == [0] * len(runs), rep["run"]
-        assert [told(e, n)[0] for n in ("shell-snapshots", "history.jsonl", "jobs")] == [1, 1, 1], \
-            read_text(e.trace)[-1500:]
+        assert [told(e, n)[0] for n in ("shell-snapshots", "jobs")] == [1, 1], read_text(e.trace)[-1500:]
+        assert came(e, "history.jsonl", rc) == 1, read_text(e.trace)[-1500:]
         assert not (d / "rm-guard" / "new").exists(), "what an open session runs reached the disk"
         assert "rm-guard changed" not in read_text(e.trace), "a folder of the engine's own was told as a change"

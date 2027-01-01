@@ -143,6 +143,11 @@ const char *const *wpe_git_holdable_files(int linked);
    workspace unwritable, so each name is shown read-only instead. */
 const char *const *wpe_git_data_names(void);
 
+/* The folders at the top of a shared git folder that a commit in a linked worktree writes: the
+   history, nothing git runs or takes a setting from. */
+const char *const *wpe_git_history_names(void);
+#define WPE_GIT_REFTABLE "reftable"      /* where the refs are tables: also in a worktree's own folder */
+
 /* What a config names (an include, a hooks folder, a filter, an alias) is git's
    to say, and the review asks git (we_gitfacts.h).  The one look here,
    wpe_git_runs_programs, only words a warning and follows nothing. */

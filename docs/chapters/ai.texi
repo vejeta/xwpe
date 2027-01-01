@@ -2162,7 +2162,8 @@ not be listed'' and unmarked rows may be run by git.  This holds for every repos
 the workspace when the command starts, up to 50000 folders at any depth: when
 the workspace is larger the pane says so, the report shows
 @samp{git=protected(partial)} and git work is refused.  A repository that
-keeps its refs in reftable is read-only for every command and git work there
+keeps its refs in reftable is read-only for every command of the assistant (a
+hosted program or engine can commit there) and git work there
 is refused with a line.  The pane shows @samp{[git]} on such a command before it
 starts and the bar flashes @samp{git writable}.  Only one command of the
 assistant runs in the workspace at a time.  A command you stopped keeps the
@@ -2318,8 +2319,9 @@ started and the pane says so.  A link that leads anywhere else
 ~/src/t/build/t}, a link in a folder in @file{/tmp} to a file of your home), or
 into a settings folder or a place your credentials are kept in, is not
 followed: the program is not found and the folder it leads to is not shown.
-The pane says once which folder to add to @code{AIContainRead} (the assistant's
-commands) or @code{AIHostRead} (a hosted program); listing your home instead
+When a program you need is not found there, add the folder its link leads to to
+@code{AIContainRead} (the assistant's commands) or @code{AIHostRead} (a hosted
+program or engine); listing your home instead
 shows it read-only with its credential places hidden.  A folder that holds
 your configuration, data, state or cache folder is never shown.  The edit hook
 sees only the folder of your configuration named like its program (and
@@ -2545,8 +2547,8 @@ home they see what your own hosted command sees (below: the toolchains, the
 folders of @env{PATH}, what you list) plus your git settings (read-only) and
 the folder the engine keeps its login in, @file{~/.claude}, or
 @env{CLAUDE_CONFIG_DIR}.  Git commits in a repository kept inside the
-workspace; a linked worktree's repository elsewhere is read-only to the engines,
-as to your own command.  Of that folder:
+workspace, and in a linked worktree whose repository lies elsewhere in your home,
+as for your own command.  Of that folder:
 
 @itemize @bullet
 @item
@@ -2587,8 +2589,14 @@ itself.
 
 Three things are told, not prevented: a @file{settings.json} that is a link can
 be replaced, a file you save by renaming while the engine runs becomes writable
-to it, and it can make new names in its folder, links among them.  A link that
-came this way is not followed for the next engine of the session.  Each gets
+to it, and it can make new names in its folder, links among them.  Your own links are followed, read-only: a file or
+folder of @file{~/.claude}, and those inside @file{skills}, @file{commands},
+@file{agents} or @file{plugins}; a @file{projects} folder kept on another disk is
+writable.  A link that came while an engine ran is not followed, also after a
+restart of the editor, and the pane names it.  If you made it, list its target in
+@code{AIHostRead} or make the link again.  A link that came among the talks is
+named too, because your next session would write through it: remove it if you did
+not make it.  Each gets
 one line, such as
 @samp{[agent] ~/.claude/settings.json changed while the engine ran: your next
 claude session obeys it. Look at it if you did not change it.}
@@ -2668,9 +2676,14 @@ home that its @env{PATH} names, and the toolchain folders (@file{~/.cargo},
 @file{~/.tool-versions}, Maven's @file{~/.m2/repository} and the caches of
 Gradle, npm, coursier, sbt and Ivy), are shown read-only, so its tools still run.  When your workspace is the top folder of a
 linked worktree or a submodule whose repository lies elsewhere in your home,
-that repository is shown too, all of it read-only: @command{git status},
-@command{log}, @command{diff} and @command{show} work, and @command{add},
-@command{commit}, @command{stash} and every other change fail.  A line says why,
+that repository is shown too: @command{git status},
+@command{log}, @command{diff} and @command{show} work.  In a linked worktree
+@command{add}, @command{commit}, @command{stash} and a new branch or tag work as
+well; its shared folder itself stays read-only (settings, hooks, the main
+checkout's state), so git may print @samp{Unable to create packed-refs.lock}
+after a commit that landed, and deleting a branch, dropping the last stash and
+@command{worktree add} fail there.  A submodule's repository is all read-only:
+every change fails.  A line says why,
 and you commit in your own terminal, when one of these fails: @command{add},
 @command{commit}, @command{stash}, @command{checkout}, @command{switch},
 @command{reset}, @command{restore}, @command{revert}, @command{merge},

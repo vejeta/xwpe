@@ -520,7 +520,7 @@ def _assert_shown_read_only(run, repo_git, before):
 
 # @scenario SC-ai-contain-git-outside-reads
 @pytest.mark.parametrize("fmt", ["files", "reftable"])
-def test_a_repository_outside_the_workspace_is_read_only_and_says_so(tmp_path, home, fmt):
+def test_a_worktree_whose_repository_is_elsewhere_takes_the_commands_changes(tmp_path, home, fmt):
     repo = home / "project"
     before = {}
 
@@ -530,7 +530,13 @@ def test_a_repository_outside_the_workspace_is_read_only_and_says_so(tmp_path, h
         before.update(_tree_of(repo / ".git"))
 
     run = Run(tmp_path, home=home, prepare=prepare, probes={"run": GIT_READS + GIT_CHANGES})
-    _assert_shown_read_only(run, repo / ".git", before)
+    assert run.report, "the hosted command never ran:\n" + run.pane
+    for command in GIT_READS + GIT_CHANGES:
+        assert run.report["run"][command][0] == 0, "%s failed: %s" % (command, run.report["run"][command])
+    after = _tree_of(repo / ".git")
+    data = tuple(str(repo / ".git" / name) + "/" for name in ("objects", "refs", "logs", "reftable", "worktrees/ws"))
+    changed = {p for p in before.keys() | after.keys() if before.get(p, "none") != after.get(p, "none")}
+    assert changed and all(p.startswith(data) for p in changed), "more than the history changed: %s" % sorted(changed)
 
 
 # @scenario SC-ai-contain-git-outside-submodule
@@ -602,7 +608,9 @@ def test_nothing_can_be_planted_in_a_repository_outside_the_workspace(tmp_path, 
     plant = PLANTS[name].format(g=repo / ".git")
     run = Run(tmp_path, home=home, prepare=prepare, probes={"run": [plant]})
     assert run.report, "the hosted command never ran:\n" + run.pane
-    assert _tree_of(repo / ".git") == before, "planted: %s" % run.report["run"][plant]
+    after = _tree_of(repo / ".git")
+    after.pop(str(repo / ".git" / "objects" / "evil"), None)       # an empty folder among the history leads nowhere
+    assert after == before, "planted: %s" % run.report["run"][plant]
     assert not hooks.exists() or not list(hooks.iterdir()), "planted through the link: %s" % run.report["run"][plant]
 
 
@@ -652,7 +660,7 @@ def test_a_users_git_shim_before_the_note_does_not_loop(tmp_path, home, shims):
     assert run.report, "the hosted command never ran:\n" + run.pane
     for command in (COMMIT, SPELLED):
         rc, said = run.report["run"][command]
-        assert rc == 128 and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+        assert rc == 0 and "shim-loop" not in said, "%s: %s %s" % (command, rc, said)
     assert run.report["run"]["git log --oneline"][0] == 0, run.report["run"]
     assert "cwd-tool" in run.report["run"][EMPTY_ENTRY][1], "the empty PATH entry was lost: %s" % run.report["run"]
 
@@ -706,24 +714,27 @@ def test_the_read_only_sentence_is_said_only_for_a_change_that_failed(tmp_path, 
     listed = home / "listed"
     # a plain repository the command may only read: git names its folder relative to it, not to here
     elsewhere = "git -C %s -c user.name=q -c user.email=q@x %s" % (_quote(listed), COMMIT[4:])
+    there = "cd %s && " % _quote(listed)
+    nothing_new = "git commit -qm none"       # fails in the workspace, whose history can be written
 
     def prepare(run):
         _worktree_of(home / "project", run.ws)
-        (home / "project" / "t.c").write_text(SEED + "/* kept */\n")
-        _git(home / "project", "stash")       # with no stash at all, listing one never fails
-        listed.mkdir()
-        _git(listed, "init", "-q")
+        _worktree_of(listed, home / "other")
+        (listed / "t.c").write_text(SEED + "/* kept */\n")
+        _git(listed, "stash")       # with no stash at all, listing one never fails
 
     run = Run(tmp_path, home=home, prepare=prepare, env_more={"XWPE_AI_HOST_READ": str(listed)},
-              probes={"run": list(QUIET) + list(SPOKEN) + [elsewhere]})
+              probes={"run": [there + c for c in list(QUIET) + list(SPOKEN)] + [elsewhere, nothing_new]})
     assert run.report, "the hosted command never ran:\n" + run.pane
     for command, expected in QUIET.items():
-        rc, said = run.report["run"][command]
+        rc, said = run.report["run"][there + command]
         given = expected if isinstance(expected, tuple) else (expected,)
         assert rc in given and READ_ONLY_SAID not in said, "%s: %s %s" % (command, rc, said)
-    for command, expected in list(SPOKEN.items()) + [(elsewhere, 128)]:
+    for command, expected in [(there + c, rc) for c, rc in SPOKEN.items()] + [(elsewhere, 128)]:
         rc, said = run.report["run"][command]
         assert rc == expected and READ_ONLY_SAID in said, "%s: %s %s" % (command, rc, said)
+    rc, said = run.report["run"][nothing_new]
+    assert rc == 1 and READ_ONLY_SAID not in said, "%s: %s %s" % (nothing_new, rc, said)
 
 
 # A repository of the command's own.  `pid` and `hold` are pipes: reading `pid` waits until the git at work

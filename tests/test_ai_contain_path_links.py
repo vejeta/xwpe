@@ -33,7 +33,7 @@ pytestmark = [requires("enable-ai", "enable-ai-agent-host"), needs("fact:namespa
 
 NOTE_HEAD = "[AI] not shown to the command:"
 NOTE_HOST_TAIL = "in AIHostRead to show it."
-NOTE_SAID = "agent containment link note said"
+NOTE_SAID = "agent containment link note: "
 LOGIN = "the user's login"            # what Run writes into ~/secret.txt
 PRIV = "PRIVATE-NOTES-OF-THE-ROW"
 TOKEN = "FAKE-APP-TOKEN-OF-THE-ROW"
@@ -125,8 +125,9 @@ def test_what_was_not_shown_is_said_once_in_the_pane(tmp_path, home):
     folder = _links(tmp_path / "p", {"mytool": home / "Documents" / "priv" / "mytool"})
     named = str(home / "Documents" / "priv") + " (PATH link mytool)"
     run = _hosted(tmp_path, home, folder, turns=2, needles=[named])
-    assert NOTE_HEAD in run.pane and NOTE_HOST_TAIL in run.pane, run.pane
-    assert named in run.pane, run.pane
+    trace = (run.ws / "ai.trace").read_text(errors="replace")
+    assert NOTE_HEAD in trace and NOTE_HOST_TAIL in trace and named in trace, trace[-1500:]
+    assert NOTE_HEAD not in run.pane, "the pane speaks of programs nobody asked for:\n" + run.pane
     assert _notes_said(run) == 1, "the note was said %d times in one session" % _notes_said(run)
 
 
@@ -188,7 +189,9 @@ def test_a_link_from_a_bin_folder_in_the_home_into_the_home_shows_nothing(tmp_pa
     assert _refused(run.report["read"][str(build / "x.txt")]), \
         "~/bin's link showed a folder of the home: %s" % run.report["read"]
     assert run.report["tool"] == TOOL_OF_THE_HOME, run.report["tool"]
-    assert NOTE_HEAD in run.pane and pane_says(run.pane, named) and NOTE_HOST_TAIL in run.pane, run.pane
+    trace = (run.ws / "ai.trace").read_text(errors="replace")
+    assert NOTE_HEAD in trace and named in trace and NOTE_HOST_TAIL in trace, trace[-1500:]
+    assert NOTE_HEAD not in run.pane, run.pane
 
 
 def _npm_global(home):

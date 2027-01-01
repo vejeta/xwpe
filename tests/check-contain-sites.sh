@@ -360,9 +360,10 @@ scan_bare_git() {
   grep -E '"git (-|add|commit|checkout|diff|show|log|status|ls-|rev-parse|update-index|stash|config|check-ignore|cat-file|write-tree)|(&&|;|[{(]) git [a-z-]|stash create'
 }
 # Rule 29: a git folder enters an editor git's view only through contain_git_place,
-# which is the one caller of the folder-showing function in the git views.
+# which is the one caller of the folder-showing function in the git views.  A hosted command's view
+# gives a linked worktree its own folder through it too (contain_git_worktree_writes).
 scan_git_place() {
-  scan_outside '(^|[^A-Za-z0-9_])contain_git_form[[:space:]]*[(]' 'contain_git_(place|entry|form)[(]'
+  scan_outside '(^|[^A-Za-z0-9_])contain_git_form[[:space:]]*[(]' 'contain_git_(place|entry|form|worktree_writes)[(]'
 }
 # Rule 14: the functions that show a place the editor derived call the gate.
 check_derived_gate() {
@@ -755,10 +756,11 @@ scan_outside_unit() {
 # and where a lane's own command line names a folder (contain_lane_places: the folders of --rw, which the
 # place gate judges like any other), and where an engine's view names the user's home and the
 # temporary folders it writes (contain_view_host_files), and an engine's own folder and the folder
-# of its copy of the notes (contain_view_engine_folder, contain_engine_notes_place).
+# of its copy of the notes (contain_view_engine_folder, contain_engine_notes_place), and the history of
+# the repository of a linked worktree, with the worktree's own folder (contain_git_worktree_writes).
 # contain_home_hold adds entries of a workspace whose own top it has just made read-only: it narrows.
 scan_rw_adds() {
-  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|git_hold_in_writable|signing_make|lane_places|view_engine_folder|engine_notes_place|home_hold)[(]'
+  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|git_hold_in_writable|signing_make|lane_places|git_worktree_writes|view_engine_folder|engine_notes_place|home_hold)[(]'
 }
 # Rule 32 (over the text with its literals kept): the old scratch folder is spelled nowhere.
 scan_scratch() {

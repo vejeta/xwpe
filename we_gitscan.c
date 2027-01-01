@@ -28,7 +28,7 @@ static WpeGitScan *scan_latest;
 #define GS_HEAD       "HEAD"
 #define GS_OBJECTS    "objects"
 #define GS_REFS       "refs"
-#define GS_REFTABLE   "reftable"
+#define GS_REFTABLE   WPE_GIT_REFTABLE
 #define GS_MODULES    "modules"
 #define GS_CONFIG     "config"
 #define GS_WORKTREES  "worktrees"
@@ -45,6 +45,14 @@ static const char *const gs_data_names[] = {
  "config", "config.worktree", "hooks", "info", "modules", "worktrees", "commondir", "gitdir",
  "HEAD", "objects", "refs", "logs", "index", "packed-refs", "shallow", NULL
 };
+
+static const char *const gs_history_names[] = { GS_OBJECTS, GS_REFS, "logs", GS_REFTABLE, NULL };
+
+/** wpe_git_history_names - The folders of a shared git folder a commit in a linked worktree writes. */
+const char *const *wpe_git_history_names(void)
+{
+ return gs_history_names;
+}
 
 /** wpe_git_data_names - The names a git folder keeps its data under, for a folder that is the workspace itself and so cannot be bound read-only whole. */
 const char *const *wpe_git_data_names(void)

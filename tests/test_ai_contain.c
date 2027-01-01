@@ -5826,8 +5826,9 @@ static void test_only_the_workspaces_own_repository_is_shown_and_read_only(void)
 		return;
 	hv_environment(root);
 	hv_worktree(root, "home/project", "wsw", "wsw");
-	chk("a linked worktree's repository is shown read-only, nothing of it writable",
-	    repo_shown(root, "wsw", "home/project/.git"), 1);
+	chk("a linked worktree's repository takes its commits",
+	    repo_shown(root, "wsw", "home/project/.git"), 2);
+	chk("and its settings are shown read-only", repo_shown(root, "wsw", "home/project/.git/config") != 2, 1);
 	hv_worktree(root, "home/other", "wsb", "elsewhere");
 	chk("one that names another folder back is not shown", repo_shown(root, "wsb", "home/other/.git"), 0);
 	hv_worktree(root, "home", "home/wt", "home/wt");

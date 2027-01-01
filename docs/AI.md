@@ -2024,6 +2024,7 @@ project that leads out counts as outside) and judges where a path really lands:
   50000 folders at any depth: when the workspace is larger the pane says so,
   the report shows `git=protected(partial)` and git work is refused. A
   repository that keeps its refs in reftable is read-only for every command
+  of the assistant (a hosted program or engine can commit there)
   and git work there is refused with a line. The pane shows
   `[git]` on such a command before it starts and the bar flashes `git
   writable`. Only one command of the assistant runs in the workspace at a
@@ -2155,9 +2156,9 @@ project that leads out counts as outside) and judges where a path really lands:
   `~/bin/t -> ~/src/t/build/t`, a link in a folder in /tmp to a file of your
   home), or into a settings folder or a place your credentials are kept in,
   is not followed: the program is not found and the folder it leads to is
-  not shown. The pane says once which folder to add to `AIContainRead` (the
-  assistant's commands) or `AIHostRead` (a hosted program); listing your
-  home instead shows it read-only with its credential places hidden. A
+  not shown. When a program you need is not found there, add the folder its
+  link leads to to `AIContainRead` (the assistant's commands) or `AIHostRead`
+  (a hosted program or engine); listing your home instead shows it read-only with its credential places hidden. A
   folder that holds your configuration, data, state or cache folder is never
   shown. The edit hook sees only the
   folder of your configuration named like its program (and `~/.clang-format`,
@@ -2346,8 +2347,8 @@ project that leads out counts as outside) and judges where a path really lands:
   what your own hosted command sees (below: the toolchains, the folders of
   `PATH`, what you list) plus your git settings (read-only) and the folder the
   engine keeps its login in, `~/.claude`, or `CLAUDE_CONFIG_DIR`. Git commits
-  in a repository kept inside the workspace; a linked worktree's repository
-  elsewhere is read-only to the engines, as to your own command. Of that
+  in a repository kept inside the workspace, and in a linked worktree whose
+  repository lies elsewhere in your home, as for your own command. Of that
   folder:
   - its login, lock files, talks and their memory (`projects`), plans, history,
     caches and logs are written and kept;
@@ -2381,8 +2382,13 @@ project that leads out counts as outside) and judges where a path really lands:
 
   Three things are told, not prevented: a `settings.json` that is a link can be
   replaced, a file you save by renaming while the engine runs becomes writable
-  to it, and it can make new names in its folder, links among them. A link that
-  came this way is not followed for the next engine of the session. Each gets
+  to it, and it can make new names in its folder, links among them. Your own links are followed, read-only: a file or
+  folder of `~/.claude`, and those inside `skills`, `commands`, `agents` or
+  `plugins`; a `projects` folder kept on another disk is writable. A link that
+  came while an engine ran is not followed, also after a restart of the editor,
+  and the pane names it. If you made it, list its target in `AIHostRead` or make
+  the link again. A link that came among the talks is named too, because your
+  next session would write through it: remove it if you did not make it. Each gets
   one line, such as `[agent] ~/.claude/settings.json changed while the engine ran: your next
   claude session obeys it. Look at it if you did not change it.` What else
   follows from the empty home: caches (`~/.cache`, those of Go and
@@ -2461,8 +2467,12 @@ project that leads out counts as outside) and judges where a path really lands:
   coursier, sbt and Ivy), are shown read-only, so its
   tools still run. When your workspace is the top folder of a linked worktree or
   a submodule whose repository lies elsewhere in your home, that repository is
-  shown too, all of it read-only: `git status`, `log`, `diff` and `show` work,
-  and `add`, `commit`, `stash` and every other change fail. A line says why, and
+  shown too: `git status`, `log`, `diff` and `show` work. In a linked worktree
+  `add`, `commit`, `stash` and a new branch or tag work as well; its shared
+  folder itself stays read-only (settings, hooks, the main checkout's state), so
+  git may print `Unable to create packed-refs.lock` after a commit that landed,
+  and deleting a branch, dropping the last stash and `worktree add` fail there.
+  A submodule's repository is all read-only: every change fails. A line says why, and
   you commit in your own terminal, when one of these fails: `add`, `commit`,
   `stash`, `checkout`, `switch`, `reset`, `restore`, `revert`, `merge`, `rebase`,
   `cherry-pick`, `am`, `pull`, `fetch`, `mv`, `rm`, `gc`, `update-index`,

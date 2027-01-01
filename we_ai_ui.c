@@ -5151,22 +5151,19 @@ static void ai_contain_credential_once(FENSTER *f)
 }
 
 /**
- * ai_contain_link_once - Say once per session which folders a PATH link led to that the command was
- * not shown.
- * @f: the window whose pane shows it.
+ * ai_contain_link_once - Write in the trace, once per session, which folders a PATH link led to that
+ * the command was not shown.
  *
- * A program on the PATH that is a link out of its own install tree is not found inside the sandbox;
- * the pane names the folder and the key to list it under, so the user reads why a tool is missing
- * and the one line that brings it back.
+ * A program on the PATH that is a link out of its own install tree is not found inside the sandbox.
+ * Most of them nobody runs there, so the pane stays quiet; the manual says what to do about one that
+ * is missing.
  */
-static void ai_contain_link_once(FENSTER *f)
+static void ai_contain_link_once(void)
 {
  char line[AI_CONTAIN_NOTICE_MAX];
 
- if (!wpe_contain_link_note_once(line, sizeof line))
-  return;
- ai_pane(f, line, AI_ROLE_MACHINERY, 1);
- wpe_ai_trace("agent containment link note said");
+ if (wpe_contain_link_note_once(line, sizeof line))
+  wpe_ai_trace("agent containment link note: %s", line);
 }
 
 /**
@@ -5224,7 +5221,7 @@ static void ai_contain_notice_once(FENSTER *f)
  ai_contain_engine_once(f);
  ai_contain_home_once(f);
  ai_contain_credential_once(f);
- ai_contain_link_once(f);
+ ai_contain_link_once();
  if (!wpe_contain_notice_web_once(line, sizeof line, ai_engine_in_use(), wpe_ai_web_state() == WPE_AI_WEB_ON))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
@@ -27463,7 +27460,7 @@ static enum ai_tool_step ai_agent_tool_run_command(ai_async_op *op, const char *
  if (with_git) wpe_ai_git_work_begins();     /* where HEAD stands now: what the command adds is the run's */
  step = ai_tool_command_start(arg, 1, with_git, net, text);
  if (with_git && step != AI_STEP_WAITS) wpe_ai_git_work_never_ran();
- ai_contain_link_once(f);      /* the command's view is made: what it left out of the PATH links */
+ ai_contain_link_once();       /* the command's view is made: what it left out of the PATH links */
  ai_contain_caches_once(f);    /* ... and the build caches it could only show read-only */
  ai_contain_layer_said(f);     /* ... and whether downloads kept until now were dropped */
  /* The notice stands before the line that says the command runs: while it runs, that line is the
@@ -35396,7 +35393,7 @@ static int host_session_opens(FENSTER *f, const char *resume)
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  if (!resume[0])
   host_talk_say_kept(f);          /* a new session: say that the kept talk is there and how to go on with it */
- ai_contain_link_once(f);         /* the start's view is made: what it left out of the PATH links */
+ ai_contain_link_once();          /* the start's view is made: what it left out of the PATH links */
  host_note_web_unenforceable(f);
  wpe_ai_trace("host start policy=%s adapter=%d", wpe_ai_policy_name(e_ai_policy), e_ai_host_adapter);
  return 1;
