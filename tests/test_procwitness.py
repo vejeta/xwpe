@@ -713,10 +713,17 @@ def test_hold_reports_the_process_numbers_the_row_was_given(holding):
     assert facts["ppid"] == str(os.getpid()), facts
 
 
+def _session_of_the_row():
+    """What the witness prints for the session this row is in: -1 where the
+    system names none once the session's leader has exited (OpenBSD)."""
+    session = procinfo.own_session()
+    return "-1" if session is None else str(session)
+
+
 def test_hold_reports_the_session_it_was_started_in(holding):
     """Without a session of its own the witness is in the row's, which is the
     answer a reader gives for a child the editor started."""
-    assert holding.report.facts["session"] == str(os.getsid(0))
+    assert holding.report.facts["session"] == _session_of_the_row()
     assert holding.report.facts["session"] != holding.report.facts["pid"]
 
 
@@ -727,7 +734,7 @@ def test_hold_with_a_session_of_its_own_leads_it(held_folder, witnesses):
     facts = witness.report.facts
     assert facts["session"] == str(witness.pid), facts
     assert facts["group"] == str(witness.pid), facts
-    assert facts["session"] != str(os.getsid(0)), facts
+    assert facts["session"] != _session_of_the_row(), facts
     status, err = witness.end()
     assert status == EXIT_OK, (status, err)
 
