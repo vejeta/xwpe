@@ -324,13 +324,34 @@ PY_BLOCKS_THE_SIGNAL = (
 )
 
 
+# A system that keeps a blocked signal once for each time it was sent, as FreeBSD does (Linux keeps one): the first
+# one taken leaves another.
+KEEPS_EACH_SIGNAL = """import os, signal
+take, left = signal.sigwait, [1]
+def sigwait(signals):
+    taken = take(signals)
+    if left:
+        left.clear()
+        os.kill(os.getpid(), taken)
+    return taken
+signal.sigwait = sigwait
+"""
+
+
 # @scenario SC-debug-172
-def test_a_pause_a_script_blocked_does_not_stop_it_again_after_run(tmp_path):
+@pytest.mark.parametrize("keeps", ["as-here", "each"])
+def test_a_pause_a_script_blocked_does_not_stop_it_again_after_run(tmp_path, keeps):
     """The script blocks the signal of Pause while F8 is on its way to the next
-    line: that stop is the Pause's, and Run goes on past the unblocking."""
+    line: that stop is the Pause's, and Run goes on past the unblocking, also
+    where the system keeps the signal twice."""
     require("python3")
     os.mkfifo(str(tmp_path / "go"))
-    with WpeSession(str(tmp_path), PY_BLOCKS_THE_SIGNAL, filename="p.py", wait=2.0) as w:
+    env = {}
+    if keeps == "each":
+        (tmp_path / "patch").mkdir()
+        (tmp_path / "patch" / "sitecustomize.py").write_text(KEEPS_EACH_SIGNAL)
+        env["PYTHONPATH"] = str(tmp_path / "patch")
+    with WpeSession(str(tmp_path), PY_BLOCKS_THE_SIGNAL, filename="p.py", wait=2.0, env_extra=env) as w:
         w.key(F8, delay=1.0)
         assert wait_until(w, lambda: w.mark_line() == 1, PAUSE_START_S, what="the first stop"), _text(w)
         _step_to(w, F8, (4,))
