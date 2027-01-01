@@ -36036,7 +36036,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
    - a system gives the signal to any thread that takes it, and Python acts on
      it in the main one alone: NetBSD gave it to the script's other thread, and
      a main one that waits in join was never stopped.  The threads the script
-     starts block it (deaf), so the main one gets it.
+     starts block it (deaf), so the main one gets it.  A stop in one of them
+     leaves a pending signal alone (up): the main one may take it first, and
+     sigwait would never return.  A start that fails is shown at the script's
+     line (crash).
    - a script that blocks the signal for a while keeps it pending: a stop that
      comes first takes it (sigwait), or it stopped the script once more after
      his Run.  It takes all there are: FreeBSD keeps one for each time it was
@@ -36082,6 +36085,10 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  " print(*a,**dict({'file':d.stdout,'flush':True},**k))\\n" \
  "def ends_crash(inter):\\n" \
  " def crash(frame,tb):\\n" \
+ "  t=getattr(tb,'__traceback__',tb)\\n" \
+ "  while t and t.tb_next:\\n" \
+ "   if t.tb_next.tb_frame.f_code.co_name=='" E_D_PDB_HAND_THREAD "': t.tb_next=t.tb_next.tb_next\\n" \
+ "   else: t=t.tb_next\\n" \
  "  inter(frame,tb)\\n" \
  "  if frame is None and not getattr(d,'_user_requested_quit',0):\\n" \
  "   ends()\\n" \
@@ -36178,7 +36185,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  here[:]=[p,me()]\\n" \
  "  p.left=0\\n" \
  "  seen()\\n" \
- "  while s.SIGURG in s.sigpending(): asked[:]=[s.sigwait({s.SIGURG})]\\n" \
+ "  while me()==top and s.SIGURG in s.sigpending(): asked[:]=[s.sigwait({s.SIGURG})]\\n" \
  "  return u(f,*a,**k)\\n" \
  " def again(frame=None,**k):\\n" \
  "  f=frame or sys._getframe().f_back\\n" \

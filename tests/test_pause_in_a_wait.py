@@ -227,6 +227,20 @@ def test_a_step_over_the_start_of_a_thread_stays_in_his_script(tmp_path):
         assert wait_until(w, lambda: "DEAF True" in _text(w), PAUSE_STOP_S, what="the thread's word"), _text(w)
 
 
+# @scenario SC-debug-172
+def test_a_thread_that_cannot_start_stops_on_his_line(tmp_path):
+    """A start that fails ends the script on the user's line, as it does outside the editor."""
+    require("python3")
+    script = "import _thread\nx = 1\n_thread.start_new_thread(print, 5)\n"
+    with WpeSession(str(tmp_path), script, filename="p.py", wait=2.0) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "Uncaught TypeError" in _text(w), PAUSE_START_S, what="the crash"), _text(w)
+        assert wait_until(w, lambda: w.mark_line() == 3, PAUSE_STOP_S, what="the mark on his line"), _text(w)
+        w.key(CTRL_G, "k", delay=1.0)
+        assert wait_until(w, lambda: " Stack " in _text(w), PAUSE_STOP_S, what="the Stack window"), _text(w)
+        assert re.search(r"#0 +<module> at p\.py:3", _text(w)), _text(w)
+
+
 # One call into C that goes back to its wait after the first signal, and is over at the second.  A call of Python's
 # own does so when the signal comes after Python has looked for one and before the call sleeps again.
 WAITS_ON_AFTER_A_SIGNAL = """import ctypes
