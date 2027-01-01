@@ -13023,14 +13023,15 @@ QUIET_SYNC_GDB_PROG = (
     "int main(void)\n"
     "{\n"
     "  long n = 0;\n"
-    "  for (;;) {\n"
+    "  while (n == 0)\n"
     "    pause();\n"
-    "    n++;\n"
-    "  }\n"
+    "  n++;\n"
+    "  return (int)n;\n"
     "}\n"
 )
 # No clock of the program's own decides how long the window is quiet: the C
-# program waits in pause(), for a signal that never comes, and stops inside
+# program waits in pause(), for a signal that never comes, again where the
+# debugger's interrupt ended the wait (OpenBSD), and stops inside
 # libc where gdb has no source line to show; a gate line there would be a
 # long source line the interrupt's stop redraws, which the byte bound below
 # does not allow for.  The Python program waits on an event nobody sets, which
@@ -13046,7 +13047,7 @@ QUIET_SYNC_PY_PROG = (
 # the breakpoint the program first stops on, the line toggled while it runs
 # (never reached in the window), and whether the sync is seen at once
 QUIET_SYNC_CASES = {
-    "gdb": dict(BRK_LIVE_CASES["gdb"], prog=QUIET_SYNC_GDB_PROG, break_at=6,
+    "gdb": dict(BRK_LIVE_CASES["gdb"], prog=QUIET_SYNC_GDB_PROG, break_at=4,
                 need=tuple(BRK_LIVE_CASES["gdb"]["need"]) + ("fact:gdb-gets-the-interrupt",),
                 toggle=7, solid=True),
     "pdb": dict(BRK_LIVE_CASES["pdb"], prog=QUIET_SYNC_PY_PROG, break_at=4,
