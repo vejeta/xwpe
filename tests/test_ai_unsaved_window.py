@@ -86,7 +86,7 @@ def test_at_the_edits_dial_the_pane_says_it_and_undo_brings_the_words_back(tmp_p
         _started(s)
         pane = "\n".join(_over(s, path))
         wait_review_answerable(s, str(tmp_path / "ai.trace"))
-        s.key("\033", delay=0.8)                       # the review: later
+        s.key("a", delay=0.8)                          # the review: keep all
         back = _undone(s, 2)
     assert pane_says(pane, TOLD), pane
     assert sum(TOLD in line for line in pane_logical_lines(pane.splitlines())) <= 1, pane

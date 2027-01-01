@@ -150,6 +150,8 @@ def test_a_change_outside_under_unsaved_text_is_warned_about(tmp_path, home):
         assert wait_screen(e.s, "text you have not saved", WAIT_S), "\n".join(e.s.display())
         asked(e, OUTSIDE, "y")
         ended(e)
+        wait_review_answerable(e.s, str(e.trace))
+        e.s.key("a", delay=0.8)
         e.s.key("\0333", delay=0.8)
         e.s.key("\x15", delay=0.8)
         window = "\n".join(e.s.display())
