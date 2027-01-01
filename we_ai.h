@@ -434,6 +434,8 @@ wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, int o
  * could not be started.  wpe_ai_capture_cancel ends it and @done never comes. */
 wpe_ai_capture *wpe_ai_capture_start_hook(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
 size_t wpe_ai_capture_dropped(void);
+/* Inside @done: 1 when the command left a job running whose output from now on is read and dropped. */
+int wpe_ai_capture_left_job(void);
 /* Why the last start that returned NULL did not start: ECANCELED when Esc (or the editor's end) stopped the
  * check of the index before the command, ETIMEDOUT when that check ran out of time, else another errno.  Read
  * right after the NULL; 0 after a start that ran. */

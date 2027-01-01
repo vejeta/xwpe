@@ -422,6 +422,7 @@ struct wpe_ai_capture {
  char  *cmd;               /* the command line and its kind, for a start that has to be made once more */
  const WpeContainProfile *profile;
  int    started_again;     /* it was: never a third time */
+ int    left_job;          /* a job it left running holds its output, which is dropped from now on */
 };
 
 /** Who is told that a command of the run begins (1) and is over (0). */
@@ -448,6 +449,8 @@ struct ai_gone_watch {
 
 /** The bytes the last finished run of the tail mode pushed out of its ring (valid inside its done). */
 static size_t ai_last_dropped;
+/** 1 when the last finished run left a job that holds its output (valid inside its done). */
+static int ai_last_left_job;
 
 /** The errno of the last start that failed, 0 after one that ran (read through wpe_ai_capture_start_errno). */
 static int ai_last_start_errno;
@@ -981,7 +984,7 @@ static void ai_capture_leave_to_jobs(struct wpe_ai_capture *c)
   n = ai_capture_read_chunk(c);
   left -= n;
  } while (n > 0 && left >= 0);
- if (c->out_open) ai_capture_hand_output_over(c, NULL, NULL);
+ if (c->out_open) c->left_job = ai_capture_hand_output_over(c, NULL, NULL);
 }
 
 /**
@@ -1337,6 +1340,7 @@ static void ai_capture_finish(struct wpe_ai_capture *c)
  c->timer = WPE_TIMER_NONE;
  ai_capture_close_output(c);
  ai_last_dropped = c->dropped;
+ ai_last_left_job = c->left_job;
  result = ai_capture_take_result(c);
  ai_capture_free(c);
  wpe_ai_trace("agent tool done status=%d timed_out=%d most_reads=%d at_ms=%ld",
@@ -1534,6 +1538,11 @@ static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
 size_t wpe_ai_capture_dropped(void)
 {
  return ai_last_dropped;
+}
+
+int wpe_ai_capture_left_job(void)
+{
+ return ai_last_left_job;
 }
 
 int wpe_ai_capture_start_errno(void)

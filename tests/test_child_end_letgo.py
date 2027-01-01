@@ -250,8 +250,9 @@ def test_a_job_that_holds_the_commands_output_does_not_hold_the_step(tmp_path):
                         env_extra=_env(tmp_path, _tool_reply(standin))) as s:
             _run_tool_step(s, tmp_path, pidf, 1)
             pids = _pids(pidf)
-            assert wait_until(s, lambda: "\\nREADY" in gui_owner.after_command_start(tmp_path / "ai.trace"),
-                              START_S, what="the shell's own output with the model"), \
+            assert wait_until(s, lambda: "\\nREADY\\n(a program of this command runs on" in
+                              gui_owner.after_command_start(tmp_path / "ai.trace"),
+                              START_S, what="the shell's own output and the word of the job with the model"), \
                 _text(tmp_path / "ai.trace")[-800:]
             gate.open(1)
             assert wait_until(s, wrote.exists, START_S, what="the job's own output taken"), \

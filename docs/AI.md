@@ -2769,8 +2769,8 @@ the job lives until you quit the editor, which asks it to end, kills one that
 ignores that after two seconds, and kills it at once when the editor is ended
 by a signal or a closed terminal. The assistant does not wait for such a job,
 also when its output was sent nowhere else (`server &`): it is answered with
-what was written until the shell ended, and what the job writes later is
-dropped, so send it to a file to read it. Esc and the time limit end the
+what was written until the shell ended and told that a program runs on. What the
+job writes later is dropped; sent to a file it can be read. Esc and the time limit end the
 command and everything it left in its group, as long as the command itself
 runs. The post-edit hook and git are the editor's
 own helpers: what they leave in the background is ended when they end

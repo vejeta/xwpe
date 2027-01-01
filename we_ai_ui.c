@@ -28054,8 +28054,25 @@ static char *ai_result_with_home_hint(ai_async_op *op, char *result, int state, 
  return ai_result_end_with(result, wpe_fmt_dup("(%s)", note));
 }
 
+/* What the model reads after a command like `server &'. */
+#define AI_LEFT_JOB_LINE "(a program of this command runs on; what it prints from now on is not shown: " \
+                         "send its output to a file to read it)"
+
 /**
- * ai_page_forget_for - The task's wait is over without an answer: drop what
+ * ai_result_with_left_job - Say that the command left a program running whose output ends here.
+ * @result: the result, taken over; @left: it did (wpe_ai_capture_left_job).
+ * Return: the result, with one line after it when it did.
+ *
+ * What the user gets: the assistant does not take the words so far for all a server had to say, and knows how
+ * to read the rest.
+ */
+static char *ai_result_with_left_job(char *result, int left)
+{
+ return left ? ai_result_end_with(result, strdup(AI_LEFT_JOB_LINE)) : result;
+}
+
+/**
+ * ai_page_forget_for- The task's wait is over without an answer: drop what
  * was kept for it.
  * @op: the task; nothing is dropped when another task owns the page.
  */
@@ -28108,6 +28125,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  int with_git = g_ai_page.with_git;
  int web_ended = g_ai_page.web_ended;
  int closed = g_ai_page.net_closed, home_state = g_ai_page.home_state;
+ int left_job = wpe_ai_capture_left_job();      /* before a git of the editor's own takes its place */
  char first[AI_TOOL_FAILED_LINE_MAX], home_note[AI_HOME_HINT_MAX];
  const char *moved;
 
@@ -28126,6 +28144,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  result = ai_result_with_left_behind(op, result, moved);
  result = ai_result_with_net_hint(result, status, closed);
  result = ai_result_with_home_hint(op, result, home_state, home_note);
+ result = ai_result_with_left_job(result, left_job);
  result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
  if (op && e_window_is_open(op->cn, op->f))
