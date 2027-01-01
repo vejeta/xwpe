@@ -648,6 +648,9 @@ char *sp_chr[NSPCHR];
    from the locale; see e_t_detect_unicode().  Defaults to 1 so a build without
    the detection still behaves as before on the common UTF-8 console. */
 static int e_t_unicode_term = 1;
+#ifdef NCURSES
+static void e_t_shown_cell(int at, const SCREENCELL *cell);
+#endif
 
 /* e_t_detect_unicode - Decide once whether the terminal's encoding is UTF-8,
    from the C locale's CODESET (setlocale(LC_ALL,"") already ran in we_unix.c).
@@ -2443,6 +2446,15 @@ static void e_t_advance_cursor(int x, int y, int width)
  }
 }
 
+/** e_t_pen - Take the colour of the cell at column @j of row @i for what is written next. */
+static void e_t_pen(int j, int i)
+{
+ if (col_num <= 0)
+  fk_attrset(e_gt_col(j, i));
+ else
+  fk_colset(e_gt_col(j, i));
+}
+
 /**
  * e_t_cell_base - The character a screen cell is drawn on.
  * @ch: SCREENCELL.ch.
@@ -2602,6 +2614,386 @@ static void e_t_send_wide(int at, int c, int cell_ch)
  setcchar(&cc, wc, A_NORMAL, 0, NULL);
  add_wch(&cc);
 }
+
+typedef struct {
+ int first, last;
+} EtRange;
+
+/* Marks that have a width of their own (the vowel signs of the Indic scripts and their like, Thai and Lao AM, the
+   halfwidth voice marks): the general category Mc of Unicode 16, a gap that holds only zero-width marks closed. */
+static const EtRange e_t_spacing_marks[] = {
+ {0x903, 0x903}, {0x93B, 0x93B}, {0x93E, 0x94F}, {0x982, 0x983}, {0x9BE, 0x9CC},
+ {0x9D7, 0x9D7}, {0xA03, 0xA03}, {0xA3E, 0xA40}, {0xA83, 0xA83}, {0xABE, 0xACC},
+ {0xB02, 0xB03}, {0xB3E, 0xB57}, {0xBBE, 0xBCC}, {0xBD7, 0xBD7}, {0xC01, 0xC03},
+ {0xC41, 0xC44}, {0xC82, 0xC83}, {0xCBE, 0xCD6}, {0xCF3, 0xD03}, {0xD3E, 0xD4C},
+ {0xD57, 0xD57}, {0xD82, 0xD83}, {0xDCF, 0xDDF}, {0xDF2, 0xDF3}, {0xE33, 0xE33},
+ {0xEB3, 0xEB3}, {0xF3E, 0xF3F}, {0xF7F, 0xF7F}, {0x102B, 0x103C}, {0x1056, 0x1057},
+ {0x1062, 0x1064}, {0x1067, 0x106D}, {0x1083, 0x108C}, {0x108F, 0x108F}, {0x109A, 0x109C},
+ {0x1715, 0x1715}, {0x1734, 0x1734}, {0x17B6, 0x17C8}, {0x1923, 0x1938}, {0x1A19, 0x1A1A},
+ {0x1A55, 0x1A72}, {0x1B04, 0x1B04}, {0x1B35, 0x1B44}, {0x1B82, 0x1B82}, {0x1BA1, 0x1BAA},
+ {0x1BE7, 0x1BF3}, {0x1C24, 0x1C35}, {0x1CE1, 0x1CE1}, {0x1CF7, 0x1CF7}, {0x302E, 0x302F},
+ {0xA823, 0xA827}, {0xA880, 0xA881}, {0xA8B4, 0xA8C3}, {0xA952, 0xA953}, {0xA983, 0xA983},
+ {0xA9B4, 0xA9C0}, {0xAA2F, 0xAA34}, {0xAA4D, 0xAA4D}, {0xAA7B, 0xAA7D}, {0xAAEB, 0xAAEF},
+ {0xAAF5, 0xAAF5}, {0xABE3, 0xABEA}, {0xABEC, 0xABEC}, {0xFF9E, 0xFF9F}, {0x11000, 0x11002},
+ {0x11082, 0x11082}, {0x110B0, 0x110B8}, {0x1112C, 0x1112C}, {0x11145, 0x11146}, {0x11182, 0x11182},
+ {0x111B3, 0x111C0}, {0x111CE, 0x111CE}, {0x1122C, 0x11235}, {0x112E0, 0x112E2}, {0x11302, 0x11303},
+ {0x1133E, 0x1134D}, {0x11357, 0x11357}, {0x11362, 0x11363}, {0x113B8, 0x113CF}, {0x11435, 0x11445},
+ {0x114B0, 0x114C1}, {0x115AF, 0x115BE}, {0x11630, 0x1163E}, {0x116AC, 0x116B6}, {0x1171E, 0x11726},
+ {0x1182C, 0x11838}, {0x11930, 0x1193D}, {0x11940, 0x11940}, {0x11942, 0x11942}, {0x119D1, 0x119DF},
+ {0x119E4, 0x119E4}, {0x11A39, 0x11A39}, {0x11A57, 0x11A58}, {0x11A97, 0x11A97}, {0x11C2F, 0x11C3E},
+ {0x11CA9, 0x11CB4}, {0x11D8A, 0x11D96}, {0x11EF5, 0x11EF6}, {0x11F03, 0x11F03}, {0x11F34, 0x11F41},
+ {0x1612A, 0x1612C}, {0x16F51, 0x16F87}, {0x16FF0, 0x16FF1}, {0x1D165, 0x1D166}, {0x1D16D, 0x1D172},
+};
+
+/* Marks that join the letter before them to the letter after them in one shape: combining class 9 (virama). */
+static const EtRange e_t_joining_marks[] = {
+ {0x94D, 0x94D}, {0x9CD, 0x9CD}, {0xA4D, 0xA4D}, {0xACD, 0xACD}, {0xB4D, 0xB4D},
+ {0xBCD, 0xBCD}, {0xC4D, 0xC4D}, {0xCCD, 0xCCD}, {0xD3B, 0xD3C}, {0xD4D, 0xD4D},
+ {0xDCA, 0xDCA}, {0xE3A, 0xE3A}, {0xEBA, 0xEBA}, {0xF84, 0xF84}, {0x1039, 0x103A},
+ {0x1714, 0x1715}, {0x1734, 0x1734}, {0x17D2, 0x17D2}, {0x1A60, 0x1A60}, {0x1B44, 0x1B44},
+ {0x1BAA, 0x1BAB}, {0x1BF2, 0x1BF3}, {0x2D7F, 0x2D7F}, {0xA806, 0xA806}, {0xA82C, 0xA82C},
+ {0xA8C4, 0xA8C4}, {0xA953, 0xA953}, {0xA9C0, 0xA9C0}, {0xAAF6, 0xAAF6}, {0xABED, 0xABED},
+ {0x10A3F, 0x10A3F}, {0x11046, 0x11046}, {0x11070, 0x11070}, {0x1107F, 0x1107F}, {0x110B9, 0x110B9},
+ {0x11133, 0x11134}, {0x111C0, 0x111C0}, {0x11235, 0x11235}, {0x112EA, 0x112EA}, {0x1134D, 0x1134D},
+ {0x113CE, 0x113D0}, {0x11442, 0x11442}, {0x114C2, 0x114C2}, {0x115BF, 0x115BF}, {0x1163F, 0x1163F},
+ {0x116B6, 0x116B6}, {0x1172B, 0x1172B}, {0x11839, 0x11839}, {0x1193D, 0x1193E}, {0x119E0, 0x119E0},
+ {0x11A34, 0x11A34}, {0x11A47, 0x11A47}, {0x11A99, 0x11A99}, {0x11C3F, 0x11C3F}, {0x11D44, 0x11D45},
+ {0x11D97, 0x11D97}, {0x11F41, 0x11F42}, {0x1612F, 0x1612F},
+};
+
+/* The first letters of a Hangul syllable, and all that can stand behind one in the same syllable. */
+static const EtRange e_t_hangul_first[] = { {0x1100, 0x115F}, {0xA960, 0xA97C} };
+static const EtRange e_t_hangul_next[] = { {0x1100, 0x11FF}, {0xA960, 0xA97C}, {0xAC00, 0xD7FB} };
+
+/* The marks that put a frame round a character: a keycap, a circle, a square. */
+static const EtRange e_t_frame_marks[] = { {0x20DD, 0x20E0}, {0x20E2, 0x20E4} };
+
+#define E_T_IN(cp, ranges) e_t_in_ranges((cp), (ranges), (int)(sizeof(ranges) / sizeof((ranges)[0])))
+
+/** e_t_in_ranges - Is @cp in one of the @n sorted ranges? */
+static int e_t_in_ranges(int cp, const EtRange *ranges, int n)
+{
+ int low = 0, high = n - 1, mid;
+
+ while (low <= high)
+ {
+  mid = (low + high) / 2;
+  if (cp < ranges[mid].first)
+   high = mid - 1;
+  else if (cp > ranges[mid].last)
+   low = mid + 1;
+  else
+   return(1);
+ }
+ return(0);
+}
+
+/** e_t_cell_width - The columns the grid gives the character whose first cell is at @at. */
+static int e_t_cell_width(int at)
+{
+ return(e_t_locale_cols(e_t_cell_base(schirm[at].ch)) > 1 ? 2 : 1);
+}
+
+/**
+ * e_t_joins_before - Could a terminal draw the cell at @at into the picture at @before?
+ * @before, @at: neighbours of one row, each the first cell of its character.
+ */
+static int e_t_joins_before(int before, int at)
+{
+ int left[WPE_CELL_SCALARS_MAX];
+ int i, n, c = e_t_cell_base(schirm[at].ch);
+
+ if (c <= 127 || e_t_locale_cols(c) < 1)
+  return(0);
+ n = wpe_cell_scalars(schirm[before].ch, left);
+ if (left[0] < ' ' || e_t_locale_cols(left[0]) < 1)
+  return(0);
+ if (E_T_IN(c, e_t_spacing_marks))
+  return(1);
+ if (E_T_IN(left[0], e_t_hangul_first))
+  return(E_T_IN(c, e_t_hangul_next));
+ for (i = 1; i < n; i++)
+  if (E_T_IN(left[i], e_t_joining_marks))
+   return(1);
+ return(0);
+}
+
+/** e_t_differs_alone - Is the cell at @at one that terminals count differently with no neighbour's help? */
+static int e_t_differs_alone(int at)
+{
+ int cps[WPE_CELL_SCALARS_MAX];
+ int i, n;
+
+ if (schirm[at].ch <= 127)
+  return(0);
+ n = wpe_cell_scalars(schirm[at].ch, cps);
+ for (i = 1; i < n; i++)
+  if (E_T_IN(cps[i], e_t_frame_marks) || E_T_IN(cps[i], e_t_joining_marks))
+   return(1);
+ return(E_T_IN(cps[0], e_t_spacing_marks) && e_t_locale_cols(cps[0]) > 0);
+}
+
+/**
+ * e_t_piece_cells - How many cells does the piece that starts at @at take?
+ * @at: the first cell of a character; @end: the place behind the row's last cell.
+ *
+ * A piece is what terminals give a different width: a letter with its vowel
+ * sign is one cell in one terminal and two in another.
+ * Return: the cells the editor counts for it, 0 when the character is an ordinary one.
+ */
+static int e_t_piece_cells(int at, int end)
+{
+ int last = at, next = at + e_t_cell_width(at);
+
+ while (next < end && e_t_joins_before(last, next))
+ {
+  last = next;
+  next += e_t_cell_width(next);
+ }
+ if (last == at && !e_t_differs_alone(at))
+  return(0);
+ return((next < end ? next : end) - at);
+}
+
+/* What is known of the pieces of each row. */
+#define E_T_PIECES_SHOWN 1   /* the terminal shows some, and curses believes blanks there */
+#define E_T_PIECES_OWED  2   /* curses was given the blanks, the pieces are still to be written */
+static unsigned char e_t_row_pieces[WPE_GRID_MAX_ROWS];
+
+/** e_t_row_has_piece - Does the row whose cells are @first to @end hold a piece? */
+static int e_t_row_has_piece(int first, int end)
+{
+ int at;
+
+ for (at = first; at < end; at += e_t_cell_width(at))
+  if (schirm[at].ch >= ' ' && e_t_piece_cells(at, end) > 0)
+   return(1);
+ return(0);
+}
+
+/**
+ * e_t_blank_piece - Give curses blanks when a piece stands here.
+ * @i, @j: the row and column of a character; @cols: the cells the row has.
+ *
+ * What the user gets: curses moves by what it believes each character's width
+ * to be, so it is told only of characters every terminal counts as it does.
+ * The piece is written over the blanks when curses is done (e_t_draw_pieces).
+ * Return: the cells the piece takes, 0 for an ordinary character, which the
+ * caller sends.
+ */
+static int e_t_blank_piece(int i, int j, int cols)
+{
+ int at = i * MAXSCOL + j, cells, k;
+
+ if (!e_t_unicode_term || schirm[at].ch < ' ')
+  return(0);
+ cells = e_t_piece_cells(at, i * MAXSCOL + cols);
+ if (cells == 0)
+  return(0);
+ for (k = 0; k < cells; k++)
+ {
+  e_t_pen(j + k, i);
+  addch(' ');
+  e_t_shown_cell(at + k, &schirm[at + k]);
+ }
+ e_t_advance_cursor(j + cells - 1, i, COLS);
+ e_t_row_pieces[i] = E_T_PIECES_SHOWN | E_T_PIECES_OWED;
+ return(cells);
+}
+
+/** e_t_raw_putc - One byte to the terminal, past curses; none while the terminal is not the editor's. */
+static int e_t_raw_putc(int c)
+{
+ if (e_t_term_state != E_T_TERM_OWNED)
+  return(c);
+ return(putchar(c));
+}
+
+/** e_t_raw_move - Place the terminal's cursor at column @x of row @y, whatever column it stands in. */
+static void e_t_raw_move(int y, int x)
+{
+ char *cup = tigetstr("cup");
+
+ if (e_t_term_state != E_T_TERM_OWNED)
+  return;
+ if (cup != NULL && cup != (char *)-1)
+  tputs(tparm(cup, (long)y, (long)x, 0L, 0L, 0L, 0L, 0L, 0L, 0L), 1, e_t_raw_putc);
+}
+
+/**
+ * e_t_raw_pen - The colour of a cell for what is written past curses.
+ * @j, @i: the column and row; @more: attributes besides the cell's own.
+ *
+ * The change goes through curses' own record of the terminal's colour, so
+ * curses knows what is switched on when it writes again.
+ */
+static void e_t_raw_pen(int j, int i, attr_t more)
+{
+ attr_t attrs;
+ short pair;
+#ifdef HAVE_INIT_EXTENDED_PAIR
+ int wide_pair = 0;
+ void *opts = &wide_pair;
+#else
+ void *opts = NULL;
+#endif
+
+ e_t_pen(j, i);
+ attr_get(&attrs, &pair, opts);
+ vid_puts(attrs | more, pair, opts, e_t_raw_putc);
+}
+
+/** e_t_raw_letter - Write one character of the text past curses. */
+static void e_t_raw_letter(wchar_t wc)
+{
+ unsigned char bytes[E_UTF8_MAX_BYTES];
+ int k, n = e_utf8_encode((int)wc, bytes);
+
+ for (k = 0; k < n; k++)
+  e_t_raw_putc(bytes[k]);
+}
+
+/**
+ * e_t_raw_cell - Write a cell past curses, as curses writes it.
+ * @i, @j: the row and column of its first cell; @bare: leave its marks out.
+ * Return: the columns it takes.
+ */
+static int e_t_raw_cell(int i, int j, int bare)
+{
+ int at = i * MAXSCOL + j, k, c = e_t_cell_base(schirm[at].ch);
+ wchar_t wc[E_T_CELL_WCHARS];
+
+ if (c < NSPCHR)
+ {
+  e_t_raw_pen(j, i, sp_chr[c < 0 ? 0 : c] & A_ATTRIBUTES);
+  e_t_raw_putc((int)(sp_chr[c < 0 ? 0 : c] & A_CHARTEXT));
+  return(1);
+ }
+ e_t_raw_pen(j, i, A_NORMAL);
+ e_t_cell_wchars_of(schirm[at].ch, wc);
+ e_t_cell_as_piece(at, c, wc);
+ for (k = 0; wc[k] && !(bare && k); k++)
+  e_t_raw_letter(wc[k]);
+ return(e_t_cell_width(at));
+}
+
+/**
+ * e_t_piece_overrun - How far behind its own cells could a terminal draw a piece?
+ * @at: its first cell; @cells: the cells the editor counts for it.
+ *
+ * As far as with a cell for every mark, which is how GNU screen counts.
+ */
+static int e_t_piece_overrun(int at, int cells)
+{
+ int cps[WPE_CELL_SCALARS_MAX];
+ int k, wide = 0;
+
+ for (k = 0; k < cells; k += e_t_cell_width(at + k))
+  wide += e_t_cell_width(at + k) + wpe_cell_scalars(schirm[at + k].ch, cps) - 1;
+ return(wide - cells);
+}
+
+/**
+ * e_t_draw_piece - Write one piece over its blanks and leave the cursor behind its counted cells.
+ * @i, @j: the row and column; @cells: the cells the editor counts; @bare: leave the marks out.
+ *
+ * What the user gets: the text behind stands where he types, however wide the
+ * terminal drew the piece.  The row's first cell is written once more on the
+ * way: a tmux or a screen in between leaves out a move to where it believes
+ * the cursor to be, and would write on from where the piece really ended.
+ */
+static void e_t_draw_piece(int i, int j, int cells, int bare)
+{
+ int k;
+
+ e_t_raw_move(i, j);
+ for (k = 0; k < cells; )
+  k += e_t_raw_cell(i, j + k, bare);
+ e_t_raw_putc('\r');
+ if (j > 0 && e_t_piece_cells(i * MAXSCOL, i * MAXSCOL + j) == 0 && !e_utf8_is_regional(e_t_row_base(i * MAXSCOL, i * MAXSCOL)))
+  e_t_raw_cell(i, 0, 0);
+ e_t_raw_move(i, j + cells);
+}
+
+/**
+ * e_t_draw_row_pieces - Write the pieces of a row, left to right.
+ * @i: the row; @cols: the cells it has on the terminal.
+ *
+ * The ordinary cells a piece could have been drawn over are written again
+ * behind it.  Where the row has no room for that, the piece goes without its
+ * marks: too wide a picture in the last column would scroll the screen.
+ */
+static void e_t_draw_row_pieces(int i, int cols)
+{
+ int first = i * MAXSCOL, end = first + cols;
+ int j, cells, over, covered = 0;
+
+ for (j = 0; j < cols; )
+ {
+  cells = schirm[first + j].ch >= ' ' ? e_t_piece_cells(first + j, end) : 0;
+  if (cells == 0)
+  {
+   if (j < covered)
+   {
+    if (e_utf8_is_regional(e_t_cell_base(schirm[first + j].ch)))
+     covered = j + 2;           /* both letters of a flag, or it is torn */
+    j += e_t_raw_cell(i, j, 0);
+   }
+   else
+    j += e_t_cell_width(first + j);
+   continue;
+  }
+  over = e_t_piece_overrun(first + j, cells);
+  e_t_draw_piece(i, j, cells, j + cells + over > cols);
+  j += cells;
+  if (j + over <= cols && j + over > covered)
+   covered = j + over;
+ }
+}
+
+/**
+ * e_t_draw_pieces - Write the pieces curses was given blanks for.
+ * @rows, @cols: the cells the terminal has.
+ *
+ * Called when curses has written the screen.  The cursor and the colour go
+ * back to where curses left them.
+ */
+static void e_t_draw_pieces(int rows, int cols)
+{
+ int i, drawn = 0;
+
+ if (e_t_term_state != E_T_TERM_OWNED)
+  return;
+ for (i = 0; i < rows; i++)
+ {
+  if (!(e_t_row_pieces[i] & E_T_PIECES_OWED))
+   continue;
+  e_t_draw_row_pieces(i, cols);
+  e_t_row_pieces[i] = E_T_PIECES_SHOWN;
+  drawn = 1;
+ }
+ if (!drawn)
+  return;
+ vid_puts(A_NORMAL, 0, NULL, e_t_raw_putc);
+ e_t_raw_move(getcury(curscr), getcurx(curscr));
+ fflush(stdout);
+}
+#else
+/** e_t_blank_piece - Without curses nothing remembers widths: each cell is sent as it is. */
+static int e_t_blank_piece(int i, int j, int cols)
+{
+ (void)i;
+ (void)j;
+ (void)cols;
+ return(0);
+}
+
+/** e_t_draw_pieces - Without curses no piece was held back. */
+static void e_t_draw_pieces(int rows, int cols)
+{
+ (void)rows;
+ (void)cols;
+}
 #endif
 
 /** e_t_cell_changed - Does the cell at @at differ from what the terminal shows? */
@@ -2617,7 +3009,8 @@ static int e_t_cell_changed(int at)
  * What the user gets: a flag's second letter, sent alone, is drawn into the
  * flag that stood there, and half a flag is drawn otherwise when only its
  * neighbour changed.  So a changed row with a regional letter is written from
- * its start.
+ * its start.  So is one that has a piece (e_t_piece_cells) or had one: curses
+ * believes blanks there and would leave the old picture standing.
  */
 static int e_t_row_sent_whole(int row, int cols)
 {
@@ -2630,7 +3023,11 @@ static int e_t_row_sent_whole(int row, int cols)
   letters |= e_utf8_is_regional(e_t_cell_base(schirm[at].ch));
   changed |= e_t_cell_changed(at);
  }
- if (!letters || !changed)
+ if (!changed)
+  return(0);
+ letters |= e_t_row_pieces[row];
+ e_t_row_pieces[row] = 0;
+ if (!letters && !(e_t_unicode_term && e_t_row_has_piece(first, first + cols)))
   return(0);
  wredrawln(stdscr, row, 1);
  return(1);
@@ -2782,10 +3179,27 @@ static int e_t_cell_left_alone(int i, int j, int rows, int cols)
 #endif
 }
 
+/**
+ * e_t_codeset_stand_in - What a terminal that is not UTF-8 is sent for @c.
+ *
+ * The few chrome symbols (close and zoom boxes of a title bar) go as ASCII
+ * before the width guard of e_t_refresh, which would see them as unprintable
+ * and blank the buttons.  Borders and the scrollbar are not affected (they
+ * use ncurses ACS).  Text the terminal cannot show is a mark, never a blank.
+ */
+static int e_t_codeset_stand_in(int c)
+{
+ int ascii = wpe_chrome_ascii(c);
+
+ if (ascii)
+  return(ascii);
+ return(e_t_locale_cols(c) < 0 ? '?' : c);
+}
+
 int e_t_refresh()
 {
  int x = cur_x, y = cur_y, i, j, c, cell_ch;
- int ref_slns, ref_scol, whole;
+ int ref_slns, ref_scol, whole, piece;
  sigset_t block, prev;
  sigemptyset(&block);
  sigaddset(&block, SIGWINCH);
@@ -2802,25 +3216,18 @@ int e_t_refresh()
     int at = i * MAXSCOL + j;   /* the cell written, before j moves past it */
     if (cur_x != j || cur_y != i)
      term_move(j, i);
+    piece = whole ? e_t_blank_piece(i, j, ref_scol) : 0;
+    if (piece > 0)
+    {
+     j += piece - 1;
+     continue;
+    }
     e_t_advance_cursor(j, i, COLS);
-    if (col_num <= 0)
-     fk_attrset(e_gt_col(j, i));
-    else
-     fk_colset(e_gt_col(j, i));
+    e_t_pen(j, i);
     cell_ch = e_gt_char(j, i);
     c = e_t_cell_base(cell_ch);
-    /* On a non-UTF-8 terminal, swap the few Unicode chrome symbol glyphs
-       (close/zoom title-bar boxes) for an ASCII stand-in BEFORE the wcwidth()
-       guard below, which would otherwise see them as unprintable and blank the
-       buttons.  Borders/scrollbar are unaffected (they use ncurses ACS). */
     if (!e_t_unicode_term && c > 127)
-    {
-     int fb = wpe_chrome_ascii(c);
-     if (fb)
-      c = fb;
-     else if (e_t_locale_cols(c) < 0)
-      c = '?';   /* text the terminal cannot show: a mark, never a blank */
-    }
+     c = e_t_codeset_stand_in(c);
     /* Sanitise: reject values that xwpe cannot have produced.
        Valid: 0-12 (sp_chr border/scrollbar chars), 32-127 (ASCII),
        128+ only if wcwidth >= 0 (printable Unicode from UTF-8 decode).
@@ -2863,6 +3270,7 @@ int e_t_refresh()
    }
   }
  e_t_showing_end(x, y);
+ e_t_draw_pieces(ref_slns, ref_scol);
  sigprocmask(SIG_SETMASK, &prev, NULL);
  return(0);
 }

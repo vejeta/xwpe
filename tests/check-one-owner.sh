@@ -392,16 +392,17 @@ count_raw_reads() {
     END { print n + 0 }' "$1"
 }
 
-# The terminal's output has two writers in we_term.c: e_t_flush puts the
+# The terminal's output has three writers in we_term.c: e_t_flush puts the
 # editor's screen on the terminal (curses' refresh, wrefresh or doupdate,
-# stdio's flush without curses) and e_t_putp sends a terminfo string (tputs or
-# putp).  Both refuse while the terminal is handed over or given back, so a
+# stdio's flush without curses), e_t_putp sends a terminfo string (tputs or
+# putp) and e_t_raw_move places the cursor for a letter that is written past
+# curses, because terminals differ in its width.  All refuse while the terminal is handed over or given back, so a
 # call of curses' refresh or of tputs anywhere else in the file is a write the
 # gate does not see: the screen entered again after it was left.  Counted on
 # comment-stripped source with the same tracking of the function a line is in
 # as the reader rule; e_putp, fk_putp and term_refresh are the callers of the
-# two writers, not writers.
-TERM_OUTPUT_OWNERS="e_t_flush e_t_putp"
+# writers, not writers.
+TERM_OUTPUT_OWNERS="e_t_flush e_t_putp e_t_raw_move"
 # The mouse modes are written by e_mouse_tracking_enable and _disable, and
 # those are called only by the terminal session (we_term.c).  The symbol rule
 # sees a call from another object; a call inside we_mouse.c, which defines

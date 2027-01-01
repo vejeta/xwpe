@@ -39,6 +39,10 @@ Bugs fixed in 1.6.x:
   not said in the pane. It is now.
 * The review of a hosted session names the commits the engine made, and r says
   that they stay.
+* In a terminal that draws a Devanagari, Tamil or Thai letter and its vowel sign
+  in one cell (kitty and foot among them), or a keycap in two (GNU screen), the
+  text behind it stood beside the cursor. It now stands where you type in every
+  terminal, and the letter is still drawn as one shape where the terminal can.
 * In a terminal that draws a family or an emoji with a skin tone as one picture
   (kitty, Konsole and tmux among them), the text behind it stood to the left of
   the cursor, so a letter went in beside the place you saw. xwpe now draws the

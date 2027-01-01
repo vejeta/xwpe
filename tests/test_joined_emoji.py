@@ -3,7 +3,9 @@ some terminals draw the sequence as one picture and some as its parts, and the c
 where he types in both.  Nothing is asked of the terminal and nothing is switched.
 
 Two stand-in terminals read what the editor writes: one joins as kitty, Konsole and tmux do, one draws the parts as
-xterm, VTE and st do.  The last row is of a Ctrl-Z while a program has the terminal.
+xterm, VTE and st do.  A letter with a vowel sign, a conjunct and a keycap are sent whole, and what stands behind them
+is placed; a third stand-in counts their marks as GNU screen does.  The last row is of a Ctrl-Z while a program has the
+terminal.
 
 Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_joined_emoji.py
 """
@@ -216,6 +218,123 @@ def test_the_terminal_is_asked_nothing_and_no_mode_is_switched_for_emoji(tmp_pat
         w.first_row()
         raw = bytes(w.raw)
     assert b"2027" not in raw and b"\x1b[6n" not in raw
+
+
+KA, SSA, VIRAMA, AA = "\u0915", "\u0937", "\u094d", "\u093e"
+SARA_AM, TAMIL_AA = "\u0e33", "\u0bbe"
+SIGNS = (AA, SARA_AM, TAMIL_AA)
+CONJUNCT = KA + VIRAMA + SSA
+KEYCAP = "1\u20e3"
+# A letter that some terminals draw in fewer cells and some in more, and the cells the editor counts for it.
+LETTERS = {"vowel sign": (KA + AA, 2), "conjunct": (CONJUNCT, 2), "conjunct and vowel sign": (CONJUNCT + AA, 3),
+           "thai am": ("\u0e19" + SARA_AM, 2), "tamil vowel sign": ("\u0b95" + TAMIL_AA, 2), "keycap": (KEYCAP, 1),
+           "a sign after a keycap": (KEYCAP + KA + AA, 3), "a flag after a keycap": (KEYCAP + FLAG_ES, 3)}
+
+
+class LetterScreen(EmojiScreen):
+    """The same, for letters: kitty 0.48.2 draws a vowel sign and the second letter of a conjunct into the letter
+    before them.  Without @joins each has its own cell, as in xterm."""
+
+    def _belongs(self, before, ch):
+        if ch in SIGNS or (before.endswith(VIRAMA) and ch == SSA):
+            return self.joins
+        return super()._belongs(before, ch)
+
+    def _width(self, ch):
+        return 1 if ch in SIGNS else super()._width(ch)
+
+
+class LetterPartsScreen(LetterScreen):
+    joins = False
+
+
+class MarksCountScreen(EmojiScreen):
+    """GNU screen 5.0.2 gives every mark a cell of its own, so a keycap takes two."""
+    joins = False
+
+    def _draw_one(self, ch):
+        self._put(ch, max(1, self._width(ch)))
+
+
+class LetterTerminal(EmojiTerminal):
+    """A session on a terminal of the class @kind."""
+
+    def __init__(self, workdir, text, kind, **kw):
+        self.kind = kind
+        super().__init__(workdir, text, joins=kind.joins, **kw)
+
+    def _make_screen(self, cols, rows):
+        super()._make_screen(cols, rows)
+        self.screen = self.kind(cols, rows)
+        self.screen.joins = self.joins
+        self.stream = wpe_driver._RepStream(self.screen)
+        self._paint = wpe_driver.gui_owner.screen_feeder(self.stream)
+
+
+LETTER_TERMINALS = pytest.mark.parametrize("kind", [LetterScreen, LetterPartsScreen, MarksCountScreen],
+                                           ids=["joins", "parts", "marks-count"])
+
+
+# @scenario SC-term-joined-08
+@LETTER_TERMINALS
+def test_the_text_behind_a_joined_letter_stands_where_the_editor_counts_it(tmp_path, kind):
+    """The cursor and what follows stand behind the counted cells, however wide the terminal drew the letter."""
+    text = SEED + "".join(letter + BEHIND + "\n" for letter, _ in LETTERS.values())
+    stands, cursor = {}, {}
+    with LetterTerminal(str(tmp_path), text, kind) as w:
+        first, left = w.first_row()
+        for n, name in enumerate(LETTERS, 1):
+            w.key(DOWN, END, delay=0.15)
+            behind = w.screen.column_of(first + n, BEHIND)
+            stands[name] = None if behind is None else behind - left
+            cursor[name] = w.screen.cursor.x - left - len(BEHIND)
+        shown = w.screen.between(first + 2, left, left + 2)
+        w.key("!", delay=0.3)
+        assert w.saved_text() == text[:-1] + "!\n"
+        assert b"\x1b[6n" not in bytes(w.raw), "the terminal was asked for a place"
+    counted = {name: cells for name, (_, cells) in LETTERS.items()}
+    assert stands == counted and cursor == counted
+    if kind is not MarksCountScreen:
+        assert shown.rstrip() == CONJUNCT, "the terminal was not given the whole letter"
+
+
+# @scenario SC-term-joined-09
+@LETTER_TERMINALS
+def test_typing_and_deleting_inside_a_joined_word_leaves_nothing_behind(tmp_path, kind):
+    """The word grows and shrinks by a sign and by a letter; each time the row is what the text says and no more."""
+    with LetterTerminal(str(tmp_path), SEED + "x" + BEHIND + "\n", kind) as w:
+        first, left = w.first_row()
+        w.key(DOWN, "\x1b[C", delay=0.3)
+        steps = [(KA, 2), (AA, 3), ("\x7f", 2), (VIRAMA, 2), (SSA, 3), (KEYCAP, 4), ("\x7f", 3), ("\x7f", 2), ("\x7f", 1)]
+        for n, (key, cells) in enumerate(steps):
+            w.key(key, delay=0.3)
+            behind = w.screen.column_of(first + 1, BEHIND)
+            assert behind is not None and behind - left == cells, "step %d" % n
+            assert w.screen.cursor.x - left == cells, "step %d" % n
+        assert w.screen.between(first + 1, left, left + 1 + len(BEHIND)) == "x" + BEHIND
+        assert w.saved_text() == SEED + "x" + BEHIND + "\n"
+
+
+# @scenario SC-term-joined-10
+@LETTER_TERMINALS
+def test_joined_letters_scrolled_by_one_row_stand_right_and_keep_the_border(tmp_path, kind):
+    """Rows with a letter, with none and with two change places; one letter ends each long row at the window's edge."""
+    lines = [("", KA + AA, CONJUNCT + KA + AA)[n % 3] + BEHIND + str(n) for n in range(120)]
+    long_row = "y" * 30 + (KA + AA) * 60
+    lines[30::10] = [long_row] * len(lines[30::10])
+    with LetterTerminal(str(tmp_path), SEED + "\n".join(lines) + "\n", kind) as w:
+        first, left = w.first_row()
+        edge = [w.screen.buffer[y][w.screen.columns - 1].data for y in range(first, first + 15)]
+        for keys in ((PAGE_DOWN, PAGE_DOWN), (DOWN,), (DOWN,), (DOWN,), (PAGE_UP,), ("\x1b[A",)):
+            w.key(*keys, delay=0.3)
+            rows = w.screen.rows_with(BEHIND)
+            assert len(rows) > 12, "the text is not shown"
+            for y in rows:
+                behind = w.screen.column_of(y, BEHIND)
+                n = int("".join(w.screen.buffer[y][x].data for x in range(behind + 3, behind + 7)).split()[0])
+                assert behind - left == (0, 2, 4)[n % 3], (keys, n)
+            shown = [w.screen.buffer[y][w.screen.columns - 1].data for y in range(first, first + 15)]
+            assert all(cell.strip() for cell in shown) == all(cell.strip() for cell in edge), "the border is torn"
 
 
 JOB = '''#!%s
