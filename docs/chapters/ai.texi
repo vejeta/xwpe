@@ -1415,7 +1415,8 @@ another machine, is never touched.  Folders the editor cannot judge (another
 machine, no record, a name it does not give) are counted apart in the start's
 line, with the first one's place, listed by @code{/runs}, and never dropped by
 the editor.  The machine's id is @file{/etc/machine-id} on Linux and the host
-uuid on macOS and the BSDs; it counts only when it is 32 hex digits that are
+uuid on macOS and the BSDs, or the first network card's address where the system
+does not let you read that uuid, as on NetBSD; it counts only when it is 32 hex digits that are
 not all one digit (32 zeros, @samp{uninitialized} or @samp{-} are shared by
 many machines, so they are no id).  A folder whose editor runs here is never
 offered, id or not, and a drop judges that again just before it deletes.  A machine with no id still removes its own
@@ -1423,8 +1424,10 @@ folder when you have answered its review, tells the other folders as ``from
 earlier runs that this machine cannot judge'', and @code{/runs} asks about
 each with the plain question ``cannot tell if its editor still runs'', the
 default being to keep it.  Two clones of one disk image must have ids of their
-own (run @command{systemd-machine-id-setup} after cloning), or the two
-machines will take each other's folders for their own.
+own (run @command{systemd-machine-id-setup} after cloning), and each NetBSD
+virtual machine a card address of its own (QEMU gives all the same one unless
+told), or two machines that share a home folder will take each other's folders
+for their own.
 
 When the editor cannot tell which folder is the workspace (none, or a path
 too long for the system), nothing counts as inside it: each write is asked

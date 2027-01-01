@@ -1507,8 +1507,9 @@ files the commit had marked with `git add -N` are unmarked at the next start, or
 when `/runs` drops the run; while git holds the index the run stays.
 The record names the editor by pid, start time and boot, the machine by its
 id (`/etc/machine-id` on Linux, the host uuid by `sysctl` or `gethostuuid` on
-macOS and the BSDs, never the host name, which two machines can share) and the
-pid namespace. The same machine with another boot is gone for sure; the same
+macOS and the BSDs, or the first network card's address where the system does not
+let you read that uuid, as on NetBSD; never the host name, which two machines can
+share) and the pid namespace. The same machine with another boot is gone for sure; the same
 boot is judged by the process. The folder of an editor that still runs, or of
 another machine, is never touched. Folders that cannot be judged (another
 machine, no record, another version, a name the editor does not give, a record
@@ -1524,8 +1525,9 @@ editor's, so it tells them as "from earlier runs that this machine cannot
 judge", and `/runs` asks about each with the plain question "cannot tell if
 its editor still runs", the default being to keep it. Two clones of one disk
 image must have ids of their own: change `/etc/machine-id` after cloning
-(`systemd-machine-id-setup`), or two machines will take each other's folders
-for their own.
+(`systemd-machine-id-setup`), and give each NetBSD virtual machine a card address
+of its own (QEMU gives all the same one unless told), or two machines that share
+a home folder will take each other's folders for their own.
 
 With no workspace folder (none, or a path too long for the system) nothing is
 inside the workspace: every write is asked about, and the guards of the

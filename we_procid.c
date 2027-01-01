@@ -835,14 +835,15 @@ int wpe_procid_machine_take(const char *raw, char *out, size_t n)
  *
  * When the user benefits: a run that a killed editor left is offered at the next start also where the host
  * uuid is for root alone, as on NetBSD; a machine with no id offers nothing.
+ * A uuid that can be read and is no id (32 zeros, as in a FreeBSD jail) stays none: the jails of one host
+ * share its card and its boot, and one would take the running editor of another for gone.
  * @raw/@n: receive it ("" when none).
  */
 static void procid_machine_by_call(char *raw, size_t n)
 {
  unsigned char card[WPE_PLATFORM_CARD_BYTES];
- char id[PROCID_MACHINE_HEX + 1];
 
- if (wpe_platform_machine_id(raw, n) == 0 && wpe_procid_machine_take(raw, id, sizeof id) == 0)
+ if (wpe_platform_machine_id(raw, n) == 0)
   return;
  raw[0] = '\0';
  if (wpe_platform_card_address(card) != 0)
