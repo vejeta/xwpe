@@ -307,6 +307,18 @@ static inline int wpe_platform_fsync(int fd)
 #endif
 
 /**
+ * WPE_PLATFORM_STAMPS_BEHIND_MS - How far the time the kernel gives a changed
+ * file can stand behind CLOCK_REALTIME, where no clock a program can read
+ * stands still with it.  OpenBSD takes it at the last tick of a clock of 100 a
+ * second.  Always defined.
+ */
+#if defined(__OpenBSD__)
+# define WPE_PLATFORM_STAMPS_BEHIND_MS 10
+#else
+# define WPE_PLATFORM_STAMPS_BEHIND_MS 0
+#endif
+
+/**
  * WPE_PLATFORM_BIRTH_SET_ANY - Can the file's owner set its birth time to any
  * time, also a later one?  1 on macOS (setattrlist), where a birth time
  * therefore proves nothing about who made a thing.  Always defined.
@@ -386,8 +398,8 @@ static inline int wpe_platform_fsync(int fd)
  * WPE_PLATFORM_BOOT_CALL - Is it read by a call, FreeBSD's kern.boot_id or
  * macOS's kern.bootsessionuuid, in wpe_platform_boot_id?  It follows its own
  * configure fact, not the start reader's, so the boot id the build summary
- * names is the one the editor reads.  NetBSD and OpenBSD have none: their start time tells a record of
- * another boot, and the boot word there is WPE_PROCID_NO_BOOT.
+ * names is the one the editor reads.  The kernels of NetBSD and OpenBSD give none: wpe_platform_boot_id
+ * makes one there of what is written once in a boot.
  */
 #define WPE_PLATFORM_PROC_NONE             0   /* no reader: a record is tied to the pid alone */
 #define WPE_PLATFORM_PROC_STAT_FILE        1   /* Linux: /proc/PID/stat field 22, ticks since boot */
@@ -820,9 +832,8 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
  return 0;
 }
 
-#elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL
+#elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL || WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
 
-#define WPE_PLATFORM_FIRST_PROCESS 1    /* init: it starts once in a boot and ends with it */
 #define WPE_PLATFORM_HEX_HALF      16   /* the digits of a 64-bit number */
 
 /** wpe_platform_hex_half - @value as 16 lower-case hex digits at @out, with no NUL. */
@@ -834,6 +845,41 @@ static inline void wpe_platform_hex_half(unsigned long long value, char *out)
  for (i = WPE_PLATFORM_HEX_HALF - 1; i >= 0; i--, value /= 16)
   out[i] = digits[value % 16];
 }
+
+# if WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
+
+#  include <sys/stat.h>
+
+/* /etc/rc empties /var/run at each boot and then writes the kernel's messages there, once. */
+#define WPE_PLATFORM_BOOT_RECORD "/var/run/dmesg.boot"
+
+/**
+ * wpe_platform_boot_id - A name for this boot of OpenBSD, 32 lower-case hex digits: the nanosecond its record of the
+ * kernel's messages was written.  A later change of the clock leaves it alone; the start of the first process does
+ * not serve, as the kernel gives it as a distance from a boot time that moves with the clock.
+ * Return: 0, or the errno that says why not; ENOENT where the record is not there.
+ */
+static inline int wpe_platform_boot_id(char *out, size_t n)
+{
+ struct stat record;
+
+ if (n > 0)
+  out[0] = '\0';
+ if (n < 2 * WPE_PLATFORM_HEX_HALF + 1)
+  return ENOMEM;
+ if (lstat(WPE_PLATFORM_BOOT_RECORD, &record) != 0)
+  return errno;
+ if (!S_ISREG(record.st_mode) || record.st_uid != 0)
+  return ENOENT;
+ wpe_platform_hex_half((unsigned long long)record.st_mtim.tv_sec, out);
+ wpe_platform_hex_half((unsigned long long)record.st_mtim.tv_nsec, out + WPE_PLATFORM_HEX_HALF);
+ out[2 * WPE_PLATFORM_HEX_HALF] = '\0';
+ return 0;
+}
+
+# else
+
+#define WPE_PLATFORM_FIRST_PROCESS 1    /* init: it starts once in a boot and ends with it */
 
 /**
  * wpe_platform_boot_id - A name for this boot of NetBSD, 32 lower-case hex digits: the microsecond its first process
@@ -858,6 +904,8 @@ static inline int wpe_platform_boot_id(char *out, size_t n)
  out[2 * WPE_PLATFORM_HEX_HALF] = '\0';
  return 0;
 }
+
+# endif
 
 #else   /* no call for a boot id here */
 

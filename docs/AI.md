@@ -1483,8 +1483,8 @@ tool counts as at work as a whole. What you save in another program while a
 command runs counts as the assistant's, also in the moment before the editor
 reads of a command that a hosted engine starts by itself. The times are read on local disks:
 ext4, btrfs, xfs and tmpfs on Linux, APFS on macOS, UFS, ZFS and tmpfs on
-FreeBSD, FFS and tmpfs on NetBSD. On other file systems (network folders among
-them, HFS+ on macOS) and on OpenBSD nothing is dated. An editor that
+FreeBSD, FFS and tmpfs on NetBSD, FFS on OpenBSD. On other file systems (network
+folders among them, HFS+ on macOS) nothing is dated. An editor that
 ended in the middle of a run (a log-out, a kill, a crash, the power) is the same:
 the next start says `The editor ended while the assistant worked: Alt-A O`. There
 `r` puts back the files that are still as the run is known to have left them, and
@@ -2100,10 +2100,8 @@ project that leads out counts as outside) and judges where a path really lands:
   not yours, or that does not parse is never acted on: the pane says that
   workspace was not checked and nothing was moved, and you should look at its
   `.git`, hooks and config yourself. Tying the record to the editor's start
-  time holds on Linux, FreeBSD, NetBSD and OpenBSD, and to the boot as well on
-  Linux, macOS, FreeBSD and NetBSD (OpenBSD has no boot id, so there the start
-  time alone tells a record left before a reboot), so a record is recovered
-  even when another program has taken the dead editor's process number. On any
+  time and to the boot holds on Linux, macOS, FreeBSD, NetBSD and OpenBSD, so a
+  record is recovered even when another program has taken the dead editor's process number. On any
   other system the record is tied to the process number alone: while another
   program holds that number the record is taken for a running editor's, so open
   the assistant again after that program has ended. An editor older than this

@@ -35,6 +35,10 @@ Bugs fixed in 1.6.x:
 * On NetBSD Pause did not stop a Python script whose main thread waits for
   another one. One Pause stops it.
 * On OpenBSD Run no longer waits two seconds before the program starts.
+* On OpenBSD a review after a kill or a crash listed every file as "by it or by
+  you", and r put back none of them. Your edits are now told from the
+  assistant's there as on the other systems, and r gives back what a command
+  changed.
 * After a Pause in a Go program where "Go's own interrupt hides where", Finish
   function said that it is not meaningful there, and F7 and F8 could end in an
   "input/output error". All three run to the end of the call and come back to

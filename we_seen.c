@@ -1393,9 +1393,9 @@ int wpe_seen_fs_stamps_here(unsigned long type)
 /*
  * The local file systems of the systems that give a name.  On each the kernel alone sets the change time, by this
  * machine's clock, moves it at a write, a rename, a chmod and a link, and stamps finely enough that what a command
- * writes right after its beginning reads as written after it.  Not here: hfs keeps whole seconds, so a command that
- * ends within the second it began in would not be dated; OpenBSD's ffs stands up to a hundredth of a second behind the
- * clock a program can read there, which has the same effect on what a command writes first.
+ * writes right after its beginning reads as written after it.  OpenBSD stamps behind the clock a program can read, and
+ * wpe_seen_moment_now allows for it.  Not here: hfs keeps whole seconds, so a command that ends within the second it
+ * began in would not be dated.
  */
 typedef struct {
  int         os;               /* WPE_PLATFORM_SYSTEM_* */
@@ -1408,7 +1408,8 @@ static const SeenNamedFs SEEN_DATED_BY_NAME[] = {
  { WPE_PLATFORM_SYSTEM_FREEBSD, "zfs"   },
  { WPE_PLATFORM_SYSTEM_FREEBSD, "tmpfs" },
  { WPE_PLATFORM_SYSTEM_NETBSD,  "ffs"   },
- { WPE_PLATFORM_SYSTEM_NETBSD,  "tmpfs" }
+ { WPE_PLATFORM_SYSTEM_NETBSD,  "tmpfs" },
+ { WPE_PLATFORM_SYSTEM_OPENBSD, "ffs"   }
 };
 
 /** wpe_seen_named_fs_stamps_here - May change times of the file system of this name, on this system, be compared with
@@ -1480,14 +1481,16 @@ int wpe_seen_text_within(const WpeSeen *s, const WpeSeenMoment *from, const WpeS
  * wpe_seen_moment_now - Take the present moment.  @m: receives it.
  *
  * The kernel stamps an object with a clock that stands still between two ticks; the fine clock is ahead of it, and a
- * file made just after the moment would look older than it.  So the coarse one is asked where there is one.
+ * file made just after the moment would look older than it.  So the coarse one is asked where there is one, and where
+ * there is none the moment is taken back by what the stamps can stand behind.
  */
 void wpe_seen_moment_now(WpeSeenMoment *m)
 {
 #ifdef CLOCK_REALTIME_COARSE
  if (clock_gettime(CLOCK_REALTIME_COARSE, &m->moment_at) == 0) return;
 #endif
- if (clock_gettime(CLOCK_REALTIME, &m->moment_at) != 0) memset(m, 0, sizeof *m);
+ if (clock_gettime(CLOCK_REALTIME, &m->moment_at) == 0) wpe_seen_moment_back(m, WPE_PLATFORM_STAMPS_BEHIND_MS);
+ else memset(m, 0, sizeof *m);
 }
 
 #define SEEN_MS_PER_S  1000L

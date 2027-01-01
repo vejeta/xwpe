@@ -1488,10 +1488,43 @@ static void test_the_dated_file_system_names(void)
  chk_int("FreeBSD's tmpfs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "tmpfs"), 1);
  chk_int("NetBSD's ffs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "ffs"), 1);
  chk_int("NetBSD's tmpfs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "tmpfs"), 1);
- chk_int("OpenBSD's ffs stamps behind the clock", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_OPENBSD, "ffs"), 0);
+ chk_int("OpenBSD's ffs is dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_OPENBSD, "ffs"), 1);
  chk_int("NFS has its server's clock", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "nfs"), 0);
  chk_int("a FUSE folder of FreeBSD is not dated", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_FREEBSD, "fusefs"), 0);
  chk_int("a name counts on its own system only", wpe_seen_named_fs_stamps_here(WPE_PLATFORM_SYSTEM_NETBSD, "apfs"), 0);
+}
+
+#define MOMENT_FILES 400     /* over more than one tick of a clock of 100 a second */
+
+/** A file written right after a moment was taken is never older than it, on a disk whose dates are read. */
+static void test_a_file_made_after_a_moment_is_not_older(void)
+{
+ char name[] = "seen-moment.XXXXXX";
+ int fd = mkstemp(name), i, older = 0;
+ WpeSeenMoment m;
+ WpeSeen s;
+
+ if (fd < 0 || !wpe_seen_disk_stamps_here(name))
+ {
+  skip("a file made after a moment: no dates are read on this disk");
+  if (fd >= 0)
+   close(fd);
+  unlink(name);
+  return;
+ }
+ for (i = 0; i < MOMENT_FILES; i++)
+ {
+  wpe_seen_moment_now(&m);
+  if (write(fd, "x", 1) != 1 || fchmod(fd, i % 2 ? 0600 : 0640) != 0)
+   break;
+  wpe_seen_look_fd(fd, &s);
+  older += s.seen_ctime.tv_sec < m.moment_at.tv_sec ||
+           (s.seen_ctime.tv_sec == m.moment_at.tv_sec && s.seen_ctime.tv_nsec < m.moment_at.tv_nsec);
+ }
+ close(fd);
+ unlink(name);
+ chk_int("every write was made", i, MOMENT_FILES);
+ chk_int("files that read as older than the moment before them", older, 0);
 }
 
 /** a_mount_beside_the_root - A folder just below / that is a mount of its own, or NULL.
@@ -1621,6 +1654,7 @@ int main(void)
  test_the_number_of_a_mount();
  test_the_dated_file_systems();
  test_the_dated_file_system_names();
+ test_a_file_made_after_a_moment_is_not_older();
  test_the_table();
  test_the_disk_rows();
  printf("test_seen: %d failure(s), %d skip(s)\n", fails + test_dir_failures, skips);

@@ -7,7 +7,7 @@
  * PROCID_EXPECT_START   1 where the system must give a process's start time, else 0.
  * PROCID_EXPECT_BOOT    the form of the boot word it must give: PROCID_BOOT_NONE ("-", the system has
  *                       no boot id), PROCID_BOOT_UUID (36 characters, Linux and macOS) or
- *                       PROCID_BOOT_HEX32 (32 lower-case hex digits, FreeBSD and NetBSD).
+ *                       PROCID_BOOT_HEX32 (32 lower-case hex digits, FreeBSD, NetBSD and OpenBSD).
  *
  * PROCID_EXPECT_SHAPE   the letter its start word must carry in a record: '\0' (the bare decimal, the
  *                       Linux tick count, and a system with no reader) or the letter of the reader:
@@ -43,7 +43,7 @@
 # define PROCID_EXPECT_SHAPE 'n'
 #elif defined(__OpenBSD__)
 # define PROCID_EXPECT_START 1
-# define PROCID_EXPECT_BOOT  PROCID_BOOT_NONE
+# define PROCID_EXPECT_BOOT  PROCID_BOOT_HEX32
 # define PROCID_EXPECT_SHAPE 'o'
 # define PROCID_EXPECT_OTHER_STEP PROCID_STEP_PAST_CUT_SLACK
 #elif defined(__APPLE__)
