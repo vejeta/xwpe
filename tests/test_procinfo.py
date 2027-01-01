@@ -81,6 +81,12 @@ print("taken", flush=True)
 sys.stdin.readline()
 for block in blocks:
     libc.free(block)
+# macOS: the allocator keeps large freed blocks for the next ones until it is
+# asked for them, and they count as the program's until then.
+if hasattr(libc, "malloc_zone_pressure_relief"):
+    libc.malloc_zone_pressure_relief.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.malloc_zone_pressure_relief.restype = ctypes.c_size_t
+    libc.malloc_zone_pressure_relief(None, 0)
 print("given back", flush=True)
 sys.stdin.readline()
 """ % (BLOCK_BYTES, BLOCKS, BLOCK_BYTES)

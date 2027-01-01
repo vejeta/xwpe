@@ -258,6 +258,16 @@ def test_the_editor_closed_during_a_walk_leaves_no_process(tmp_path, monkeypatch
 
 PAGE_DOWN = "\x1b[6~"
 LISTED = re.compile(r"x ((?:[a-z][0-9]/)*zq[0-9]{4}) ")
+PAGE_TURN_S = 0.05
+
+
+def _next_page_is_whole(w, before, wanted):
+    """Whether the list shows another page than @before and no row of it is still the old page's."""
+    page = LISTED.findall(_screen(w))
+    if not page or page == before or page[0] not in wanted:
+        return False
+    first = wanted.index(page[0])
+    return page == wanted[first:first + len(page)]
 
 
 def test_four_thousand_names_are_all_listed_shallow_ones_first(tmp_path):
@@ -273,10 +283,17 @@ def test_four_thousand_names_are_all_listed_shallow_ones_first(tmp_path):
         w.key(CTRL_P, delay=0.1)
         _seconds_to_show(w, "Quick open", WALK_WAIT_S)
         w.key("zq", delay=1.0)
-        listed = dict.fromkeys(LISTED.findall(_screen(w)))
+        page = LISTED.findall(_screen(w))
+        listed = dict.fromkeys(page)
         for _ in range(len(made) // 10 + 2):
+            if wanted[-1] in listed:
+                break
             w.key(PAGE_DOWN, delay=0.02)
-            listed.update(dict.fromkeys(LISTED.findall(_screen(w))))
+            # Two pages taken in one turn are painted once: the next key waits for this page.
+            assert wait_until(w, lambda: _next_page_is_whole(w, page, wanted), ONE_WAIT_S,
+                              what="the next page", turn_s=PAGE_TURN_S), "after %s\n%s" % (page, _screen(w))
+            page = LISTED.findall(_screen(w))
+            listed.update(dict.fromkeys(page))
         assert "cut" not in _screen(w), _screen(w)
         missing = [name for name in wanted if name not in listed]
         assert not missing, "%d missing, first %s" % (len(missing), missing[:5])

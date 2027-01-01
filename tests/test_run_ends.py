@@ -28,6 +28,9 @@ SIGINT_CODE = 130                 # 128 + SIGINT, as a shell reports it
 BURST = 20                        # processes ending while the program runs
 RETURN_LINE = "Return-Code: %d"
 READY = "READYTOSTOP"
+# As the source has it, in two pieces: the word is on the screen only once the
+# program wrote it, and not because the source is in view.
+READY_IN_SOURCE = 'READY" "TOSTOP'
 TYPED_BYTES = 400000              # far more than a raw terminal queues
 CHUNK = 512
 TYPE_S = 20                       # the longest the typing may take
@@ -74,7 +77,7 @@ int main(void)
     for (;;)
         pause();
 }
-''' % {"ready": READY}
+''' % {"ready": READY_IN_SOURCE}
 
 # Puts its terminal in raw mode and never reads it again.
 SRC_DEAF = r'''
@@ -92,7 +95,7 @@ int main(void)
     for (;;)
         pause();
 }
-''' % {"ready": READY}
+''' % {"ready": READY_IN_SOURCE}
 
 
 def _screen(w):

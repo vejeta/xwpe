@@ -111,7 +111,9 @@ def test_size_and_date_stand_in_one_column_whatever_the_names_are(tmp_path):
     and its accent being one cell and a wide letter two."""
     text, cells = _file_manager(tmp_path)
     found = _size_columns(cells)
-    assert len(found) == len(NAMES) + 1, \
+    # The name that is not UTF-8 is there only where the file system takes it.
+    expected = len(NAMES) + name_is_taken(str(tmp_path), b"probe_" + BAD_NAME)
+    assert len(found) == expected, \
         "not every name is listed: %r\n%s" % (found, "\n".join(text))
     assert len(set(found.values())) == 1, \
         "the size is not in one column: %r\n%s" % (found, "\n".join(text))

@@ -92,7 +92,9 @@ def _start_server(tmp_path, java_home, path_java_major):
     os.makedirs(work)
     env = {"PATH": tools + ":/usr/bin:/bin"}
     env["JAVA_HOME"] = java_home          # None: the variable is removed
-    with WpeSession(work, PROG, filename="Hello.scala", wait=2.0,
+    # Tall: the words about the JDK, more rows the longer the path, stay in
+    # Messages when the lines of the server's start come after them.
+    with WpeSession(work, PROG, filename="Hello.scala", wait=2.0, rows=60,
                     env_extra=env, answer_server_start=True) as w:
         w.key(ALT_Q, delay=0.4)
         w.key("e", delay=0.4)

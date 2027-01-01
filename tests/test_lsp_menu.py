@@ -755,7 +755,7 @@ def test_a_paste_past_the_stores_room_says_how_many_characters_were_lost(tmp_pat
     try:
         release()
         assert wait_trace(w, trace, "ask %s dropped=" % START_BOX, 20), gui_owner.trace_text(trace)
-        os.write(w.master_fd, (PASTE_OPEN + "a" * PASTE_TOO_LONG + PASTE_CLOSE).encode())
+        w.key(PASTE_OPEN + "a" * PASTE_TOO_LONG + PASTE_CLOSE, delay=0.3)
         assert wait_until(w, lambda: "question kept a key" in gui_owner.trace_text(trace),
                           tmo=SERVER_ENDS_S, what="the paste to be kept")
         # While the box stands it tells him that no more is kept, before the rest is lost.

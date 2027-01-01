@@ -12,12 +12,13 @@ including U+0130, whose codepoint (304) was exactly Alt-N's key number -- and
 assert the bytes reached disk.
 """
 import os
+import re
 
 import pytest
 import gui_owner
 import wpe_driver
 from host_tools import needs
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_until
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD_S = 60
@@ -123,6 +124,9 @@ def byte_wchars(tmp_path_factory):
     return lib
 
 
+SHOWN_S = 10
+
+
 def _typed_and_shown(tmp_path, locale, letter, byte, stranger, preload=None):
     """In @locale the file's @letter is written to the terminal as @byte, the
     @stranger the set lacks as a question mark and not as the letter that has
@@ -132,7 +136,10 @@ def _typed_and_shown(tmp_path, locale, letter, byte, stranger, preload=None):
         env["LD_PRELOAD"] = preload
     seed = "C" + letter + "D" + stranger + "E\n"
     with WpeSession(str(tmp_path), seed, filename="t.txt", env_extra=env) as s:
-        assert b"C" + byte + b"D?E" in bytes(s.raw), bytes(s.raw)
+        row = b"C" + byte + b"D?E"
+        assert wait_until(s, lambda: row in bytes(s.raw), SHOWN_S, what="the file's row"), \
+            "%r was not written in %s; what stands between a C and an E: %r\n%s" \
+            % (row, env, re.findall(rb"C[^E\n]{0,40}E", bytes(s.raw)), "\n".join(s.display()))
         s.key("A" + letter + "B", delay=0.25)
         s.save()
         disk = s.disk()

@@ -7,6 +7,7 @@ with XWPE_TEST_FAULT=terminal-outlives:1 and hold what the user must not
 notice: exit codes, signals, Ctrl-C, Ctrl-Z, a child that lives on, a setsid
 of the program's own, and nothing left running.
 """
+import ctypes
 import os
 import signal
 import subprocess
@@ -70,6 +71,18 @@ def _run(tmp_path, body, env=None):
                       env_extra=LED if env is None else env)
 
 
+def _session_is_led_as_it_can_be(session, program):
+    """Another process leads the program's session, or the program does where no other can.
+
+    The editor puts a process of its own at the head only where it can adopt
+    the program from it (prctl or procctl); macOS has neither call and holds a
+    program until its text is read, so there the program leads as ever."""
+    libc = ctypes.CDLL(None)
+    adopts = hasattr(libc, "prctl") or hasattr(libc, "procctl")
+    print("the system adopts:", adopts, "session", session, "program", program)
+    return (session == program) is not adopts
+
+
 def test_the_program_is_the_editors_child_in_a_session_it_does_not_lead(tmp_path):
     """The program's group is in front as it was; only the session is another's, and that one ends."""
     with _run(tmp_path, " facts();") as w:
@@ -78,7 +91,7 @@ def test_the_program_is_the_editors_child_in_a_session_it_does_not_lead(tmp_path
         assert "last words" in _screen(w), _screen(w)
         _pid, _parent, group, session, front = _facts(tmp_path)
         assert front == group
-        assert session != group
+        assert _session_is_led_as_it_can_be(session, group)
         assert _gone(w, session), "the leader of the session was left running"
 
 
@@ -242,7 +255,7 @@ def test_a_program_under_jdb_has_such_a_terminal_too(tmp_path):
         assert wait_until(w, lambda: (tmp_path / "facts").exists(), JAVA_S, what="the program"), _screen(w)
         pid = _facts(tmp_path)[0]
         session = os.getsid(pid)
-        assert session != pid
+        assert _session_is_led_as_it_can_be(session, pid)
         (tmp_path / "go").write_text("")
         assert _shown(w, "exited with code 5", JAVA_S), _screen(w)
         assert "last words" in _screen(w), _screen(w)

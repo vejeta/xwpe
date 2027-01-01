@@ -35,6 +35,8 @@ PROG = ('#include <stdio.h>\n'
         'int main(void){ printf("USERSCR%d\\n", 6 * 7); return 0; }\n')
 RAN = "USERSCR42"
 PROMPT = "press any key to return"
+RUN_ENDED = "Return-Code: 0"
+RUN_END_S = 40
 
 
 def _run_keys(workdir, keys, settle=0.6):
@@ -60,6 +62,10 @@ def _run_keys(workdir, keys, settle=0.6):
         for key in keys:
             os.write(master_fd, key.encode())
             drain(0.8)
+            if key == CTRL_F9:
+                # A key sent while the program runs is the program's.
+                gui_owner.wait_for(lambda: RUN_ENDED in "\n".join(screen.display), "the end of the run",
+                                   RUN_END_S, state_fn=lambda: "\n".join(screen.display))
         drain(settle)
         text = "\n".join(screen.display)
         alive = proc.poll() is None

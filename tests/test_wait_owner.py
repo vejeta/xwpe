@@ -640,7 +640,7 @@ SLOW_FEED_S = 0.02
 CLOSED_TURN_S = 0.1
 CLOSED_WINDOW_S = 1.0
 CLOSED_TURNS_MIN, CLOSED_TURNS_MAX = 9, 11
-FLOOD_BYTES = 256 * 1024            # more than a pty holds
+FLOOD_FILLS = 3                     # how often the flood fills a pty
 FLOOD_WINDOW_S = 1.0
 FLOOD_TURN_S = 0.1
 FLOOD_WRITE_CHUNK = 4096
@@ -807,14 +807,27 @@ class RealTimeSession:
         gui_owner.time.sleep(seconds)
 
 
-def _flood_the_slave(slave, written):
-    """Write FLOOD_BYTES to @slave in chunks, as an editor that paints a lot
+def _what_a_pty_holds(request):
+    """The bytes a terminal nobody reads takes before a write would wait: a
+    few KB or many, by the system."""
+    _master, slave = _pty_for(request)
+    os.set_blocking(slave, False)
+    held = 0
+    try:
+        while True:
+            held += os.write(slave, b"x" * FLOOD_WRITE_CHUNK)
+    except BlockingIOError:
+        return held
+
+
+def _flood_the_slave(slave, flood, written):
+    """Write @flood bytes to @slave in chunks, as an editor that paints a lot
     would; a write that fails because the terminal closed ends it.
     @written receives the count at the end."""
     sent = 0
     try:
-        while sent < FLOOD_BYTES:
-            sent += os.write(slave, b"x" * FLOOD_WRITE_CHUNK)
+        while sent < flood:
+            sent += os.write(slave, b"x" * min(FLOOD_WRITE_CHUNK, flood - sent))
     except OSError:
         pass
     written.append(sent)
@@ -828,17 +841,19 @@ def test_a_watch_takes_what_a_second_editor_writes_beyond_what_a_pty_holds(
     Red when watch_for does not read the owner's other terminals."""
     at_scale(monkeypatch, 1)
     chunks, written = [], []
+    holds = _what_a_pty_holds(request)
+    flood = FLOOD_FILLS * holds
     slave = _stand_in_on_a_terminal(request, tmp_path, chunks.append, True)
-    writer = threading.Thread(target=_flood_the_slave, args=(slave, written),
+    writer = threading.Thread(target=_flood_the_slave, args=(slave, flood, written),
                               daemon=True)
     writer.start()
     wpe_driver.watch_for(RealTimeSession(), FLOOD_WINDOW_S, lambda: None,
                          turn_s=FLOOD_TURN_S)
     writer.join(FLOOD_JOIN_S)
     assert not writer.is_alive(), \
-        "the second editor stayed blocked in its write: %d bytes taken" \
-        % sum(len(c) for c in chunks)
-    assert sum(len(c) for c in chunks) == written[0] == FLOOD_BYTES
+        "the second editor stayed blocked in its write: %d bytes taken, a pty holds %d" \
+        % (sum(len(c) for c in chunks), holds)
+    assert sum(len(c) for c in chunks) == written[0] == flood
 
 
 # @scenario SC-harness-trace-wait-R10
