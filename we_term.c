@@ -1432,6 +1432,25 @@ static void e_t_grow_to(int cols, int rows, int held_cols, int held_rows)
  }
 }
 
+/* Every byte from 0x80 on goes out as it is (use_legacy_coding). */
+#define E_T_ALL_HIGH_BYTES 2
+
+/**
+ * e_t_codeset_letters_whole - Have curses write the letters of an 8-bit set as
+ * they are.
+ *
+ * What the user gets: the euro sign where the C library calls its byte
+ * unprintable (FreeBSD), for which curses would write M-$.  The codes that are
+ * no letter never reach curses: e_t_locale_cols gives them no column.
+ */
+static void e_t_codeset_letters_whole(void)
+{
+#ifdef NCURSES_EXT_FUNCS
+ if (!s_t_assemble_utf8)
+  (void) use_legacy_coding(E_T_ALL_HIGH_BYTES);
+#endif
+}
+
 /**
  * e_t_open_screen - Start curses, also on a terminal too large for it.
  *
@@ -1477,6 +1496,7 @@ static int e_t_open_screen(void)
   initscr();           /* fails the same way and ends with curses' sentence */
   return 0;
  }
+ e_t_codeset_letters_whole();
  if (cols > COLS || rows > LINES)
   e_t_grow_to(cols, rows, COLS, LINES);
  if (COLS < asked_cols || LINES < asked_rows)
@@ -1569,27 +1589,6 @@ static void e_t_mouse_to_decoder(void)
 }
 #endif
 
-#ifdef NCURSES
-/* Every byte from 0x80 on goes out as it is (use_legacy_coding). */
-#define E_T_ALL_HIGH_BYTES 2
-
-/**
- * e_t_codeset_letters_whole - Have curses write the letters of an 8-bit set as
- * they are.
- *
- * What the user gets: the euro sign where the C library calls its byte
- * unprintable (FreeBSD), for which curses would write M-$.  The codes that are
- * no letter never reach curses: e_t_locale_cols gives them no column.
- */
-static void e_t_codeset_letters_whole(void)
-{
-#ifdef NCURSES_EXT_FUNCS
- if (!s_t_assemble_utf8)
-  (void) use_legacy_coding(E_T_ALL_HIGH_BYTES);
-#endif
-}
-#endif
-
 int e_t_initscr()
 {
  int ret, i, k;
@@ -1633,7 +1632,6 @@ int e_t_initscr()
     everything else over at once, byte by byte: telling Esc from the start of
     a sequence is the decoder's deadline, not a wait inside getch(). */
  set_escdelay(0);
- e_t_codeset_letters_whole();
 #if MOUSE
  mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
  mouseinterval(MOUSE_INTERVAL_MS);
