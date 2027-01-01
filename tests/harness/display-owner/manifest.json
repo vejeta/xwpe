@@ -1152,6 +1152,12 @@
    "layer": "ncurses",
    "test": "tests/test_wpe_driver_readers.py::test_a_pane_that_never_says_its_view_is_named_not_guessed",
    "status": "new"
-  }
+  },
+  {"id": "SC-display-08", "requirement": "An emoji sequence on the User Screen is one picture, and what the program prints behind it stands where the program put it", "layer": "x11", "test": "tests/x11/test_user_screen.py::test_text_behind_a_family_stands_where_the_program_put_it", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-display-08", "requirement": "An emoji sequence on the User Screen is one picture, and what the program prints behind it stands where the program put it", "layer": "x11", "test": "tests/x11/test_user_screen.py::test_a_flag_a_program_prints_is_one_picture_of_two_cells", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-display-08", "requirement": "An emoji sequence on the User Screen is one picture, and what the program prints behind it stands where the program put it", "layer": "x11", "test": "tests/x11/test_user_screen.py::test_an_emoji_printed_behind_a_family_after_a_move_is_seen", "status": "new", "needs": ["gcc"]},
+  {"id": "SC-display-08", "requirement": "An emoji sequence on the User Screen is one picture, and what the program prints behind it stands where the program put it", "layer": "wayland", "test": "tests/wayland/test_user_screen.py::test_text_behind_a_family_stands_where_the_program_put_it", "status": "new", "needs": ["weston", "gcc"]},
+  {"id": "SC-display-08", "requirement": "An emoji sequence on the User Screen is one picture, and what the program prints behind it stands where the program put it", "layer": "wayland", "test": "tests/wayland/test_user_screen.py::test_a_flag_a_program_prints_is_one_picture_of_two_cells", "status": "new", "needs": ["weston", "gcc"]},
+  {"id": "SC-display-08", "requirement": "An emoji sequence on the User Screen is one picture, and what the program prints behind it stands where the program put it", "layer": "wayland", "test": "tests/wayland/test_user_screen.py::test_an_emoji_printed_behind_a_family_after_a_move_is_seen", "status": "new", "needs": ["weston", "gcc"]}
  ]
 }

@@ -111,47 +111,173 @@ static int e_vt_cell_attr(VTermScreen *vs, VTermScreenCell *cell)
 
 /* -------------------------------------------------------------- rendering */
 
-/* The most code points read for one character of the interpreted screen: one
-   more than is drawn, so a longer sequence is seen to end. */
-#define E_VT_GLYPH_SCALARS (E_CLUSTER_MAX_MARKS + 2)
+/* ---------------------------------------------------------------- sequences
 
-/* e_vt_cell_scalars - Put the code points of @cell behind the @n in @cps.
-   Return: how many @cps holds then. */
-static int e_vt_cell_scalars(const VTermScreenCell *cell, int n, int cps[E_VT_GLYPH_SCALARS])
+   The interpreter gives each emoji of a sequence cells of its own, holds only
+   a few code points a cell and does not tell which cells were printed in one
+   go.  So a sequence is read from what the program sent, where a cursor move
+   ends it.  It is handed on as a blank of two cells with two marks that name
+   the sequence, and more blanks for the rest of its cells: the program's
+   cursor stands where the interpreter would have put it, and text printed over
+   those cells leaves nothing of the other emoji behind. */
+
+/* The marks that name a sequence: variation selectors, of no cell, that no
+   emoji is written with.  Two are two digits. */
+#define E_VT_NAME_FIRST 0xE0100
+#define E_VT_NAME_DIGITS 240
+/* The sequences kept for one screen, more than there are in Unicode; a
+   program that prints others besides gets those as their single emoji. */
+#define E_VT_SEQUENCES_MAX 4096
+/* A blank of two cells, which goes to the next row where an emoji does.  A
+   flag's first letter may have one cell, so no emoji itself carries the name. */
+#define E_VT_WIDE_BLANK 0x3000
+/* The width of the interpreter that is asked for the cells of a sequence. */
+#define E_VT_PROBE_COLS 512
+
+static struct {
+ EUtf8Cluster *seq;       /* E_VT_SEQUENCES_MAX of them, NULL without memory */
+ int n;
+ VTerm *probe;
+} vt_emoji;
+
+/* e_vt_write_scalar - Send one code point to the interpreter @vt. */
+static void e_vt_write_scalar(VTerm *vt, int cp)
+{
+ unsigned char out[E_UTF8_MAX_BYTES];
+ int n = e_utf8_encode(cp, out);
+
+ vterm_input_write(vt, (const char *)out, (size_t)n);
+}
+
+/* e_vt_cells_of - The cells the interpreter gives the @n bytes at @s. */
+static int e_vt_cells_of(const unsigned char *s, int n)
+{
+ VTermPos at;
+
+ vterm_input_write(vt_emoji.probe, "\r", 1);
+ vterm_input_write(vt_emoji.probe, (const char *)s, (size_t)n);
+ vterm_state_get_cursorpos(vterm_obtain_state(vt_emoji.probe), &at);
+ return at.col;
+}
+
+/* e_vt_sequence_number - The number @c is kept under, -1 when there is no
+   room for one more. */
+static int e_vt_sequence_number(const EUtf8Cluster *c)
 {
  int i;
 
- for (i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell->chars[i] && n < E_VT_GLYPH_SCALARS; i++)
-  cps[n++] = (int)cell->chars[i];
- return n;
+ if (vt_emoji.seq == NULL)
+  return -1;
+ for (i = 0; i < vt_emoji.n; i++)
+  if (vt_emoji.seq[i].base == c->base && vt_emoji.seq[i].nmarks == c->nmarks &&
+      memcmp(vt_emoji.seq[i].marks, c->marks, (size_t)c->nmarks * sizeof c->marks[0]) == 0)
+   return i;
+ if (vt_emoji.n == E_VT_SEQUENCES_MAX)
+  return -1;
+ vt_emoji.seq[vt_emoji.n] = *c;
+ return vt_emoji.n++;
 }
 
-/* e_vt_glyph_at - The character that starts in the cell @cell at @pos, and
-   the cells the program believes it to take.
-
-   The interpreter gives each emoji of a sequence cells of its own.  The
-   cluster owner says what goes on in the next cells, so a flag or a family a
-   program prints is one picture, and the cells behind it stay the program's
-   count. */
-static int e_vt_glyph_at(VTermScreen *vs, VTermPos pos, const VTermScreenCell *cell, EUtf8Cluster *glyph)
+/* e_vt_named_sequence - The sequence the code points of @cell name, NULL when
+   it is a character like any other. */
+static const EUtf8Cluster *e_vt_named_sequence(const VTermScreenCell *cell)
 {
- int cps[E_VT_GLYPH_SCALARS];
- int n = e_vt_cell_scalars(cell, 0, cps), cells = cell->width > 1 ? 2 : 1;
- VTermScreenCell next;
- EUtf8Cluster more;
+ int low = (int)cell->chars[1] - E_VT_NAME_FIRST, high = (int)cell->chars[2] - E_VT_NAME_FIRST;
+ int number = high * E_VT_NAME_DIGITS + low;
 
- (void)e_utf8_cluster_of_scalars(cps, n, glyph);
- if (e_utf8_is_regional(glyph->base) || e_utf8_is_pictographic(glyph->base))
-  for (pos.col += cells; vterm_screen_get_cell(vs, pos, &next) && next.chars[0]; pos.col += next.width)
+ if (cell->chars[0] != E_VT_WIDE_BLANK || low < 0 || low >= E_VT_NAME_DIGITS || high < 0 ||
+     number >= vt_emoji.n)
+  return NULL;
+ return &vt_emoji.seq[number];
+}
+
+/* e_vt_write_sequence - Send the sequence @c, whose bytes are at @s, to @vt as
+   one picture of two cells and blanks.  Return: 0 when it is not sent, as it
+   cannot be kept or is given one cell, which holds all of it. */
+static int e_vt_write_sequence(VTerm *vt, const unsigned char *s, const EUtf8Cluster *c)
+{
+ int number, cells = e_vt_cells_of(s, c->bytes);
+
+ if (cells < E_CLUSTER_WIDE_COLS || (number = e_vt_sequence_number(c)) < 0)
+  return 0;
+ e_vt_write_scalar(vt, E_VT_WIDE_BLANK);
+ e_vt_write_scalar(vt, E_VT_NAME_FIRST + number % E_VT_NAME_DIGITS);
+ e_vt_write_scalar(vt, E_VT_NAME_FIRST + number / E_VT_NAME_DIGITS);
+ for (cells -= E_CLUSTER_WIDE_COLS; cells >= E_CLUSTER_WIDE_COLS; cells -= E_CLUSTER_WIDE_COLS)
+  e_vt_write_scalar(vt, E_VT_WIDE_BLANK);
+ if (cells > 0)
+  e_vt_write_scalar(vt, WPE_SHOWN_BLANK);
+ return 1;
+}
+
+/* e_vt_sequence_at - Does an emoji with something behind it that belongs to it
+   start at @s, of which @avail bytes may be read?  @c receives it. */
+static int e_vt_sequence_at(const unsigned char *s, int avail, EUtf8Cluster *c)
+{
+ int cp;
+
+ (void)e_utf8_scalar_at(s, avail, &cp);
+ if (!e_utf8_is_regional(cp) && !e_utf8_is_pictographic(cp))
+  return 0;
+ (void)e_utf8_cluster_at(s, avail, c);
+ return c->nmarks > 0;
+}
+
+/* e_vt_write_output - Send what the program printed, the @len bytes at @s, to
+   the interpreter @vt, every emoji sequence as one picture. */
+static void e_vt_write_output(VTerm *vt, const unsigned char *s, int len)
+{
+ EUtf8Cluster c;
+ int at = 0, sent = 0;
+
+ while (at < len)
+ {
+  if (s[at] < E_UTF8_MIN_2_BYTES || !e_vt_sequence_at(s + at, len - at, &c))
   {
-   n = e_vt_cell_scalars(&next, n, cps);
-   if (e_utf8_cluster_of_scalars(cps, n, &more) != n)
-    break;
-   *glyph = more;
-   cells += next.width;
+   at += e_utf8_seq_len(s + at, len - at);
+   continue;
   }
- glyph->cols = cells > 1 ? 2 : 1;
- return cells;
+  vterm_input_write(vt, (const char *)s + sent, (size_t)(at - sent));
+  sent = at;
+  at += c.bytes;
+  if (e_vt_write_sequence(vt, s + sent, &c))
+   sent = at;
+ }
+ vterm_input_write(vt, (const char *)s + sent, (size_t)(len - sent));
+}
+
+/* e_vt_sequences_begin - Make room for the sequences of one screen. */
+static void e_vt_sequences_begin(void)
+{
+ vt_emoji.n = 0;
+ vt_emoji.seq = malloc(E_VT_SEQUENCES_MAX * sizeof *vt_emoji.seq);
+ vt_emoji.probe = vterm_new(1, E_VT_PROBE_COLS);
+ vterm_set_utf8(vt_emoji.probe, 1);
+ vterm_state_reset(vterm_obtain_state(vt_emoji.probe), 1);
+}
+
+/* e_vt_sequences_end - Give the room back once the screen is painted. */
+static void e_vt_sequences_end(void)
+{
+ vterm_free(vt_emoji.probe);
+ free(vt_emoji.seq);
+ memset(&vt_emoji, 0, sizeof vt_emoji);
+}
+
+/* e_vt_glyph_at - The character @cell holds, @glyph, and its cells. */
+static int e_vt_glyph_at(const VTermScreenCell *cell, EUtf8Cluster *glyph)
+{
+ const EUtf8Cluster *whole = e_vt_named_sequence(cell);
+ int cps[VTERM_MAX_CHARS_PER_CELL], n;
+
+ for (n = 0; n < VTERM_MAX_CHARS_PER_CELL && cell->chars[n]; n++)
+  cps[n] = (int)cell->chars[n];
+ if (whole != NULL)
+  *glyph = *whole;
+ else
+  (void)e_utf8_cluster_of_scalars(cps, n, glyph);
+ glyph->cols = cell->width > 1 ? 2 : 1;
+ return glyph->cols;
 }
 
 /* e_vt_paint_cell - Render one VT cell at (x,y) into schirm and return
@@ -178,7 +304,7 @@ static int e_vt_paint_cell(VTermScreen *vs, int x, int y)
  }
 
  attr = e_vt_cell_attr(vs, &cell);
- cells = e_vt_glyph_at(vs, pos, &cell, &glyph);
+ cells = e_vt_glyph_at(&cell, &glyph);
  room = x + 1 < MAXSCOL;
  i = 1 + e_put_cluster_cell(x, y, &glyph, attr, room);
  for (; i < cells && x + i < MAXSCOL; i++)
@@ -227,12 +353,14 @@ static void e_vt_render_output(void)
  vs = vterm_obtain_screen(vt);
  vterm_screen_reset(vs, 1);
 
- vterm_input_write(vt, e_d_prog_output, (size_t)e_d_prog_output_len);
+ e_vt_sequences_begin();
+ e_vt_write_output(vt, (const unsigned char *)e_d_prog_output, e_d_prog_output_len);
 
  e_vt_load_palette();
  e_vt_paint_grid(vs);
  e_vt_paint_prompt();
 
+ e_vt_sequences_end();
  vterm_free(vt);
 }
 

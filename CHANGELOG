@@ -52,6 +52,10 @@ Bugs fixed in 1.6.x:
   see its first member. The file keeps the bytes it has.
 * A long line of family emoji wrapped before the column you set in Max. Columns
   (at 58 cells with 120). It now wraps by its cells, as every line does.
+* On the User Screen (Alt-F5) of the X11 and Wayland windows, a program that
+  counts a family emoji as two cells had its next emoji swallowed and pieces of
+  the family left behind its text. The family is one picture there too, and what
+  the program prints behind it stands where the program put it.
 * Ctrl-Z in a program started from the editor, then fg, no longer paints the
   editor's screen over that program or switches its mouse reports on.
 * When you allow the hosted engine to change a file outside the opened folder,
