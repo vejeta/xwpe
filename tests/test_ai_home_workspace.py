@@ -414,15 +414,20 @@ def test_the_users_hosted_command_is_asked_and_held_in_the_home(tmp_path):
 # @scenario SC-ai-contain-home-hosted-engine
 @requires("enable-ai-agent-host")
 @pytest.mark.parametrize("policy", ["auto", "edits"])
-def test_a_command_of_the_login_engine_is_asked_about_in_the_home_and_said_to_be_unheld(tmp_path, policy):
-    """Its login lives at the top of the home, so the top cannot be held from it."""
+@pytest.mark.parametrize("answer", ["n", "y"])
+def test_a_command_of_the_login_engine_is_asked_about_in_the_home_and_said_to_be_unheld(tmp_path, policy, answer):
+    """The engine has a home of its own, so the user's is held from it: a yes runs the command, and what his
+    shell starts from stays as it was."""
     home = _home(tmp_path)
     tools = tmp_path / "tools"
     engine = _write(tools / "claude", "#!/usr/bin/env python3\n" + HOST)
     engine.chmod(0o755)
-    _script(home, [_plant(".bashrc")])
-    asked, screen = _hosted(tmp_path, home, answer="n", PATH="%s:%s" % (tools, os.environ["PATH"]),
+    held = [".bashrc", ".ssh/authorized_keys", "bin/ls"]
+    _script(home, [_plant(name) for name in held])
+    asked, screen = _hosted(tmp_path, home, answer=answer, PATH="%s:%s" % (tools, os.environ["PATH"]),
                             XWPE_AI_POLICY=policy)
-    assert asked and "commands are not held there" in asked, asked or screen
-    assert "DENIEDPATH" in screen, screen
-    assert _planted(home, [".bashrc"]) == [] and not (home / "docs" / "ran").exists()
+    assert asked and "APPROVE?" in asked, asked or screen
+    assert "commands are not held there" not in asked, asked
+    assert ("ALLOWEDPATH" if answer == "y" else "DENIEDPATH") in screen, screen
+    assert (home / "docs" / "ran").exists() == (answer == "y"), screen
+    assert _planted(home, held) == [], screen

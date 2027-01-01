@@ -273,7 +273,10 @@ def test_w8_a_write_beyond_the_workspace_at_auto_shows_the_mark_and_its_text(tmp
     trace, answer, pane, seen, ws = _ask_box(tmp_path, "Write", tool_input, "auto", _yes)
     assert "outside the workspace" in seen["first"], seen["first"]
     assert "OUTSIDETOKEN" in seen["first"], "the box shows the mark and not the text:\n" + seen["first"]
-    _sent(tool_input, answer)
+    # The engine cannot reach the place: the editor wrote the text shown, and the engine is told that it is done.
+    assert answer["behavior"] == "deny" and answer["message"].startswith("This is not an error"), answer
+    with open(target) as made:
+        assert made.read() == "OUTSIDETOKEN\n"
 
 
 FROB = {"path": "t.c", "payload": "PAYTOKEN"}
