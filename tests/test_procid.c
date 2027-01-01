@@ -812,7 +812,7 @@ static void test_the_group_and_the_threads_are_read_from_the_stat_line(void)
 	chk("a cut line is not read", procid_parse_member("7 (a) Z 1 42 7", &group, &gone), 0);
 }
 
-#if defined(__linux__) || defined(__NetBSD__)
+#if defined(__linux__) || WPE_PLATFORM_GROUP_ROWS
 #define MEMBER_STEP_MS 5
 
 /** member_of - A child in the group @pgid (0: a group of its own) that runs until it is killed. */
@@ -884,7 +884,8 @@ static void test_a_group_is_ended_only_when_nobody_of_it_runs(void)
 	arm_seam(NULL);
 	waitpid(a, NULL, 0);
 	waitpid(b, NULL, 0);
-	chk("a group nobody knows is not said to have ended", wpe_procid_group_ended(a, &runs, 0), 0);
+	/* A system that lists the members of a group vouches for an empty list; a walk over a table does not. */
+	chk("a group with no member left", wpe_procid_group_ended(a, &runs, 0), WPE_PLATFORM_GROUP_ROWS);
 	chk("nor is the group of no number", wpe_procid_group_ended(0, &runs, 0), 0);
 
 #ifdef __linux__

@@ -44,6 +44,8 @@ Bugs fixed in 1.6.x:
 * Under gdb, Finish function or Step over out of a function that runs before
   main (a constructor) ran the program to its end.  It stops at main now.
 * On OpenBSD Run no longer waits two seconds before the program starts.
+* On macOS a command that had just ended could be said to have "left programs
+  running" although it had started none.
 * Without the sandbox (always so on macOS and the BSDs) a command of the
   assistant that left a server running with "server &" kept the assistant
   waiting until the time limit, ten minutes as delivered, and then the server

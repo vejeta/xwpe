@@ -230,16 +230,18 @@ static ProcidGroupLook procid_look_at_member(long pid, long pgid)
  * procid_look_at_group - One look at the rows the system gives for the group @pgid.
  * @pgid: the group; @runs: receives a member that runs;
  * @except: a member counted as ended whether it runs or not, 0 for none.
+ *
+ * No row at all is an answer too: nobody is left.  macOS knows a group a moment longer than its
+ * last member and then answers the null signal with "not permitted", as for somebody else's.
  */
 static ProcidGroupLook procid_look_at_group(long pgid, long *runs, long except)
 {
  WpePlatformProcRow *rows;
- ProcidGroupLook all;
+ ProcidGroupLook all = PROCID_GROUP_ENDED;
  int i, n = wpe_platform_group_rows(pgid, &rows);
 
  if (n < 0)
   return PROCID_GROUP_NOT_ENDED;
- all = n ? PROCID_GROUP_ENDED : PROCID_GROUP_NONE;
  for (i = 0; i < n; i++)
   if (!rows[i].ended && rows[i].pid != (long long)except) {
    *runs = (long)rows[i].pid;

@@ -50,6 +50,7 @@ tests/contain_floor_probe.py HD 1 a probe that runs inside the sandbox under tes
 tests/ways_out_probe.py HP 3 an attempt from inside the sandbox to read another program through /proc, and the descriptors of the probe itself: what the sandbox refuses is the question
 tests/contain_lock_probe.py HD 1 the same probe for the lock rows: SIGCONT to a pid outside the sandbox, which must be refused
 tests/test_child.c HD 3 stops and continues the group of the command the row started, which holds only that command's processes while its keeper lives
+tests/child_state.h HD 1 the null signal, which ends nothing: what the system says of a group, as evidence for a row that failed
 tests/keep_walk.py HD 3 the walk ends the stand-ins of the user's programs it made itself, in a namespace of its own where it is the first process: no number can be anybody else's
 # Rule HS: a child made without a Popen, which the owner's registry cannot
 # see.  Counted with the reason the code forks; a count may only fall.

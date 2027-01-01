@@ -421,7 +421,8 @@ static inline int wpe_platform_fsync(int fd)
 # define WPE_PLATFORM_PROC_TABLE WPE_PLATFORM_PROC_NONE
 #endif
 /* Does the table give the members of one process group (wpe_platform_group_rows)? */
-#define WPE_PLATFORM_GROUP_ROWS (WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL)
+#define WPE_PLATFORM_GROUP_ROWS (WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO2_WALL || \
+                                 WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_WALL)
 #if defined(__linux__) && WPE_HAS_BOOT_ID
 # define WPE_PLATFORM_BOOT_FILE 1
 #else
@@ -629,42 +630,10 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
  wpe_platform_proc_fill(&kp, len, row);
 }
 
-/* Rows the buffer has room for beyond what the system asked for: members that start meanwhile. */
-#define WPE_PLATFORM_GROUP_SPARE 8
-
-/**
- * wpe_platform_group_rows - One attempt at the rows of the members of the group @pgid.
- *
- * NetBSD gives a group's members by one call, the zombies included.
- * Return: how many, with *@rows to be freed; -1 when the system did not tell all of them.
- */
-static inline int wpe_platform_group_rows(long pgid, WpePlatformProcRow **rows)
-{
- int mib[6] = { CTL_KERN, KERN_PROC2, KERN_PROC_PGRP, (int)pgid, (int)sizeof(struct kinfo_proc2), INT_MAX };
- struct kinfo_proc2 *kp;
- size_t len = 0, room;
- int i, n = -1;
-
- *rows = NULL;
- if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0)
-  return -1;
- room = len + WPE_PLATFORM_GROUP_SPARE * sizeof *kp;
- kp = malloc(room);
- if (!kp)
-  return -1;
- len = room;
- /* A buffer that came back full may have left some out. */
- if (sysctl(mib, 6, kp, &len, NULL, 0) == 0 && len + sizeof *kp <= room) {
-  n = (int)(len / sizeof *kp);
-  *rows = calloc(n ? (size_t)n : 1, sizeof **rows);
-  if (!*rows)
-   n = -1;
-  for (i = 0; i < n; i++)
-   wpe_platform_proc_fill(&kp[i], sizeof *kp, &(*rows)[i]);
- }
- free(kp);
- return n;
-}
+/* NetBSD's question for the members of the group @pgid, and the row it gives for each. */
+typedef struct kinfo_proc2 WpePlatformGroupRow;
+#define WPE_PLATFORM_GROUP_MIB(pgid) \
+ { CTL_KERN, KERN_PROC2, KERN_PROC_PGRP, (int)(pgid), (int)sizeof(WpePlatformGroupRow), INT_MAX }
 
 #elif WPE_PLATFORM_PROC_TABLE == WPE_PLATFORM_PROC_KINFO_UPTIME_CUT
 
@@ -764,6 +733,10 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
  wpe_platform_proc_fill(&kp, len, row);
 }
 
+/* macOS's question for the members of the group @pgid, and the row it gives for each. */
+typedef struct kinfo_proc WpePlatformGroupRow;
+#define WPE_PLATFORM_GROUP_MIB(pgid) { CTL_KERN, KERN_PROC, KERN_PROC_PGRP, (int)(pgid) }
+
 #else   /* no reader of a process table here */
 
 /** wpe_platform_proc_row - One attempt to read the table's row of @pid; no reader here, so refused. */
@@ -772,6 +745,48 @@ static inline void wpe_platform_proc_row(long pid, WpePlatformProcRow *row)
  (void)pid;
  memset(row, 0, sizeof *row);
  row->answer = WPE_PLATFORM_PROC_REFUSED;
+}
+
+#endif
+
+#if WPE_PLATFORM_GROUP_ROWS
+
+/* Rows the buffer has room for beyond what the system asked for: members that start meanwhile. */
+#define WPE_PLATFORM_GROUP_SPARE 8
+
+/**
+ * wpe_platform_group_rows - One attempt at the rows of the members of the group @pgid.
+ *
+ * The system gives a group's members by one call, the zombies included.
+ * Return: how many, with *@rows to be freed; -1 when the system did not tell all of them.
+ */
+static inline int wpe_platform_group_rows(long pgid, WpePlatformProcRow **rows)
+{
+ int mib[] = WPE_PLATFORM_GROUP_MIB(pgid);
+ const unsigned int names = sizeof mib / sizeof mib[0];
+ WpePlatformGroupRow *kp;
+ size_t len = 0, room;
+ int i, n = -1;
+
+ *rows = NULL;
+ if (sysctl(mib, names, NULL, &len, NULL, 0) != 0)
+  return -1;
+ room = len + WPE_PLATFORM_GROUP_SPARE * sizeof *kp;
+ kp = malloc(room);
+ if (!kp)
+  return -1;
+ len = room;
+ /* A buffer that came back full may have left some out. */
+ if (sysctl(mib, names, kp, &len, NULL, 0) == 0 && len + sizeof *kp <= room) {
+  n = (int)(len / sizeof *kp);
+  *rows = calloc(n ? (size_t)n : 1, sizeof **rows);
+  if (!*rows)
+   n = -1;
+  for (i = 0; i < n; i++)
+   wpe_platform_proc_fill(&kp[i], sizeof *kp, &(*rows)[i]);
+ }
+ free(kp);
+ return n;
 }
 
 #endif

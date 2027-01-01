@@ -48,16 +48,16 @@ typedef struct {
 void wpe_procid_read(long pid, WpeProcid *out);
 
 /* Has every process of the group @pgid ended, with only entries nobody waited for left in the table?
-   1 only when members were seen and all of them have ended.  0 while one runs, for a group the
-   table does not show, and whenever something could not be read (a hidden /proc): a group is never
-   called ended on a doubt.  The user meets it where the first process waits for nobody (a container
+   1 only when members were seen and all of them have ended, or where the system lists a group's
+   members and the list is empty.  0 while one runs, for a group a walk over the table does not show,
+   and whenever something could not be read (a hidden /proc): a group is never called ended on a doubt.  The user meets it where the first process waits for nobody (a container
    started without an init): what he stopped there is over, and does not hold his workspace for good.
    @runs is the caller's note of the member that ran at the last look, 0 at first: while that one runs a
    look reads one process, and only when it is over the whole table (tens of milliseconds on a busy machine).
    @except is a member that does not count (0 for none): the helper that stays in a command's group
    and ends by itself once it is alone there, so that a group holding only it has ended.
-   Read on Linux, and on NetBSD, which gives a group's members by one call (@runs is then only
-   written); elsewhere the answer is 0. */
+   Read on Linux, and on NetBSD and macOS, which give a group's members by one call (@runs is then
+   only written); elsewhere the answer is 0. */
 int  wpe_procid_group_ended(long pgid, long *runs, long except);
 
 /* A word of this editor's own for the environment of a command, "@name<pid>.<start>.@count", so that
