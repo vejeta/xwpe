@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When the disk filled while `c` in the assistant's review committed, the
+  commit could be made and git's index left behind, so that the files just
+  committed showed as staged changes back to the old text. Now either both are
+  done or nothing is committed, and what you had staged stays.
 * When a command of the assistant, or git's filter (git-lfs), does not find a
   program because your PATH has a link to it in a folder the sandbox does not
   show, the pane names that folder and the setting that shows it.  It says so

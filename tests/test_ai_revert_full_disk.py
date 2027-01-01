@@ -35,6 +35,7 @@ pytestmark = [pytest.mark.wpe_row_budget(300), requires("enable-ai"), needs("nse
 OLD_BIG = "".join("line %06d of the only copy\n" % i for i in range(3200))      # some 90 KB, committed nowhere
 DISK = "2m"
 HALF = "may be half written"
+NOT_COMMITTED = "changeset not committed"
 
 
 def start_editors_inside(holder, folder, tmp_path, monkeypatch):
@@ -99,14 +100,17 @@ def disk_of(tmp_path, monkeypatch):
     """Make the workspace of a row whose run writes over a big file, on its small disk."""
     made = []
 
-    def make(command, git, name="big.txt", state_beside=False):
-        """@state_beside: the editor keeps its own files on that disk too."""
+    def make(command, git, name="big.txt", state_beside=False, his_own=None):
+        """@state_beside: the editor keeps its own files on that disk too; @his_own: called with the workspace while
+        it is an ordinary folder, for what he did in it before."""
         ws = _ws(tmp_path, command, git)
         (ws.dir / name).parent.mkdir(exist_ok=True)
         (ws.dir / name).write_text("committed\n")
         if git:
             ws.commit(name)
         (ws.dir / name).write_text(OLD_BIG)
+        if his_own:
+            his_own(ws)
         disk = SmallDisk(ws, tmp_path, monkeypatch)
         made.append(disk)
         ws.dir = disk.dir
@@ -466,6 +470,51 @@ def test_r_that_leaves_a_file_maybe_half_written_leaves_the_review_open(tmp_path
         _r(ws)
         assert wait_until(s, lambda: "changeset review left" in ws.trace(), 40, what="left"), shown(s)
         assert (ws.dir / "0.txt").read_text() == "one\ntw" and _says_half(s), shown(s)
+
+
+def _git_says(ws, *args):
+    return host_git.run(list(args), cwd=ws.dir, check=True, capture_output=True, text=True).stdout
+
+
+# @scenario SC-ai-revert-full-disk-commit
+@pytest.mark.parametrize("blocks", [0, 1, 2, 3, 4, 5, 8, 9, 12])
+def test_c_on_a_full_disk_commits_whole_or_not_at_all(disk_of, blocks):
+    """The disk has @blocks blocks left when he answers c, so git fails at one step or another of it.  The branch and
+    what he staged stand as they did, the pane says that nothing was committed, and c does it once there is room."""
+    def he_stages(ws):
+        """Many names: the index takes more blocks than the commit, so the room can end between the two."""
+        (ws.dir / "his").mkdir()
+        for i in range(250):
+            (ws.dir / "his" / ("%03d.txt" % i)).write_text("his own\n")
+        ws.git("add", "his")
+
+    ws, disk = disk_of("seq 1 3000 > made.txt", True, his_own=he_stages)
+    head, staged = _git_says(ws, "rev-parse", "HEAD"), _git_says(ws, "diff", "--cached", "--name-only")
+    assert staged.count("his/") == 250, staged
+    with ws.start() as s:
+        _review(ws)
+        disk.fill()
+        os.truncate(disk.filler, disk.filler.stat().st_size - blocks * 4096)
+        for room in ("none", "enough"):
+            ends = ws.trace().count(COMMIT_ENDS) + ws.trace().count(NOT_COMMITTED)
+            s.key("c", delay=1.2)
+            s.key("the run", delay=0.4)
+            s.key("\r", delay=1.2)
+            assert wait_until(s, lambda: ws.trace().count(COMMIT_ENDS) + ws.trace().count(NOT_COMMITTED) > ends, 60,
+                              what="the end of the commit"), ws.trace()[-1500:] + shown(s)
+            s._drain(0.8)
+            if _git_says(ws, "rev-parse", "HEAD") != head:
+                break
+            assert room == "none", shown(s) + ws.trace()[-1500:]
+            assert _git_says(ws, "diff", "--cached", "--name-only") == staged, shown(s)
+            assert not (ws.dir / ".git" / "index.lock").exists(), shown(s)
+            pane = " ".join("\n".join(pane_text_with_history(s, ["No space left on device"])).split())
+            assert "No space left on device" in pane, shown(s)
+            disk.free()
+            ws.opens(count=2)                 # the review is shown again by itself
+        assert _git_says(ws, "show", "--name-only", "--format=", "HEAD").split() == ["made.txt"], shown(s)
+        assert _git_says(ws, "diff", "--cached", "--name-only") == staged, shown(s)
+        _git_says(ws, "fsck", "--strict")
 
 
 # @scenario SC-ai-revert-basket-43

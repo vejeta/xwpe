@@ -18040,8 +18040,9 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "done < \"$FD\"; "
 
 /* The commit line takes the user's index as git takes it (index.lock) and makes the new index in the room's
-   out folder; it puts it in place (written into index.lock itself, the one file git names, then renamed) only
-   once the branch has moved, as `git commit` does: a git or a shell that dies at any step before leaves the
+   out folder; that is written whole into index.lock, the one file git names, before the branch moves, so a full
+   disk refuses the commit and not the index after it, and renamed once the branch has moved, as `git commit`
+   does: a git or a shell that dies at any step before leaves the
    index as it was, never staged without a commit.  A git that died after it moved the branch has made the
    commit: HEAD says so, and the index goes on.  The copy keeps the index's own time (cp -p): git judges
    which entries are racily clean (same size, same clock tick as the index) by that time, and a copy dated
@@ -18089,6 +18090,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "if [ -e \"$I\" ]; then cp -p \"$I\" \"$NX\" || { echo 'your index could not be copied'; rm -f \"$I.lock\"; exit 93; }; fi; " \
  "%s" \
  "( cd \"$W\" && GIT_INDEX_FILE=\"$NX\" GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || { rm -f \"$I.lock\"; exit 19; }; " \
+ "cat \"$NX\" > \"$I.lock\" || { echo 'your index could not be written'; rm -f \"$I.lock\"; exit 21; }; " \
  "%s" \
  /* the branch he pressed `c` on gets the commit: a filter may have switched HEAD meanwhile */ \
  "Y=%s; if [ \"$(" WS_GIT_WORD " symbolic-ref -q HEAD)\" != \"$Y\" ]; then rm -f \"$I.lock\"; " \
@@ -18098,7 +18100,7 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
  "if ! " WS_GIT_WORD " update-ref $D -m \"$K: $S\" \"$B\" \"$N\" \"$O\"; then " \
  "H=$(" WS_GIT_WORD " rev-parse -q --verify \"$B\"); if [ \"$H\" != \"$N\" ]; then rm -f \"$I.lock\"; exit 20; fi; fi; " \
  "%s" \
- "if ! { cat \"$NX\" > \"$I.lock\" && mv \"$I.lock\" \"$I\"; }; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
+ "if ! mv -f \"$I.lock\" \"$I\"; then echo tree=$TR; echo commit=$N; rm -f \"$I.lock\"; exit " WS_COMMIT_EXIT_INDEX_LOST_LIT "; fi; " \
  "echo tree=$TR; echo commit=$N"
 #define WS_COMMIT_FMT          WS_COMMIT_HEAD WS_COMMIT_TREE WS_COMMIT_COMMIT
 /* The two starts of a signed commit.  The room of a start is gone at its end, so the second reads the tree into an
@@ -18704,7 +18706,7 @@ static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWher
  }
  ws_commit_verify(f, &made, where);
  if (made.index_lost)
-  ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. Bring the index to it in your shell (the mixed reset).");
+  ws_say_notice(f, "[AI] committed, but your index could not be brought up to date: the commit is in your branch. In your shell, git reset -- NAME for each file of the commit does it, and what you have staged stays.");
  wpe_ai_message("[AI] committed", f);
  ws_hook_touched_forget();
  ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
