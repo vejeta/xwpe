@@ -941,17 +941,15 @@ def test_under_auto_a_write_to_the_editors_store_of_approved_commands_asks(tmp_p
 
 # @scenario SC-ai-agent-106
 @needs_host
-def test_a_hosted_write_to_the_editors_store_of_approved_commands_asks_under_auto(tmp_path):
-    """The hosted engine's Write of the store asks too, with the reason of the
-    editor's own folders, and the answer `n` is denied."""
+def test_a_hosted_write_to_the_editors_store_of_approved_commands_is_refused_unasked(tmp_path):
+    """The hosted engine's sandbox hides the editor's own folders on purpose, so no yes opens them: its Write
+    of the store is refused with that reason and nothing is made there."""
     tree = ScopeTree(tmp_path)
     store = tree.ws / STATE_STORE_REL
     store.parent.mkdir(parents=True, exist_ok=True)
     screens, screen, resp, trace = _host_perm(
-        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % str(store), "auto", ["n"], cols=WIDE_COLS)
-    assert screens and " Write " in screens[0], \
-        "no write box for a hosted Write of the store under auto:\n" + screen
-    assert OWN_PLACE_WORD in screens[0], screens[0]
-    assert PROTECTED_WORD not in screens[0], screens[0]
+        tree, "Write", '{"file_path": %r, "content": "text\\n"}' % str(store), "auto", [], cols=WIDE_COLS)
+    assert not screens, "a yes to this box could not be kept:\n" + screens[0]
     assert '"behavior":"deny"' in resp.replace(" ", ""), resp
-    assert "host write confirm Write %s mark=own-place -> deny" % store in trace, trace
+    assert "sandbox hides on purpose; nothing was written" in resp, resp
+    assert not store.exists(), "the store of his yes answers was made by the engine's Write"
