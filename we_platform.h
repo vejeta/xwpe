@@ -231,11 +231,11 @@ static inline int wpe_platform_fsync(int fd)
  * WPE_PLATFORM_HOLDS_LAST_WORDS - Does a program that leads its terminal's
  * session stay until the text it wrote last has been read?
  *
- * macOS and NetBSD let the leader end only when its terminal is drained, or
- * after some seconds: no text is lost there, and a program that is run to find
- * that out, with nobody reading, does not end in time.
+ * macOS, NetBSD and OpenBSD let the leader end only when its terminal is
+ * drained, or after some seconds: no text is lost there, and a program that is
+ * run to find that out, with nobody reading, does not end in time.
  */
-#if defined(__APPLE__) || defined(__NetBSD__)
+#if defined(__APPLE__) || defined(__NetBSD__) || defined(__OpenBSD__)
 # define WPE_PLATFORM_HOLDS_LAST_WORDS 1
 #else
 # define WPE_PLATFORM_HOLDS_LAST_WORDS 0

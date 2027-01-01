@@ -2504,6 +2504,8 @@ static void test_the_question_about_last_words_is_answered_by_the_system(void)
 		chk("macOS keeps them", answer, 1);
 	if (strcmp(u.sysname, "NetBSD") == 0)
 		chk("NetBSD keeps them", answer, 1);
+	if (strcmp(u.sysname, "OpenBSD") == 0)
+		chk("OpenBSD keeps them", answer, 1);
 	chk("it left nothing open", open_fds(), before);
 }
 
