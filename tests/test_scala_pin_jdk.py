@@ -18,7 +18,7 @@ import types
 import pytest
 
 import gui_owner
-from wpe_driver import (WpeSession, wait_until, SERVER_JDK_KEY, SERVER_START_ASKED, SERVER_START_HEADING,
+from wpe_driver import (WpeSession, pane_rows_drawn, pane_says, wait_until,SERVER_JDK_KEY, SERVER_START_ASKED, SERVER_START_HEADING,
                         SERVER_START_READS, SERVER_START_RUN_IT, SERVER_TRACE_NAME)
 
 PROG = (
@@ -102,7 +102,7 @@ def _start_server(tmp_path, java_home, path_java_major):
                           what="the editor's choice of java in its trace")
         assert said, "the editor wrote no 'scala jdk' line:\n" + \
             "\n".join(w.display())
-        text = "\n".join(w.display())
+        text = "\n".join(pane_rows_drawn(w, "Messages"))
         return _chosen(work), text
 
 
@@ -175,7 +175,9 @@ def test_a_new_java_home_is_judged_not_the_older_path_java(tmp_path):
         assert "JDK 26 is too new" in text, text
     else:
         assert chosen.endswith("/bin/java"), chosen
-        assert "pinned JAVA_HOME=" in text, text
+        assert pane_says(text, "pinned JAVA_HOME="), text
+        # Whole, however long the path: the reason stands behind it.
+        assert pane_says(text, "(%s/bin/java is JDK 26, too new for the Scala compiler)." % home), text
 
 
 @pytest.mark.skipif(_machine_has_an_lts(),

@@ -142,6 +142,9 @@ Bugs fixed in 1.6.x:
   in every language make speaks, and so did a build whose linker only warned
   ("ld: warning: ..."). Both are a success now. A compiler that a signal ended
   without a word was a "Success"; it is a failed build now.
+* A long message of the editor's own in Messages was cut at the edge of a window
+  narrower than Max. Columns, so what stood after a long path was out of sight
+  ("... is JDK 26, too new for the"). It goes on in the next row now.
 * When the folder for the editor's own records cannot be written, every F9 builds
   everything. The word about it was gone when the build ended; Messages says it
   now beside the count, with the folder.

@@ -1341,19 +1341,20 @@ void e_view_append(BUFFER *b, const char *text)
  * e_view_append_wrapped - Add text at the foot of a view, wider lines
  * wrapped onto the next rows.
  * @b: the buffer of Messages or of a named output window; @text: one or
- * more lines, the empty ones left out.
+ * more lines, the empty ones left out; @cols: the cells a row may take, or
+ * E_EOL_MAX_COLUMNS.
  *
  * What the editor itself says there (a debugger's or a language server's
  * news) is read, not walked, so it wraps to stay inside the window; without
  * memory the view stays as it was and the status line says so.  In Messages
  * the text lands above the waiting lines.
  */
-static void e_view_append_wrapped(BUFFER *b, const char *text)
+static void e_view_append_wrapped(BUFFER *b, const char *text, int cols)
 {
  int r;
 
  wpe_wait_lift(b);
- r = e_eol_append_text(b, text, 1, E_EOL_NORMALIZE);
+ r = e_eol_append_text(b, text, 1, cols, E_EOL_NORMALIZE);
  wpe_wait_lay(b);
  e_view_say_refused(b, r);
 }
@@ -10440,7 +10441,9 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
 /* s - content of window */
  s = e_window_screen(f);
 
- e_view_append_wrapped(b, str);
+ /* Max. Columns may be more than the window shows: the end of such a row,
+    the reason after a long path, would stand out of sight. */
+ e_view_append_wrapped(b, str, NUM_COLS_ON_SCREEN - 1);
 
  e_view_cursor_to_output_end(b);
  e_messages_scroll_to_bottom(f);
@@ -10527,7 +10530,7 @@ int e_view_append_line(FENSTER *wf, char *str, int sw)
  if (str[0] == '\0')
   return(0);
  b = e_window_text(wf);
- e_view_append_wrapped(b, str);
+ e_view_append_wrapped(b, str, E_EOL_MAX_COLUMNS);
  e_view_cursor_to_output_end(b);
  e_messages_scroll_to_bottom(wf);
  if (sw)

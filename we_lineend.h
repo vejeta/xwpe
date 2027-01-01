@@ -82,7 +82,8 @@ size_t  e_eol_normalize(char *out, const char *in, size_t len);
 int     e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPolicy policy);
 int     e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
                                 WpeEolPolicy policy, WpeEolFileBytes kind);
-int     e_eol_append_text(BUFFER *b, const char *text, int skip_blank, WpeEolPolicy policy);
+#define E_EOL_MAX_COLUMNS 0     /* rows as wide as the buffer's Max. Columns */
+int     e_eol_append_text(BUFFER *b, const char *text, int skip_blank, int cols, WpeEolPolicy policy);
 int     e_eol_append_rows(BUFFER *b, const char *text, WpeEolPolicy policy);
 void    e_eol_nul_sentence(int count, char *buf, size_t size);
 int     e_eol_read_file_into(FILE *fp, BUFFER *b, int x, int y, int manpage,

@@ -723,19 +723,24 @@ int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
 /**
  * e_eol_append_text - Add text after a buffer's last line.
  * @b: the buffer; @text: the text; @skip_blank: drop empty lines, as build
- * output in Messages does; @policy: as e_eol_replace_all.
+ * output in Messages does; @cols: the cells a row may take when the window is
+ * narrower than its Max. Columns, or E_EOL_MAX_COLUMNS; @policy: as
+ * e_eol_replace_all.
  *
  * What the user gains: output of a program that uses Windows line breaks
  * shows as lines in Messages and the debugger's views, with no ^M at the
  * end of each.  Return: as e_buffer_append_lines.
  */
-int e_eol_append_text(BUFFER *b, const char *text, int skip_blank, WpeEolPolicy policy)
+int e_eol_append_text(BUFFER *b, const char *text, int skip_blank, int cols, WpeEolPolicy policy)
 {
+ WpeRowWidth width = e_buffer_row_width(b);
  STRING *lines;
  int n;
 
+ if (cols > E_EOL_MAX_COLUMNS && cols < width.cols)
+  width.cols = cols;
  lines = e_eol_lines((const unsigned char *) (text ? text : ""), text ? strlen(text) : 0,
-                     e_buffer_row_width(b), policy, NULL, &n);
+                     width, policy, NULL, &n);
  if (n < 0)
   return(E_BUFFER_NOMEM);
  return(e_buffer_append_lines(b, lines, n, skip_blank));

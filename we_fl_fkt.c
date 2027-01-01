@@ -863,7 +863,7 @@ int e_i_fclose(IFILE *fp)
  */
 static int e_help_add_row(BUFFER *b, const char *text)
 {
- if (e_eol_append_text(b, text, 0, E_EOL_NORMALIZE) == E_BUFFER_OK)
+ if (e_eol_append_text(b, text, 0, E_EOL_MAX_COLUMNS, E_EOL_NORMALIZE) == E_BUFFER_OK)
   return(0);
  wpe_buffer_say_nomem(b, "the help text");
  return(-1);

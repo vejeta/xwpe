@@ -19,6 +19,7 @@
 
 #include "../we_buffer.h"
 #include "../we_lineend.h"
+#include "../we_rowread.h"
 #include <locale.h>
 
 #define WIDTH   80
@@ -526,10 +527,26 @@ static void test_appended_program_output_has_no_carriage_returns(void)
  int before = b->mxlines;
 
  chk("the text is appended",
-     e_eol_append_text(b, "one\r\n\r\ntwo\r\n", 1, E_EOL_NORMALIZE), E_BUFFER_OK);
+     e_eol_append_text(b, "one\r\n\r\ntwo\r\n", 1, E_EOL_MAX_COLUMNS, E_EOL_NORMALIZE), E_BUFFER_OK);
  chk("two rows were added, the blank one left out", b->mxlines, before + 2);
  chk("the first has no carriage return", b->bf[before].len, 3);
  chk("nor the second", b->bf[before + 1].len, 3);
+ free_buffer(b);
+}
+
+static void test_appended_text_wraps_where_the_window_ends(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT("first\n"), WIDTH, &info);
+ int before = b->mxlines;
+
+ chk("the text is appended",
+     e_eol_append_text(b, "one two three\n", 1, 8, E_EOL_NORMALIZE), E_BUFFER_OK);
+ chk("it takes two rows of a window of 8 cells", b->mxlines, before + 2);
+ chk("both are one line", wpe_line_last_row(b, before), before + 1);
+ chk("a window wider than Max. Columns",
+     e_eol_append_text(b, "one two three\n", 1, WIDTH + 1, E_EOL_NORMALIZE), E_BUFFER_OK);
+ chk("has one row", b->mxlines, before + 3);
  free_buffer(b);
 }
 
@@ -954,6 +971,7 @@ int main(void)
  test_the_normalize_policy_reads_a_cr_lf_as_one_break();
  test_the_clipboard_policy_keeps_the_last_break_as_an_empty_row();
  test_appended_program_output_has_no_carriage_returns();
+ test_appended_text_wraps_where_the_window_ends();
  test_a_text_the_buffer_made_is_not_normalized();
  test_the_manual_page_filter_is_the_readers_own();
  test_a_range_is_written_as_e_write_took_it();

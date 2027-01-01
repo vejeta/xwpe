@@ -6709,7 +6709,7 @@ static int e_d_view_list(BUFFER *b, const char *text)
  int first = was_empty ? 0 : b->mxlines;
  int before = b->mxlines;
 
- if (e_eol_append_text(b, text, 1, E_EOL_NORMALIZE) != E_BUFFER_OK)
+ if (e_eol_append_text(b, text, 1, E_EOL_MAX_COLUMNS, E_EOL_NORMALIZE) != E_BUFFER_OK)
  {
   wpe_buffer_say_nomem(b, "the listing");
   return(-1);
