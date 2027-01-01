@@ -565,6 +565,11 @@ def test_a_run_pressed_behind_the_pause_takes_it_back(tmp_path, debugger):
 HELD_TOOL = '#!/bin/sh\n[ -e "%s" ] || read _ < "%s"\nexec "%s" "$@"\n'
 
 
+def _called(tool):
+    """The name @tool goes by on this system."""
+    return gdb_program() if tool == "gdb" else tool
+
+
 def _path_with(tmp_path, tool, script):
     """The PATH of an editor for which @tool is @script."""
     folder = tmp_path / "held"
@@ -583,6 +588,7 @@ def test_esc_in_the_start_forgets_the_pause(tmp_path, debugger, held):
     filename, source, _, count = _counting_program(tmp_path, debugger)
     free, gate = tmp_path / "free", tmp_path / "gate"
     os.mkfifo(str(gate))
+    held = _called(held)
     env = _path_with(tmp_path, held, HELD_TOOL % (free, gate, shutil.which(held)))
     with WpeSession(str(tmp_path), source, filename=filename, wait=1.5, env_extra=env) as w:
         _breakpoint_on(w, count)
@@ -650,8 +656,8 @@ def test_quit_behind_the_pause_forgets_it(tmp_path, debugger):
 def test_a_pause_behind_a_refused_start_is_forgotten(tmp_path, debugger):
     filename, source, _, count = _counting_program(tmp_path, debugger)
     free = tmp_path / "free"
-    env = _path_with(tmp_path, debugger, '#!/bin/sh\n[ -e "%s" ] || exit 1\nexec "%s" "$@"\n'
-                     % (free, shutil.which(debugger)))
+    tool = _called(debugger)
+    env = _path_with(tmp_path, tool, '#!/bin/sh\n[ -e "%s" ] || exit 1\nexec "%s" "$@"\n' % (free, shutil.which(tool)))
     with WpeSession(str(tmp_path), source, filename=filename, wait=1.5, env_extra=env) as w:
         _breakpoint_on(w, count)
         w.key(CTRL_G + "r" + CTRL_G + "i", delay=0.5)
@@ -689,7 +695,7 @@ def test_a_pause_behind_a_run_with_no_debugger_is_forgotten(tmp_path, debugger):
                           what="the refusal that names the debugger"), _text(w)
         assert w.mark_line() is None, _text(w)
         w.key("\033", delay=0.5)
-        os.symlink(shutil.which(tool), str(only / tool))
+        os.symlink(shutil.which(_called(tool)), str(only / _called(tool)))
         w.key(CTRL_G, "r", delay=0.5)
         _runs_to_the_count(w, count)
 
