@@ -36039,7 +36039,8 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
      starts block it (deaf), so the main one gets it.  A stop in one of them
      leaves a pending signal alone (up): the main one may take it first, and
      sigwait would never return.  A start that fails is shown at the script's
-     line (crash).
+     line (crash).  What stands for the built-in is no function: kept in a
+     class of the script's it takes no self, as the built-in takes none.
    - a script that blocks the signal for a while keeps it pending: a stop that
      comes first takes it (sigwait), or it stopped the script once more after
      his Run.  It takes all there are: FreeBSD keeps one for each time it was
@@ -36127,7 +36128,7 @@ static int e_d_pdb_sync_on_loop(ECNT *cn)
  "  w=s.pthread_sigmask(s.SIG_BLOCK,{s.SIGURG})\\n" \
  "  try: return start(*a,**k)\\n" \
  "  finally: s.pthread_sigmask(s.SIG_SETMASK,w)\\n" \
- " return " E_D_PDB_HAND_THREAD "\\n" \
+ " return type('',(),{'__call__':staticmethod(" E_D_PDB_HAND_THREAD ")})()\\n" \
  "def " E_D_PDB_HAND_HANDLER "_now(n,frame):\\n" \
  " if not one.acquire(False): return\\n" \
  " try:\\n" \
