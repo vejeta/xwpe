@@ -33006,7 +33006,6 @@ static void host_turn_begins(void)
  wpe_host_errors_turn(g_host);
  git_noes_forget();
  wpe_ai_checkpoint_turn(WPE_AI_TURN_BEGINS);
- wpe_ai_git_work_begins();                 /* the engine commits by itself: the review names what stays after r */
  wpe_ai_changeset_stale();
  host_loop_begin_turn();
  host_live_begin();
@@ -35608,6 +35607,9 @@ int e_ai_host(FENSTER *f)
  g_host_goal = strdup(task);        /* his goal, as the engine is sent it: kept with its answer when the turn ends */
  ai_taint_use_host();
  wpe_ai_taint_typed_take(typed);    /* the engine's session is one conversation: what it read stays read until it ends */
+ /* The engine commits by itself, and the review names what stays after r.  Git is asked before the request goes out:
+    an engine at work asks about its first write at once, and no second git can be started beside this one. */
+ wpe_ai_git_work_begins();
  if (wpe_host_send(g_host, task) != 0) {
   host_end_after_exit("[agent] send failed - session ended");
   return 0;
