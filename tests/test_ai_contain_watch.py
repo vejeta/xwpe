@@ -22,7 +22,7 @@ from contain_support import (GIT_MARK, REVIEW_KEYS, RUN_TIMEOUT_S, SEED, agent_e
 from git_standin import GitStandin
 from host_tools import needs
 from wpe_driver import (ALT, WpeSession, pane_text_with_history, wait_question_readable, wait_review_answerable,
-                        wait_until)
+                        wait_screen, wait_until)
 
 pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
@@ -305,7 +305,7 @@ def test_a_checkout_by_an_alias_is_told_after_the_fact(tmp_path):
     pane = []
     results, _ = _run_turns_answering(
         tmp_path, ws, [GIT_TURN + "git co -q side; echo rc=$?"], env_extra={"XWPE_AI_CONTAIN_READ": str(outer)},
-        then=lambda s: pane.append(pane_text_with_history(s, [MOVED])))
+        then=lambda s: pane.append(_pane_at_the_end(s, [MOVED])))
     assert "rc=0" in results[0] and _ref(outer, "--abbrev-ref", "HEAD") == "side", results[0]
     assert MOVED in results[0] and "top.txt" in results[0], results[0]
     assert MOVED in "\n".join(pane[0]), pane[0]
@@ -448,6 +448,13 @@ def _run_turns_answering(tmp_path, ws, turns, answer="n", env_extra=None, then=N
     return tool_results(read_text(trace)), len(boxes)
 
 
+def _pane_at_the_end(s, needles):
+    """The pane's text once the screen shows the run's end: Messages opens beside the pane then, and a click
+    made before that was aimed at the screen that went."""
+    assert wait_screen(s, "The assistant has finished", RUN_TIMEOUT_S), "\n".join(s.display())
+    return pane_text_with_history(s, needles)
+
+
 def test_git_in_a_folder_of_a_repository_says_how_to_show_it(tmp_path):
     """Git finds no repository in a subfolder: the model and the pane are told the top and how to ask for
     it, also when the command ends 0, and once in a task."""
@@ -455,7 +462,7 @@ def test_git_in_a_folder_of_a_repository_says_how_to_show_it(tmp_path):
     pane = []
     results, _ = _run_turns_answering(
         tmp_path, ws, ["TOOL run_command git status; echo x", "TOOL run_command git log; echo y"],
-        then=lambda s: pane.append(pane_text_with_history(s, [str(outer), OFFER])))
+        then=lambda s: pane.append(_pane_at_the_end(s, [str(outer), OFFER])))
     assert len(results) == 2, results
     assert OFFER in results[0] and "List %s with list_dir" % outer in results[0], results[0]
     assert OFFER not in results[1], results[1]
