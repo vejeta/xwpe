@@ -476,6 +476,23 @@ def _git_says(ws, *args):
     return host_git.run(list(args), cwd=ws.dir, check=True, capture_output=True, text=True).stdout
 
 
+# @scenario SC-ai-revert-full-disk-lock
+def test_a_leftover_lock_is_named_also_where_the_disk_is_nearly_full(disk_of):
+    """Little room is left, but what stops the commit is the lock of a git that was killed: the pane says that."""
+    ws, disk = disk_of("echo run > made.txt", True)
+    with ws.start() as s:
+        _review(ws)
+        disk.fill()
+        os.truncate(disk.filler, disk.filler.stat().st_size - 150 * 4096)
+        (ws.dir / ".git" / "index.lock").write_text("")
+        s.key("c", delay=1.2)
+        s.key("the run", delay=0.4)
+        s.key("\r", delay=1.2)
+        assert wait_until(s, lambda: NOT_COMMITTED in ws.trace(), 60, what="the end of the commit"), shown(s)
+        pane = "\n".join(pane_text_with_history(s, ["could not commit the changeset:"]))
+    assert pane_says(pane, "that lock is a leftover"), pane
+
+
 # @scenario SC-ai-revert-full-disk-commit
 @pytest.mark.parametrize("blocks", [0, 1, 2, 3, 4, 5, 8, 9, 12])
 def test_c_on_a_full_disk_commits_whole_or_not_at_all(disk_of, blocks):

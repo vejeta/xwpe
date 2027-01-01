@@ -15468,12 +15468,16 @@ static void ws_say_commit_reason(FENSTER *f, const char *reason)
  char said[700];
  long room = ws_disk_room_kb(ck_dir);
 
- if (room >= 0 && room < WS_DISK_NEARLY_FULL_KB && !strstr(reason, strerror(ENOSPC))) {
-  WPE_FMT_SHOWN(said, "%s  The disk is full or nearly so: %ld KB left.", reason, room);
-  reason = said;
- } else if (strstr(reason, "index.lock")) {
+ if (strstr(reason, strerror(ENOSPC))) {
+  ws_say_failed(f, "commit", "the changeset", reason);     /* git named the cause itself */
+  return;
+ }
+ if (strstr(reason, "index.lock")) {
   WPE_FMT_SHOWN(said, "%s  If no git is running, that lock is a leftover (a git or a commit was killed): remove the file and commit again.",
                 reason);
+  reason = said;
+ } else if (room >= 0 && room < WS_DISK_NEARLY_FULL_KB) {
+  WPE_FMT_SHOWN(said, "%s  The disk is full or nearly so: %ld KB left.", reason, room);
   reason = said;
  }
  ws_say_failed(f, "commit", "the changeset", reason);
