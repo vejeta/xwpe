@@ -488,14 +488,16 @@ AC_CHECK_PROG([PANDOC], [pandoc], [pandoc], [:])
 # -I.../ncurses include path + -DNCURSES_WIDECHAR); finally a direct link check
 # for OpenBSD, which keeps wide-char curses (with the mouse API) in its base
 # system and provides no pkg-config file.
-PKG_CHECK_MODULES([NCURSESW], [ncursesw], [],
-  [PKG_CHECK_MODULES([NCURSESW], [ncurses], [],
+# The summary names the one that was taken: on NetBSD and OpenBSD it is not ncursesw.
+PKG_CHECK_MODULES([NCURSESW], [ncursesw], [xwpe_say_curses="ncursesw (via pkg-config)"],
+  [PKG_CHECK_MODULES([NCURSESW], [ncurses], [xwpe_say_curses="ncurses (via pkg-config)"],
     [ace_save_LIBS="$LIBS"
      AC_SEARCH_LIBS([get_wch], [ncursesw curses],
        [AS_IF([test "x$ac_cv_search_get_wch" = "xnone required"],
           [NCURSESW_LIBS=""], [NCURSESW_LIBS="$ac_cv_search_get_wch"])],
        [AC_MSG_ERROR([wide-character curses (ncursesw) is required. Install libncurses-dev or ncurses-devel.])])
      LIBS="$ace_save_LIBS"
+     xwpe_say_curses="the system's own ($ac_cv_search_get_wch)"
      NCURSESW_CFLAGS=""
      AC_SUBST([NCURSESW_CFLAGS])
      AC_SUBST([NCURSESW_LIBS])])])
@@ -1324,7 +1326,7 @@ AC_OUTPUT
 
 AC_MSG_RESULT([
   xwpe $PACKAGE_VERSION configuration:
-    ncursesw:  yes (via pkg-config)
+    wide curses: $xwpe_say_curses
     X11:       $have_x11
     X11 backend: $x11_backend
     shim hooks:  $xwpe_say_shim_hooks

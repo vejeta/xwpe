@@ -191,7 +191,7 @@ autoreconf -fi > bsd-out/autoreconf.log 2>&1 || { tail -20 bsd-out/autoreconf.lo
 ./configure --without-gpm --disable-dependency-tracking \
   --enable-ai --enable-ai-agent-host > bsd-out/configure.log 2>&1 \
   || { tail -30 bsd-out/configure.log; exit 1; }
-grep -E 'math library|libvterm|X11|ncursesw|AI' bsd-out/configure.log
+grep -E 'math library|libvterm|X11|wide curses|AI' bsd-out/configure.log
 WITH_DEADLINE_GROUP=1 tests/with-deadline.sh 600 gmake -j"$(sysctl -n hw.ncpu)" > bsd-out/build.log 2>&1 \
   || { grep -nE 'error:|undefined|ld:' bsd-out/build.log | head -40; exit 1; }
 append_nm_to_env_log
