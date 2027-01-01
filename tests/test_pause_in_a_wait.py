@@ -2974,6 +2974,55 @@ def test_no_function_of_his_is_called_where_it_would_go_back_to_sleep(tmp_path, 
         assert wait_until(w, lambda: w.mark_line() in NAMED_SIGSUSPEND_LINES, PAUSE_STOP_S, what="F8 after it"), _text(w)
 
 
+# The same function two calls deep in a library without line numbers, as in the system's pause(): F8 there chooses the
+# outer one in gdb to leave both, and a Pause typed right behind it finds it chosen.
+C_SLEEPS_IN_A_LIBRARY = ("volatile long n;\nvoid my_sigsuspend(void)\n{\n  for (;;) {\n    n++;\n    n--;\n  }\n}\n"
+                         "void my_pause(void)\n{\n  my_sigsuspend();\n  n++;\n}\n")
+C_CALLS_THE_LIBRARY = ("#include <dlfcn.h>\n#include <stdio.h>\n\nint main(void)\n{\n"
+                       "  void *l = dlopen(\"%s\", RTLD_NOW);\n"
+                       "  void (*nap)(void) = (void (*)(void))dlsym(l, \"my_pause\");\n"
+                       "  printf(\"R%%s\\n\", \"DY\");\n  fflush(stdout);\n  nap();\n  return 0;\n}\n")
+NAP_LINE = 10
+STEP_NOT_APPLIED = "Paused; not applied: Step over"
+
+
+# @scenario SC-debug-172
+@pytest.mark.parametrize("interface", ["mi", "cli"])
+def test_a_pause_that_cuts_a_step_out_of_the_sleep_calls_nothing_there(tmp_path, interface):
+    """Pause in a long sleep, then F8 and Pause typed at once, twice: the program stands in the sleep as before, so no function of it is
+    called, whatever frame the F8 had chosen.  Under FreeBSD the editor waited for gdb until he gave up."""
+    require("gcc", "gdb", "fact:gdb-gets-the-interrupt")
+    calls, bindir, ws, library = tmp_path / "calls", tmp_path / "bin", tmp_path / "ws", tmp_path / "libnap.so"
+    bindir.mkdir()
+    ws.mkdir()
+    (tmp_path / "nap.c").write_text(C_SLEEPS_IN_A_LIBRARY)
+    gui_owner.run_tool(["gcc", "-shared", "-fPIC", "-o", str(library), str(tmp_path / "nap.c")], PLAIN_PYTHON_S,
+                       check=True)
+    stand_in = bindir / gdb_program()
+    stand_in.write_text(GDB_THAT_TRAPS_A_CALL % {
+        "python": sys.executable, "gdb": shutil.which(gdb_program()), "calls": calls})
+    stand_in.chmod(0o755)
+    env = {"XWPE_GDB_INTERFACE": interface, "XWPE_TEST_FAULT": "gdb-call-sleeps-on:1",
+           "PATH": "%s:%s" % (bindir, os.environ["PATH"])}
+
+    def paused_in_the_sleep():
+        return w.mark_line() == NAP_LINE and "Paused" in w.display()[-1]
+    with WpeSession(str(ws), C_CALLS_THE_LIBRARY % library, filename="p.c", wait=2.0, env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: w.mark_line() is not None, PAUSE_START_S, what="the first stop"), _text(w)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert wait_until(w, lambda: "RDY" in _text(w), PAUSE_STOP_S, what="the program's word"), _text(w)
+        before = calls.read_text()
+        w.key(CTRL_G, "i")
+        assert wait_until(w, paused_in_the_sleep, PAUSE_STOP_S, what="the first Pause"), _text(w)
+        w._drain(1.0)
+        w.key((F8 + CTRL_G + "i") * 2)               # the row names the second F8, so both pairs have been read
+        assert wait_until(w, lambda: paused_in_the_sleep() and STEP_NOT_APPLIED in w.display()[-1], PAUSE_STOP_S,
+                          what="the Pause of the F8"), _text(w)
+        w._drain(1.0)
+        assert "c" not in calls.read_text()[len(before):], "a function of his was called in the sleep"
+
+
 # Two waits on one line: F8 out of the first one goes on with a step of its own, and that step waits in the second.
 C_TWO_WAITS = ("#include <unistd.h>\n#include <stdio.h>\n\nint main(void)\n{\n  sleep(%d); sleep(3600);\n"
                "  return 0;\n}\n" % _asleep_s(6))

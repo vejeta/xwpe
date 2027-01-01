@@ -30958,7 +30958,8 @@ static int e_d_gdb_must_not_call(void)
  return(e_d_gdb_traps_a_call() && e_d_run.by_interrupt && !e_d_run.cont);
 }
 
-#define E_D_GDB_WHICH_FUNCTION "info symbol $pc"
+/* The innermost function: a key that Pause cut may have chosen a frame above it, and $pc is the chosen frame's. */
+#define E_D_GDB_WHICH_FUNCTION "frame apply level 0 -q info symbol $pc"
 #define E_D_SIGSUSPEND_NAME    "sigsuspend"     /* _sigsuspend, __sys_sigsuspend; pause() sleeps in it too */
 
 /**
