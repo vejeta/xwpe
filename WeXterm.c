@@ -45,25 +45,49 @@
 /* Information from X that is needed throughout execution */
 WpeXStruct WpeXInfo;
 
-/* Standard colors (after initialization pointers may not be valid) */
+/* Standard colors (after initialization pointers may not be valid), by their
+   values: a name is a question to the server, and each question is a wait for
+   somebody whose editor runs on a machine far away. */
 static char *WpeXColorNames[16] = {
- "Black",
- "Red3",
- "Forest Green",
- "Brown",
- "Dark Slate Blue",
- "Violet Red",
- "Turquoise3",
- "Light Gray",
- "Dark Slate Grey",
- "Red1",
- "Green",
- "Yellow",
- "Blue",
- "Violet",
- "Turquoise1",
- "White"
+ "#000000",   /* Black */
+ "#cd0000",   /* Red3 */
+ "#228b22",   /* Forest Green */
+ "#a52a2a",   /* Brown */
+ "#483d8b",   /* Dark Slate Blue */
+ "#d02090",   /* Violet Red */
+ "#00c5cd",   /* Turquoise3 */
+ "#d3d3d3",   /* Light Gray */
+ "#2f4f4f",   /* Dark Slate Grey */
+ "#ff0000",   /* Red1 */
+ "#00ff00",   /* Green */
+ "#ffff00",   /* Yellow */
+ "#0000ff",   /* Blue */
+ "#ee82ee",   /* Violet */
+ "#00f5ff",   /* Turquoise1 */
+ "#ffffff"    /* White */
 };
+
+/* The atoms the editor and Xlib use in its name; not _LIBX11_COMPAT_HIDPI_SCALE,
+   which only a server that has it may know. */
+static char *x_atom_names[] = {
+ "WM_PROTOCOLS", "WM_DELETE_WINDOW", "WM_LOCALE_NAME", "_NET_WM_NAME", "_NET_WM_ICON_NAME", "_NET_WM_ICON",
+ "PRIMARY", "CLIPBOARD", "STRING", "UTF8_STRING", "TARGETS", "INCR", "XWPE_SELECTION", "_XWPE_FRAME"
+};
+#define X_ATOM_NAMES ((int)(sizeof x_atom_names / sizeof x_atom_names[0]))
+
+/**
+ * x_atoms_ask - Ask the server for all the atoms of the editor in one go.
+ *
+ * What the user gets: an editor on a machine far away (ssh -X) opens sooner.
+ * Xlib keeps the answers, so each XInternAtom of these names after this call
+ * is answered here and waits for nobody.
+ */
+static void x_atoms_ask(void)
+{
+ Atom atoms[X_ATOM_NAMES];
+
+ XInternAtoms(WpeXInfo.display, x_atom_names, X_ATOM_NAMES, False, atoms);
+}
 
 #define OPTION_TABLE_SIZE 7
 
@@ -935,9 +959,74 @@ static void x_palette_parse(int idx, const char *name, Colormap cmap,
  exit(1);
 }
 
+/* A fixed display whose channels are bytes: the usual one of today. */
+#define X_PALETTE_BYTE_BITS   8
+#define X_PALETTE_BYTE_MAX    0xffUL
+#define X_PALETTE_BYTE_TO_16  0x101   /* the level the server gives for a byte */
+#define X_PALETTE_FIXED_DEPTH 24      /* deeper ones have bits that are no colour */
+
+/**
+ * x_palette_mask_shift - Where a channel of one byte stands in a pixel.
+ * @mask: the channel's mask in the visual
+ *
+ * Return: the shift, or -1 when the mask is no byte of neighbouring bits.
+ */
+static int x_palette_mask_shift(unsigned long mask)
+{
+ int shift = 0;
+
+ while (mask && !(mask & 1UL))
+ {
+  mask >>= 1;
+  shift++;
+ }
+ return mask == X_PALETTE_BYTE_MAX ? shift : -1;
+}
+
+/**
+ * x_palette_take_byte - Put one channel into a pixel, as the server does.
+ * @level: the channel, 16 bits; receives the level the server gives
+ * @shift: where the channel stands
+ *
+ * Return: the channel's bits of the pixel.
+ */
+static unsigned long x_palette_take_byte(unsigned short *level, int shift)
+{
+ unsigned long byte = *level >> X_PALETTE_CHANNEL_SHIFT;
+
+ *level = (unsigned short)(byte * X_PALETTE_BYTE_TO_16);
+ return byte << shift;
+}
+
+/**
+ * x_palette_fixed_pixel - The pixel of a colour where the display's pixels are fixed.
+ * @visual: the window's visual; @depth: its depth
+ * @color: the colour; receives the pixel and the colour given
+ *
+ * What the user gets: on today's displays the sixteen colours cost no
+ * question to the server, so the window of an editor on a machine far away
+ * shows seconds sooner.
+ *
+ * Return: nonzero when the pixel is known without the server.
+ */
+static int x_palette_fixed_pixel(const Visual *visual, int depth, XColor *color)
+{
+ int red = x_palette_mask_shift(visual->red_mask);
+ int green = x_palette_mask_shift(visual->green_mask);
+ int blue = x_palette_mask_shift(visual->blue_mask);
+
+ if (visual->class != TrueColor || visual->bits_per_rgb != X_PALETTE_BYTE_BITS || depth > X_PALETTE_FIXED_DEPTH ||
+     red < 0 || green < 0 || blue < 0)
+  return 0;
+ color->pixel = x_palette_take_byte(&color->red, red) | x_palette_take_byte(&color->green, green) |
+                x_palette_take_byte(&color->blue, blue);
+ return 1;
+}
+
 /**
  * x_palette_alloc_exact - Allocate the colour an entry asks for.
  * @cmap: the colormap
+ * @visual: the window's visual
  * @color: the colour; on success it holds the pixel and the colour the
  *         server really gave
  *
@@ -947,8 +1036,10 @@ static void x_palette_parse(int idx, const char *name, Colormap cmap,
  *
  * Return: nonzero when the colour was allocated.
  */
-static int x_palette_alloc_exact(Colormap cmap, XColor *color)
+static int x_palette_alloc_exact(Colormap cmap, const Visual *visual, XColor *color)
 {
+ if (x_palette_fixed_pixel(visual, DisplayPlanes(WpeXInfo.display, WpeXInfo.screen), color))
+  return 1;
  return XAllocColor(WpeXInfo.display, cmap, color) != 0;
 }
 
@@ -1243,7 +1334,7 @@ static int x_palette_alloc(int idx, Colormap *cmap, Visual *visual,
 {
  XColor want = *color;
 
- if (x_palette_alloc_exact(*cmap, color))
+ if (x_palette_alloc_exact(*cmap, visual, color))
   return X_PALETTE_LEVEL_EXACT;
  if (x_palette_alloc_nearest(*cmap, visual, &want, color))
   return X_PALETTE_LEVEL_NEAREST;
@@ -1251,7 +1342,7 @@ static int x_palette_alloc(int idx, Colormap *cmap, Visual *visual,
  {
   *cmap = x_palette_go_private(*cmap);
   *color = want;
-  if (x_palette_alloc_exact(*cmap, color))
+  if (x_palette_alloc_exact(*cmap, visual, color))
    return X_PALETTE_LEVEL_PRIVATE;
  }
  *color = want;
@@ -2047,6 +2138,7 @@ void WpeXInit(int *argc, char **argv)
 #ifdef HAVE_XSETIOERROREXITHANDLER
  XSetIOErrorExitHandler(WpeXInfo.display, e_x_io_exit, NULL);
 #endif
+ x_atoms_ask();
  WpeXInfo.screen = DefaultScreen(WpeXInfo.display);
  XrmCombineDatabase(WpeXDefaults(), &xres, False);
  WpeXFontGet(xres, name_list, class_list);

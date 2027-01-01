@@ -28,10 +28,18 @@ import build_config  # noqa: E402
 import gui_owner as owner_api  # noqa: E402
 from display_state import Door  # noqa: E402
 from gui_owner import wait_for  # noqa: E402  (the gui_owner fixture is the conftest's)
+from host_tools import SYSTEM_PYTHON, needs  # noqa: E402
 
 import conftest  # noqa: E402
 
 SCREEN_8_BIT = "1024x768x8"
+SCREEN_OF_TODAY = "1024x768x24"
+WATCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "request_watch.py")
+# The core requests that ask the server for a colour, and the one for an atom.
+COLOUR_QUESTIONS = {"84": "AllocColor", "85": "AllocNamedColor", "91": "QueryColors", "92": "LookupColor"}
+ATOM_QUESTION = "16"
+# Some of the editor's atoms: asked for one after the other each of them is a wait.
+EDITOR_ATOMS = ("WM_PROTOCOLS", "_NET_WM_NAME", "CLIPBOARD", "INCR", "_XWPE_FRAME")
 TRACE = "ui.trace"
 CAPTURE = "window.xwd"
 FRAME = "frame.ppm"
@@ -90,12 +98,17 @@ CLIENT_S = 15.0
 FRAME_QUIET_S = 1.0
 
 
+def _start_display(owner, tmp_path, request, screen):
+    """An Xvfb of the row's own with @screen, on the display number it picks."""
+    server, name = owner_api.start_xvfb(
+        owner, request, str(tmp_path), "%s Xvfb for %s" % (screen, request.node.nodeid),
+        ["-screen", "0", screen, "-nolisten", "tcp"])
+    return owner.register_x_display(name, server)
+
+
 def _start_8_bit_display(owner, tmp_path, request):
     """An 8-bit Xvfb of the row's own, on the display number it picks."""
-    server, name = owner_api.start_xvfb(
-        owner, request, str(tmp_path), "8-bit Xvfb for %s" % request.node.nodeid,
-        ["-screen", "0", SCREEN_8_BIT, "-nolisten", "tcp"])
-    return owner.register_x_display(name, server)
+    return _start_display(owner, tmp_path, request, SCREEN_8_BIT)
 
 
 def _run_client(owner, display, tmp_path, request, argv, what):
@@ -454,6 +467,30 @@ def test_a_window_without_picture_memory_stays_alive_and_draws_after_a_resize(
     assert desk >= DESK_MIN_SHARE, \
         "the window was not drawn after the resize: desk %.1f%%, black %.1f%%" \
         % (100 * desk, 100 * black)
+
+
+@needs("fact:python-xlib")
+def test_the_start_asks_the_server_for_no_colour_and_for_all_atoms_at_once(gui_owner, tmp_path, request):
+    """Each question is a wait for somebody whose editor runs far away (ssh -X).  On a display whose pixels are fixed
+    the sixteen colours need none, and they are the right ones; the editor's atoms go out in one go."""
+    display = _start_display(gui_owner, tmp_path, request, SCREEN_OF_TODAY)
+    watch = owner_api.Client.start(gui_owner, [SYSTEM_PYTHON, WATCH], display, str(tmp_path), str(tmp_path),
+                                   label=request.node.nodeid, request=request)
+    wait_for(lambda: "watching" in watch.log_text() or not watch.running(), "the server to record", CLIENT_S,
+             state_fn=watch.log_text)
+    editor = _start_editor(gui_owner, display, tmp_path, request, [])
+    _assert_alive_after_start(editor, tmp_path)
+    window = _editor_window(gui_owner, display, tmp_path, request)
+    asked = [line.split(" ", 1) for line in watch.log_text().splitlines()[1:]]
+    _wait_picture_settled(editor, tmp_path, "the editor to finish painting its first picture")
+    desk, _ = _shares(_capture(gui_owner, display, tmp_path, request, window))
+
+    assert asked, "the watch saw nothing: %r" % watch.log_text()
+    assert not [COLOUR_QUESTIONS[number] for number, _ in asked if number in COLOUR_QUESTIONS]
+    at = [[name for _, name in asked].index(atom) for atom in EDITOR_ATOMS]
+    between = asked[min(at):max(at) + 1]
+    assert {number for number, _ in between} == {ATOM_QUESTION}, between
+    assert desk >= DESK_MIN_SHARE, "the desk is not the editor's colour: %.1f%%" % (100 * desk)
 
 
 # @scenario SC-display-07

@@ -3654,6 +3654,7 @@ tests/stubs/slowbuild/gcc \
   tests/x11/incr_asker.py \
   tests/x11/incr_owner.py \
   tests/x11/incr_reader.py \
+  tests/x11/request_watch.py \
   tests/x11/test_clipboard.py \
   tests/x11/test_crash_end.py \
   tests/x11/test_clipboard_final_break.py \
