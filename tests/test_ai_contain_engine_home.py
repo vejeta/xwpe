@@ -12,6 +12,7 @@ row reads or writes the real home.
 """
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -1125,24 +1126,32 @@ def test_the_engines_ordinary_git_work_leaves_nothing_to_set_aside(tmp_path, hom
         rep = e.report()
         e.turn_over()
         assert [rep["run"][r][0] for r in runs] == [0] * len(runs), rep["run"]
-    assert "set aside" not in read_text(e.trace), read_text(e.trace)[-1500:]
-    log = host_git.run(["-C", str(ws), "log", "side", "--format=%s"], check=True, capture_output=True, text=True).stdout
+    text = read_text(e.trace)
+    assert "set aside" not in text and "became a link to" not in text, text[-1500:]
+    assert os.readlink(ws / ".git" / "HEAD") == "refs/heads/side", "git made HEAD a file: the row says nothing of links"
+    log =host_git.run(["-C", str(ws), "log", "side", "--format=%s"], check=True, capture_output=True, text=True).stdout
     assert log.split() == ["side", "work", "seed"], log
 
 
 # @scenario SC-ai-contain-engine-home-git-links-killed
+@pytest.mark.parametrize("shape", ["plain", "worktree"])
 @both
-def test_a_link_in_gits_folder_is_found_at_the_start_after_a_kill(tmp_path, home, kind):
+def test_a_link_in_gits_folder_is_found_at_the_start_after_a_kill(tmp_path, home, kind, shape):
     logged_in(home)
     state = {"XDG_STATE_HOME": str(tmp_path / "state")}
     ws = tmp_path / "ws"
-    plain(ws)
+    if shape == "plain":
+        plain(ws)
+        top = ws / ".git"
+    else:
+        worktree(home / "project", ws)
+        top = home / "project" / ".git"
     note = put(home / "note.txt", "MINE\n")
-    logs = ws / ".git" / "logs" / "refs" / "heads"
+    logs = top / "logs" / "refs" / "heads"
     (logs / "own").symlink_to(note)
     (logs / "turned").symlink_to(note)
     other = put(home / "other.txt", "OTHER\n")
-    lay = lay_links(ws / ".git", ["logs/refs/heads/zz"], note) + " && ln -sfn %s %s" % (sh(other), sh(logs / "turned"))
+    lay = lay_links(top, ["logs/refs/heads/zz"], note) + " && ln -sfn %s %s" % (sh(other), sh(logs / "turned"))
     with Engine(tmp_path, home, kind, ws=ws, env=state, probes={"run": [lay], "gate": True}) as e:
         os.mkfifo(str(ws / GATE))
         e.ask()
@@ -1152,6 +1161,103 @@ def test_a_link_in_gits_folder_is_found_at_the_start_after_a_kill(tmp_path, home
     with Engine(tmp_path, home, kind, ws=ws, env=state) as e:
         e.ask()
         assert wait_until(e.s, lambda: links_below(logs) == ["own"], WAIT_S, what="the links to go"), links_below(logs)
+
+
+# @scenario SC-ai-contain-engine-home-git-links-tools
+@pytest.mark.parametrize("shape", ["plain", "worktree"])
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_a_folder_of_another_program_in_gits_folder_is_left_and_named(tmp_path, home, kind, shape):
+    """git-annex links its folder into a linked worktree's, and git-lfs may keep its store elsewhere."""
+    logged_in(home)
+    ws = tmp_path / "ws"
+    store = home / "store"
+    store.mkdir()
+    if shape == "plain":
+        plain(ws)
+        top, left = ws / ".git", {"lfs": store}
+    else:
+        worktree(home / "project", ws)
+        top, left = home / "project" / ".git", {"worktrees/ws/annex": "../../annex", "worktrees/ws/lfs": store}
+    (top / "annex" / "objects").mkdir(parents=True)
+    runs = ["ln -s %s %s" % (sh(to), sh(top / at)) for at, to in left.items()]
+    runs.append("ln -s %s %s" % (sh(store / "x"), sh(top / "logs" / "refs" / "zz")))
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": runs}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert [rep["run"][r] for r in runs] == [[0, ""]] * len(runs)
+        assert wait_until(e.s, lambda: taken(e, top / "logs" / "refs" / "zz"), WAIT_S, what="the look for links")
+        lfs = [at for at in left if at.endswith("lfs")][0]
+        said = "%s became a link to %s while the engine ran: git itself does not use that folder" % (top / lfs, store)
+        assert wait_until(e.s, lambda: said in read_text(e.trace), WAIT_S, what="the line"), read_text(e.trace)[-1500:]
+    text = read_text(e.trace)
+    assert text.count("became a link to") == text.count(said), text[-1500:]
+    assert links_below(top) == sorted(left)
+
+
+# @scenario SC-ai-contain-engine-home-git-links-head
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_a_head_that_became_a_link_is_named_and_left(tmp_path, home, kind):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    plain(ws)
+    head = ws / ".git" / "HEAD"
+    lay = "mv %s %s && ln -s %s %s" % (sh(head), sh(ws / "was"), sh(ws / "was"), sh(head))
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": [lay]}) as e:
+        e.ask()
+        assert e.report()["run"][lay][0] == 0
+        e.turn_over()
+        said = "git finds no repository here until it is a file again"
+        assert wait_until(e.s, lambda: said in read_text(e.trace), WAIT_S, what="the line"), read_text(e.trace)[-1500:]
+    assert head.is_symlink()
+    asked = host_git.run(["-C", str(ws), "rev-parse", "HEAD"], capture_output=True, text=True,
+                         env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(tmp_path)))
+    assert asked.returncode != 0 and "not a git repository" in asked.stderr, asked.stderr
+
+
+# @scenario SC-ai-contain-engine-home-git-links-new-repository
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_a_link_in_a_repository_the_engine_made_is_named_and_left(tmp_path, home, kind):
+    logged_in(home)
+    ws = tmp_path / "ws"
+    plain(ws)
+    note = put(home / "note.txt", "MINE\n")
+    make = "git init -q sub && mkdir -p sub/.git/logs/refs/heads && ln -s %s sub/.git/logs/refs/heads/zz" % sh(note)
+    fine = "git init -q fine && git -C fine config core.preferSymlinkRefs true && git -C fine checkout -q -b side"
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": [make, fine]}) as e:
+        e.ask()
+        rep = e.report()
+        e.turn_over()
+        assert [rep["run"][r][0] for r in (make, fine)] == [0, 0], rep["run"]
+        at = ws / "sub" / ".git"
+        said = "the new repository %s has a link in git's data: %s leads to %s" % (at, at / "logs/refs/heads/zz", note)
+        assert wait_until(e.s, lambda: said in read_text(e.trace), WAIT_S, what="the line"), read_text(e.trace)[-1500:]
+    text = read_text(e.trace)
+    assert text.count("has a link in git's data") == text.count(said), text[-1500:]
+    assert (at / "logs/refs/heads/zz").is_symlink()
+
+
+# @scenario SC-ai-contain-engine-home-commit-between
+@pytest.mark.parametrize("kind", ["hosted"])
+def test_a_commit_the_user_made_between_two_turns_is_not_the_engines(tmp_path, home, kind):
+    """His own commits lie before the turn and after the last one: the review names the engine's alone."""
+    logged_in(home)
+    ws = tmp_path / "ws"
+    plain(ws)
+    with Engine(tmp_path, home, kind, ws=ws, probes={"run": ["true"]}) as e:
+        e.ask()
+        e.report()
+        e.turn_over()
+        git(ws, "commit", "-q", "--allow-empty", "-m", "mine")
+        e.probes({"run": [COMMIT]})
+        e.ask()
+        assert e.report()["run"][COMMIT][0] == 0
+        e.turn_over()
+        words = "commit made during"
+        assert wait_until(e.s, lambda: "changeset git says" in read_text(e.trace), WAIT_S, what="the commit's line"), \
+            read_text(e.trace)[-1500:]
+    said = [line for line in read_text(e.trace).splitlines() if "changeset git says" in line]
+    assert all("1 " + words in line and " mine" not in line for line in said), said
 
 
 # @scenario SC-ai-contain-engine-home-git-links-many
@@ -1171,6 +1277,10 @@ def test_many_links_in_gits_folder_all_go_and_a_few_are_named(tmp_path, home, ki
         text = read_text(e.trace)
         assert 0 < text.count("(a link to") <= 20, text.count("(a link to")
         assert text.count("without another line") == 1, text[-1500:]
+    held = re.search(r"the file ledger in (\S+) says", text).group(1)
+    written = [line.split("\t") for line in read_text(Path(held) / "ledger").splitlines()]
+    assert sorted(w[2] for w in written) == sorted("%s/l%d" % (logs, n) for n in range(1, 401)), len(written)
+    assert {(w[1], w[3]) for w in written} == {("l", str(note))}, written[:3]
 
 
 # @scenario SC-ai-contain-engine-home-talk-link-told
