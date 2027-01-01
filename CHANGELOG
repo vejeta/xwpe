@@ -26,6 +26,12 @@ Bugs fixed in 1.6.x:
   sed, git checkout), its window shows the new text as the command ends, and one
   Undo goes back. It went on showing the old text. A window with text you have
   not saved keeps it, and Save asks before it writes over the file.
+* A file with Windows line ends (CR LF) that the assistant changed, or that `r`
+  put back, was saved from its window with a second CR on every line. It now
+  keeps its line ends, and a window follows a command that changes them.
+* When the assistant changed the text under the question "Replace this
+  occurrence ?", a yes replaced whatever stood there. Replace now looks again
+  and asks again.
 * When the assistant writes a file whose window holds text you have not saved,
   the box says so before your yes, and the pane says it after the write, as it
   does when a revert in the review takes the place of such text. It left the

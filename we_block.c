@@ -4441,6 +4441,7 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
  SCHIRM *s = e_window_screen(f);
  int fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_CHANGE_ALL);
  int c, found_y, hit_x, made;
+ unsigned asked;             /* the text's count as the question went up: the assistant can change the text under it */
 
  e_buffer_step_begin(b);
  /* OK is over after its one hit and stays there: the next Replace starts from it.  Only Change All looks on. */
@@ -4449,10 +4450,17 @@ static void e_replace_each(FENSTER *f, FIND *fd, int ret, EReplaceReport *r)
   r->found++;
   e_replace_show_hit(f, s->fa.y);
   c = 'Y';
+  asked = b->text_serial;
   if (fd->sw & E_FIND_PROMPT)
    c = e_message_series("String found:\nReplace this occurrence ?", f);
   if (c == WPE_ESC)
    break;
+  if (b->text_serial != asked)          /* his answer was for words that may be gone: look again, and ask again */
+  {
+   r->found--;
+   e_schirm(f, 1);
+   continue;
+  }
   if (c != 'Y')
    continue;
   if (wpe_window_refuses_edit(f))

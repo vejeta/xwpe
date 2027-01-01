@@ -205,3 +205,59 @@ def test_a_revert_over_words_typed_since_says_it_and_one_undo_brings_them_back(t
         back = _undone(s, 1)
     assert pane_says(pane, TOLD) == bool(typed), pane
     assert typed + SECOND in back, back
+
+
+# @scenario SC-ai-unsaved-window-line-ends
+@pytest.mark.parametrize("was,command", [
+    (b"one\r\ntwo\r\n", "sed -i s/one/uno/ t.c"), (b"one\r\ntwo\r\n", "printf 'uno\\ntwo\\n' > t.c"),
+    (b"one\ntwo\n", "printf 'one\\r\\ntwo\\r\\n' > t.c")], ids=["crlf_stays", "crlf_to_lf", "lf_to_crlf"])
+def test_a_window_a_command_changed_is_saved_with_its_files_line_ends(tmp_path, was, command):
+    path = tmp_path / "t.c"
+    with WpeSession(str(tmp_path), was, env_extra=_with_command(tmp_path, "built-in", command), rows=40, cols=100) as s:
+        _commands_ran(s, tmp_path)
+        left = path.read_bytes()
+        s.key("a", delay=0.8)                          # the review: keep all
+        s.key("\0331", delay=0.5)
+        s.key("X", delay=0.5)
+        s.key(SAVE)
+        assert wait_until(s, lambda: path.read_bytes().startswith(b"X"), WAIT_S, what="the save"), _file_window(s)
+    assert left != was
+    assert path.read_bytes() == b"X" + left
+
+
+# @scenario SC-ai-unsaved-window-cut-off
+@pytest.mark.parametrize("engine", ["he_stops_it", pytest.param("engine_dies", marks=requires("enable-ai-agent-host"))])
+def test_a_window_shows_what_a_command_that_was_cut_off_wrote(tmp_path, engine):
+    """He ends the task in the middle of a command, or the engine dies with no word of its command's end."""
+    path, dies = tmp_path / "t.c", engine == "engine_dies"
+    command = "echo '%s' > t.c" % FIRST
+    env = _with_command(tmp_path, "hosted" if dies else "built-in", command + (" ; kill $PPID" if dies else "; sleep 60"))
+    with WpeSession(str(tmp_path), SEED, env_extra=env, rows=40, cols=100) as s:
+        _started(s)
+        assert wait_until(s, lambda: FIRST in path.read_text(), WAIT_S, what="the command's text"), _file_window(s)
+        if not dies:
+            s.key("\033")
+        assert wait_screen(s, FIRST + " ", WAIT_S), "\n".join(s.display())
+        assert wait_until(s, lambda: FIRST in _file_window(s), WAIT_S, what="the window"), "\n".join(s.display())
+
+
+# @scenario SC-ai-unsaved-window-replace
+def test_a_yes_to_replace_never_changes_other_text_than_the_words_asked_for(tmp_path):
+    """Replace asks about an occurrence, and meanwhile a command puts other text in its place."""
+    path = tmp_path / "t.c"
+    env = _with_command(tmp_path, "built-in", "sleep 5; sed -i 's/line one word/int main(void);/' t.c")
+    with WpeSession(str(tmp_path), "line one word\nline two word\n", env_extra=env, rows=40, cols=100) as s:
+        _started(s)
+        assert wait_pane_words(s, "running run_command", WAIT_S), "\n".join(s.display())
+        s.key("\0331", delay=0.4)
+        s.key(ALT.SEARCH, delay=0.4)
+        s.key("r", delay=0.4)
+        s.key("word", "\t", "WWWW", "\r", delay=0.3)
+        assert wait_screen(s, "Replace this occurrence", WAIT_S), "\n".join(s.display())
+        assert wait_until(s, lambda: "main" in path.read_text(), WAIT_S, what="the command's text")
+        s.display(drain=1.5)
+        for _ in range(2):
+            s.key("y", delay=0.8)
+        s.key("\033", delay=0.5)
+        window = "\n".join(s.display()[:5])
+    assert "int main(void);" in window and "line two WWWW" in window, window

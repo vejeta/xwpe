@@ -956,6 +956,27 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-unsaved-window-line-ends",
+   "requirement": "A window that shows what a command left in its file is saved with the line ends the file has",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_a_window_a_command_changed_is_saved_with_its_files_line_ends",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-unsaved-window-cut-off",
+   "requirement": "A window shows what a command wrote before he stopped the task or the engine died",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_a_window_shows_what_a_command_that_was_cut_off_wrote",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-unsaved-window-replace",
+   "requirement": "A yes to Replace changes only the words it was asked for, also when a command changed the text under the question",
+   "layer": "ncurses",
+   "test": "tests/test_ai_unsaved_window.py::test_a_yes_to_replace_never_changes_other_text_than_the_words_asked_for",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-unsaved-window-revert",
    "requirement": "A revert over words typed since in the file's window says that they went, and one Undo brings them back",
    "layer": "ncurses",

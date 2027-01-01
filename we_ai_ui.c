@@ -27808,6 +27808,8 @@ static void ai_page_drop_for(ai_async_op *op)
  if (g_ai_page.capture)
   wpe_ai_capture_cancel(g_ai_page.capture);
  ai_page_forget();
+ if (e_window_is_open(op->cn, op->f))
+  wpe_ai_windows_follow_disk(op->f);     /* what the command wrote before it was ended */
 }
 
 /**
@@ -32416,8 +32418,11 @@ static void e_ai_host_end(const char *why)
   ai_pane(g_host_win, why, AI_ROLE_MACHINERY, 1);
   ai_finished_say(AI_SESSION_ENDED_WORDS);
  }
- if (g_host_turn)
+ if (g_host_turn) {
   wpe_ai_changeset_stale();            /* it ended in the middle of a turn: it may have written since the last look */
+  if (g_host_win && e_window_is_open(g_host_cn, g_host_win))
+   wpe_ai_windows_follow_disk(g_host_win);
+ }
  wpe_ai_checkpoint_turn(WPE_AI_TURN_OVER);
  g_host_over_cn = g_host_cn;
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
