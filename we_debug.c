@@ -43262,6 +43262,7 @@ static const e_lsp_server e_lsp_servers[] = {
 
 /* What the last look on PATH found for a language, at its first row's place. */
 static const e_lsp_server *e_lsp_server_found[E_LSP_SERVERS];
+static const e_lsp_server *g_lsp_server;     /* the row g_lsp was started from */
 
 /** e_lsp_server_first - The place of a language's preferred server, or -1 for none. */
 static int e_lsp_server_first(const char *lang)
@@ -43298,24 +43299,42 @@ static const e_lsp_server *e_lsp_server_for(const char *lang)
 }
 
 /**
- * e_lsp_server_to_name - The server a window's frame names for a language.
- * @lang: what e_lsp_lang_for gave, or NULL.
+ * e_lsp_server_to_name - The server a window's frame names.
+ * @f: the window.
  *
  * What the user gets: a window is drawn at once, also with a folder on PATH that
- * answers slowly.  It is the server found when a file of the language was opened
- * or a request was last made, and those look for it again.
+ * answers slowly.  The file a session works on is named with the session's own
+ * server, which goes on answering when a preferred one is installed meanwhile.
+ * Any other file is named with the server found when a file of its language was
+ * opened or a request was last made, and those look for it again.
  *
- * Return: its row, or NULL for a language that has no server.
+ * Return: its row, or NULL for a file that has no server.
  */
-static const e_lsp_server *e_lsp_server_to_name(const char *lang)
+static const e_lsp_server *e_lsp_server_to_name(FENSTER *f)
 {
+ const char *lang = e_lsp_lang_for(f);
  int first = e_lsp_server_first(lang);
 
  if (first < 0)
   return(NULL);
+ if (g_lsp && g_lsp_fenster == f && !strcmp(g_lsp_server->lang, lang))
+  return(g_lsp_server);
  if (e_lsp_server_found[first])
   return(e_lsp_server_found[first]);
  return(e_lsp_server_for(lang));
+}
+
+/**
+ * e_lsp_has_server - Is there a language server for the kind of file in a window?
+ * @f: the window.
+ *
+ * Asks the table alone, installed or not: the bars of all windows are chosen
+ * with it, and a slow folder on PATH must not hold them up.
+ * Return: 1 when there is.
+ */
+int e_lsp_has_server(FENSTER *f)
+{
+ return(e_lsp_server_first(e_lsp_lang_for(f)) >= 0);
 }
 
 /* A Metals worksheet (*.sc / *.worksheet.sc): Metals evaluates each top-level
@@ -45672,6 +45691,7 @@ static int e_lsp_ensure(FENSTER *f)
  g_lsp_busy = 0;
  /* ASYNC: spawn + send initialize, then return.  The JVM boot, import and first
     compile complete in the background via e_lsp_on_fd_readable. */
+ g_lsp_server = srv;
  g_lsp = e_lsp_open_async(srv->argv, dir, lang, &host);
  if (!g_lsp)
  {
@@ -47402,7 +47422,8 @@ void e_lsp_window_closing(FENSTER *f)
    dialog titles -- "Metals" for Scala today; as clangd / pyright / ... are added
    this adapts so the menu is always named after the server it actually drives.
    Returns NULL when the file's language has no server (so callers can hide the
-   menu). */
+   menu).  It looks on PATH again, so it is for a file that is opened and for a
+   request; what only draws asks e_lsp_has_server. */
 const char *e_lsp_server_label(FENSTER *f)
 {
  const char *lang = e_lsp_lang_for(f);
@@ -47423,7 +47444,7 @@ const char *e_lsp_server_label(FENSTER *f)
    entry's hot-key width stays correct. */
 void e_lsp_bar_label(FENSTER *f)
 {
- const e_lsp_server *srv = e_lsp_server_to_name(e_lsp_lang_for(f));
+ const e_lsp_server *srv = e_lsp_server_to_name(f);
 
  if (!srv)
   return;

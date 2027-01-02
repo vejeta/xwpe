@@ -255,7 +255,8 @@ def _stop_the_reading(w, tmp_path, flag, start):
 
 
 SLOW_PATH_S = "slow 4.0"          # each look on PATH takes as long
-DRAWN_S = 2                       # a frame at the terminal's new width
+DRAWN_S = 2                       # a frame at the terminal's new width, or a bar of the other key style
+ALT_MODERN = "\x1bc"              # Options > Editor: the Modern style
 
 
 @dead_mount
@@ -271,6 +272,24 @@ def test_a_window_is_drawn_at_once_with_a_slow_folder_on_path(tmp_path, monkeypa
         assert wait_until(w, lambda: any("local.c" in row and len(row.rstrip()) > 105 for row in w.display(drain=0)),
                           DRAWN_S, what="the frame at the new width"), _screen(w)
         assert wait_screen(w, "clangd", DRAWN_S), _screen(w)
+        flag.unlink()
+
+
+@dead_mount
+def test_the_key_style_changes_at_once_with_a_slow_folder_on_path(tmp_path, monkeypatch):
+    """Options > Editor, the Modern style, Ok: the bar names its keys at once.  Each file window's bar is chosen anew
+    there, and whether the file has a language server was asked on PATH, twice for each window."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    path = "%s:%s" % (tmp_path / "mnt", os.environ.get("PATH", ""))
+    with _session(tmp_path, "local.c", env={"PATH": path}) as w:
+        assert wait_screen(w, "clangd", END_DEADLINE_S), _screen(w)
+        w.key(ALT.OPTIONS, delay=0.7)
+        w.key("e", delay=0.9)
+        w.key(ALT_MODERN, delay=0.5)
+        flag.write_text(SLOW_PATH_S)
+        w.key("\r", delay=0)
+        assert wait_until(w, lambda: "^S Save" in w.display(drain=0)[-1] and "clangd" in w.display(drain=0)[-1],
+                          DRAWN_S, what="the bar of the Modern style"), _screen(w)
         flag.unlink()
 
 

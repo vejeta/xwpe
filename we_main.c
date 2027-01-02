@@ -889,7 +889,6 @@ int e_switch_blst(ECNT *cn)
 }
 
 #ifdef WPE_AI
-extern const char *e_lsp_server_label(FENSTER *);  /* non-NULL => file has a server */
 extern int wpe_ai_enabled(void);                   /* runtime AI toggle (ED_AI_ENABLE bit) */
 
 /**
@@ -909,7 +908,7 @@ int e_ai_bar_wanted(void)
 #endif
 
 #ifdef DEBUGGER
-extern const char *e_lsp_server_label(FENSTER *);  /* non-NULL => file has a server */
+extern int e_lsp_has_server(FENSTER *);  /* of the kind of file, installed or not */
 
 /**
  * e_lsp_bar_wanted - Should an editor window show the language-server bar?
@@ -923,7 +922,7 @@ int e_lsp_bar_wanted(FENSTER *f)
 {
  if (!WpeIsProg())
   return(0);
- return(e_lsp_server_label(f) != NULL);
+ return(e_lsp_has_server(f));
 }
 #endif
 

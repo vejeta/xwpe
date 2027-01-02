@@ -1390,8 +1390,10 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  /* A plain editor window (not Help/Messages/Watches/Stack) holding a file a
     language server understands gets the LSP bottom bar -- the contextual "LSP
     Menu" entry -- so the IDE actions are discoverable.  Per-window: switching to
-    a non-LSP file shows its normal bar, exactly the desired contextual behaviour. */
- if (spec->plain == E_EDIT_PLAIN && e_lsp_bar_wanted(f))
+    a non-LSP file shows its normal bar, exactly the desired contextual behaviour.
+    The label is asked because it looks on PATH again: the window's first frame
+    then names a server that was installed since the last look. */
+ if (spec->plain == E_EDIT_PLAIN && e_lsp_bar_wanted(f) && e_lsp_server_label(f))
   f->blst = eblst_lsp;
 #endif
 #ifdef WPE_AI
