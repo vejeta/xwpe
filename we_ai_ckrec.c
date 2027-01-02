@@ -435,15 +435,11 @@ static int ck_is_one_way(const char *a, const char *b)
    each question is a look at the disk.  One beyond them is reviewed as a removed file and a new one. */
 #define CK_FOLD_ASKS 64
 
-/**
- * ck_fold_spell - Give a name the spelling the list has for the entry it leads to; it stays when the list has it, or none.
- * @l: the names; @p/@sz: the path, changed in place.
- * Return: 0, or -1 when it does not fit.
- */
-static int ck_fold_spell(CkFoldList *l, char *p, size_t sz)
+/** ck_fold_first - The first name of the list that shares @p's key; @n receives how many do. */
+static int ck_fold_first(CkFoldList *l, const char *p, int *n)
 {
  char key[WPE_PATH_SIZE];
- int lo = 0, hi = l->n, i;
+ int lo = 0, hi = l->n;
 
  if (!l->in_order && l->n > 1) qsort(l->v, (size_t)l->n, sizeof *l->v, ck_folded_cmp);
  l->in_order = 1;
@@ -452,8 +448,30 @@ static int ck_fold_spell(CkFoldList *l, char *p, size_t sz)
   int mid = (lo + hi) / 2;
   if (strcmp(l->v[mid].key, key) < 0) lo = mid + 1; else hi = mid;
  }
- for (i = lo; i < l->n && strcmp(l->v[i].key, key) == 0; i++) if (strcmp(l->v[i].name, p) == 0) return 0;
- for (i = lo; i < l->n && i < lo + CK_FOLD_ASKS && strcmp(l->v[i].key, key) == 0; i++)
+ for (*n = 0; lo + *n < l->n && strcmp(l->v[lo + *n].key, key) == 0; ) ++*n;
+ return lo;
+}
+
+/** ck_fold_has - Is this very spelling in the list? */
+static int ck_fold_has(CkFoldList *l, const char *p)
+{
+ int n, first = ck_fold_first(l, p, &n), i;
+
+ for (i = first; i < first + n; i++) if (strcmp(l->v[i].name, p) == 0) return 1;
+ return 0;
+}
+
+/**
+ * ck_fold_spell - Give a name the spelling the list has for the entry it leads to; it stays when the list has it, or none.
+ * @l: the names; @p/@sz: the path, changed in place.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int ck_fold_spell(CkFoldList *l, char *p, size_t sz)
+{
+ int n, first = ck_fold_first(l, p, &n), i;
+
+ if (ck_fold_has(l, p)) return 0;
+ for (i = first; i < first + n && i < first + CK_FOLD_ASKS; i++)
   if (ck_is_one_way(l->v[i].name, p)) return wpe_fmt_whole(p, sz, "%s", l->v[i].name) == WPE_FMT_OK ? 0 : -1;
  return 0;
 }
@@ -489,14 +507,15 @@ static CkFoldList *ck_folded_list(WpeCkRecord *r)
 
 /**
  * ck_one_names_ask - Does the disk of a name there take another spelling of it for the same?  Asked until one name can tell.
- * @p: a folder the checkpoint saw, spelled.
+ * @p: a name the checkpoint saw, spelled; not the workspace itself, which its parent's disk would answer for.
  */
 static void ck_one_names_ask(WpeCkRecord *r, const char *p)
 {
  char other[WPE_PATH_SIZE];
  WpeSeen seen;
 
- if (r->one_names != CK_NAMES_UNASKED || wpe_path_other_case(p, other, sizeof other) != 0) return;
+ if (r->one_names != CK_NAMES_UNASKED || (r->held_root && strcmp(r->held_root, p) == 0) ||
+     wpe_path_other_case(p, other, sizeof other) != 0) return;
  if (wpe_seen_one_entry(AT_FDCWD, p, other)) r->one_names = CK_NAMES_ONE;
  else if (wpe_seen_look_name(p, 0, &seen) == 0) r->one_names = CK_NAMES_APART;
 }
@@ -543,14 +562,32 @@ void wpe_ckrec_on_disk(WpeCkRecord *r, const char *path)
 {
  char p[WPE_PATH_SIZE];
 
- if (r && r->one_names == CK_NAMES_ONE && ckrec_spell(path, p, sizeof p) == 0) ck_fold_add(&r->on_disk, p);
+ if (!r || ckrec_spell(path, p, sizeof p) != 0) return;
+ ck_one_names_ask(r, p);
+ if (r->one_names == CK_NAMES_ONE) ck_fold_add(&r->on_disk, p);
 }
 
 /** wpe_ckrec_disk_spelling - See we_ai_ckrec.h. */
 int wpe_ckrec_disk_spelling(WpeCkRecord *r, const char *path, char *out, size_t sz)
 {
- if (!r || r->one_names != CK_NAMES_ONE || ckrec_spell(path, out, sz) != 0) return 0;
- return ck_fold_spell_parts(&r->on_disk, out, sz) == 0;
+ char *slash;
+
+ if (!r || r->one_names != CK_NAMES_ONE || ckrec_spell(path, out, sz) != 0 || ck_fold_spell_parts(&r->on_disk, out, sz) != 0) return 0;
+ while (!ck_fold_has(&r->on_disk, out)) {      /* the walk did not meet that part: nobody knows how it was spelled */
+  if (!(slash = strrchr(out, '/')) || slash == out) return 0;
+  *slash = '\0';
+ }
+ return 1;
+}
+
+/** wpe_ckrec_known_otherwise - See we_ai_ckrec.h. */
+int wpe_ckrec_known_otherwise(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE], his[WPE_PATH_SIZE];
+
+ if (!r || r->one_names != CK_NAMES_ONE || ckrec_spell(path, p, sizeof p) != 0) return 0;
+ if (WPE_FMT_WHOLE(his, "%s", p) != WPE_FMT_OK || ck_fold_spell_parts(&r->on_disk, his, sizeof his) != 0) return 0;
+ return !ck_fold_has(&r->on_disk, p) && ck_fold_has(&r->on_disk, his) && !ck_find(r, WPE_CK_THEN, his);
 }
 
 /** ck_bound - How many files a walk lists on one side: the caller's bound, or WPE_CK_WALK_MAX. */
@@ -2021,7 +2058,6 @@ void wpe_ckrec_folder_bits(WpeCkRecord *r, const char *path, mode_t bits)
  if (!b->path) return;
  b->bits = bits & 07777;
  r->nbits++;
- ck_one_names_ask(r, p);
  wpe_ckrec_on_disk(r, p);
 }
 

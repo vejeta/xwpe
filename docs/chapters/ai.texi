@@ -3536,7 +3536,8 @@ whole, a rewrite of the same length inside one tick of the file system's clock
 disk that takes @file{Notes.txt} and @file{notes.txt} for one name (macOS), a
 command that only changes the spelling of a name, as git does not see it
 either; one that also changes the text is an ordinary row, and @kbd{r} gives
-the old spelling back too.
+the old spelling back too (in a review kept from an earlier start, the text
+alone).
 @command{chmod}, @command{chown}, @command{ln} and a rename there and back show
 as @samp{changed, no copy} with the bytes intact.  The review's @kbd{c} commits
 only the files git tracked before the run plus the files the run created, and

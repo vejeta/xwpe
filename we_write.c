@@ -6864,11 +6864,15 @@ static void write_spell_leaf(WriteNames *w, int dirfd, const char *dir, const ch
   (void)renameat(dirfd, now, dirfd, leaf);
 }
 
-/** write_spell_below - wpe_write_spell_below for one path. */
-static void write_spell_below(WriteNames *w, int rootfd, const char *rel)
+/** write_spell_below - wpe_write_spell_below for one path; the folders it shares with the path before, @done, are spelled. */
+static void write_spell_below(WriteNames *w, int rootfd, const char *rel, const char *done)
 {
  char dir[WPE_PATH_SIZE], leaf[WPE_PATH_SIZE];
- const char *at = rel;
+ const char *at = rel, *p;
+
+ for (p = rel; *p && *p == *done; p++, done++)
+  if (*p == '/')
+   at = p + 1;
 
  while (*at)
  {
@@ -6906,7 +6910,7 @@ void wpe_write_spell_below(int rootfd, char **rel, int n)
  if (n > 1)
   qsort(rel, (size_t)n, sizeof *rel, write_name_cmp);
  for (i = 0; i < n; i++)
-  write_spell_below(&w, rootfd, rel[i]);
+  write_spell_below(&w, rootfd, rel[i], i > 0 ? rel[i - 1] : "");
  write_names_free(&w);
 }
 

@@ -2586,6 +2586,7 @@ static int ws_git_name_is_folder(const char *name)
  */
 static void ws_git_record_listed_name(WpeCkSide side, const char *name)
 {
+ if (side == WPE_CK_NOW && wpe_ckrec_known_otherwise(ck_rec, name)) return;      /* a tracked file: git's own list has it */
  wpe_ckrec_listed(ck_rec, side, name);
  if (ws_git_name_is_folder(name)) wpe_ckrec_walk(ck_rec, side, name);
 }

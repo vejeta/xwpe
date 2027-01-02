@@ -175,7 +175,7 @@ E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folde
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index version"
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_row_not_compared ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_row_of_bits ws_row_of_new_closed ws_add_change"
-CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find ck_saves_find ck_bits_find ck_kept_is_of ck_in_tool_root ck_folded_cmp ck_fold_spell ck_is_one_way"
+CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept ck_same_text ck_texts_find ck_kept_find ck_saves_find ck_bits_find ck_kept_is_of ck_in_tool_root ck_folded_cmp ck_fold_first ck_fold_has ck_is_one_way ck_one_names_ask"
 # Clause c, default deny.  A file-scope object of we_ai_ws.c that is a pointer, a table, a struct or a
 # type that is not a plain number, character or 1-D array of them may hold names, paths or texts of its
 # own, and so can be a second record.  Each one allowed is named here with its reason; a new one is an
@@ -241,6 +241,7 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #   ws_unsure           those of them somebody may have been in since the run ended, until the same look
 #   ws_left_folders     how the run left the folders whose bits it changed: whether he was in one since, no verdict on a path
 #   ws_remains          the rows a look after the revert still found: what the last line counts once the way back took the record's place
+#   ws_respell          the files a revert put back, until it ends and gives them the spelling the disk had for them
 #   ws_stays            the run's folders that held something when a file in them went, until the look after the revert
 #   ws_ways             the folders the revert at work opened and the bits each is owed (we_ai_ways.h owns the list): empty
 #                       before and after a revert
@@ -249,7 +250,7 @@ CMP_CALLERS="ck_is_same_link ck_under_replaced_root ck_root_still_the_one ck_loc
 #   ws_shown            the files the review named, while r is at work: r takes no other one away; it says nothing of what became of a path
 #   ws_heap             the review's folder in the wastebasket (we_fileop.h owns it): a descriptor, a name and counts
 #   ws_sign_allowed     the signing programs he said yes to while the editor runs: no file the run changed
-FILE_SCOPE_ALLOWED="ws_sign_allowed ws_heap ws_heap_his_name ws_heap_his_last ws_shown ws_new_closed ws_ways ws_back_made ws_stays ws_remains ws_rest ws_opened ck_bits ck_objects ck_folders_then ws_new_folders ck_bits_rows ck_bits_names ws_back ws_stands ws_other ws_half ws_answered ck_aside ws_cut ws_live ws_turn ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders ws_run_git"
+FILE_SCOPE_ALLOWED="ws_sign_allowed ws_heap ws_heap_his_name ws_heap_his_last ws_shown ws_new_closed ws_ways ws_back_made ws_respell ws_stays ws_remains ws_rest ws_opened ck_bits ck_objects ck_folders_then ws_new_folders ck_bits_rows ck_bits_names ws_back ws_stands ws_other ws_half ws_answered ck_aside ws_cut ws_live ws_turn ws_projects ws_hook_touched ws_hook_files ck_rec ck_dirs ck_mode_paths ws_sentences ws_convs ws_let_go ws_use_conv ws_ids ck_hash_rows ck_hash_then ck_facts_now ck_hash_unread ck_unread_why ws_review_where ws_review_where_reply ws_looks ck_root ws_store ck_kept ws_restore_ahead sess ws_hook_pending ws_unsure ws_left_folders ws_run_git"
 # Clause t: no time in the decision.  The names of a clock or of a file's times, in the two files that
 # decide; and, in the functions that decide which copy holds a text, the identity judges that read times.
 T_NAMES="st_ctim st_mtim st_ctime st_mtime CLOCK_REALTIME CLOCK_REALTIME_COARSE"

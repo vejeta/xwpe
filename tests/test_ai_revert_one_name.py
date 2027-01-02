@@ -85,6 +85,24 @@ def test_r_gives_back_what_he_had_under_the_name_he_gave_it(tmp_path, spelled, r
 
 # @scenario SC-ai-revert-links-06
 @ONE_NAME
+@pytest.mark.parametrize("run", ["written-again", "accent", "in-a-folder"])
+def test_r_gives_it_back_also_where_gits_settings_are_of_another_system(tmp_path, run):
+    """A repository made on Linux says there that spellings are told apart: git then calls his tracked file a new one."""
+    file, link, folder, accent = SPELLED["the-other-spelling"]
+    ws = _ws(tmp_path, RUNS[run].format(file=file, link=link, folder=folder, accent=accent))
+    _his(ws, "git")
+    ws.git("config", "core.ignorecase", "false")
+    ws.git("config", "core.precomposeunicode", "false")
+    before = _stand(ws.dir)
+    with ws.start():
+        _review(ws)
+        screen = _r(ws)
+    assert _stand(ws.dir) == before, "%s\nbasket %s\n%s" % (_stand(ws.dir), _in_basket(ws), screen)
+    assert ALL in screen and not _in_basket(ws), "%s\n%s" % (_in_basket(ws), screen)
+
+
+# @scenario SC-ai-revert-links-06
+@ONE_NAME
 def test_r_leaves_a_folder_the_name_he_gave_it_since_his_commit(tmp_path):
     """He renamed Src to src, which git does not see there: r puts a file of it back and leaves the folder his name."""
     ws = _ws(tmp_path, "echo run > src/Inner.txt")

@@ -1261,7 +1261,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   HFS+), a file system that stamps no changes, and, on a disk that takes
   `Notes.txt` and `notes.txt` for one name (macOS), a command that only changes
   the spelling of a name, as git does not see it either. One that also changes
-  the text is an ordinary row, and `r` gives the old spelling back too. `chmod`, `chown`, `ln` and a
+  the text is an ordinary row, and `r` gives the old spelling back too (in a
+  review kept from an earlier start, the text alone). `chmod`, `chown`, `ln` and a
   rename there and back show as `changed, no copy` with the bytes intact.
   `c` commits only the files git tracked before the run plus the files the
   run created; every other file of the run's, which you had untracked or
