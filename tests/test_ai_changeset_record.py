@@ -31,7 +31,7 @@ from mode_premise import folder_mode_is_obeyed
 from wpe_driver import (KEY_PGUP, wait_until, pane_rows_drawn, pane_text_with_history,
                         title_row, without_own_paths)
 from build_config import requires
-from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _auto_run, _revert_all,
+from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _auto_run, _commit_all, _revert_all,
                                _trace_text)
 
 pytestmark = [
@@ -434,6 +434,27 @@ def test_git_his_empty_folder_the_run_writes_into_is_not_called_moved_here(tmp_p
     assert "old/in/f.txt:1: [AI] new file" in rows, rows
     assert "moved here" not in " ".join(pane.split()), pane
     assert (tmp_path / "old" / "in").is_dir() and not (tmp_path / "old" / "in" / "f.txt").exists()
+
+
+# @scenario SC-ai-checkpoint-27
+@NEEDS_GIT
+def test_git_an_older_file_moved_into_a_tracked_folder_is_named_and_the_folder_is_not(tmp_path):
+    """build/ is ignored, so nobody read what is in it.  The run moves a file of it into src/, which holds a tracked
+    file and was there all the time.  The pane names the file that came, and not the folder; `r` keeps the file."""
+    def prepare(_t):
+        _user_file(tmp_path / ".gitignore", "build/\n")
+        _user_file(tmp_path / "src" / "main.c")
+        _commit_all(tmp_path, "a tracked folder")
+        _user_file(tmp_path / "build" / "gen.c")
+    with _auto_run(tmp_path, "git", _run_cmd("mv build/gen.c src/gen.c", tmp=tmp_path), prepare=prepare) \
+            as (s, t, trace):
+        rows = _messages(s)
+        _revert_all(s, trace)
+        said = [line for line in _trace_text(trace).splitlines() if "moved here by the run: " in line]
+    assert "src/gen.c:1: [AI] moved here" in rows, rows
+    assert any("%s. It is older" % (tmp_path / "src" / "gen.c") in line for line in said), said
+    assert not any("%s. It is older" % (tmp_path / "src") in line for line in said), said
+    assert (tmp_path / "src" / "gen.c").read_text() == USER_DATA
 
 
 # @scenario SC-ai-checkpoint-18

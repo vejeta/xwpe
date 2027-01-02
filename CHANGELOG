@@ -33,7 +33,9 @@ Bugs fixed in 1.6.x:
   keeps its line ends, and a window follows a command that changes them; one
   Undo gives the old ones back, and a UTF-8 BOM that the command took away.
 * In a git project, an empty folder of yours in which the assistant wrote a file
-  was said to be "moved here by the run". It is no longer named.
+  was said to be "moved here by the run". It is no longer named. An older file
+  that the assistant moved into a folder of yours is named itself, where the
+  folder was named in its place.
 * In a folder that answers slowly, Esc is seen within two or three answers of
   the folder while the assistant takes its copy of the files, reads the project
   or looks for changes. It could wait for ten of them, with the seconds standing.

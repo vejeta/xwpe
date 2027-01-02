@@ -200,6 +200,14 @@ static void walk_side(WpeCkRecord *r, WpeCkSide side, const char *w)
  wpe_ckrec_walk(r, side, w);
 }
 
+/** A tool lists @rel on @side and the workspace is complete: the way git's list fills a side. */
+static void list_one(WpeCkRecord *r, WpeCkSide side, const char *w, const char *rel)
+{
+ char p[NAME_MAX_TEST];
+ path_of(p, sizeof p, w, rel);
+ wpe_ckrec_listed(r, side, p);
+}
+
 /** The verdict kind of one path, or ROW_NO_VERDICT. */
 static int kind_at(WpeCkRecord *r, const char *w, const char *rel, WpeCkVerdict *v)
 {
@@ -1048,8 +1056,18 @@ static void wait_for_a_later_run(const struct stat *st)
  say_fail("setup", "no run begins after the file was written");
 }
 
+/** tool_side - Fill a side the way git's list does: the @n files @names of @w, and nothing else is there. */
+static void tool_side(WpeCkRecord *r, WpeCkSide side, const char *w, const char *const *names, int n)
+{
+ int i;
+ if (side == WPE_CK_NOW) wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, side, w);
+ for (i = 0; i < n; i++) list_one(r, side, w, names[i]);
+ wpe_ckrec_complete(r, side, w);
+}
+
 /**
- * row_folders_the_checkpoint_did_not_list -A folder of his that no list names is called moved only for what it holds.
+ * row_folders_the_checkpoint_did_not_list - A folder of his that no list names is called moved only for what it holds.
  *
  * git names no empty folder.  With a new file in it (or in a folder inside it) it is his, and was there all the
  * time; with a file older than the run in it, it came from somewhere, and so did every folder around that file.
@@ -1057,6 +1075,7 @@ static void wait_for_a_later_run(const struct stat *st)
 static void row_folders_the_checkpoint_did_not_list(void)
 {
  static const char row[] = "folders the checkpoint did not list";
+ static const char *const names[] = { "old/in/f.txt", "came/in/his.txt", "came/new.txt" };
  char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
  WpeCkRecord *r;
  struct stat st;
@@ -1073,12 +1092,12 @@ static void row_folders_the_checkpoint_did_not_list(void)
  if (stat(p, &st) != 0) say_fail("setup", "stat %s: %s", p, strerror(errno));
  wait_for_a_later_run(&st);
  r = new_record(BOUND_BIG);
- walk_side(r, WPE_CK_THEN, w);
+ tool_side(r, WPE_CK_THEN, w, NULL, 0);
  bring_in(out, w, "old");
  bring_in(out, w, "came");
  put_file(w, "old/in/f.txt", "RUN\n");
  put_file(w, "came/new.txt", "RUN\n");
- walk_side(r, WPE_CK_NOW, w);
+ tool_side(r, WPE_CK_NOW, w, names, (int)(sizeof names / sizeof *names));
  expect_kind(row, r, w, "old", ROW_NO_VERDICT);
  expect_kind(row, r, w, "old/in", ROW_NO_VERDICT);
  expect_kind(row, r, w, "old/in/f.txt", WPE_CK_CREATED);
@@ -1090,7 +1109,116 @@ static void row_folders_the_checkpoint_did_not_list(void)
 }
 
 /**
- * row_order_on_a_back_only_system -The verdicts do not depend on the order the files were made, on FreeBSD's rules.
+ * row_older_file_in_a_folder_that_was_there - The file came, the folder did not.
+ *
+ * git's list of untracked files names neither a folder of tracked files nor an empty one, and the checkpoint saw both
+ * when it noted the folders' bits.  What the user gets: an older file the run moves into one is named itself, and his
+ * folder is not called moved here.
+ */
+static void row_older_file_in_a_folder_that_was_there(void)
+{
+ static const char row[] = "an older file in a folder that was there";
+ static const char *const names[] = { "src/his.txt", "src/came/deep.txt" };
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r;
+ WpeCkVerdict v;
+ struct stat st;
+ row_folder(w, sizeof w);
+ row_folder(out, sizeof out);
+ if (!test_observation(seen_rows_birth_fact(w) == SEEN_BIRTH_TRUSTED, row, "a file's birth time proves its age here"))
+  return;
+ make_folder(w, "src");
+ make_folder(out, "src");
+ make_folder(out, "src/came");
+ put_file(out, "src/came/deep.txt", "USER\n");
+ put_file(out, "src/his.txt", "USER\n");
+ path_of(p, sizeof p, out, "src/his.txt");
+ if (stat(p, &st) != 0) say_fail("setup", "stat %s: %s", p, strerror(errno));
+ wait_for_a_later_run(&st);
+ r = new_record(BOUND_BIG);
+ tool_side(r, WPE_CK_THEN, w, NULL, 0);
+ path_of(p, sizeof p, w, "src");
+ wpe_ckrec_folder_bits(r, p, 0700);
+ bring_in(out, w, "src/his.txt");
+ bring_in(out, w, "src/came");
+ tool_side(r, WPE_CK_NOW, w, names, (int)(sizeof names / sizeof *names));
+ expect_kind(row, r, w, "src", ROW_NO_VERDICT);
+ expect_kind(row, r, w, "src/his.txt", WPE_CK_MOVED);
+ if (kind_at(r, w, "src/his.txt", &v) == WPE_CK_MOVED) expect_count(row, "under_folder of the file", v.under_folder, 0);
+ expect_kind(row, r, w, "src/came", WPE_CK_MOVED);
+ if (kind_at(r, w, "src/came/deep.txt", &v) == WPE_CK_MOVED)
+  expect_count(row, "under_folder of a file in a folder that came", v.under_folder, 1);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_older_folder_nobody_read_came_in - A folder git ignores came inside another, older than the run.
+ *
+ * The ones there before the run are in the checkpoint's list, empty or not.  What the user gets: the folder round one
+ * that is new to the list is said to have come, as it is for an ignored file.
+ */
+static void row_older_folder_nobody_read_came_in(void)
+{
+ static const char row[] = "an older ignored folder came in";
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r;
+ struct stat st;
+ row_folder(w, sizeof w);
+ row_folder(out, sizeof out);
+ if (!test_observation(seen_rows_birth_fact(w) == SEEN_BIRTH_TRUSTED, row, "a file's birth time proves its age here"))
+  return;
+ make_folder(out, "came");
+ make_folder(out, "came/build");
+ put_file(out, "came/build/x.o", "OBJECT\n");
+ path_of(p, sizeof p, out, "came/build/x.o");
+ if (stat(p, &st) != 0) say_fail("setup", "stat %s: %s", p, strerror(errno));
+ wait_for_a_later_run(&st);
+ r = new_record(BOUND_BIG);
+ tool_side(r, WPE_CK_THEN, w, NULL, 0);
+ bring_in(out, w, "came");
+ put_file(w, "came/new.txt", "RUN\n");
+ wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, WPE_CK_NOW, w);
+ list_one(r, WPE_CK_NOW, w, "came/new.txt");
+ path_of(p, sizeof p, w, "came/build");
+ wpe_ckrec_unread(r, WPE_CK_NOW, p);
+ wpe_ckrec_complete(r, WPE_CK_NOW, w);
+ expect_kind(row, r, w, "came", WPE_CK_MOVED);
+ expect_kind(row, r, w, "came/build", WPE_CK_MOVED);
+ expect_kind(row, r, w, "came/new.txt", WPE_CK_CREATED);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_empty_folder_a_walk_did_not_see - A walk lists empty folders too, so an older one it did not list came in.
+ */
+static void row_empty_folder_a_walk_did_not_see(void)
+{
+ static const char row[] = "an empty folder a walk did not see";
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r;
+ struct stat st;
+ row_folder(w, sizeof w);
+ row_folder(out, sizeof out);
+ if (!test_observation(seen_rows_birth_fact(w) == SEEN_BIRTH_TRUSTED, row, "a file's birth time proves its age here"))
+  return;
+ make_folder(w, "his");
+ make_folder(out, "came");
+ path_of(p, sizeof p, out, "came");
+ if (stat(p, &st) != 0) say_fail("setup", "stat %s: %s", p, strerror(errno));
+ wait_for_a_later_run(&st);
+ r = new_record(BOUND_BIG);
+ walk_side(r, WPE_CK_THEN, w);
+ bring_in(out, w, "came");
+ put_file(w, "his/new.txt", "RUN\n");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind(row, r, w, "came", WPE_CK_MOVED);
+ expect_kind(row, r, w, "his", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_order_on_a_back_only_system - The verdicts do not depend on the order the files were made, on FreeBSD's rules.
  *
  * What the user gets: the same answer whichever of the new files the file
  * system gave a removed file's number to.  This is the red a FreeBSD run
@@ -1715,14 +1843,6 @@ static void place_workspace(char *w, size_t n)
   path_of(p, sizeof p, w, PLACE_NAME);
   wpe_own_place(p);
  }
-}
-
-/** A tool lists @rel on @side and the workspace is complete: the way git's list fills a side. */
-static void list_one(WpeCkRecord *r, WpeCkSide side, const char *w, const char *rel)
-{
- char p[NAME_MAX_TEST];
- path_of(p, sizeof p, w, rel);
- wpe_ckrec_listed(r, side, p);
 }
 
 /** The checkpoint's side by a tool's list: t.c and the editor's own file, then the workspace complete. */
@@ -3594,6 +3714,9 @@ int main(void)
  row_old_image_text();
  row_old_moved_file_by_object();
  row_folders_the_checkpoint_did_not_list();
+ row_older_file_in_a_folder_that_was_there();
+ row_older_folder_nobody_read_came_in();
+ row_empty_folder_a_walk_did_not_see();
  row_old_asks_the_tool();
  row_old_asks_the_tool_only_below_its_folder();
  row_old_walked_folder_says_made();

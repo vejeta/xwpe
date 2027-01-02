@@ -1801,7 +1801,8 @@ int wpe_ckrec_kept_is(WpeCkRecord *r, const char *name)
  *
  * What the user gets: a folder the run removes comes back with its own bits, whether or not the
  * checkpoint's list of files (git's) names anything in it.  The bits are kept apart from the
- * entries, so they say nothing about a folder's being there or gone.
+ * entries, so they never make a folder gone; that one was there is read from them only where the list
+ * could not name it (ck_settle_empty_folders).
  */
 void wpe_ckrec_folder_bits(WpeCkRecord *r, const char *path, mode_t bits)
 {
@@ -2244,7 +2245,8 @@ typedef struct {
  WpeCkWhy         why;
  CkEntry         *from;
  int              number_came_back;   /* MAYBE_COPY: see WpeCkVerdict */
- int              holds_older;        /* a folder: a file older than the run came to a name in it */
+ int              holds_older;        /* a folder: something older than the run came in it */
+ int              was_there;          /* a folder: the checkpoint noted the bits of one at this path */
 } CkCall;
 
 /** Is the name present now?  An entry the now side asked for and found absent is not. */
@@ -2774,7 +2776,7 @@ static int ck_is_from_nowhere_known(const CkCall *c)
  return c->kind == WPE_CK_MOVED && !c->from;
 }
 
-/** ck_mark_folders_over - Every folder the file @path is in holds something older than the run. */
+/** ck_mark_folders_over - Every folder the name @path is in holds something older than the run. */
 static void ck_mark_folders_over(WpeCkRecord *r, const char *path, CkCall *calls)
 {
  char par[WPE_PATH_SIZE];
@@ -2788,23 +2790,46 @@ static void ck_mark_folders_over(WpeCkRecord *r, const char *path, CkCall *calls
 }
 
 /**
- * ck_settle_empty_folders - A folder older than the run that holds nothing older was there, empty, all the time.
+ * ck_mark_folders_there - Mark the folders whose bits the checkpoint noted: each was at its path before the run.
+ *
+ * One pass over the bits with a bisection each, for a project has as many as it has folders.
+ */
+static void ck_mark_folders_there(WpeCkRecord *r, CkCall *calls)
+{
+ int i, pos;
+ for (i = 0; i < r->nbits; i++)
+  if (ck_locate(ck_side(r, WPE_CK_NOW), r->bits[i].path, &pos) >= 0) calls[pos].was_there = 1;
+}
+
+/**
+ * ck_settle_empty_folders - Which folders older than the run, and not in a tool's list, were there all the time?
  * @calls: what the rules said of each name present now.
  *
- * git names no empty folder, so the checkpoint does not know the one the user made before the run.  What the user
- * gets: a file the run writes into it is a new file, and his folder is not called moved here.
+ * git names files, so a folder that was empty, or had only tracked files in it, is not in the checkpoint's list.  One
+ * whose bits the checkpoint noted was there.  Of the others (that walk has a bound) one that holds nothing older was
+ * there, empty.  A folder nobody read counts as something older: git's list of ignored names has the empty ones too,
+ * so it was not there.  A walk lists every folder, so what it says of them stands.
+ *
+ * What the user gets: a file the run writes into such a folder is a new file, an older file it moves there is named
+ * itself, and his folder is not called moved here.
  */
 static void ck_settle_empty_folders(WpeCkRecord *r, CkCall *calls)
 {
  CkSide *s = ck_side(r, WPE_CK_NOW);
+ const char *root = r->tool_root[WPE_CK_THEN];
  int i;
+ if (!root) return;
+ ck_mark_folders_there(r, calls);
  for (i = 0; i < s->n; i++) {
   const CkEntry *e = &s->e[s->order[i]];
-  if (!e->is_folder && ck_is_from_nowhere_known(&calls[i])) ck_mark_folders_over(r, e->path, calls);
+  if (!ck_is_from_nowhere_known(&calls[i]) || (e->is_folder && e->folder == CK_F_LISTED)) continue;
+  if (e->is_folder) calls[i].holds_older = 1;
+  ck_mark_folders_over(r, e->path, calls);
  }
  for (i = 0; i < s->n; i++) {
-  if (s->e[s->order[i]].is_folder && !calls[i].holds_older && ck_is_from_nowhere_known(&calls[i]))
-   calls[i].kind = WPE_CK_STAYED;
+  const CkEntry *e = &s->e[s->order[i]];
+  if (!e->is_folder || !ck_is_from_nowhere_known(&calls[i]) || !ck_in_tool_root(root, e->path)) continue;
+  if (calls[i].was_there || !calls[i].holds_older) calls[i].kind = WPE_CK_STAYED;
  }
 }
 

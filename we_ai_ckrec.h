@@ -305,8 +305,8 @@ WPE_CK_RESULT int wpe_ckrec_verdict_of(WpeCkRecord *r, const char *path, WpeCkVe
 /* May a revert take this name away?  Only for a CREATED file, judged now and
    still the object the review judged. */
 WPE_CK_RESULT int wpe_ckrec_may_remove(WpeCkRecord *r, const char *path, WpeCkVerdict *v);
-/* The checkpoint saw this folder with these permission bits (kept apart from the entries: a folder is
-   not "there" or "gone" by it). */
+/* The checkpoint saw this folder with these permission bits (kept apart from the entries: no folder is
+   "gone" by it, and one a tool's list could not name was there by it). */
 void wpe_ckrec_folder_bits(WpeCkRecord *r, const char *path, mode_t bits);
 /* Each plain file the record saw then and sees now under one name, with other permission bits: @say is told both.
    Only what the two looks say; the rows about its text are the judge's. */
