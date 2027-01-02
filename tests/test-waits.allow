@@ -177,7 +177,6 @@ tests/test_legacy_debuggers.py WD=2
 # its input: its pace is the case.
 tests/test_lsp_server_end.py WF=1
 tests/test_macos_platform.py WS=4
-tests/test_macos_smoke.py WS=3
 tests/test_menu_debug.py WS=5
 tests/test_menu_file.py WS=1
 tests/test_menu_project.py WS=1

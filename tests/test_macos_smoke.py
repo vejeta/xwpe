@@ -99,13 +99,6 @@ def _editor_ends(proc, seconds):
                                   "the editor to end after Alt-X", seconds)
 
 
-def _ended_within(proc, seconds):
-    """True once the editor @proc has ended, within @seconds: after it ends
-    nothing can still be writing the file a row reads next."""
-    return gui_owner.holds_within(lambda: proc.poll() is not None,
-                                  "the editor's process to be gone", seconds)
-
-
 def cleanup(proc, master):
     """End the editor through the owner (SIGTERM, its own ladder, SIGKILL,
     what it left found and ended) and close its terminal."""
@@ -246,11 +239,11 @@ def _run_checks():
         os.write(m, b'zz'); drain(m, st, 0.3)      # change the file so Save has work
         action(m, st, route, b'\x1bOQ', b'\x1bf', b's')   # F2 / File -> Save
         os.write(m, b'\x1bx')
-        ended = _editor_ends(proc, QUIT_SEEN_S)
-        _ended_within(proc, QUIT_END_WAIT_S)
+        # Once it has ended nothing can still be writing the file.
+        ended = _editor_ends(proc, QUIT_END_WAIT_S)
         rec('§4', f'F2 save then Alt-X quit ({route})',
             'PASS' if open(fp).read().startswith('zzint s()') else 'FAIL',
-            f'ended within {QUIT_SEEN_S} s: {ended}')
+            f'ended within {QUIT_END_WAIT_S} s: {ended}')
         cleanup(proc, m)
 
     for route in ROUTES:
