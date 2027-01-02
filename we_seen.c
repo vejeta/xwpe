@@ -604,6 +604,24 @@ int wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s)
  return(seen_stat_at(dirfd, leaf, follow, s));
 }
 
+/**
+ * wpe_seen_one_entry - Do two spellings name one entry of a folder now?
+ * @dirfd: the folder, open, or AT_FDCWD; @a/@b: the two names.
+ *
+ * What the user gets: on a disk that takes "Notes.txt" and "notes.txt" for one name (macOS) his file is known under
+ * either.  A file with a second name (a hard link) has two entries: where that can be, the answer is no.
+ */
+int wpe_seen_one_entry(int dirfd, const char *a, const char *b)
+{
+ WpeSeen x, y;
+
+ if (wpe_seen_look_at(dirfd, a, 0, &x) != 0 || wpe_seen_look_at(dirfd, b, 0, &y) != 0)
+  return(0);
+ if (wpe_seen_judge(&x, &y) != WPE_SEEN_SAME)
+  return(0);
+ return(S_ISDIR(wpe_seen_kind(&x)) || wpe_seen_nlink(&x) == 1);
+}
+
 /** One mount of the table, as the owner reads it. */
 typedef struct
 {

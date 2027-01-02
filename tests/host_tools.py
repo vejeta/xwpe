@@ -1646,6 +1646,13 @@ def _ask_glibc():
     return YES if found.startswith("glibc") else "no: the C library is not glibc"
 
 
+def _ask_one_name_disk():
+    """`yes` when the disk of the temporary folder takes two spellings of a name for one (macOS)."""
+    with tempfile.NamedTemporaryFile(prefix="xwpe-Spelled-") as made:
+        folder, name = os.path.split(made.name)
+        return YES if os.path.exists(os.path.join(folder, name.swapcase())) else "no: the disk tells them apart"
+
+
 # In report order.  A fact a row may declare (needs("fact:...")) has its skip
 # sentence in DECLARABLE; every other fact is supplied by the harness or only
 # reported, and a row may not skip for it.
@@ -1666,7 +1673,8 @@ FACTS = collections.OrderedDict([
     ("sanitizer-leaks", Fact(_ask_sanitizer_leaks, "the sanitizer reports memory a program lost")),
     ("sanitizer-lines", Fact(_ask_sanitizer_lines, "the sanitizer's report names the file and line of a fault")),
     ("long-program-name", Fact(_ask_long_program_name, "the system's cc writes a program named by 252 bytes")),
-    ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
+    ("one-name-disk", Fact(_ask_one_name_disk, "the temporary folder's disk takes two spellings of a name for one")),
+    ("stub-host", Fact(_ask_stub_host,"a stub host (loopback resolver, own namespaces) can be made")),
     ("port-rules", Fact(_ask_port_rules, "a namespace of one's own takes a route rule that refuses a port")),
     ("make-names-its-line", Fact(_ask_make_names_its_line, "make names the makefile's line of a failed recipe")),
     ("gdb-kill-is-the-end", Fact(_ask_gdb_kill_is_the_end, "gdb reports a SIGKILL at once as the program's end")),
@@ -1705,6 +1713,7 @@ DECLARABLE = {
     "sanitizer-leaks": "this host's sanitizer has no leak check: %s",
     "sanitizer-lines": "this host's sanitizer finds no symbolizer for its report: %s",
     "long-program-name": "this system's cc cannot write a program named by 252 bytes: %s",
+    "one-name-disk": "no row here can write his file under another spelling of its name: %s",
     "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
     "port-rules": "this host takes no route rule that refuses a port (ip rule): %s",
     "make-names-its-line": "this make does not name the line of a failed recipe (GNU make 4.0 or later needed): %s",

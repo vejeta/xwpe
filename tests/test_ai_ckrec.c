@@ -504,6 +504,36 @@ static void row_second_name(void)
  wpe_ckrec_free(r);
 }
 
+/** Two spellings of a name: one entry on a disk that takes them for one, and two on every other, also when both are
+    names of one object.  Seen by a walk and by a tool's list. */
+static void row_other_spelling(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkSide now = WPE_CK_NOW;
+ WpeSeen seen;
+ int listed, one;
+
+ for (listed = 0; listed <= 1; listed++) {
+  WpeCkRecord *r = new_record(BOUND_BIG);
+  row_folder(w, sizeof w);
+  put_file(w, "Name", "HIS\n");
+  walk_side(r, WPE_CK_THEN, w);
+  path_of(p, sizeof p, w, "name");
+  one = wpe_seen_look_name(p, 0, &seen) == 0;
+  if (one) put_file(w, "name", "THE RUN'S\n");
+  else link_file(w, "Name", "name");
+  if (listed) {
+   wpe_ckrec_now_begin(r);
+   list_one(r, now, w, "name");
+   if (!one) list_one(r, now, w, "Name");
+  } else
+   walk_side(r, now, w);
+  expect_kind("the other spelling", r, w, "name", one ? ROW_NO_VERDICT : WPE_CK_LINKED);
+  if (one) expect_kind("his own spelling", r, w, "Name", WPE_CK_CHANGED_NO_COPY);
+  wpe_ckrec_free(r);
+ }
+}
+
 static void row_replaced_then_moved(void)
 {
  char w[NAME_MAX_TEST];
@@ -3658,6 +3688,7 @@ int main(void)
  row_table_notes();
  row_renames();
  row_second_name();
+ row_other_spelling();
  row_replaced_then_moved();
  row_order();
  row_order_on_a_back_only_system();

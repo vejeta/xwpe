@@ -6761,6 +6761,88 @@ int wpe_write_link_at(int dirfd, const char *leaf, const char *text)
  return(-1);
 }
 
+/** write_has_accent - Does a name hold a byte beyond ASCII, which one disk can take for one that another tells apart? */
+static int write_has_accent(const char *name)
+{
+ while (*name && (unsigned char)*name < 0x80)
+  name++;
+ return(*name != '\0');
+}
+
+/**
+ * write_spelled_now - How a folder spells the entry that @leaf leads to.
+ * @dirfd: the folder, open; @out/@n: receive the name when it is not @leaf.
+ * Return: 1 when the folder has another spelling, 0 when it has @leaf itself, no such entry, or cannot be read.
+ */
+static int write_spelled_now(int dirfd, const char *leaf, char *out, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_AT(WPE_READ_ASK_FOLDER("the folder of a file put back"), dirfd);
+ WpeReadOutcome o;
+ DIR *d = wpe_read_folder(".", &ask, &o);
+ struct dirent *e;
+ int accent = write_has_accent(leaf), other = 0;
+
+ while (d && (e = readdir(d)) != NULL)
+ {
+  if (strcmp(e->d_name, leaf) == 0)
+  {
+   other = 0;
+   break;
+  }
+  if ((strcasecmp(e->d_name, leaf) == 0 || (accent && write_has_accent(e->d_name))) && wpe_seen_one_entry(dirfd, e->d_name, leaf) &&
+      wpe_path_copy(out, n, e->d_name) == 0)
+   other = 1;
+ }
+ if (d)
+  closedir(d);
+ return(other);
+}
+
+/** write_spell_leaf - Make the folder @dirfd spell the entry @leaf leads to as @leaf; nothing where it does already. */
+static void write_spell_leaf(int dirfd, const char *leaf)
+{
+ char now[WPE_PATH_SIZE], aside[sizeof WPE_WRITE_SPELL_ASIDE + 24];
+
+ if (!write_spelled_now(dirfd, leaf, now, sizeof now) || renameat(dirfd, now, dirfd, leaf) != 0)
+  return;
+ if (!write_spelled_now(dirfd, leaf, now, sizeof now))
+  return;
+ /* Linux takes a rename between two spellings for one that has nothing to do: it goes by a name of its own. */
+ WPE_FMT_SHOWN(aside, WPE_WRITE_SPELL_ASIDE, (long)getpid());
+ if (renameat(dirfd, now, dirfd, aside) == 0 && renameat(dirfd, aside, dirfd, leaf) != 0)
+  (void)renameat(dirfd, aside, dirfd, now);
+}
+
+/**
+ * wpe_write_spell_below - Make each part of a path below an open folder be spelled as it is given.
+ * @rootfd: the folder, open; @rel: the path below it, which is there.
+ *
+ * What the user gets: on a disk that takes two spellings for one name (macOS), a file put back has the name he
+ * gave it, in capitals and accents, and not the one the assistant's command wrote.  Where the disk tells the
+ * two apart nothing is renamed.  A failed rename leaves the other spelling, which opens the same file.
+ */
+void wpe_write_spell_below(int rootfd, const char *rel)
+{
+ char dir[WPE_PATH_SIZE], leaf[WPE_PATH_SIZE];
+ const char *at = rel;
+
+ while (*at)
+ {
+  size_t part = strcspn(at, "/");
+  int fd;
+
+  if (WPE_FMT_WHOLE(dir, "%.*s", (int)(at - rel), rel) != WPE_FMT_OK ||
+      WPE_FMT_WHOLE(leaf, "%.*s", (int)part, at) != WPE_FMT_OK)
+   return;
+  fd = wpe_write_folder_open(rootfd, dir);
+  if (fd < 0)
+   return;
+  write_spell_leaf(fd, leaf);
+  close(fd);
+  at += part + (at[part] == '/');
+ }
+}
+
 /**
  * wpe_write_folders_remove - Take away the folders wpe_write_folders_make made, deepest first.
  * @rootfd: the workspace's folder, open; @made/@n: what the make recorded.

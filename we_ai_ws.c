@@ -6174,9 +6174,11 @@ static int ws_folder_older_than_run(const char *path)
 static int ws_folder_was_then(const char *path)
 {
  WpeKeptFolder one = { (char *)path, 0 };
+ mode_t bits;
 
  if (ck_folders_then.folders == 0) return ws_folder_older_than_run(path);
- return bsearch(&one, ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof one, ws_folder_order) != NULL;
+ if (bsearch(&one, ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof one, ws_folder_order)) return 1;
+ return ck_rec && wpe_ckrec_then_mode(ck_rec, path, &bits);      /* his, under another spelling the disk takes for the same */
 }
 
 /** ws_folders_text - The folders of the checkpoint for the next editor, malloc'd; NULL when they are not all known. */
@@ -12171,6 +12173,19 @@ static void ws_shown_met_ignored(FENSTER *f)
  if (n > 0) free(made);
 }
 
+/** ws_came_back - A file is as it was: it gets the spelling it had too, and the window that shows it its text. */
+static void ws_came_back(FENSTER *f, const char *path)
+{
+ const char *rel = ws_workspace_rel(path);
+ int rootfd = rel ? open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+
+ if (rootfd >= 0) {
+  wpe_write_spell_below(rootfd, rel);
+  close(rootfd);
+ }
+ ws_reload_window(f, path);
+}
+
 /**
  * ws_revert_path - Put one file back the way the checkpoint found it.
  * @f: any window of the editor; @path: the file to put back;
@@ -12209,7 +12224,7 @@ static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
  if (his) rc = ws_his_came_back(f, path, rc);
  if (rc != 0) return rc;
  if (!ws_was_shown(path)) ws_say_put_back_unseen(f, path);
- if (!take_away) ws_reload_window(f, path);
+ if (!take_away) ws_came_back(f, path);
  wpe_ai_trace("changeset revert %s", path);
  return 0;
 }

@@ -124,6 +124,9 @@ int  wpe_seen_ident_on_device(const struct stat *st, const WpeSeenIdent *dev);
 int  wpe_seen_look_fd(int fd, WpeSeen *s);
 int  wpe_seen_look_name(const char *path, int follow, WpeSeen *s);
 int  wpe_seen_look_at(int dirfd, const char *leaf, int follow, WpeSeen *s);
+/* 1 when two spellings name one entry now, on a disk that takes them for one (macOS: letter case, the two ways to write
+   an accent).  0 for two names of one file, which are two entries.  @dirfd as for wpe_seen_look_at. */
+int  wpe_seen_one_entry(int dirfd, const char *a, const char *b);
 /* The folder of the resolved, judged place @real, reached from the root without following a link,
    and in @leaf its name there: a file opened by @leaf in it is the one that was judged.  The
    descriptor serves for names in the folder only.  -1 with errno, @by_link 1 when a link was put

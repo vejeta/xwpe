@@ -2561,14 +2561,14 @@ endif
 # moments against the verdict the judge gives, a renamed file or folder, a bound
 # on either side, a folder nobody may read, and the words of every verdict and
 # note, each on a real folder the test makes.
-test_ai_ckrec_SOURCES = tests/test_ai_ckrec.c tests/seam_arm.h we_testseam.c tests/testdir.h tests/seen_rows.h tests/dot_name_cases.h we_ai_ckrec.c we_ai_lines.c we_ai_ownnames.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
+test_ai_ckrec_SOURCES = tests/test_ai_ckrec.c tests/seam_arm.h we_testseam.c tests/testdir.h tests/seen_rows.h tests/dot_name_cases.h we_ai_ckrec.c we_ai_lines.c we_ai_ownnames.c we_ai_path.c we_runmark.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_ckrec_CFLAGS = $(TEST_CFLAGS)
 # The file that stands on disk while the assistant's run is open (we_ai_openrun.c): what is written reads
 # back the same, a file that is cut at any byte or written by somebody else is told apart, and a text is the
 # run's by its digest alone.
 check_PROGRAMS += test_ai_openrun
 TESTS += test_ai_openrun
-test_ai_openrun_SOURCES = tests/test_ai_openrun.c tests/linebuf.h we_testseam.c we_runhash.c we_ai_openrun.c we_ai_gone.c we_ai_ckrec.c we_ai_lines.c we_ai_ownnames.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
+test_ai_openrun_SOURCES = tests/test_ai_openrun.c tests/linebuf.h we_testseam.c we_runhash.c we_ai_openrun.c we_ai_gone.c we_ai_ckrec.c we_ai_lines.c we_ai_ownnames.c we_ai_path.c we_runmark.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_openrun_CFLAGS = $(TEST_CFLAGS)
 # How long a checkpoint's folder lives (we_ai_ckfolder.c): its record, the sweep at a start and the
 # removal, on real folders the test makes below a state folder of its own.
@@ -2985,6 +2985,7 @@ EXTRA_DIST = \
   tests/test_ai_revert_way_back.py \
   tests/test_ai_revert_killed.py \
   tests/test_ai_revert_links.py \
+  tests/test_ai_revert_one_name.py \
   tests/byte_wchar_shim.c \
   tests/held_output_shim.c \
   tests/kill_step_shim.c \

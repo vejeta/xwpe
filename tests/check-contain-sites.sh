@@ -977,7 +977,7 @@ scan_own_doors() {
       if (line !~ /^[ \t]*if \(!ck_admit_tool_name[ \t]*[(]/) print $0 "  (the first statement of a door is not its ask)"
       next
     }
-    (fn in door) && after == 0 && line ~ /ckrec_spell[ \t]*[(]/ { after = 1; next }
+    (fn in door) && after == 0 && line ~ /(ckrec_spell|ck_spell_at)[ \t]*[(]/ { after = 1; next }
     (fn in walk) && line ~ /(^|[^A-Za-z0-9_])wpe_own_is_hidden[ \t]*[(]/ { asked[fn] = 1 }
     (fn in walk) && line ~ /^[ \t]/ && line ~ /(^|[^A-Za-z0-9_])ck_walk_entry[ \t]*[(]/ && !asked[fn] {
       print $0 "  (an entry is handed on before the owner is asked)"
