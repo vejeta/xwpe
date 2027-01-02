@@ -66,6 +66,42 @@ def test_r_makes_his_link_again(tmp_path, way, held, when):
         assert any(os.path.isfile(p) and open(p, errors="replace").read() == "his loose file\n" for p in found), screen
 
 
+# A name as its two spellings of an accent, and one the run writes with another case: on a disk that takes two spellings
+# for one name (macOS) the run's command meets his link, elsewhere it makes one of its own.
+SPELLED = {
+    "accent-in-one": ("enlac\u00e9", "enlac\u00e9"),
+    "accent-apart": ("enlace\u0301", "enlace\u0301"),
+    "the-other-accent": ("enlac\u00e9", "enlace\u0301"),
+    "the-other-case": ("Link", "link"),
+}
+
+
+# @scenario SC-ai-revert-links-04
+@pytest.mark.parametrize("held", ["git", "git-untracked", "no-git"])
+@pytest.mark.parametrize("spelled", list(SPELLED))
+def test_r_makes_his_link_again_whatever_its_name_is_spelled_like(tmp_path, spelled, held):
+    """His link leads where it led, under the name he gave it, and no link of the run's is left beside it."""
+    his, runs = SPELLED[spelled]
+    place = "su caf\u00e9"
+    ws = _ws(tmp_path, "ln -sfn made.txt '%s'" % runs, held != "no-git")
+    os.symlink("old.txt", ws.dir / his)
+    if held == "git":
+        ws.commit(his)
+    os.unlink(ws.dir / his)
+    os.symlink(place, ws.dir / his)
+
+    def links():
+        return {n: os.readlink(ws.dir / n) for n in os.listdir(ws.dir) if (ws.dir / n).is_symlink()}
+    before = links()
+    with ws.start() as s:
+        _review(ws)
+        assert "made.txt" in links().values()
+        _r(ws)
+        screen = shown(s)
+    assert os.readlink(ws.dir / his) == place, screen
+    assert links() == before, screen
+
+
 BACK_WAYS = dict(WAYS, **{"new-link": "ln -s made.txt fresh", "over-a-file": "ln -sf made.txt old.txt"})
 NAMES = ("link", "fresh", "old.txt")
 

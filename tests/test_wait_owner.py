@@ -379,7 +379,6 @@ class MayFail:
         pass
 
 
-# @scenario SC-harness-trace-wait-D3
 def test_the_wait_for_the_end_reads_what_the_editor_wrote_last(monkeypatch, request):
     """The editor ends between the wait's last look at the terminal and the question whether it has ended: what it
     wrote as it left is on the screen the row reads next."""
