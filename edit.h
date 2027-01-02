@@ -308,6 +308,8 @@ typedef struct undo {
                           a and e hold the block as the change found it */
  POINT caret_left;        /* E_UNDO_CARET_LEFT: the caret as the change left it; b is where it was */
  int eol_back;           /* E_UNDO_EOL: the line break style a replay of the record gives back */
+ int bom_back, final_break_back;  /* E_UNDO_FILE_FORM: the byte order mark and the last line
+                          break of the file, as a replay of the record gives them back */
 }  Undo;
 
 typedef struct STR {

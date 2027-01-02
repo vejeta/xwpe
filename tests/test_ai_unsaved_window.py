@@ -27,6 +27,7 @@ UNDO = "\x15"
 SAVE = "\033OQ"
 WAIT_S = 20
 # A hosted engine that runs its commands in one turn, each after the editor's yes.
+KEEP_FINAL_NEWLINE = 0x1000 + 24       # Options2: the option, and the two bits every options file has
 ENGINE = '''\
 import json, subprocess, sys
 def emit(o):
@@ -229,10 +230,17 @@ def test_a_window_a_command_changed_is_saved_with_its_files_line_ends(tmp_path, 
 
 # @scenario SC-ai-unsaved-window-line-ends
 @pytest.mark.parametrize("was,command", [
-    (b"one\r\ntwo\r\n", "printf 'uno\\ntwo\\n' > t.c"), (b"one\ntwo\n", "printf 'one\\r\\ntwo\\r\\n' > t.c")],
-    ids=["crlf_to_lf", "lf_to_crlf"])
+    (b"one\r\ntwo\r\n", "printf 'uno\\ntwo\\n' > t.c"), (b"one\ntwo\n", "printf 'one\\r\\ntwo\\r\\n' > t.c"),
+    (b"\xef\xbb\xbfone\r\ntwo\r\n", "printf 'one\\ntwo\\n' > t.c"),
+    (b"\xef\xbb\xbfone\ntwo\n", "printf 'uno\\ntwo\\n' > t.c"),
+    (b"one\ntwo\n", "printf '\\357\\273\\277one\\ntwo\\n' > t.c"), (b"one\ntwo", "printf 'uno\\ntwo\\n' > t.c")],
+    ids=["crlf_to_lf", "lf_to_crlf", "mark_and_line_ends", "mark_taken_away", "mark_added", "last_break"])
 def test_one_undo_brings_back_the_line_ends_a_command_changed(tmp_path, was, command):
+    """Also the file's UTF-8 BOM, which no row shows, and with Keep Final newline its last line break."""
     path = tmp_path / "t.c"
+    if not was.endswith(b"\n"):
+        (tmp_path / ".config" / "xwpe").mkdir(parents=True)
+        (tmp_path / ".config" / "xwpe" / "xwperc").write_text("[General]\nOptions2 : %d\n" % KEEP_FINAL_NEWLINE)
     with WpeSession(str(tmp_path), was, env_extra=_with_command(tmp_path, "built-in", command), rows=40, cols=100) as s:
         _commands_ran(s, tmp_path)
         left = path.read_bytes()

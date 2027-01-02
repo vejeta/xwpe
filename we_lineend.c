@@ -676,17 +676,12 @@ int e_eol_replace_all(BUFFER *b, const char *text, WpeBufferStep step, WpeEolPol
 }
 
 /**
- * eol_file_bom_take - Record the signature of a file's bytes a buffer has
- * just taken.
- * @b: the buffer; @had: the bytes started with the mark; @kind: as
- * e_eol_replace_with_file's.
+ * eol_keeps_final_break - Does a Save of this buffer leave out a last line break the file did not have?
+ * @b: the buffer.
  */
-static void eol_file_bom_take(BUFFER *b, int had, WpeEolFileBytes kind)
+static int eol_keeps_final_break(const BUFFER *b)
 {
- if (had)
-  b->bom = E_BOM_HAD;
- else if (kind == E_EOL_FILE_SAVED)
-  b->bom = E_BOM_NONE;
+ return(b->f != NULL && b->f->ed != NULL && (b->f->ed->edopt & ED_KEEP_FILE_ENDING) != 0);
 }
 
 /**
@@ -707,21 +702,28 @@ static WpeEolPolicy eol_file_rows_policy(const BUFFER *b, const WpeEolInfo *info
 }
 
 /**
- * eol_file_breaks_take - Record the line breaks of a file's bytes a buffer has just taken.
+ * eol_file_form_take - Record the line breaks and the signature of a file's bytes a buffer has just taken.
  * @b: the buffer; @info: what the bytes say; @step, @kind: as e_eol_replace_with_file's.
  *
- * Bytes with no line break say nothing of a style: the buffer keeps its own.
+ * Bytes with no line break say nothing of a style: the buffer keeps its own.  What changes is part of the
+ * step, so that Undo gives it back: a mark that came or went shows in no row, and a Save after the Undo would
+ * write it wrong with no word.  A last line break is a change only where the next Save minds it.  With no
+ * memory for the record the buffer still follows the file.
  */
-static void eol_file_breaks_take(BUFFER *b, const WpeEolInfo *info, WpeBufferStep step, WpeEolFileBytes kind)
+static void eol_file_form_take(BUFFER *b, const WpeEolInfo *info, WpeBufferStep step, WpeEolFileBytes kind)
 {
- int follows = info->breaks > 0 && (info->eol == E_EOL_CRLF || kind == E_EOL_FILE_SAVED);
+ int saved = kind == E_EOL_FILE_SAVED;
+ int follows = info->breaks > 0 && (info->eol == E_EOL_CRLF || saved);
+ int eol = follows ? info->eol : b->eol;
+ int bom = saved || info->bom == E_BOM_HAD ? info->bom : b->bom;
+ int final_break = saved ? info->final_break : b->final_break;
+ int changes = eol != b->eol || bom != b->bom || (final_break != b->final_break && eol_keeps_final_break(b));
 
- if (follows && step == E_BUFFER_STEP_NEW && b->eol != info->eol)
-  (void)e_buffer_eol_set(b, info->eol, 0);          /* a step: Undo gives the old line ends back */
- if (follows)
-  b->eol = info->eol;
- if (kind == E_EOL_FILE_SAVED)
-  b->final_break = info->final_break;
+ if (changes && step == E_BUFFER_STEP_NEW)
+  (void)e_buffer_file_form_set(b, eol, bom, final_break);
+ b->eol = eol;
+ b->bom = bom;
+ b->final_break = final_break;
 }
 
 /**
@@ -740,7 +742,8 @@ static void eol_file_breaks_take(BUFFER *b, const WpeEolInfo *info, WpeBufferSte
  * file was read with.  Its line ends are treated alike: a file with CR LF
  * shows no ^M and is saved with one CR a line, and a window shown as saved
  * follows a command that changed the line ends of its file.  One Ctrl-U
- * brings the text and the line ends back.  Return: as e_eol_replace_all.
+ * brings the text, the line ends and the mark back.  Return: as
+ * e_eol_replace_all.
  */
 int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
                             WpeEolPolicy policy, WpeEolFileBytes kind)
@@ -755,10 +758,7 @@ int e_eol_replace_with_file(BUFFER *b, const char *bytes, WpeBufferStep step,
  e_buffer_step_begin(b);
  r = e_eol_replace_all(b, (const char *) text, step, eol_file_rows_policy(b, &info, policy, kind));
  if (r != E_BUFFER_NOMEM)
- {
-  eol_file_bom_take(b, info.bom == E_BOM_HAD, kind);
-  eol_file_breaks_take(b, &info, step, kind);
- }
+  eol_file_form_take(b, &info, step, kind);
  e_buffer_step_end(b);
  return(r);
 }

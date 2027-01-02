@@ -7173,19 +7173,35 @@ static void buffer_change_markers_misplaced(BUFFER *b, Undo *rec)
  rec->nmk = kept;
 }
 
+/* Record @rec keeps how the file of @b is written now; @whole: its byte
+   order mark and its last line break too, not the line break style alone. */
+static void buffer_rec_file_form_keep(Undo *rec, const BUFFER *b, int whole)
+{
+ rec->flags |= E_UNDO_EOL;
+ rec->eol_back = b->eol;
+ if (!whole)
+  return;
+ rec->flags |= E_UNDO_FILE_FORM;
+ rec->bom_back = b->bom;
+ rec->final_break_back = b->final_break;
+}
+
 /* The rows of record @rec are back: a record of a change of the line break
-   style gives the style back too, and its inverse keeps the one it found. */
+   style gives the style back too, one of a change of the whole file also the
+   byte order mark and the last break, and its inverse keeps what it found. */
 static void buffer_replay_eol_back(BUFFER *b, const Undo *rec, Undo *inverse)
 {
- int found = b->eol;
+ int whole = (rec->flags & E_UNDO_FILE_FORM) != 0;
 
  if (!(rec->flags & E_UNDO_EOL))
   return;
+ if (inverse != NULL)
+  buffer_rec_file_form_keep(inverse, b, whole);
  b->eol = rec->eol_back;
- if (inverse == NULL)
+ if (!whole)
   return;
- inverse->flags |= E_UNDO_EOL;
- inverse->eol_back = found;
+ b->bom = rec->bom_back;
+ b->final_break = rec->final_break_back;
 }
 
 /** buffer_caret_inverse - The replay of @inverse ends where the change of @rec left the caret, and the other way round. */
@@ -8971,8 +8987,9 @@ static void buffer_row_fold_cr(STRING *l)
  buffer_line_measure(l);
 }
 
-/* e_buffer_eol_set, whole or not at all. */
-static int buffer_eol_set(BUFFER *b, int eol, int fold_cr)
+/* e_buffer_eol_set, whole or not at all.  @whole: the record keeps the byte
+   order mark and the last line break too. */
+static int buffer_eol_set(BUFFER *b, int eol, int fold_cr, int whole)
 {
  BufferSpliceMem m;
  STRING *lines;
@@ -9004,10 +9021,7 @@ static int buffer_eol_set(BUFFER *b, int eol, int fold_cr)
   return(E_BUFFER_NOMEM);
  }
  if (m.rec != NULL)
- {
-  m.rec->flags |= E_UNDO_EOL;
-  m.rec->eol_back = b->eol;
- }
+  buffer_rec_file_form_keep(m.rec, b, whole);
  m.in_place = 1;
  if (b->f != NULL)
   save = b->f->save;
@@ -9040,9 +9054,32 @@ static int buffer_eol_set(BUFFER *b, int eol, int fold_cr)
 int e_buffer_eol_set(BUFFER *b, int eol, int fold_cr)
 {
  int fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_EOL);
- int r = buffer_eol_set(b, eol, fold_cr);
+ int r = buffer_eol_set(b, eol, fold_cr, 0);
 
  e_buffer_test_fault_leave(fault);
+ return(r);
+}
+
+/**
+ * e_buffer_file_form_set - Give the buffer the form its file has on the disk, as one step.
+ * @b: the buffer; @eol: the line break style; @bom: E_BOM_HAD or E_BOM_NONE;
+ * @final_break: E_FINAL_BREAK_HAD or E_FINAL_BREAK_NONE.
+ *
+ * What the user gets: Ctrl-U after another program rewrote his file gives back
+ * the line breaks and the byte order mark it had, so the next Save writes the
+ * file as it was.  Nothing in the rows shows that a mark went.
+ * Return: E_BUFFER_OK, or E_BUFFER_NOMEM with the form as it was.
+ */
+int e_buffer_file_form_set(BUFFER *b, int eol, int bom, int final_break)
+{
+ int fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_EOL);
+ int r = buffer_eol_set(b, eol, 0, 1);
+
+ e_buffer_test_fault_leave(fault);
+ if (r != E_BUFFER_OK)
+  return(r);
+ b->bom = bom;
+ b->final_break = final_break;
  return(r);
 }
 

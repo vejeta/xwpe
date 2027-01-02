@@ -31,7 +31,7 @@ Bugs fixed in 1.6.x:
 * A file with Windows line ends (CR LF) that the assistant changed, or that `r`
   put back, was saved from its window with a second CR on every line. It now
   keeps its line ends, and a window follows a command that changes them; one
-  Undo gives the old ones back.
+  Undo gives the old ones back, and a UTF-8 BOM that the command took away.
 * In a folder that answers slowly, Esc is seen within two or three answers of
   the folder while the assistant takes its copy of the files, reads the project
   or looks for changes. It could wait for ten of them, with the seconds standing.

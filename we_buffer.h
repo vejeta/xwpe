@@ -111,6 +111,8 @@ typedef struct {
 #define E_UNDO_REDO_CURSOR   16384   /* a Redo of this step ends with the cursor at redo_at, the
                                         block as the records give it (a key that moved the cursor
                                         behind its last change) */
+#define E_UNDO_FILE_FORM     32768   /* with E_UNDO_EOL: a replay gives back bom_back and
+                                        final_break_back too, for a change of the whole file */
 #define E_UNDO_BLOCK_KINDS (E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE)
 
 /* No two flags of a record share a bit: a flag added on another branch with the same
@@ -118,11 +120,13 @@ typedef struct {
 #define E_UNDO_FLAGS_ALL (E_UNDO_MORE | E_UNDO_EMPTIED | E_UNDO_STEP_BLOCK | E_UNDO_REDO_VIEW | \
                           E_UNDO_CURSOR_VIEW | E_UNDO_SUMMED | E_UNDO_BLOCK_KEPT | \
                           E_UNDO_JOINED | E_UNDO_BLOCK_AS_STEP | E_UNDO_EOL | E_UNDO_CARET_LEFT | \
-                          E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE | E_UNDO_KEY_AT | E_UNDO_REDO_CURSOR)
+                          E_UNDO_BLOCK_SIGN | E_UNDO_BLOCK_LAST_LINE | E_UNDO_KEY_AT | E_UNDO_REDO_CURSOR | \
+                          E_UNDO_FILE_FORM)
 #define E_UNDO_FLAGS_SUM (E_UNDO_MORE + E_UNDO_EMPTIED + E_UNDO_STEP_BLOCK + E_UNDO_REDO_VIEW + \
                           E_UNDO_CURSOR_VIEW + E_UNDO_SUMMED + E_UNDO_BLOCK_KEPT + \
                           E_UNDO_JOINED + E_UNDO_BLOCK_AS_STEP + E_UNDO_EOL + E_UNDO_CARET_LEFT + \
-                          E_UNDO_BLOCK_SIGN + E_UNDO_BLOCK_LAST_LINE + E_UNDO_KEY_AT + E_UNDO_REDO_CURSOR)
+                          E_UNDO_BLOCK_SIGN + E_UNDO_BLOCK_LAST_LINE + E_UNDO_KEY_AT + E_UNDO_REDO_CURSOR + \
+                          E_UNDO_FILE_FORM)
 _Static_assert(E_UNDO_FLAGS_ALL == E_UNDO_FLAGS_SUM, "two Undo flags share a bit");
 
 /* What e_buffer_change_end tells its caller. */
@@ -179,6 +183,7 @@ int    e_buffer_clear(BUFFER *b);
 int    e_buffer_set_line(BUFFER *b, int y, const char *text, int n);
 int    e_buffer_set_line_ended(BUFFER *b, int y, const char *text, int n, int term);
 int    e_buffer_eol_set(BUFFER *b, int eol, int fold_cr);
+int    e_buffer_file_form_set(BUFFER *b, int eol, int bom, int final_break);
 char  *e_buffer_to_text(BUFFER *b);
 WpeRowWidth e_buffer_row_width(const BUFFER *b);
 STRING *e_buffer_lines_from_text(const char *text, WpeRowWidth w, int *n);
