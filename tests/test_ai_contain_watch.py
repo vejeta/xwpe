@@ -605,6 +605,8 @@ def _to_the_review(tmp_path, ws, turns, meanwhile=None, before_r=None, listed=No
         assert wait_until(s, lambda: "agent done" in read_text(trace), RUN_TIMEOUT_S, what="the run to be done"), \
             read_text(trace)[-800:]
         wait_review_answerable(s, str(trace))
+        if before_r:                       # such a row presses r: its review is on the screen first
+            assert wait_screen(s, REVIEW_KEYS, RUN_TIMEOUT_S), read_text(trace)[-3000:]
         seen = "\n".join(s.display(drain=0.5))
         if before_r:
             before_r()
@@ -733,9 +735,9 @@ def test_no_reset_is_offered_when_head_can_no_longer_be_read(tmp_path):
     """HEAD is damaged while the review stands: r says that git did not say where it is, and names no command."""
     ws = tmp_path / "ws"
     _named_repo(ws)
-    _, said, last, _ = _to_the_review(tmp_path, ws, [COMMIT_TURN],
-                                      before_r=lambda: (ws / ".git" / "HEAD").write_text("no ref and no commit\n"))
-    assert STAYS in said[0] and "git did not say where HEAD stands" in said[-1], said
+    seen, said, last, trace = _to_the_review(
+        tmp_path, ws, [COMMIT_TURN], before_r=lambda: (ws / ".git" / "HEAD").write_text("no ref and no commit\n"))
+    assert STAYS in said[0] and "git did not say where HEAD stands" in said[-1], (said, seen, trace[-3000:])
     assert OFFER_RESET not in "".join(last) and ALL_BACK not in "".join(last), last
 
 
