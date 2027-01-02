@@ -138,7 +138,7 @@ Terminal and windows:
 * Dialogs work on small screens.
 
 Platforms:
-* macOS has a native window (SDL2), beside XQuartz.  The left Option key is
+* macOS has a native window (SDL), beside XQuartz.  The left Option key is
   Alt, the right one types characters.
 * The XQuartz build links and starts again.
 * xwpe builds on AIX 7.3 and works with the dbx of AIX.

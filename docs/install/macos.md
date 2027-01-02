@@ -5,8 +5,8 @@ Both binaries build clean on macOS (Apple Silicon and Intel) against Homebrew:
 has two builds: the recommended one links against
 [libx11-compat](https://github.com/sysprog21/libx11-compat) (a native window
 through SDL, no XQuartz), and the fallback links against XQuartz +
-Homebrew's Cairo/Pango/Xft stack and is exercised by the X11 test suite (see
-[tests/README.md](../../tests/README.md)).
+Homebrew's Cairo/Pango/Xft stack. The terminal editor is tested on both kinds
+of Mac for each version; the two windows are tried by hand, on Apple Silicon.
 
 > **macOS keyboard heads-up.** The Option key must be set as Meta, and the
 > top-row `F1`-`F12` are taken by the system -- but every command also has a

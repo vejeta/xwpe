@@ -194,18 +194,19 @@ release or quarterly branch can still be 1.5.30a.
 @cindex AIX
 
 The terminal editor @command{wpe} builds and runs on AIX 7.3, and debugs with
-AIX's own @command{dbx}.  The graphical @command{xwpe} has not been tried
-there.  Take GCC, GNU make, @command{pkg-config}, ncurses, json-c and PCRE2,
-with their header files, from the AIX Toolbox, and build the 64-bit editor
-from a release tarball:
+AIX's own @command{dbx}.  The graphical @command{xwpe} builds there too, with
+AIX's X11 headers and libraries, and works on an X11 display.  Take GCC, GNU
+make, @command{pkg-config}, ncurses, json-c and PCRE2, with their header
+files, from the AIX Toolbox, and build the 64-bit editor from a release
+tarball (@option{--without-x} for the terminal editor alone):
 
 @example
 export PATH=/opt/freeware/bin:$PATH OBJECT_MODE=64 CC="gcc -maix64"
-./configure --without-x && gmake
+./configure && gmake
 @end example
 
-@file{docs/install/aix.md} has the library paths @command{configure} may need
-and what @command{dbx} can show with each compiler.
+@file{docs/install/aix.md} has the library paths @command{configure} may need,
+what the window needs and what @command{dbx} can show with each compiler.
 
 @section Configure options
 

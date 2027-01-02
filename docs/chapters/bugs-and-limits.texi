@@ -291,8 +291,10 @@ shortcuts (@pxref{Reference}, ``Whether a key reaches xwpe'').  Either
 enable @samp{Use F1, F2, etc.@: keys as standard function keys} in
 @samp{System Settings @result{} Keyboard}, or use the equivalents that
 do not rely on the top row: @kbd{Alt-M} (Make), @kbd{Alt-C} (Compile),
-and the @kbd{Ctrl-G} debug prefix (@kbd{Ctrl-G S} steps like @key{F8},
-@kbd{Ctrl-G R} runs/continues, @kbd{Ctrl-G P} shows program output).
+and, in the Borland keys, the @kbd{Ctrl-G} debug prefix (@kbd{Ctrl-G S}
+steps like @key{F8}, @kbd{Ctrl-G R} runs/continues, @kbd{Ctrl-G P} shows
+program output).  In the Modern keys @kbd{Alt-D} opens the Debug menu,
+which has them all.
 The @kbd{Alt-} keys themselves need Option-as-Meta enabled in the
 terminal (@pxref{Installation}).
 

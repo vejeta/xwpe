@@ -152,6 +152,7 @@ def _write_what_the_terminal_takes(w, left):
 
 
 # @scenario SC-debug-83
+# @scenario SC-macos-02
 def test_run_with_a_pty_reports_the_exit_status_when_the_reaper_got_there_first(tmp_path):
     """Ctrl-F9 on a program that starts twenty processes ending during the
     run and exits with code 5: Messages reports Return-Code: 5, though the

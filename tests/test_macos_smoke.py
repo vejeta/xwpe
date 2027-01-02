@@ -211,7 +211,7 @@ def _run_checks():
     os.write(m, b'\x1bqe'); drain(m, st, 1.0)
     samples = []
     for _ in range(4):
-        time.sleep(0.5); c = cpu_percent(proc.pid)
+        drain(m, st, 0.5); c = cpu_percent(proc.pid)
         if c is not None: samples.append(c)
     peak = max(samples) if samples else 0.0
     rec('§3', 'No 100% CPU spin when LSP server is unavailable',

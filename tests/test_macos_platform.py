@@ -132,9 +132,9 @@ exec 0<&-
 def test_write_to_a_server_that_closed_its_input_does_not_kill_the_editor(tmp_path):
     """A language server that closes its stdin but stays alive makes the
     editor's next write to it fail with EPIPE.  The editor ignores SIGPIPE, so
-    quitting (which writes shutdown to the server) ends it by itself, not by
-    the signal, which is what macOS does by default to a process that writes to
-    a closed pipe."""
+    it goes on: what is typed then is saved, and quitting (which writes
+    shutdown to the server) ends it by itself, not by the signal, which is what
+    macOS does by default to a process that writes to a closed pipe."""
     gate = program_gate.ProgramGate(tmp_path)
     script = _make_fake_server_gate_close_stdin(gate)
     path = _fake_bin(tmp_path, "clangd", script)
@@ -142,6 +142,10 @@ def test_write_to_a_server_that_closed_its_input_does_not_kill_the_editor(tmp_pa
                     filename="t.c", wait=1.5, env_extra={"PATH": path}) as w:
         w.key("\033q", delay=0.4)
         w.key("e", delay=2.0)               # Alt-Q E: start the server
+        w.key("//", delay=0.5)              # the server is told of the change
+        saved = w.saved_text()
+        assert "//" in saved and w.alive(), \
+            "the editor did not go on after the server closed its input:\n" + saved
         w.key("\033x", delay=0.5)           # Alt-X: quit, which tells the server
         code = w.ended_within(QUIT_WAIT_S, what="the editor to end on Quit")
         assert code != -SIGPIPE_NUMBER, \

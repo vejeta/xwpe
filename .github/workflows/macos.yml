@@ -339,6 +339,12 @@ jobs:
           end
           RUBY
           ruby /tmp/brew_abc.rb
+          # The manual is looked for where this prefix put it, and only an
+          # installed copy shows that.
+          [ -x /tmp/ptenv/bin/python ] || python3 -m venv /tmp/ptenv
+          /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest
+          WPE_BIN=/tmp/xp/bin/wpe /tmp/ptenv/bin/python -m pytest -q -rs -p no:cacheprovider \
+            tests/test_help_info.py::test_help_info_finds_installed_manual_without_infopath
 
       - name: Diagnose the INSTALLED binary (true Homebrew condition)
         if: always()

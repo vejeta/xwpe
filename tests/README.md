@@ -206,7 +206,7 @@ sends only menu strokes.
 
 macOS CI never runs on a push.  `.github/workflows/macos.yml` is
 `workflow_dispatch` only, on the GitHub mirror, and one dispatch runs both
-architectures (`macos-15` for Apple Silicon, `macos-15-intel` for Intel).  Its
+architectures (`macos-26` for Apple Silicon, `macos-26-intel` for Intel).  Its
 `tests` input names the ids the UI step runs alone:
 
 ```bash
@@ -562,9 +562,10 @@ row says which variant it binds in its `variant` field: `libx11-compat` or
 `xquartz` for one, `all` or `gui` for a row of every run. The rows
 `SC-macos-13`, `17` and `19` to `25` are graphical rows of the shim build that
 need a person, a display or a monitor setup: they stay `blocked` in the
-manifest with "Mac only, not run" and their reason, and no run marks one
-passed. `SC-macos-18` and `26` (variant `xquartz`) run on Xvfb here;
-`SC-macos-27` waits for an XQuartz run of the suite. `SC-macos-05`, `16` and
+manifest, with what was measured by hand and when, and no run marks one
+passed. `SC-macos-13` and `19` have rows with a stand-in for the shim too,
+which run on Xvfb here, as do `SC-macos-18` and `26` (variant `xquartz`).
+`SC-macos-27` waits for an XQuartz run of the suite that passes. `SC-macos-05`, `16` and
 `29` are documentation or process rows, read in review.
 
 A skip is never a pass.

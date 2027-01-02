@@ -49,7 +49,7 @@ fixes, and a 15-chapter Texinfo manual.
 | System | Terminal (`wpe`) | Graphical (`xwpe`) | Tried on |
 |--------|------------------|--------------------|----------|
 | **Linux** | yes | X11 and native Wayland | Debian, Ubuntu, Fedora, openSUSE, Arch, Gentoo |
-| **macOS** (Apple Silicon and Intel) | yes | native window (SDL2) or XQuartz | macOS 26 |
+| **macOS** (Apple Silicon and Intel) | yes | native window (SDL) or XQuartz, both tried on Apple Silicon | macOS 26 and 27 |
 | **FreeBSD** | yes | X11 | 15.1 |
 | **OpenBSD** | yes | X11 | 8.0 |
 | **NetBSD** | yes | X11 | 11.1 |

@@ -27,11 +27,11 @@ The terminal editor @command{wpe} runs on all of these; the graphical
 @multitable @columnfractions .20 .45 .35
 @headitem System @tab Graphical editor @tab Tried on
 @item Linux @tab X11 and native Wayland @tab Debian, Ubuntu, Fedora, openSUSE, Arch, Gentoo
-@item macOS @tab native window (SDL2) or XQuartz @tab macOS 26, Apple Silicon and Intel
+@item macOS @tab native window (SDL) or XQuartz, both tried on Apple Silicon @tab macOS 26 and 27, Apple Silicon; 26, Intel
 @item FreeBSD @tab X11 @tab 15.1
 @item OpenBSD @tab X11 @tab 8.0
 @item NetBSD @tab X11 @tab 11.1
-@item AIX @tab not tried @tab 7.3, with its own @command{dbx}
+@item AIX @tab X11, with the X server's own font @tab 7.3, with its own @command{dbx}
 @end multitable
 
 The sandbox for the assistant's commands exists on Linux only
