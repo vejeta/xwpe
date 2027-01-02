@@ -572,6 +572,11 @@ void e_position_ai_window(FENSTER *ai, ECNT *cn)
  * Invalidates altschirm cells so e_refresh repaints them, clears
  * extbyte border flags so NEWSTYLE XDrawLine segments get removed,
  * and in X11 mode clears the pixel area to remove stale graphics.
+ *
+ * A wide character whose second half is the area's left column is repainted
+ * too: what stood on that half made a terminal drop the whole character, and
+ * its first cell, which did not change, would not be sent again.  A padlock
+ * in a title, or a letter of the text, was gone after a menu over its half.
  */
 void e_invalidate_area(int xa, int ya, int xe, int ye)
 {
@@ -583,8 +588,12 @@ void e_invalidate_area(int xa, int ya, int xe, int ye)
  if (ye >= MAXSLNS) ye = MAXSLNS - 1;
 
  for (j = ya; j <= ye; ++j)
+ {
+  if (xa > 0 && (e_gt_flags(xa, j) & CELL_WIDE_SPACER))
+   altschirm[j * MAXSCOL + xa - 1].ch = -1;
   for (i = xa; i <= xe; ++i)
    altschirm[j * MAXSCOL + i].ch = -1;
+ }
 
 #if !defined(NO_XWINDOWS) && defined(NEWSTYLE)
  if (WpeIsXwin())
@@ -4183,7 +4192,7 @@ typedef enum { WIN_DOCUMENT, WIN_LOCKED_FILE, WIN_TOOL_PANE, WIN_PIPE } e_win_ki
                       at the disk: in a folder that answers slowly each paint
                       waited for two, and a file of the user's called like a
                       pane gave the pane his file's padlock.
-     WIN_PIPE        text that came from a pipe -- no padlock, even while
+     WIN_PIPE         text that came from a pipe -- no padlock, even while
                       the pipe is being read and the window is read-only;
                       its frame says where the text came from instead.
      WIN_DOCUMENT     a normal editable document (or Help) -- no marker. */

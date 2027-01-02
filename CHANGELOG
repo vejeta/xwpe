@@ -42,6 +42,10 @@ Bugs fixed in 1.6.x:
   The assistant's pane, Messages and the debugger's windows no longer look at the
   disk each time they are drawn: there the pane took eight seconds to open. A
   file of yours called as one of them no longer gives it a padlock.
+* A window of a file that has a language server is drawn at once with a folder
+  on PATH that answers slowly. The server was looked for at each drawing.
+* A menu or box whose edge stood on half of a wide character (the padlock in a
+  title, a Chinese letter) took that character off the screen when it closed.
 * When the assistant changed the text under the question "Replace this
   occurrence ?", a yes replaced whatever stood there. Replace now looks again
   and asks again.
