@@ -358,6 +358,8 @@ static int test_quiet_moment_through_a_nested_round(void)
 
 /* A box a callback opens: the running reader is not watched meanwhile, and what waited behind the box is dated from
    its last round, not from before it.  He may have saved files while it was up. */
+static int64_t box_last_round;
+
 static void on_data_then_box(int fd, void *data)
 {
  int64_t until = wpe_clock_ms() + SLOW_TICK_MS;
@@ -367,24 +369,24 @@ static void on_data_then_box(int fd, void *data)
  wpe_fd_add(fd, POLLIN, on_data_then_box, NULL);          /* the box comes once */
  if (write(*(int *)data, "y", 1) != 1) return;
  while (wpe_clock_ms() < until) wpe_fd_poll(0);
+ box_last_round = wpe_clock_ms();                         /* however few rounds a slow machine made */
+ wpe_fd_poll(0);
 }
 
 static int test_quiet_moment_behind_a_box(void)
 {
  int p[2], keys[2], bad;
- int64_t began;
 
  if (pipe(p) != 0 || pipe(keys) != 0) return 1;
  wpe_fd_add(keys[0], POLLIN, NULL, NULL);
  wpe_fd_add(p[0], POLLIN, on_data_then_box, &p[1]);
- began = wpe_clock_ms();
  if (write(p[1], "x", 1) != 1) return 1;
  wpe_fd_poll(0);
  wpe_fd_poll(0);
- bad = quiet_seen < began + SLOW_TICK_MS - TIMING_SLACK_MS;
+ bad = quiet_seen < box_last_round;
  wpe_fd_del(p[0]); wpe_fd_del(keys[0]);
  close(p[0]); close(p[1]); close(keys[0]); close(keys[1]);
- if (bad) { printf("FAIL: what waited behind a box is dated %ld ms after it began\n", (long)(quiet_seen - began)); return 1; }
+ if (bad) { printf("FAIL: what waited behind a box is dated %ld ms before the box's last round\n", (long)(box_last_round - quiet_seen)); return 1; }
  return 0;
 }
 

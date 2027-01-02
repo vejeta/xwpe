@@ -677,12 +677,10 @@ class EditSession:
     def ended_within(self, seconds):
         """Has the editor ended, allowing @seconds for a crash to finish (a
         process that dumps core stays until the dump is written, which takes
-        long on a loaded machine)?"""
-        try:
-            self.proc.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
-            return False
-        return True
+        long on a loaded machine)?  The terminal is read meanwhile: on macOS
+        a program does not end before its last words were read."""
+        return self._pump_until_ended([self.master_fd, self.dump_fd], seconds,
+                                      {"pty": 0, "dump": 0})
 
     def _pump(self, fds, seconds, counts):
         """Read the terminal and the dump pipe for at most @seconds, into the
