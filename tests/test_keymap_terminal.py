@@ -169,16 +169,13 @@ def _esc_then_letter_within(tmp_path, gap_s, latest_s):
     """The rows of two keys that left at most @latest_s apart.  A busy machine
     sleeps longer than it was asked: such keys are not the ones under test,
     and a fresh editor gets them again."""
-    made = []
-    for attempt in range(GAP_TRIES):
-        folder = tmp_path / ("try%d" % attempt)
+    folders = [tmp_path / ("try%d" % attempt) for attempt in range(GAP_TRIES)]
+    for folder in folders:
         folder.mkdir()
-        rows, gap = _esc_then_letter(folder, gap_s)
-        if gap <= latest_s:
-            return rows
-        made.append(gap)
-    raise AssertionError("this machine never wrote two keys within %s s: %s"
-                         % (latest_s, made))
+    pairs = (_esc_then_letter(folder, gap_s) for folder in folders)
+    rows = next((rows for rows, gap in pairs if gap <= latest_s), None)
+    assert rows, "this machine never wrote two keys within %s s" % latest_s
+    return rows
 
 
 # @scenario SC-debug-62

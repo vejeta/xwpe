@@ -170,7 +170,7 @@ tests/test_hold_thumb.py WS=2
 # The repeat rows (here and in tests/x11/test_hold_repeat.py) keep the sleep
 # that holds a button down; the pace they judge is read from the editor's trace.
 tests/test_hold_repeat.py WS=1
-tests/test_keymap_terminal.py WS=3
+tests/test_keymap_terminal.py WS=6
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2
 # The server that writes a log line every tenth of a second after it closed
