@@ -1,0 +1,12 @@
+{"runId": "2512-242221",
+ "response":
+ {"unsupported":
+  {"noCode": false,
+   "languages": ["Ruby"],
+   "fileCount": 2,
+   "codePaths":
+   ["contrib/distro-packaging",
+    "contrib/homebrew/core",
+    "contrib/homebrew/tap/Formula",
+    "tools"]}},
+ "inputsDigest": "2097315046792973594:prove="}

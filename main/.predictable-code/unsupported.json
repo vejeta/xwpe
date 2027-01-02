@@ -1,0 +1,8 @@
+{"noCode": false,
+ "languages": ["Ruby"],
+ "fileCount": 2,
+ "codePaths":
+ ["contrib/distro-packaging",
+  "contrib/homebrew/core",
+  "contrib/homebrew/tap/Formula",
+  "tools"]}
