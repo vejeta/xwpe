@@ -91,7 +91,7 @@ QUIT_END_WAIT_S = 10          # how long the editor has to end after Alt-X
 QUIT_SEEN_S = 3               # how long a row reads while it ends before it looks at the result
 
 
-def _wait_for_the_end(proc, seconds):
+def _ended_within(proc, seconds):
     """True when the editor @proc ends within @seconds (stretched by the
     wait scale) while the owner reads its terminal; False when it is still
     running then.  The caller reads the exit status itself."""
@@ -225,7 +225,7 @@ def _run_checks():
     proc, m, scr, st = open_wpe(['e.c'], wd)
     drain(m, st, 1.5)
     os.write(m, b'\x1bx')
-    ended = _wait_for_the_end(proc, QUIT_SEEN_S)
+    ended = _ended_within(proc, QUIT_SEEN_S)
     rec('§4', 'Alt-X quits cleanly',
         'PASS' if ended else 'FAIL',
         f'poll={proc.poll()}')
@@ -240,7 +240,7 @@ def _run_checks():
         action(m, st, route, b'\x1bOQ', b'\x1bf', b's')   # F2 / File -> Save
         os.write(m, b'\x1bx')
         # Once it has ended nothing can still be writing the file.
-        ended = _wait_for_the_end(proc, QUIT_END_WAIT_S)
+        ended = _ended_within(proc, QUIT_END_WAIT_S)
         rec('§4', f'F2 save then Alt-X quit ({route})',
             'PASS' if open(fp).read().startswith('zzint s()') else 'FAIL',
             f'ended within {QUIT_END_WAIT_S} s: {ended}')
@@ -294,7 +294,7 @@ def _run_checks():
     drain(m, st, 1.5)
     drew = screen_has(scr, 'int main')
     os.write(m, b'\x1bx')
-    ended = _wait_for_the_end(proc, QUIT_SEEN_S)
+    ended = _ended_within(proc, QUIT_SEEN_S)
     code = proc.poll()
     rec('§5', 'wpe runs, draws the file and quits with DISPLAY unset',
         'PASS' if drew and code == 0 else 'FAIL',
