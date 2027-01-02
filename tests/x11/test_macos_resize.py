@@ -432,6 +432,10 @@ def test_the_walk_that_runs_out_of_memory_says_so_at_the_next_read(xwpe):
                         _said_or_opened_inside)
     first = _mark(lines, PUMP_IN % "XPending")
     last = _mark(lines, PUMP_OUT % "XPending", first)
+    inside = _walks_between(lines, first, last)
+    assert len(inside) == 1 and _is_grid_of(inside[0], SIZE_C), \
+        "the size was not laid out inside the call (walks there: %s):\n%s" % (
+            inside, "\n".join(lines))
     opened_inside = [line for line in lines[first:last] if "modal enter" in line]
     assert not opened_inside, \
         "a box opened inside the call, where no key can be read: %s\n%s" % (

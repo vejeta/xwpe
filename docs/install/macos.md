@@ -174,6 +174,11 @@ gives it**: the accents, and characters such as `@`, `[`, `{` and `|` on a
 German layout. To swap them, or to make both Alt, set `xwpe*altSide: right`,
 `both` or `none` in your X resources (`~/.Xdefaults`); the default is `left`.
 
+On some layouts an Option letter starts an accent: on the US one these are E, I,
+N, U and the backquote. If Option-E starts an accent instead of opening the Edit
+menu, start the editor with `SDL_MAC_OPTION_AS_ALT=only_left xwpe` (the shim
+built on SDL3). The right Option key goes on typing accents.
+
 **Function keys (F8/F9...) are grabbed by macOS.** By default the top-row keys
 are Mission Control / brightness / volume, so xwpe never sees `F9` (build in the
 Borland keys, a breakpoint in the Modern keys) or `F8` (step). Either tick *System Settings -> Keyboard -> "Use F1, F2, etc. keys
