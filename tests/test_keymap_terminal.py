@@ -151,25 +151,32 @@ def test_shift_f10_is_not_ctrl_f2(tmp_path):
             "Shift-F10 should leave the session where it was:\n%s" % _screen(w)
 
 
-def _esc_then_letter(tmp_path, gap_s, latest_s=float("inf")):
-    """Write ESC, wait gap_s, write "o", and return the screen rows: what the
-    editor made of an Alt-O whose two bytes arrived apart.  A busy machine
-    sleeps longer than it was asked: bytes that left more than @latest_s apart
-    were not the keys of this row, and a fresh editor gets them again."""
+def _esc_then_letter(folder, gap_s):
+    """Write ESC, wait gap_s, write "o", and return the screen rows (what the
+    editor made of an Alt-O whose two bytes arrived apart) and the gap made."""
+    with WpeSession(str(folder), "line one\nline two\n",
+                    filename="t.c") as w:
+        before = time.monotonic()
+        os.write(w.master_fd, b"\x1b")
+        time.sleep(gap_s)              # the gap under test, not a wait
+        os.write(w.master_fd, b"o")
+        made = time.monotonic() - before
+        w._drain(1.0)
+        return w.display(drain=0), made
+
+
+def _esc_then_letter_within(tmp_path, gap_s, latest_s):
+    """The rows of two keys that left at most @latest_s apart.  A busy machine
+    sleeps longer than it was asked: such keys are not the ones under test,
+    and a fresh editor gets them again."""
     made = []
     for attempt in range(GAP_TRIES):
         folder = tmp_path / ("try%d" % attempt)
         folder.mkdir()
-        with WpeSession(str(folder), "line one\nline two\n",
-                        filename="t.c") as w:
-            before = time.monotonic()
-            os.write(w.master_fd, b"\x1b")
-            time.sleep(gap_s)              # the gap under test, not a wait
-            os.write(w.master_fd, b"o")
-            made.append(time.monotonic() - before)
-            w._drain(1.0)
-            if made[-1] <= latest_s:
-                return w.display(drain=0)
+        rows, gap = _esc_then_letter(folder, gap_s)
+        if gap <= latest_s:
+            return rows
+        made.append(gap)
     raise AssertionError("this machine never wrote two keys within %s s: %s"
                          % (latest_s, made))
 
@@ -179,7 +186,7 @@ def test_esc_and_a_letter_close_together_are_alt_and_the_letter(tmp_path):
     """Guard: ESC and "o" up to the Alt window apart (25 ms in curses,
     25 ms more in the decoder, measured: 45 ms works) are Alt-O, which opens
     the Options menu, and the "o" is not typed."""
-    rows = _esc_then_letter(tmp_path, ESC_ALT_GAP_S, ESC_ALT_WINDOW_S)
+    rows = _esc_then_letter_within(tmp_path, ESC_ALT_GAP_S, ESC_ALT_WINDOW_S)
     text = "\n".join(rows)
     assert "Adjust Colors" in text, \
         "ESC then o, %.0f ms apart, should open the Options menu:\n%s" \
@@ -195,7 +202,7 @@ def test_esc_and_a_letter_close_together_are_alt_and_the_letter(tmp_path):
              "is the terminal's platform difference; widening it is a choice "
              "about how long a lone Esc takes, left to the user")
 def test_esc_and_a_letter_far_apart_are_still_alt_and_the_letter(tmp_path):
-    rows = _esc_then_letter(tmp_path, ESC_LATE_GAP_S)
+    rows, _ = _esc_then_letter(tmp_path, ESC_LATE_GAP_S)
     assert "Adjust Colors" in "\n".join(rows)
 
 
