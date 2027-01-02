@@ -322,9 +322,13 @@ void wpe_ckrec_on_disk(WpeCkRecord *r, const char *path);
 /* The path as the disk spelled each part of it at the checkpoint, as far as its walk met the parts: 1, or 0 when it met
    none, and on a disk that tells spellings apart. */
 WPE_CK_RESULT int wpe_ckrec_disk_spelling(WpeCkRecord *r, const char *path, char *out, size_t sz);
-/* Was this file there at the checkpoint under another spelling, and not in its lists?  It is one git tracks then, which
-   git calls untracked under this spelling when its settings are those of another system (core.ignorecase). */
-WPE_CK_RESULT int wpe_ckrec_known_otherwise(WpeCkRecord *r, const char *path);
+/* Does the workspace's disk take two spellings for one name, as the checkpoint found it? */
+WPE_CK_RESULT int wpe_ckrec_one_names(const WpeCkRecord *r);
+/* After the run: git tracks this name.  Kept only on such a disk, until the next look begins. */
+void wpe_ckrec_tracked(WpeCkRecord *r, const char *path);
+/* Is this name, which git calls untracked, another spelling of a file git tracks (wpe_ckrec_tracked)?  Git says so when
+   its settings are those of another system (core.ignorecase).  Not for a name the checkpoint had as untracked. */
+WPE_CK_RESULT int wpe_ckrec_tracked_otherwise(WpeCkRecord *r, const char *path);
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
 WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
                                           WpeCkVerdict *v);

@@ -2586,9 +2586,24 @@ static int ws_git_name_is_folder(const char *name)
  */
 static void ws_git_record_listed_name(WpeCkSide side, const char *name)
 {
- if (side == WPE_CK_NOW && wpe_ckrec_known_otherwise(ck_rec, name)) return;      /* a tracked file: git's own list has it */
+ if (side == WPE_CK_NOW && wpe_ckrec_tracked_otherwise(ck_rec, name)) return;     /* a tracked file: git's own list has it */
  wpe_ckrec_listed(ck_rec, side, name);
  if (ws_git_name_is_folder(name)) wpe_ckrec_walk(ck_rec, side, name);
+}
+
+/**
+ * ws_git_record_tracked - Tell the record, after a run, what git tracks, where the disk takes two spellings for one name.
+ *
+ * A git that does not answer leaves it without: a tracked file the run spelled otherwise can then show as a new one.
+ */
+static void ws_git_record_tracked(void)
+{
+ char **names;
+ int n, i;
+
+ if (!wpe_ckrec_one_names(ck_rec) || ws_git_list("ls-files -z -- .", &names, &n, WS_GITQ_TRACKED) != WS_GIT_YES) return;
+ for (i = 0; i < n; i++) wpe_ckrec_tracked(ck_rec, names[i]);
+ wpe_ai_free_list(names, n);
 }
 
 /**
@@ -2645,6 +2660,7 @@ static WsGitReply ws_git_record_untracked(WpeCkSide side)
  wpe_ckrec_tool_begin(ck_rec, side, ck_dir);
  reply = ws_git_list("ls-files --others --exclude-standard -z -- .", &names, &n, WS_GITQ_UNTRACKED);
  if (reply != WS_GIT_YES) return reply;
+ if (side == WPE_CK_NOW && n > 0) ws_git_record_tracked();
  for (i = 0; i < n; i++) ws_git_record_listed_name(side, names[i]);
  wpe_ai_free_list(names, n);
  ws_git_record_dot_git_names(side);

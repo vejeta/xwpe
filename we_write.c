@@ -6864,15 +6864,22 @@ static void write_spell_leaf(WriteNames *w, int dirfd, const char *dir, const ch
   (void)renameat(dirfd, now, dirfd, leaf);
 }
 
+/* One folder is held for each depth, so a folder is not read again after one below it; the deepest share the last. */
+#define WRITE_SPELL_DEPTHS 16
+
 /** write_spell_below - wpe_write_spell_below for one path; the folders it shares with the path before, @done, are spelled. */
-static void write_spell_below(WriteNames *w, int rootfd, const char *rel, const char *done)
+static void write_spell_below(WriteNames *held, int rootfd, const char *rel, const char *done)
 {
  char dir[WPE_PATH_SIZE], leaf[WPE_PATH_SIZE];
  const char *at = rel, *p;
+ int depth = 0;
 
  for (p = rel; *p && *p == *done; p++, done++)
   if (*p == '/')
+  {
    at = p + 1;
+   depth++;
+  }
 
  while (*at)
  {
@@ -6885,8 +6892,9 @@ static void write_spell_below(WriteNames *w, int rootfd, const char *rel, const 
   fd = wpe_write_folder_open(rootfd, dir);
   if (fd < 0)
    return;
-  write_spell_leaf(w, fd, dir, leaf);
+  write_spell_leaf(&held[depth < WRITE_SPELL_DEPTHS ? depth : WRITE_SPELL_DEPTHS - 1], fd, dir, leaf);
   close(fd);
+  depth++;
   at += part + (at[part] == '/');
  }
 }
@@ -6903,15 +6911,22 @@ static void write_spell_below(WriteNames *w, int rootfd, const char *rel, const 
  */
 void wpe_write_spell_below(int rootfd, char **rel, int n)
 {
- WriteNames w;
+ WriteNames *held = calloc(WRITE_SPELL_DEPTHS, sizeof *held);
+ const char *done = "";
  int i;
 
- memset(&w, 0, sizeof w);
+ if (!held)
+  return;
  if (n > 1)
   qsort(rel, (size_t)n, sizeof *rel, write_name_cmp);
  for (i = 0; i < n; i++)
-  write_spell_below(&w, rootfd, rel[i], i > 0 ? rel[i - 1] : "");
- write_names_free(&w);
+ {
+  write_spell_below(held, rootfd, rel[i], done);
+  done = rel[i];
+ }
+ for (i = 0; i < WRITE_SPELL_DEPTHS; i++)
+  write_names_free(&held[i]);
+ free(held);
 }
 
 /**

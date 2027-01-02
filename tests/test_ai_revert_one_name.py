@@ -13,6 +13,7 @@ import pytest
 
 from build_config import requires
 from host_tools import needs
+from test_ai_host_review_turn import shown
 from test_ai_revert_basket import ALL, _in_basket, _r, _review, _ws
 
 pytestmark = [pytest.mark.wpe_row_budget(120), requires("enable-ai")]
@@ -99,6 +100,23 @@ def test_r_gives_it_back_also_where_gits_settings_are_of_another_system(tmp_path
         screen = _r(ws)
     assert _stand(ws.dir) == before, "%s\nbasket %s\n%s" % (_stand(ws.dir), _in_basket(ws), screen)
     assert ALL in screen and not _in_basket(ws), "%s\n%s" % (_in_basket(ws), screen)
+
+
+# @scenario SC-ai-revert-links-06
+@ONE_NAME
+def test_the_review_names_what_is_new_and_nothing_he_left_alone(tmp_path):
+    """His untracked file, its accent in two pieces, is no row; a repository made where his empty folder was is shown whole."""
+    ws = _ws(tmp_path, "rmdir Lib; git init -q --template= lib; echo run > lib/new.txt")
+    _his(ws, "git")
+    (ws.dir / "Lib").mkdir()
+    (ws.dir / "nai\u0308ve.txt").write_text(HIS_TEXT)
+    with ws.start():
+        _review(ws)
+        said = shown(ws.s)
+        screen = _r(ws)
+    assert "new.txt" in said and "removed" not in said and "ve.txt" not in said, said
+    assert (ws.dir / "nai\u0308ve.txt").read_text() == HIS_TEXT
+    assert not (ws.dir / "lib" / "new.txt").exists(), screen
 
 
 # @scenario SC-ai-revert-links-06

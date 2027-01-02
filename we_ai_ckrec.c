@@ -155,7 +155,8 @@ struct WpeCkRecord {
  CkNames       one_names;
  CkFoldList    folded;     /* the checkpoint's names, filled when a name it does not know comes */
  int           folded_of;  /* how many names the checkpoint had then */
- CkFoldList    on_disk;    /* how the disk spelled each name at the checkpoint, where it takes two spellings for one */
+ CkFoldList    tracked;    /* git's tracked names after the run, on such a disk */
+ CkFoldList    on_disk;   /* how the disk spelled each name at the checkpoint, where it takes two spellings for one */
 };
 
 /* ---- the spelling of a path ---------------------------------------------- */
@@ -517,7 +518,8 @@ static void ck_one_names_ask(WpeCkRecord *r, const char *p)
  if (r->one_names != CK_NAMES_UNASKED || (r->held_root && strcmp(r->held_root, p) == 0) ||
      wpe_path_other_case(p, other, sizeof other) != 0) return;
  if (wpe_seen_one_entry(AT_FDCWD, p, other)) r->one_names = CK_NAMES_ONE;
- else if (wpe_seen_look_name(p, 0, &seen) == 0) r->one_names = CK_NAMES_APART;
+ else if (wpe_seen_look_name(p, 0, &seen) == 0 && wpe_seen_look_name(other, 0, &seen) != 0)
+  r->one_names = CK_NAMES_APART;             /* where both are there, this name cannot tell: the next one is asked */
 }
 
 /** ck_names_forget - What the record knows of spellings is of an older checkpoint. */
@@ -525,6 +527,7 @@ static void ck_names_forget(WpeCkRecord *r)
 {
  ck_fold_forget(&r->folded);
  ck_fold_forget(&r->on_disk);
+ ck_fold_forget(&r->tracked);
  r->folded_of = 0;
  r->one_names = CK_NAMES_UNASKED;
 }
@@ -580,14 +583,28 @@ int wpe_ckrec_disk_spelling(WpeCkRecord *r, const char *path, char *out, size_t 
  return 1;
 }
 
-/** wpe_ckrec_known_otherwise - See we_ai_ckrec.h. */
-int wpe_ckrec_known_otherwise(WpeCkRecord *r, const char *path)
+/** wpe_ckrec_one_names - See we_ai_ckrec.h. */
+int wpe_ckrec_one_names(const WpeCkRecord *r)
 {
- char p[WPE_PATH_SIZE], his[WPE_PATH_SIZE];
+ return r && r->one_names == CK_NAMES_ONE;
+}
 
- if (!r || r->one_names != CK_NAMES_ONE || ckrec_spell(path, p, sizeof p) != 0) return 0;
- if (WPE_FMT_WHOLE(his, "%s", p) != WPE_FMT_OK || ck_fold_spell_parts(&r->on_disk, his, sizeof his) != 0) return 0;
- return !ck_fold_has(&r->on_disk, p) && ck_fold_has(&r->on_disk, his) && !ck_find(r, WPE_CK_THEN, his);
+/** wpe_ckrec_tracked - See we_ai_ckrec.h. */
+void wpe_ckrec_tracked(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE];
+
+ if (wpe_ckrec_one_names(r) && ckrec_spell(path, p, sizeof p) == 0) ck_fold_add(&r->tracked, p);
+}
+
+/** wpe_ckrec_tracked_otherwise - See we_ai_ckrec.h. */
+int wpe_ckrec_tracked_otherwise(WpeCkRecord *r, const char *path)
+{
+ char p[WPE_PATH_SIZE], gits[WPE_PATH_SIZE];
+
+ if (!wpe_ckrec_one_names(r) || ck_spell_at(r, WPE_CK_NOW, path, p, sizeof p) != 0 || ck_find(r, WPE_CK_THEN, p)) return 0;
+ if (ckrec_spell(path, p, sizeof p) != 0 || ckrec_spell(path, gits, sizeof gits) != 0) return 0;
+ return ck_fold_spell(&r->tracked, gits, sizeof gits) == 0 && strcmp(p, gits) != 0;
 }
 
 /** ck_bound - How many files a walk lists on one side: the caller's bound, or WPE_CK_WALK_MAX. */
@@ -1559,6 +1576,7 @@ void wpe_ckrec_now_begin(WpeCkRecord *r)
  int i;
 
  for (i = 0; i < then->n; i++) then->e[i].answer = CK_NOT_ASKED;
+ ck_fold_forget(&r->tracked);
  ck_side_free(&r->side[WPE_CK_NOW]);
  ck_free_notes(r, WPE_CK_NOW);
  free(r->tool_root[WPE_CK_NOW]);
