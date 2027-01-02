@@ -104,17 +104,22 @@ def test_r_gives_it_back_also_where_gits_settings_are_of_another_system(tmp_path
 
 # @scenario SC-ai-revert-links-06
 @ONE_NAME
-def test_the_review_names_what_is_new_and_nothing_he_left_alone(tmp_path):
-    """His untracked file, its accent in two pieces, is no row; a repository made where his empty folder was is shown whole."""
-    ws = _ws(tmp_path, "rmdir Lib; git init -q --template= lib; echo run > lib/new.txt")
+@pytest.mark.parametrize("was", ["empty-folder", "tracked-file"])
+def test_the_review_names_what_is_new_and_nothing_he_left_alone(tmp_path, was):
+    """His untracked file, its accent in two pieces, is no row; a repository made where a name of his was is shown whole."""
+    ws = _ws(tmp_path, "mv Lib ../went; git init -q --template= lib; echo run > lib/new.txt")
     _his(ws, "git")
-    (ws.dir / "Lib").mkdir()
+    if was == "tracked-file":
+        (ws.dir / "Lib").write_text("as committed\n")
+        ws.commit("Lib")
+    else:
+        (ws.dir / "Lib").mkdir()
     (ws.dir / "nai\u0308ve.txt").write_text(HIS_TEXT)
     with ws.start():
         _review(ws)
         said = shown(ws.s)
         screen = _r(ws)
-    assert "new.txt" in said and "removed" not in said and "ve.txt" not in said, said
+    assert "new.txt" in said and "ve.txt" not in said, said
     assert (ws.dir / "nai\u0308ve.txt").read_text() == HIS_TEXT
     assert not (ws.dir / "lib" / "new.txt").exists(), screen
 

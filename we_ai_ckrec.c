@@ -597,12 +597,22 @@ void wpe_ckrec_tracked(WpeCkRecord *r, const char *path)
  if (wpe_ckrec_one_names(r) && ckrec_spell(path, p, sizeof p) == 0) ck_fold_add(&r->tracked, p);
 }
 
+/** ck_bits_find - The index of a spelled path in the folders' bits, or -1. */
+static int ck_bits_find(const WpeCkRecord *r, const char *p)
+{
+ int i;
+ for (i = 0; i < r->nbits; i++)
+  if (strcmp(r->bits[i].path, p) == 0) return i;
+ return -1;
+}
+
 /** wpe_ckrec_tracked_otherwise - See we_ai_ckrec.h. */
 int wpe_ckrec_tracked_otherwise(WpeCkRecord *r, const char *path)
 {
  char p[WPE_PATH_SIZE], gits[WPE_PATH_SIZE];
 
  if (!wpe_ckrec_one_names(r) || ck_spell_at(r, WPE_CK_NOW, path, p, sizeof p) != 0 || ck_find(r, WPE_CK_THEN, p)) return 0;
+ if (path[0] && path[strlen(path) - 1] == '/' && ck_bits_find(r, p) < 0) return 0;      /* a repository where his file was */
  if (ckrec_spell(path, p, sizeof p) != 0 || ckrec_spell(path, gits, sizeof gits) != 0) return 0;
  return ck_fold_spell(&r->tracked, gits, sizeof gits) == 0 && strcmp(p, gits) != 0;
 }
@@ -1154,15 +1164,6 @@ static int ck_saves_find(const WpeCkRecord *r, const char *p)
  int i;
  for (i = 0; i < r->nsaves; i++)
   if (strcmp(r->saves[i].path, p) == 0) return i;
- return -1;
-}
-
-/** ck_bits_find - The index of a spelled path in the folders' bits, or -1. */
-static int ck_bits_find(const WpeCkRecord *r, const char *p)
-{
- int i;
- for (i = 0; i < r->nbits; i++)
-  if (strcmp(r->bits[i].path, p) == 0) return i;
  return -1;
 }
 
