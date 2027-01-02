@@ -1021,8 +1021,76 @@ static void row_a_rename_on_a_back_only_birth(void)
  wpe_ckrec_free(r);
 }
 
+/** bring_in - Put @rel of the folder @out into @w: an object older than the run that the checkpoint never listed. */
+static void bring_in(const char *out, const char *w, const char *rel)
+{
+ char a[NAME_MAX_TEST], b[NAME_MAX_TEST];
+ path_of(a, sizeof a, out, rel);
+ path_of(b, sizeof b, w, rel);
+ if (rename(a, b) != 0) say_fail("setup", "rename %s: %s", a, strerror(errno));
+}
+
 /**
- * row_order_on_a_back_only_system - The verdicts do not depend on the order the files were made, on FreeBSD's rules.
+ * wait_for_a_later_run - Return once a run that begins now begins after the file @st was written.
+ *
+ * A record takes its beginning from the coarse clock, and a system may stamp its files with a finer one.
+ */
+static void wait_for_a_later_run(const struct stat *st)
+{
+ struct timespec date = WPE_STAT_MTIM(st);
+ WpeSeenMoment now;
+ long i;
+ for (i = 0; i < DATE_TRIES; i++) {
+  wpe_seen_moment_now(&now);
+  if (now.moment_at.tv_sec > date.tv_sec ||
+      (now.moment_at.tv_sec == date.tv_sec && now.moment_at.tv_nsec > date.tv_nsec)) return;
+ }
+ say_fail("setup", "no run begins after the file was written");
+}
+
+/**
+ * row_folders_the_checkpoint_did_not_list -A folder of his that no list names is called moved only for what it holds.
+ *
+ * git names no empty folder.  With a new file in it (or in a folder inside it) it is his, and was there all the
+ * time; with a file older than the run in it, it came from somewhere, and so did every folder around that file.
+ */
+static void row_folders_the_checkpoint_did_not_list(void)
+{
+ static const char row[] = "folders the checkpoint did not list";
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r;
+ struct stat st;
+ row_folder(w, sizeof w);
+ row_folder(out, sizeof out);
+ if (!test_observation(seen_rows_birth_fact(w) == SEEN_BIRTH_TRUSTED, row, "a file's birth time proves its age here"))
+  return;
+ make_folder(out, "old");
+ make_folder(out, "old/in");
+ make_folder(out, "came");
+ make_folder(out, "came/in");
+ put_file(out, "came/in/his.txt", "USER\n");
+ path_of(p, sizeof p, out, "came/in/his.txt");
+ if (stat(p, &st) != 0) say_fail("setup", "stat %s: %s", p, strerror(errno));
+ wait_for_a_later_run(&st);
+ r = new_record(BOUND_BIG);
+ walk_side(r, WPE_CK_THEN, w);
+ bring_in(out, w, "old");
+ bring_in(out, w, "came");
+ put_file(w, "old/in/f.txt", "RUN\n");
+ put_file(w, "came/new.txt", "RUN\n");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind(row, r, w, "old", ROW_NO_VERDICT);
+ expect_kind(row, r, w, "old/in", ROW_NO_VERDICT);
+ expect_kind(row, r, w, "old/in/f.txt", WPE_CK_CREATED);
+ expect_kind(row, r, w, "came", WPE_CK_MOVED);
+ expect_kind(row, r, w, "came/in", WPE_CK_MOVED);
+ expect_kind(row, r, w, "came/in/his.txt", WPE_CK_MOVED);
+ expect_kind(row, r, w, "came/new.txt", WPE_CK_CREATED);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * row_order_on_a_back_only_system -The verdicts do not depend on the order the files were made, on FreeBSD's rules.
  *
  * What the user gets: the same answer whichever of the new files the file
  * system gave a removed file's number to.  This is the red a FreeBSD run
@@ -3525,6 +3593,7 @@ int main(void)
  row_old_other_text_is_not_own();
  row_old_image_text();
  row_old_moved_file_by_object();
+ row_folders_the_checkpoint_did_not_list();
  row_old_asks_the_tool();
  row_old_asks_the_tool_only_below_its_folder();
  row_old_walked_folder_says_made();

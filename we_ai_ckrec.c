@@ -2244,6 +2244,7 @@ typedef struct {
  WpeCkWhy         why;
  CkEntry         *from;
  int              number_came_back;   /* MAYBE_COPY: see WpeCkVerdict */
+ int              holds_older;        /* a folder: a file older than the run came to a name in it */
 } CkCall;
 
 /** Is the name present now?  An entry the now side asked for and found absent is not. */
@@ -2767,6 +2768,46 @@ static void ck_judge_now_names(WpeCkRecord *r, CkCall *calls)
  }
 }
 
+/** ck_is_from_nowhere_known - Did an object older than the run come to this name, from no place the checkpoint listed? */
+static int ck_is_from_nowhere_known(const CkCall *c)
+{
+ return c->kind == WPE_CK_MOVED && !c->from;
+}
+
+/** ck_mark_folders_over - Every folder the file @path is in holds something older than the run. */
+static void ck_mark_folders_over(WpeCkRecord *r, const char *path, CkCall *calls)
+{
+ char par[WPE_PATH_SIZE];
+ int pos;
+ if (WPE_FMT_WHOLE(par, "%s", path) != WPE_FMT_OK) return;
+ while (ckrec_parent(par)) {
+  if (ck_locate(ck_side(r, WPE_CK_NOW), par, &pos) < 0) continue;
+  if (calls[pos].holds_older) return;      /* and so do the folders over it */
+  calls[pos].holds_older = 1;
+ }
+}
+
+/**
+ * ck_settle_empty_folders - A folder older than the run that holds nothing older was there, empty, all the time.
+ * @calls: what the rules said of each name present now.
+ *
+ * git names no empty folder, so the checkpoint does not know the one the user made before the run.  What the user
+ * gets: a file the run writes into it is a new file, and his folder is not called moved here.
+ */
+static void ck_settle_empty_folders(WpeCkRecord *r, CkCall *calls)
+{
+ CkSide *s = ck_side(r, WPE_CK_NOW);
+ int i;
+ for (i = 0; i < s->n; i++) {
+  const CkEntry *e = &s->e[s->order[i]];
+  if (!e->is_folder && ck_is_from_nowhere_known(&calls[i])) ck_mark_folders_over(r, e->path, calls);
+ }
+ for (i = 0; i < s->n; i++) {
+  if (s->e[s->order[i]].is_folder && !calls[i].holds_older && ck_is_from_nowhere_known(&calls[i]))
+   calls[i].kind = WPE_CK_STAYED;
+ }
+}
+
 /** Does the folder verdict of @e's folder say the folder moved, so it acts for the file? */
 static int ck_under_moved_folder(WpeCkRecord *r, const CkEntry *e, const CkCall *calls)
 {
@@ -3082,6 +3123,7 @@ int wpe_ckrec_judge_all(WpeCkRecord *r, const WpeCkVerdict **v)
  calls = calloc((size_t)now->n + 1, sizeof *calls);
  if (!calls) { *v = NULL; return 0; }
  ck_judge_now_names(r, calls);
+ ck_settle_empty_folders(r, calls);
  free(r->objects);
  r->objects = NULL;
  if (ck_emit_present(r, calls, &cap) != 0 || ck_emit_then_names(r, &cap) != 0) {

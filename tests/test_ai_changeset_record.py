@@ -421,6 +421,21 @@ def test_git_r_after_an_untracked_file_is_renamed_keeps_it(tmp_path):
     assert re.search(r"n2\.txt:\d+: \[AI\] moved here", rows), rows
 
 
+# @scenario SC-ai-checkpoint-17
+@NEEDS_GIT
+def test_git_his_empty_folder_the_run_writes_into_is_not_called_moved_here(tmp_path):
+    """git lists no empty folder, so the checkpoint does not know the ones he made.  The run's file in one is a new
+    file, which r removes, and the folders stay."""
+    with _auto_run(tmp_path, "git", _run_cmd("echo n > old/in/f.txt", tmp=tmp_path),
+                   prepare=lambda _t: (tmp_path / "old" / "in").mkdir(parents=True)) as (s, t, trace):
+        rows = _messages(s)
+        _revert_all(s, trace)
+        pane = _pane(s, ["reverted"])
+    assert "old/in/f.txt:1: [AI] new file" in rows, rows
+    assert "moved here" not in " ".join(pane.split()), pane
+    assert (tmp_path / "old" / "in").is_dir() and not (tmp_path / "old" / "in" / "f.txt").exists()
+
+
 # @scenario SC-ai-checkpoint-18
 @NEEDS_GIT
 def test_git_r_after_an_ignored_folder_is_renamed_keeps_its_files(tmp_path):
