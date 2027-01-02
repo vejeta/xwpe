@@ -14601,8 +14601,8 @@ int e_prj_save_before_close(FENSTER *f)
  *
  * What the user gets: a name typed wrong in Add Item is told from one that is
  * there, and a folder that does not answer never holds the editor.
- * Return: 1 there, 0 not there, -1 when its folder is silent or the path is
- * too long to ask for.
+ * Return: 1 there, 0 not there, -1 when it cannot be told: its folder is
+ * silent or closed to him, or the path is too long to ask for.
  */
 int e_prj_file_there(const char *name)
 {
@@ -14619,7 +14619,9 @@ int e_prj_file_there(const char *name)
  }
  if (cut || !wpe_far_answers_asked(path, WPE_FAR_ANSWER_MS))
   return(-1);
- return(stat(path, &st) == 0);
+ if (stat(path, &st) == 0)
+  return(1);
+ return(errno == ENOENT || errno == ENOTDIR ? 0 : -1);
 }
 
 /**

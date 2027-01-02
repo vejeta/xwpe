@@ -151,9 +151,17 @@ def test_two_names_typed_as_one_are_two_files_unless_one_has_that_name(tmp_path,
 
 # @scenario SC-compile-50
 @pytest.mark.parametrize("name, said", [("gone.c", "Added to project, not on disk yet: gone.c"),
-                                        ("sub/b.c", "Added to project: sub/b.c")], ids=["not-there", "there"])
+                                        ("sub/b.c", "Added to project: sub/b.c"),
+                                        ("link.c", "Added to project: link.c")],
+                         ids=["not-there", "there", "behind-a-closed-folder"])
 def test_a_name_of_which_there_is_no_file_is_added_and_the_box_says_so(tmp_path, name, said):
+    """Of a file in a folder closed to him nobody can tell whether it is there: nothing is said of the disk."""
     p = Project(tmp_path, {"a.c": _main(), "sub/b.c": _one("one", 1)}, "a.c")
+    if name == "link.c":
+        if os.geteuid() == 0:
+            pytest.skip("no folder is closed to root")
+        (p.ws / "closed").mkdir(mode=0)
+        os.symlink("closed/c.c", str(p.ws / name))
     with p.folder.session(filename="t.c", seed="int t;\n", env={"LC_ALL": "C.UTF-8"}) as s:
         _add_item_box(s, ALT_P, "a")
         s.key(ALT_N, name, "\r", delay=0.6)
