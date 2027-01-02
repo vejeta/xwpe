@@ -353,6 +353,50 @@ def test_a_number_the_row_reused_is_not_read_by_the_drivers_own_read(request):
         "the session went on believing a number it no longer owns is its terminal"
 
 
+LAST_WORDS = b"t.c.ESV saved!"
+
+
+class EndsAfterTheLook:
+    """An editor that writes its last words and ends once the wait has looked at its terminal: where a loaded machine
+    puts the end."""
+    pid = 0
+
+    def __init__(self, slave):
+        self.slave = slave
+        self.returncode = None
+        self.looked = False
+
+    def poll(self):
+        if self.looked and self.returncode is None:
+            os.write(self.slave, LAST_WORDS)
+            self.returncode = 0
+        return self.returncode
+
+
+class MayFail:
+    """What the wait tells the owner of the processes: any exit code will do."""
+    def expect_exit(self):
+        pass
+
+
+# @scenario SC-harness-trace-wait-D3
+def test_the_wait_for_the_end_reads_what_the_editor_wrote_last(monkeypatch, request):
+    """The editor ends between the wait's last look at the terminal and the question whether it has ended: what it
+    wrote as it left is on the screen the row reads next."""
+    session, slave, _ = _session_with_a_pty(request)
+    session.slave_fd = None
+    session.owned = MayFail()
+    session.proc = EndsAfterTheLook(slave)
+    turn_over = wpe_driver._rest_of_turn
+
+    def ends_now(what, started):
+        turn_over(what, started)
+        session.proc.looked = True
+    monkeypatch.setattr(wpe_driver, "_rest_of_turn", ends_now)
+    assert session.ended_within(REUSED_NUMBER_WAIT_S) == 0
+    assert LAST_WORDS in bytes(session.raw), bytes(session.raw)
+
+
 def _session_with_a_pty(request):
     """A WpeSession with a terminal and no editor behind it: what the
     session reads is the row's, so a row can say what arrives and when.

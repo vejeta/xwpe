@@ -4625,6 +4625,8 @@ def _go_session(tmp_path, source, pauses, **more):
     asked = tmp_path / "asked"
     env = {"XWPE_STUB_RUNTIME_PAUSES": str(pauses), "XWPE_STUB_ASKED": str(asked),
            "PATH": RUNTIME_PAUSE_STUB_DIR + ":" + os.environ.get("PATH", "")}
+    if "XWPE_STUB_PREEMPTED" in more:
+        env["GODEBUG"] = "asyncpreemptoff=1"    # the interrupt is the stand-in's: a real one leaves no frame to change
     env.update(more)
     w = WpeSession(str(tmp_path), source, filename="main.go", wait=2.0, env_extra=env)
     return w, lambda what: asked.read_text().split().count(what)

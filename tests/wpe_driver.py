@@ -3186,6 +3186,9 @@ class WpeSession(HisPace, procinfo.ChildAsker):
             self._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
             gui_owner.read_waited_sources()
             _rest_of_turn(self, started)
+        # It may have ended after the turn's last look: its last words are
+        # still in the terminal, and the row reads the screen next.
+        self._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
         return self.proc.returncode
 
     def process_report(self):

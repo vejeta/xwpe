@@ -20,6 +20,7 @@ import signal
 
 import pytest
 
+import gui_owner
 from desk_work_rig import Desk
 from wpe_driver import (ALT, WpeSession, pane_says, typed_bytes, wait_screen, wait_trace,
                         wait_until)
@@ -87,6 +88,20 @@ def close_box(s, desk):
     """Return closes a box nobody asked for only after its second: wait for the editor's line, then press."""
     assert wait_until(s, lambda: box_is_quiet(desk), 20, what="the box's second"), desk.text()
     s.key(RETURN)
+
+
+TIMERS_DUE_S = 0.1             # the seam's timer runs every 20 ms
+
+
+def type_as_the_notice_is_said(s, desk, *keys):
+    """The keys wait in the terminal when the notice is said.  Told and typed one after the other, a loaded machine
+    gave the editor the keys alone first: an Alt-X then ended it before there was any notice.  It is stopped until
+    both are there, and a round of its loop runs the timers that are due before it reads a key."""
+    os.kill(s.proc.pid, signal.SIGSTOP)
+    desk.ask()
+    s.burst(*keys, delay=0)
+    gui_owner.hold_for(TIMERS_DUE_S, "the notice's timer is due when the stopped editor goes on")
+    os.kill(s.proc.pid, signal.SIGCONT)
 
 
 def in_order(text, *needles):
@@ -210,8 +225,7 @@ def test_the_bar_is_back_after_a_notice_shown_when_a_quit_was_cancelled(tmp_path
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         s.key("x")
-        desk.ask()
-        s.burst(ALT_X)
+        type_as_the_notice_is_said(s, desk, ALT_X)
         assert wait_screen(s, SAVE_QUESTION), shown(s)
         s.key(ESC)
         assert wait_screen(s, SAID), shown(s)
@@ -404,8 +418,7 @@ def test_quitting_in_the_burst_of_a_kept_notice_asks_the_save_question_at_once(t
     s, desk = editor(tmp_path, "callback-says:1@1")
     with s:
         s.key("x")
-        desk.ask()
-        s.burst(ALT_X)
+        type_as_the_notice_is_said(s, desk, ALT_X)
         assert wait_screen(s, SAVE_QUESTION), shown(s)
         s.key(ESC)
         assert wait_screen(s, SAID), shown(s)
@@ -681,8 +694,7 @@ def test_quitting_in_the_burst_of_a_kept_ok_notice_asks_the_save_question_at_onc
     s, desk = editor(tmp_path, "callback-says:2@1")
     with s:
         s.key("x")
-        desk.ask()
-        s.burst(ALT_X)
+        type_as_the_notice_is_said(s, desk, ALT_X)
         assert wait_screen(s, SAVE_QUESTION), shown(s)
         s.key(ESC)
         assert wait_screen(s, SAID), shown(s)
@@ -715,8 +727,7 @@ def test_quitting_in_the_burst_of_a_wide_ok_notice_keeps_its_reason(tmp_path):
     the reason at its end is read."""
     s, desk = editor(tmp_path, "callback-says:11@1")
     with s:
-        desk.ask()
-        s.burst(ALT_X)
+        type_as_the_notice_is_said(s, desk, ALT_X)
         assert wait_screen(s, LONG_START), shown(s)
         assert LONG_REASON in shown(s), "the reason was cut off at quit:\n" + shown(s)
 
