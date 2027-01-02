@@ -191,8 +191,8 @@ def test_c_and_r_in_a_worktree_review_after_the_repository_died(tmp_path, monkey
 
 SLOW_ANSWERS_S = "slow 1.0"       # each call on the folder takes a second
 SEEN_WITHIN_S = 8                 # the box, and his Esc: a few calls of the slow folder
-READING_BOX_S = 20                # the pane opens first, with seven such calls, and the box a second later
-ESC_SEEN_S = 5                    # two calls of a second each between two looks at the keyboard, and some room
+READING_BOX_S = 5                 # after Enter: the pane opens without a look at the folder, and the box soon after
+ESC_SEEN_S = 5                   # two calls of a second each between two looks at the keyboard, and some room
 BEFORE_THE_COPY_S = 120          # the task's other looks at the slow folder, before the checkpoint begins
 
 

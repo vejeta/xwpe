@@ -39,6 +39,9 @@ Bugs fixed in 1.6.x:
 * In a folder that answers slowly, Esc is seen within two or three answers of
   the folder while the assistant takes its copy of the files, reads the project
   or looks for changes. It could wait for ten of them, with the seconds standing.
+  The assistant's pane, Messages and the debugger's windows no longer look at the
+  disk each time they are drawn: there the pane took eight seconds to open. A
+  file of yours called as one of them no longer gives it a padlock.
 * When the assistant changed the text under the question "Replace this
   occurrence ?", a yes replaced whatever stood there. Replace now looks again
   and asks again.

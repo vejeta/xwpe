@@ -4157,30 +4157,6 @@ void e_free_view(PIC **pp)
  *pp = NULL;
 }
 
-/* e_win_backs_file - True only when the window's title names a real file on
-   disk -- the one thing the read-only padlock should mark.  The synthetic
-   tool/output panes (Messages, Watches, Stack, "Metals Doctor", and any other
-   e_d_p_named output window, which sets the flag when it creates one) carry
-   the read-only flag (WPE_INS_READONLY) to mean "not editable", but they back
-   no file -- so checking the file exists keeps the
-   padlock honest without enumerating every pane name (a new pane would
-   otherwise sprout a spurious lock, as "Metals Doctor" did).  A locked library
-   source (.metals/readonly, /usr/include header, a 0444 file) DOES exist, so it
-   still earns its lock.  (Help is excluded separately by its DTMD_HELP.) */
-static int e_win_backs_file(FENSTER *f)
-{
- char *full;
- int ok;
-
- if (!f->datnam || !f->datnam[0])
-  return(0);
- full = e_mkfilename(f->dirct, f->datnam);
- ok = (full && access(full, F_OK) == 0);
- if (full)
-  FREE(full);
- return(ok);
-}
-
 /* Title-bar markers (Unicode; wpe_chrome_ascii has the ASCII stand-ins).  The
    tool marker is a BMP, width-1, monochrome glyph on purpose: a wrench/tool
    emoji (0x1F527) is a wide colour SMP glyph that renders blank on some
@@ -4202,8 +4178,12 @@ typedef enum { WIN_DOCUMENT, WIN_LOCKED_FILE, WIN_TOOL_PANE, WIN_PIPE } e_win_ki
                       "Metals Doctor", ...: ins == 8 but backing no file) -- gets
                       the gear ("a tool pane, not your document").  NOT dimmed
                       and NOT "read-only": Messages also carries a running
-                      program's stdin.
-     WIN_PIPE         text that came from a pipe -- no padlock, even while
+                      program's stdin.  The window knows what it was opened
+                      as (e_window_pane), so a frame is drawn without a look
+                      at the disk: in a folder that answers slowly each paint
+                      waited for two, and a file of the user's called like a
+                      pane gave the pane his file's padlock.
+     WIN_PIPE        text that came from a pipe -- no padlock, even while
                       the pipe is being read and the window is read-only;
                       its frame says where the text came from instead.
      WIN_DOCUMENT     a normal editable document (or Help) -- no marker. */
@@ -4215,11 +4195,11 @@ static e_win_kind e_win_kind_of(FENSTER *f)
   return(WIN_DOCUMENT);
  if (f->ed && f == f->ed->f[0])   /* the clipboard / Show Buffer viewer: */
   return(WIN_LOCKED_FILE);        /* read-only, so it wears the padlock */
- if (e_win_backs_file(f))
+ if (!f->datnam || !f->datnam[0])
+  return(WIN_DOCUMENT);
+ if (e_window_pane(f) == WPE_PANE_FILE)
   return(WIN_LOCKED_FILE);
- if (f->datnam && f->datnam[0])
-  return(WIN_TOOL_PANE);
- return(WIN_DOCUMENT);
+ return(WIN_TOOL_PANE);
 }
 
 /** The words a window from a pipe wears after its name, one per WpePipeMark. */

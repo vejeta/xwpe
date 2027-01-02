@@ -23,8 +23,15 @@ GEAR = "⚙"
 pytestmark = requires("enable-ai")
 
 
+LOCK = "\U0001F512"
+
+
 # @scenario SC-ai-chat-09
-def test_ai_pane_is_a_tool_pane(tmp_path):
+@pytest.mark.parametrize("his_file", [None, "AI"])
+def test_ai_pane_is_a_tool_pane(tmp_path, his_file):
+    """Also beside a file of the user's that is called as the pane: the pane wore that file's padlock."""
+    if his_file:
+        (tmp_path / his_file).write_text("his own text\n")
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
@@ -35,3 +42,4 @@ def test_ai_pane_is_a_tool_pane(tmp_path):
     assert any(GEAR in r for r in ai_titles), \
         "AI pane is not marked a tool pane (no gear -> ins != 8 -> would prompt to " \
         "save on quit):\n" + "\n".join(ai_titles)
+    assert not any(LOCK in r for r in ai_titles), "\n".join(ai_titles)
