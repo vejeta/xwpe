@@ -1245,13 +1245,6 @@ BUFFER *e_edit_read_headless(BUFFER *like, FILE *fp)
 static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file,
                        WpeReadOutcome *why)
 {
- extern WOPT *eblst_lsp;                 /* editor bar variant for LSP-backed files */
- extern const char *e_lsp_server_label(FENSTER *);  /* non-NULL => file has a server */
-#ifdef WPE_AI
- extern WOPT *eblst_ai;                  /* editor bar variant while AI is enabled */
- extern WOPT *eblst_lspai;               /* combined bar: LSP server + AI both on   */
- extern int e_ai_bar_wanted(void);       /* AI enabled AND programming mode        */
-#endif
  const EditPaneSpec *spec = e_pane_of(ask->pane);
  const int reads = e_edit_reads_text(ask);
  FILE *fp = NULL;
@@ -1386,39 +1379,8 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  }
  e_edit_apply_pane(f, spec);
  complete_fname = e_edit_read_path(ask, f);
-#ifdef DEBUGGER
- /* A plain editor window (not Help/Messages/Watches/Stack) holding a file a
-    language server understands gets the LSP bottom bar -- the contextual "LSP
-    Menu" entry -- so the IDE actions are discoverable.  Per-window: switching to
-    a non-LSP file shows its normal bar, exactly the desired contextual behaviour.
-    The label is asked because it looks on PATH again: the window's first frame
-    then names a server that was installed since the last look. */
- if (spec->plain == E_EDIT_PLAIN && e_lsp_bar_wanted(f) && e_lsp_server_label(f))
-  f->blst = eblst_lsp;
-#endif
-#ifdef WPE_AI
- /* AI enabled: a plain editor file shows the "Alt-A AI" bottom-bar entry so the
-    assistant is discoverable and mouse-clickable.  On a language-server file the
-    COMBINED bar is used instead, so BOTH the "Alt-Q ? LSP" and "Alt-A AI" hints
-    are shown -- LSP and AI are usable at the same time and neither loses its
-    on-screen hint (Alt-Q keeps working regardless).  The bar is re-selected here
-    on every open AND refreshed live by e_ai_refresh_bars when the runtime toggle
-    flips in Options > AI.  Programming mode only (wpe, xwpe): under we the
-    assistant's key is not bound and a click on the entry would open nothing, so the plain editor
-    keeps its classic bar. */
- if (spec->plain == E_EDIT_PLAIN && e_ai_bar_wanted()) {
-#ifdef DEBUGGER
-  if (e_lsp_bar_wanted(f))
-   f->blst = eblst_lspai;               /* LSP + AI: show both hints */
-  else
-#endif
-   f->blst = eblst_ai;                  /* AI only */
- }
-#endif
- /* An editor bar of the programming modes names F9 and has one entry more;
-    the window paints and takes clicks on as many entries as its bar has. */
- if (spec->plain == E_EDIT_PLAIN && !e_give_debug_bar(f))
-  e_use_editor_bar(f, f->blst);
+ if (spec->plain == E_EDIT_PLAIN)
+  e_give_opened_file_bar(f);
  if (spec->is_view && !reads)
   e_buffer_mark_view(e_window_text(f));       /* a view the editor writes itself */
  if (reads)

@@ -50,11 +50,6 @@ int fk__cursor = 0;
 
 WOPT *eblst, *fblst, *mblst, *dblst, *xblst, *wblst, *rblst;
 WOPT *ablst, *sblst, *hblst, *gblst, *oblst;
-WOPT *eblst_lsp;   /* editor bottom bar shown while an LSP-supported file is active */
-#ifdef WPE_AI
-WOPT *eblst_ai;    /* editor bottom bar shown while the AI assistant is enabled */
-WOPT *eblst_lspai; /* editor bottom bar when a file has BOTH an LSP server and AI */
-#endif
 
 char *e_hlp, *user_shell;
 WOPT *blst;
@@ -862,14 +857,9 @@ static void e_use_style_bars(int style)
 {
  e_bars_use_style(style);
  eblst = e_plain_editor_bar(style);
- eblst_lsp = eblst_lsp_bar;
  fblst = fblst_bar; mblst = mblst_bar; dblst = dblst_bar;
  xblst = xblst_bar; wblst = wblst_bar; rblst = rblst_bar; ablst = ablst_bar;
  sblst = sblst_bar; hblst = hblst_bar; gblst = gblst_bar; oblst = oblst_bar;
-#ifdef WPE_AI
- eblst_ai = eblst_ai_bar;
- eblst_lspai = eblst_lspai_bar;
-#endif
 }
 
 /**
@@ -909,6 +899,7 @@ int e_ai_bar_wanted(void)
 
 #ifdef DEBUGGER
 extern int e_lsp_has_server(FENSTER *);  /* of the kind of file, installed or not */
+extern const char *e_lsp_server_label(FENSTER *);  /* its name, after a look on PATH */
 
 /**
  * e_lsp_bar_wanted - Should an editor window show the language-server bar?
@@ -1194,6 +1185,25 @@ int e_give_debug_bar(FENSTER *f)
   e_use_editor_bar(f, dblst_src_bar);
 #endif
  return(1);
+}
+
+/**
+ * e_give_opened_file_bar - Give the window of a file that was just opened its
+ * bar: the debugger's while a session runs, else the editing bar for the file.
+ * @f: the window, which has its file's name.
+ *
+ * What the user gets: the first frame names the keys that work in this file,
+ * and the language server of its language, also one installed since the last
+ * look on PATH: opening a file looks there again, drawing does not.
+ */
+void e_give_opened_file_bar(FENSTER *f)
+{
+#ifdef DEBUGGER
+ if (e_lsp_bar_wanted(f))
+  (void)e_lsp_server_label(f);
+#endif
+ if (!e_give_debug_bar(f))
+  e_use_editor_bar(f, e_editor_bar_for(f, wpe_binding_style(f->ed->edopt)));
 }
 
 /**

@@ -45605,6 +45605,26 @@ static int e_lsp_declined_here(FENSTER *f)
 }
 
 /**
+ * e_lsp_reports_forget - Forget what the last session told the user.
+ *
+ * A fresh session then says all of it once again: that it is ready, its first
+ * count of errors and warnings, the Doctor's page and its state.
+ */
+static void e_lsp_reports_forget(void)
+{
+ g_lsp_ready_done = 0;
+ g_lsp_pending_ws = NULL;
+ g_lsp_last_err = g_lsp_last_warn = -1;
+ g_lsp_said_err = g_lsp_said_warn = -1;
+ free(g_lsp_doctor_last);
+ g_lsp_doctor_last = NULL;
+ g_lsp_doctor_announced = 0;
+ free(g_lsp_status_last);
+ g_lsp_status_last = NULL;
+ g_lsp_busy = 0;
+}
+
+/**
  * e_lsp_ensure - Make sure a language server is running for @f, so the
  * Alt-Q action the user just pressed can go to it.
  * @f: the window the action was pressed in.
@@ -45681,14 +45701,7 @@ static int e_lsp_ensure(FENSTER *f)
  if (e_lsp_is_worksheet(f))               /* worksheet: show eval results without Alt-Q Y */
   g_inlay_on = 1;
  g_sem_on = 0;  g_sem_nactive = 0;  g_sem_stale = 0;
- g_lsp_ready_done = 0;                     /* fresh session: re-announce "ready" once */
- g_lsp_pending_ws = NULL;
- g_lsp_last_err = g_lsp_last_warn = -1;   /* fresh session: force first report */
- g_lsp_said_err = g_lsp_said_warn = -1;
- free(g_lsp_doctor_last);  g_lsp_doctor_last = NULL;   /* fresh session: re-show Doctor */
- g_lsp_doctor_announced = 0;
- free(g_lsp_status_last);  g_lsp_status_last = NULL;   /* fresh session: clean status   */
- g_lsp_busy = 0;
+ e_lsp_reports_forget();
  /* ASYNC: spawn + send initialize, then return.  The JVM boot, import and first
     compile complete in the background via e_lsp_on_fd_readable. */
  g_lsp_server = srv;
