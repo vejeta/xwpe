@@ -102,11 +102,8 @@ def _editor_ends(proc, seconds):
 def _ended_within(proc, seconds):
     """True once the editor @proc has ended, within @seconds: after it ends
     nothing can still be writing the file a row reads next."""
-    try:
-        proc.wait(timeout=seconds)
-    except Exception:
-        return False
-    return True
+    return gui_owner.holds_within(lambda: proc.poll() is not None,
+                                  "the editor's process to be gone", seconds)
 
 
 def cleanup(proc, master):

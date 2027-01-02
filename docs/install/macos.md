@@ -1,7 +1,7 @@
 # Installing xwpe on macOS
 
-Both binaries build clean on macOS (Apple Silicon and Intel) against Homebrew:
-`wpe` runs natively in a terminal (no X server, no SDL). The graphical `xwpe`
+Both editors build on macOS with Homebrew's libraries. `wpe` runs natively in a
+terminal (no X server, no SDL), on Apple Silicon and on Intel. The graphical `xwpe`
 has two builds: the recommended one links against
 [libx11-compat](https://github.com/sysprog21/libx11-compat) (a native window
 through SDL, no XQuartz), and the fallback links against XQuartz +
