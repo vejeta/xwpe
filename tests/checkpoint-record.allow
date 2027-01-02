@@ -30,8 +30,8 @@ we_ai_ws.c|a:ws_commit_begun_is_made|2|keep|asks git, inside the box of a wait, 
 we_ai_ws.c|b:ws_commit_begun_is_made|2|keep|the same, by the owner of the names
 we_ai_ws.c|e:ws_commit_begun_is_made|2|keep|the same wait; it walks nothing of the workspace
 we_ai_ws.c|a:ws_put_link|1|keep|puts a link back by the write owner's new link, which takes the name by a rename, in the folder the revert opened and judged without following a link, so a folder swapped for a link after the judgement is not followed
-we_ai_ws.c|a:ws_came_back|1|keep|gives a file that was put back the spelling the user gave its name, where the disk takes the run's spelling for the same: the write owner renames one entry to that entry's own name, below the workspace's folder and through no link
-we_ai_ws.c|e:ws_came_back|1|keep|the same: to see how the folder spells that one entry its names are read, and nothing of it enters the record
+we_ai_ws.c|a:ws_names_come_back|1|keep|gives the files that were put back the spelling the disk had for their names, where the disk takes the run's spelling for the same: the write owner renames one entry to that entry's own name, below the workspace's folder and through no link
+we_ai_ws.c|e:ws_names_come_back|1|keep|the same: to see how the folder spells that one entry its names are read, and nothing of it enters the record
 we_ai_ws.c|a:ws_take_link_away|1|keep|takes away the link the run put in a tracked file's place, in the folder the revert opened and judged without following a link, once the text that comes back is in hand
 we_ai_ws.c|a:ws_revert_outside_open|1|keep|the revert's test seam: renames a folder only when a test names the hook, after the folder of a file beyond the workspace was opened
 we_ai_ws.c|a:ws_revert_folder_open|1|keep|the revert's test seam: renames a folder only when a test names the hook, after the way to the file was judged

@@ -115,6 +115,8 @@ int wpe_path_count_outward_links(const char *start, int max_depth, int *truncate
 int  wpe_path_git_safe(const char *rel, const char **why);
 void wpe_path_fold_key(const char *rel, char *key, size_t n);
 int  wpe_path_fold_taken(const char *dir, const char *key);
+/* The path with the ASCII letters of its last name in the other case: 0, or -1 when it has none. */
+int  wpe_path_other_case(const char *path, char *out, size_t n);
 
 /* The one lexical spelling of a place: runs of '/' made one, "." and ".." folded, no link followed.
    wpe_ai_path_lexical gives it for a request's path (relative ones against the working directory),

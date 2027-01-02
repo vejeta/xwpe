@@ -6174,11 +6174,10 @@ static int ws_folder_older_than_run(const char *path)
 static int ws_folder_was_then(const char *path)
 {
  WpeKeptFolder one = { (char *)path, 0 };
- mode_t bits;
 
  if (ck_folders_then.folders == 0) return ws_folder_older_than_run(path);
  if (bsearch(&one, ck_folders_then.folder, (size_t)ck_folders_then.folders, sizeof one, ws_folder_order)) return 1;
- return ck_rec && wpe_ckrec_then_mode(ck_rec, path, &bits);      /* his, under another spelling the disk takes for the same */
+ return ck_rec && wpe_ckrec_folder_then(ck_rec, path);      /* his, under another spelling the disk takes for the same */
 }
 
 /** ws_folders_text - The folders of the checkpoint for the next editor, malloc'd; NULL when they are not all known. */
@@ -11224,9 +11223,27 @@ static void ws_ways_give(FENSTER *f, char ***bad, int *nb, int *cap)
  wpe_ways_free(&ws_ways);
 }
 
+static char **ws_respell;             /* the files put back, as the disk spelled them at the checkpoint, below the workspace */
+static int    ws_respell_n, ws_respell_cap;
+
+/** ws_names_come_back - The files a revert put back get the spelling the disk had for them, all at once: a folder is read once. */
+static void ws_names_come_back(void)
+{
+ int rootfd = ws_respell_n > 0 ? open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+
+ if (rootfd >= 0) {
+  wpe_write_spell_below(rootfd, ws_respell, ws_respell_n);
+  close(rootfd);
+ }
+ wpe_ai_free_list(ws_respell, ws_respell_n);
+ ws_respell = NULL;
+ ws_respell_n = ws_respell_cap = 0;
+}
+
 /** ws_ways_end - The revert is over, whatever failed in it: every folder gets the bits it is owed.  As ws_ways_give. */
 static void ws_ways_end(FENSTER *f, char ***bad, int *nb, int *cap)
 {
+ ws_names_come_back();                       /* while the folders it opened for itself are open */
  ws_ways_give(f, bad, nb, cap);
  ws_ways_on = 0;
 }
@@ -12173,16 +12190,14 @@ static void ws_shown_met_ignored(FENSTER *f)
  if (n > 0) free(made);
 }
 
-/** ws_came_back - A file is as it was: it gets the spelling it had too, and the window that shows it its text. */
+/** ws_came_back - A file is as it was: the window that shows it gets its text, and the file its spelling when the revert ends. */
 static void ws_came_back(FENSTER *f, const char *path)
 {
- const char *rel = ws_workspace_rel(path);
- int rootfd = rel ? open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+ char his[WPE_PATH_SIZE];
+ const char *rel;
 
- if (rootfd >= 0) {
-  wpe_write_spell_below(rootfd, rel);
-  close(rootfd);
- }
+ if (ck_rec && wpe_ckrec_disk_spelling(ck_rec, path, his, sizeof his) && (rel = ws_workspace_rel(his)) != NULL)
+  ws_list_push(&ws_respell, &ws_respell_n, &ws_respell_cap, ws_strdup(rel));
  ws_reload_window(f, path);
 }
 
@@ -21171,6 +21186,13 @@ static void ws_hash_visit_attributes(const char *path, void *data)
   wpe_runhash_note(x->h, path, WPE_RUNHASH_STEERS);
 }
 
+/** ws_hash_visit_then - The same at the checkpoint, where the record hears how the disk spells each name. */
+static void ws_hash_visit_then(const char *path, void *data)
+{
+ wpe_ckrec_on_disk(ck_rec, path);
+ ws_hash_visit_attributes(path, data);
+}
+
 /**
  * ws_hash_visit_marked - Note a file git ignores when a tool of yours runs it (the table, or a place git runs).
  *
@@ -21251,11 +21273,11 @@ static void ws_attrs_note_outside(WpeRunHashes *h)
  * run something the run wrote.  A part of a large project that was not looked
  * at, or a folder nobody can enter, only makes the record a cut one.
  */
-static void ws_hash_note_steering(WsHashCtx *x, int *answered, WsWalkVisit visit_dir)
+static void ws_hash_note_steering(WsHashCtx *x, int *answered, WsWalkVisit visit, WsWalkVisit visit_dir)
 {
  size_t i;
 
- ck_folders_unreached = !ws_walk_tree(ck_dir, ws_hash_visit_attributes, visit_dir, x);
+ ck_folders_unreached = !ws_walk_tree(ck_dir, visit, visit_dir, x);
  if (ck_folders_unreached || x->facts->failed) x->h->cut = 1;
  ws_attrs_note_outside(x->h);
  if (!ws_hash_note_gitdir_attributes(x)) *answered = 0;
@@ -21392,7 +21414,7 @@ static void ws_hash_record_then(void)
  x.h = &ck_hash_then;
  x.facts = &facts;
  ws_record_root_bits();                      /* the folders' bits come with the walk that looks for steering files */
- ws_hash_note_steering(&x, &whole, ws_visit_folder_bits);
+ ws_hash_note_steering(&x, &whole, ws_hash_visit_then, ws_visit_folder_bits);
  if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  wpe_gitfacts_free(&facts);
  ck_hash_taken = 1;
@@ -21541,7 +21563,7 @@ static void ws_hash_review_guard(void)
  x.h = &now;
  x.facts = &ck_facts_now;
  ws_new_closed_forget();
- ws_hash_note_steering(&x, &whole, ws_visit_new_closed);
+ ws_hash_note_steering(&x, &whole, ws_hash_visit_attributes, ws_visit_new_closed);
  ws_new_folders_judge();
  if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  ck_hash_steer_seen = ck_hash_place_seen = 0;

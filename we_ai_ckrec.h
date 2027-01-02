@@ -314,6 +314,13 @@ typedef void (*WpeCkBitsSay)(const char *path, mode_t was, mode_t now, void *dat
 void wpe_ckrec_bits_changed(WpeCkRecord *r, WpeCkBitsSay say, void *data);
 /* The permission bits the checkpoint saw on a name, 1 when it knew them. */
 WPE_CK_RESULT int wpe_ckrec_then_mode(WpeCkRecord *r, const char *path, mode_t *mode);
+/* Did the checkpoint see a folder (wpe_ckrec_folder_bits) at this name, or at another spelling the disk takes for it? */
+WPE_CK_RESULT int wpe_ckrec_folder_then(WpeCkRecord *r, const char *path);
+/* A disk can take two spellings for one name (macOS), and git's spelling of a file need not be the disk's.  The
+   checkpoint's walk met this name; a folder's bits say it too.  Kept only on such a disk. */
+void wpe_ckrec_on_disk(WpeCkRecord *r, const char *path);
+/* The path as the disk spelled each part of it at the checkpoint: 1, or 0 on a disk that tells spellings apart. */
+WPE_CK_RESULT int wpe_ckrec_disk_spelling(WpeCkRecord *r, const char *path, char *out, size_t sz);
 /* The same, the fresh look made at @leaf in the open folder @dirfd. */
 WPE_CK_RESULT int wpe_ckrec_may_remove_at(WpeCkRecord *r, const char *path, int dirfd, const char *leaf,
                                           WpeCkVerdict *v);

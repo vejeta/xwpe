@@ -518,6 +518,9 @@ static void row_other_spelling(void)
   row_folder(w, sizeof w);
   put_file(w, "Name", "HIS\n");
   walk_side(r, WPE_CK_THEN, w);
+  path_of(p, sizeof p, w, "dir");
+  make_folder(w, "dir");
+  wpe_ckrec_folder_bits(r, p, 0755);      /* a folder's bits come with the question whether the disk takes two spellings for one */
   path_of(p, sizeof p, w, "name");
   one = wpe_seen_look_name(p, 0, &seen) == 0;
   if (one) put_file(w, "name", "THE RUN'S\n");
@@ -532,6 +535,29 @@ static void row_other_spelling(void)
   if (one) expect_kind("his own spelling", r, w, "Name", WPE_CK_CHANGED_NO_COPY);
   wpe_ckrec_free(r);
  }
+}
+
+/** A folder renamed by one capital, with a link to it left at its old name: his file is at the new place, moved. */
+static void row_link_at_the_old_spelling(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeSeen seen;
+
+ row_folder(w, sizeof w);
+ make_folder(w, "src");
+ put_file(w, "src/inner.txt", "HIS\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "src");
+ wpe_ckrec_folder_bits(r, p, 0755);
+ path_of(p, sizeof p, w, "Src");
+ if (wpe_seen_look_name(p, 0, &seen) != 0) {      /* where the disk takes both for one there is no room for the link */
+  rename_to(w, "src", "Src");
+  symlink_folder(w, "src", "Src");
+  walk_side(r, WPE_CK_NOW, w);
+  expect_kind("behind a link of the old spelling", r, w, "Src/inner.txt", WPE_CK_MOVED);
+ }
+ wpe_ckrec_free(r);
 }
 
 static void row_replaced_then_moved(void)
@@ -3689,6 +3715,7 @@ int main(void)
  row_renames();
  row_second_name();
  row_other_spelling();
+ row_link_at_the_old_spelling();
  row_replaced_then_moved();
  row_order();
  row_order_on_a_back_only_system();

@@ -1251,6 +1251,30 @@ void wpe_path_fold_key(const char *rel, char *key, size_t n)
 }
 
 /**
+ * wpe_path_other_case - The path whose last name has each ASCII letter in the other case.
+ * @path: the path; @out/@n: the result.
+ * Return: 0, or -1 when that name has no such letter, or the result does not fit.
+ *
+ * What the user gets: one look at the two names tells whether his disk takes them for one.
+ */
+int wpe_path_other_case(const char *path, char *out, size_t n)
+{
+ static const char here[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", there[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+ const char *at;
+ char *s;
+ int letters = 0;
+
+ if (wpe_path_copy(out, n, path) != 0) return -1;
+ s = strrchr(out, '/');
+ for (s = s ? s + 1 : out; *s; s++) {
+  if ((at = strchr(here, *s)) == NULL) continue;
+  *s = there[at - here];
+  letters++;
+ }
+ return letters ? 0 : -1;
+}
+
+/**
  * wpe_path_fold_taken - Does a folder already hold a name whose fold key is @key?
  * @dir: the folder; @key: a fold key (wpe_path_fold_key).
  * Return: 1 when one of its entries folds to @key, else 0 (also when the folder is not there).

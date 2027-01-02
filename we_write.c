@@ -6798,30 +6798,74 @@ static int write_spelled_now(int dirfd, const char *leaf, char *out, size_t n)
  return(other);
 }
 
-/** write_spell_leaf - Make the folder @dirfd spell the entry @leaf leads to as @leaf; nothing where it does already. */
-static void write_spell_leaf(int dirfd, const char *leaf)
-{
- char now[WPE_PATH_SIZE], aside[sizeof WPE_WRITE_SPELL_ASIDE + 24];
+/** The names of the folder looked at last, ordered: files put back come in the order of their folders. */
+typedef struct { char dir[WPE_PATH_SIZE]; char **name; int n, cap, read; } WriteNames;
 
- if (!write_spelled_now(dirfd, leaf, now, sizeof now) || renameat(dirfd, now, dirfd, leaf) != 0)
-  return;
- if (!write_spelled_now(dirfd, leaf, now, sizeof now))
-  return;
- /* Linux takes a rename between two spellings for one that has nothing to do: it goes by a name of its own. */
- WPE_FMT_SHOWN(aside, WPE_WRITE_SPELL_ASIDE, (long)getpid());
- if (renameat(dirfd, now, dirfd, aside) == 0 && renameat(dirfd, aside, dirfd, leaf) != 0)
-  (void)renameat(dirfd, aside, dirfd, now);
+/** write_name_cmp - Two names, for qsort and bsearch. */
+static int write_name_cmp(const void *a, const void *b)
+{
+ return(strcmp(*(char *const *)a, *(char *const *)b));
 }
 
-/**
- * wpe_write_spell_below - Make each part of a path below an open folder be spelled as it is given.
- * @rootfd: the folder, open; @rel: the path below it, which is there.
- *
- * What the user gets: on a disk that takes two spellings for one name (macOS), a file put back has the name he
- * gave it, in capitals and accents, and not the one the assistant's command wrote.  Where the disk tells the
- * two apart nothing is renamed.  A failed rename leaves the other spelling, which opens the same file.
- */
-void wpe_write_spell_below(int rootfd, const char *rel)
+/** write_names_free - Let go of a folder's names. */
+static void write_names_free(WriteNames *w)
+{
+ int i;
+
+ for (i = 0; i < w->n; i++)
+  free(w->name[i]);
+ free(w->name);
+ w->name = NULL;
+ w->n = w->cap = w->read = 0;
+}
+
+/** write_names_read - Hold the names of the open folder @dirfd, whose path is @dir, unless they are held. */
+static void write_names_read(WriteNames *w, int dirfd, const char *dir)
+{
+ WpeReadAsk ask = WPE_READ_ASK_AT(WPE_READ_ASK_FOLDER("the folder of a file put back"), dirfd);
+ WpeReadOutcome o;
+ struct dirent *e;
+ DIR *d;
+
+ if (w->read && strcmp(w->dir, dir) == 0)
+  return;
+ write_names_free(w);
+ if (wpe_path_copy(w->dir, sizeof w->dir, dir) != 0 || !(d = wpe_read_folder(".", &ask, &o)))
+  return;
+ w->read = 1;
+ while ((e = readdir(d)) != NULL)
+ {
+  if (w->n == w->cap)
+  {
+   char **more = realloc(w->name, (size_t)(w->cap ? w->cap * 2 : 64) * sizeof *more);
+
+   if (!more)
+    break;
+   w->name = more;
+   w->cap = w->cap ? w->cap * 2 : 64;
+  }
+  if ((w->name[w->n] = strdup(e->d_name)) != NULL)
+   w->n++;
+ }
+ closedir(d);
+ if (w->n > 1)
+  qsort(w->name, (size_t)w->n, sizeof *w->name, write_name_cmp);
+}
+
+/** write_spell_leaf - Make the folder @dirfd, whose path is @dir, spell the entry @leaf leads to as @leaf. */
+static void write_spell_leaf(WriteNames *w, int dirfd, const char *dir, const char *leaf)
+{
+ char now[WPE_PATH_SIZE];
+
+ write_names_read(w, dirfd, dir);
+ if (w->n > 0 && bsearch(&leaf, w->name, (size_t)w->n, sizeof *w->name, write_name_cmp))
+  return;
+ if (write_spelled_now(dirfd, leaf, now, sizeof now))
+  (void)renameat(dirfd, now, dirfd, leaf);
+}
+
+/** write_spell_below - wpe_write_spell_below for one path. */
+static void write_spell_below(WriteNames *w, int rootfd, const char *rel)
 {
  char dir[WPE_PATH_SIZE], leaf[WPE_PATH_SIZE];
  const char *at = rel;
@@ -6837,10 +6881,33 @@ void wpe_write_spell_below(int rootfd, const char *rel)
   fd = wpe_write_folder_open(rootfd, dir);
   if (fd < 0)
    return;
-  write_spell_leaf(fd, leaf);
+  write_spell_leaf(w, fd, dir, leaf);
   close(fd);
   at += part + (at[part] == '/');
  }
+}
+
+/**
+ * wpe_write_spell_below - Make each part of some paths below an open folder be spelled as it is given.
+ * @rootfd: the folder, open; @rel/@n: the paths below it, which are there; they are put in order.
+ *
+ * What the user gets: on a disk that takes two spellings for one name (macOS), a file put back has the name he
+ * gave it, in capitals and accents, and not the one the assistant's command wrote.  Where the disk tells the
+ * two apart nothing is renamed.  One rename takes one entry from one spelling to the other, so no moment is
+ * without the file; where the system does not do that (Linux, on such a disk) the other spelling stays, which
+ * opens the same file.
+ */
+void wpe_write_spell_below(int rootfd, char **rel, int n)
+{
+ WriteNames w;
+ int i;
+
+ memset(&w, 0, sizeof w);
+ if (n > 1)
+  qsort(rel, (size_t)n, sizeof *rel, write_name_cmp);
+ for (i = 0; i < n; i++)
+  write_spell_below(&w, rootfd, rel[i]);
+ write_names_free(&w);
 }
 
 /**

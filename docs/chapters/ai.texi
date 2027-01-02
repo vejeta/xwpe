@@ -3532,7 +3532,11 @@ that rewrites objects that already existed now lists each as
 @samp{changed, no copy}, where the review used to say @samp{changeset empty}.
 The review does not see what a command changes below a folder git ignores
 whole, a rewrite of the same length inside one tick of the file system's clock
-(2 s on FAT, 1 s on HFS+), or a change on a file system that stamps none;
+(2 s on FAT, 1 s on HFS+), a change on a file system that stamps none, or, on a
+disk that takes @file{Notes.txt} and @file{notes.txt} for one name (macOS), a
+command that only changes the spelling of a name, as git does not see it
+either; one that also changes the text is an ordinary row, and @kbd{r} gives
+the old spelling back too.
 @command{chmod}, @command{chown}, @command{ln} and a rename there and back show
 as @samp{changed, no copy} with the bytes intact.  The review's @kbd{c} commits
 only the files git tracked before the run plus the files the run created, and
