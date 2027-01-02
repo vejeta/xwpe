@@ -192,7 +192,7 @@ def test_c_and_r_in_a_worktree_review_after_the_repository_died(tmp_path, monkey
 SLOW_ANSWERS_S = "slow 1.0"       # each call on the folder takes a second
 SEEN_WITHIN_S = 8                 # the box, and his Esc: a few calls of the slow folder
 READING_BOX_S = 5                 # after Enter: the pane opens without a look at the folder, and the box soon after
-ESC_SEEN_S = 5                   # two calls of a second each between two looks at the keyboard, and some room
+ESC_SEEN_S = 5                    # two calls of a second each between two looks at the keyboard, and some room
 BEFORE_THE_COPY_S = 120          # the task's other looks at the slow folder, before the checkpoint begins
 
 
@@ -252,6 +252,26 @@ def _stop_the_reading(w, tmp_path, flag, start):
                       what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
     flag.unlink()
     assert wait_pane_words(w, NOTHING_SENT, END_DEADLINE_S), _screen(w) + _trace(tmp_path)[-3000:]
+
+
+SLOW_PATH_S = "slow 4.0"          # each look on PATH takes as long
+DRAWN_S = 2                       # a frame at the terminal's new width
+
+
+@dead_mount
+def test_a_window_is_drawn_at_once_with_a_slow_folder_on_path(tmp_path, monkeypatch):
+    """The bar of a C file names its language server.  The server was looked for on PATH each time the frame was
+    drawn, so a folder there that answers slowly held up the screen."""
+    flag = _editor_over_dead_mount(tmp_path, monkeypatch, life=LONG_LIFE_S)
+    path = "%s:%s" % (tmp_path / "mnt", os.environ.get("PATH", ""))
+    with _session(tmp_path, "local.c", env={"PATH": path}) as w:
+        assert wait_screen(w, "clangd", END_DEADLINE_S), _screen(w)
+        flag.write_text(SLOW_PATH_S)
+        w.resize(110, 30, delay=0)
+        assert wait_until(w, lambda: any("local.c" in row and len(row.rstrip()) > 105 for row in w.display(drain=0)),
+                          DRAWN_S, what="the frame at the new width"), _screen(w)
+        assert wait_screen(w, "clangd", DRAWN_S), _screen(w)
+        flag.unlink()
 
 
 def _erase(w, words):

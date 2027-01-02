@@ -43258,6 +43258,22 @@ static const e_lsp_server e_lsp_servers[] = {
    0, E_LSP_RUNS_CARGO },
 };
 
+#define E_LSP_SERVERS ((int)(sizeof(e_lsp_servers) / sizeof(e_lsp_servers[0])))
+
+/* What the last look on PATH found for a language, at its first row's place. */
+static const e_lsp_server *e_lsp_server_found[E_LSP_SERVERS];
+
+/** e_lsp_server_first - The place of a language's preferred server, or -1 for none. */
+static int e_lsp_server_first(const char *lang)
+{
+ int i;
+
+ for (i = 0; lang && i < E_LSP_SERVERS; i++)
+  if (!strcmp(e_lsp_servers[i].lang, lang))
+   return(i);
+ return(-1);
+}
+
 /* e_lsp_server_for - the server descriptor for a language.  When a language lists
    several candidates (preference order), returns the first whose binary is on
    PATH; if none is installed, returns the first candidate, so the status bar and
@@ -43265,20 +43281,41 @@ static const e_lsp_server e_lsp_servers[] = {
    no server at all. */
 static const e_lsp_server *e_lsp_server_for(const char *lang)
 {
- const e_lsp_server *first = NULL;
- unsigned i;
- if (!lang)
+ int first = e_lsp_server_first(lang);
+ int i;
+
+ if (first < 0)
   return(NULL);
- for (i = 0; i < sizeof(e_lsp_servers) / sizeof(e_lsp_servers[0]); i++)
+ e_lsp_server_found[first] = &e_lsp_servers[first];   /* none installed -> the preferred candidate */
+ for (i = first; i < E_LSP_SERVERS; i++)
  {
-  if (strcmp(e_lsp_servers[i].lang, lang))
+  if (strcmp(e_lsp_servers[i].lang, lang) || e_test_command((char *)e_lsp_servers[i].argv[0]))
    continue;
-  if (!first)
-   first = &e_lsp_servers[i];
-  if (e_test_command((char *)e_lsp_servers[i].argv[0]) == 0)
-   return(&e_lsp_servers[i]);          /* installed -> use this one */
+  e_lsp_server_found[first] = &e_lsp_servers[i];      /* installed -> use this one */
+  break;
  }
- return(first);                         /* none installed -> the preferred candidate */
+ return(e_lsp_server_found[first]);
+}
+
+/**
+ * e_lsp_server_to_name - The server a window's frame names for a language.
+ * @lang: what e_lsp_lang_for gave, or NULL.
+ *
+ * What the user gets: a window is drawn at once, also with a folder on PATH that
+ * answers slowly.  It is the server found when a file of the language was opened
+ * or a request was last made, and those look for it again.
+ *
+ * Return: its row, or NULL for a language that has no server.
+ */
+static const e_lsp_server *e_lsp_server_to_name(const char *lang)
+{
+ int first = e_lsp_server_first(lang);
+
+ if (first < 0)
+  return(NULL);
+ if (e_lsp_server_found[first])
+  return(e_lsp_server_found[first]);
+ return(e_lsp_server_for(lang));
 }
 
 /* A Metals worksheet (*.sc / *.worksheet.sc): Metals evaluates each top-level
@@ -47386,11 +47423,11 @@ const char *e_lsp_server_label(FENSTER *f)
    entry's hot-key width stays correct. */
 void e_lsp_bar_label(FENSTER *f)
 {
- const char *srv = e_lsp_server_label(f);
+ const e_lsp_server *srv = e_lsp_server_to_name(e_lsp_lang_for(f));
 
  if (!srv)
   return;
- e_bars_name_server(srv);   /* both bars that carry the name, laid out to fit */
+ e_bars_name_server(srv->label);   /* both bars that carry the name, laid out to fit */
 }
 
 /**
