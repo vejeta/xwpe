@@ -191,6 +191,7 @@ def test_c_and_r_in_a_worktree_review_after_the_repository_died(tmp_path, monkey
 
 SLOW_ANSWERS_S = "slow 1.0"       # each call on the folder takes a second
 SEEN_WITHIN_S = 8                 # the box, and his Esc: a few calls of the slow folder
+READING_BOX_S = 20                # the pane opens first, with seven such calls, and the box a second later
 ESC_SEEN_S = 5                    # two calls of a second each between two looks at the keyboard, and some room
 BEFORE_THE_COPY_S = 120          # the task's other looks at the slow folder, before the checkpoint begins
 
@@ -245,7 +246,7 @@ def _stop_the_reading(w, tmp_path, flag, start):
     start()
     flag.write_text(SLOW_ANSWERS_S)
     w.key("\r", delay=0.3)
-    assert wait_screen(w, READING, SEEN_WITHIN_S), _screen(w) + _trace(tmp_path)[-3000:]
+    assert wait_screen(w, READING, READING_BOX_S), _screen(w) + _trace(tmp_path)[-3000:]
     w.key(ESC, delay=0.2)
     assert wait_until(w, lambda: "project reading stopped" in _trace(tmp_path), SEEN_WITHIN_S,
                       what="the stop"), _screen(w) + _trace(tmp_path)[-3000:]
