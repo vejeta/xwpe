@@ -157,8 +157,8 @@ def _esc_then_letter(tmp_path, gap_s, latest_s=float("inf")):
     sleeps longer than it was asked: bytes that left more than @latest_s apart
     were not the keys of this row, and a fresh editor gets them again."""
     made = []
-    while len(made) < GAP_TRIES:
-        folder = tmp_path / ("try%d" % len(made))
+    for attempt in range(GAP_TRIES):
+        folder = tmp_path / ("try%d" % attempt)
         folder.mkdir()
         with WpeSession(str(folder), "line one\nline two\n",
                         filename="t.c") as w:

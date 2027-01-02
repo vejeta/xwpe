@@ -421,7 +421,7 @@ def test_git_r_after_an_untracked_file_is_renamed_keeps_it(tmp_path):
     assert re.search(r"n2\.txt:\d+: \[AI\] moved here", rows), rows
 
 
-# @scenario SC-ai-checkpoint-17
+# @scenario SC-ai-checkpoint-26
 @NEEDS_GIT
 def test_git_his_empty_folder_the_run_writes_into_is_not_called_moved_here(tmp_path):
     """git lists no empty folder, so the checkpoint does not know the ones he made.  The run's file in one is a new
